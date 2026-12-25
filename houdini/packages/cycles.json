@@ -43,9 +43,6 @@
       "HOUDINI_MENU_PATH": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/houdini;&"
     },
     {
-      "HDCYCLES_IPR_CYCLES_DISPLAY_DRIVER": "1"
-    },
-    {
       "HDCYCLES_GPU_DIAGNOSTICS": "0"
     }
   ]

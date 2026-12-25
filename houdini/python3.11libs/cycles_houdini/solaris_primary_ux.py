@@ -104,6 +104,51 @@ def create_cycles_material_library(name: str = "cycles_materiallibrary") -> str:
     return matlib.path()
 
 
+def drop_cycles_render_settings(name: str = "cycles_rendersettings") -> str:
+    """Drop a Cycles Render Settings LOP HDA in /stage (falling back to spare parms)."""
+    import hou  # type: ignore
+
+    stage = hou.node("/stage") or hou.node("/").createNode("lopnet", "stage")
+    if hou.nodeType(hou.lopNodeTypeCategory(), "cycles::rendersettings::1.0") is not None:
+        rs = stage.createNode("cycles::rendersettings::1.0", name)
+    else:
+        rs = stage.createNode("rendersettings", name)
+        _ensure_cycles_render_settings_parms(rs)
+    rs.setDisplayFlag(True)
+    return rs.path()
+
+
+def convert_selected_to_cycles_material() -> dict:
+    """Create a Cycles Material Builder VOP for the current selection or /mat."""
+    import hou  # type: ignore
+
+    matnet = hou.node("/mat") or hou.node("/").createNode("matnet", "mat")
+    if hou.nodeType(hou.vopNodeTypeCategory(), "cycles::materialbuilder::1.0") is not None:
+        node = matnet.createNode("cycles::materialbuilder::1.0", "cycles_material")
+    else:
+        node = matnet.createNode("subnet", "cycles_material")
+    return {"material": node.path(), "selection_count": len(hou.selectedNodes())}
+
+
+def open_cycles_diagnostics() -> dict:
+    """Collect active Cycles backend, package root, and GPU VRAM diagnostics."""
+    import hou  # type: ignore
+
+    info = {
+        "houdini_version": hou.applicationVersionString(),
+        "cycles_root": os.environ.get("CYCLES_HOUDINI_ROOT", ""),
+        "cycles_device": os.environ.get("CYCLES_DEVICE", "OPTIX"),
+        "tx_cache_dir": str(get_tx_cache_dir()),
+        "osl_cache_dir": os.path.join(os.environ.get("HOUDINI_TEMP_DIR", ""), "cycles_osl_cache"),
+    }
+    if hou.isUIAvailable():
+        hou.ui.displayMessage(
+            "\n".join(f"{k}: {v}" for k, v in info.items()),
+            title="Cycles for Houdini Diagnostics",
+        )
+    return info
+
+
 def _ensure_cycles_render_settings_parms(node) -> None:
     """Attach Cycles-specific USD RenderSettings spare parameters to a Render Settings LOP."""
     import hou  # type: ignore

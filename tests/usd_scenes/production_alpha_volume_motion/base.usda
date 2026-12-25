@@ -18,7 +18,7 @@ def Xform "World"
             color3f inputs:cycles:volume_color = (0.12, 0.28, 0.8)
             color3f inputs:cycles:volume_emission_color = (0.15, 0.55, 1.0)
             float inputs:cycles:volume_emission_strength = 8
-            token outputs:cycles:volume.connect = </World/Looks/VelocityVolume/VolumeShader.outputs:Volume>
+            token outputs:cycles:volume.connect = </World/Looks/VelocityVolume/VolumeShader.outputs:volume>
 
             def Shader "VolumeShader"
             {
@@ -28,7 +28,7 @@ def Xform "World"
                 string inputs:density_attribute = "density"
                 color3f inputs:emission_color = (0.15, 0.55, 1.0)
                 float inputs:emission_strength = 8
-                token outputs:Volume
+                token outputs:volume
             }
         }
     }

@@ -9,7 +9,7 @@ over "World"
     def Camera "Camera"
     {
         token projection = "orthographic"
-        double focalLength = 35
+        float focalLength = 35
         float horizontalAperture = 4
         float verticalAperture = 2.25
         float2 clippingRange = (0.1, 100)

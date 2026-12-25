@@ -72,11 +72,28 @@ set(SRC_HD_CYCLES
   volume.cpp
 )
 
-# Blender libraries do not include hgiGL, so build without display driver then.
-if(EXISTS ${USD_INCLUDE_DIR}/pxr/imaging/hgiGL)
+# Enable HgiGL DisplayDriver when Houdini OpenUSD headers provide hgiGL.
+if(EXISTS "${HOUDINI_USD_INCLUDE_DIR}/pxr/imaging/hgiGL" OR EXISTS "${USD_INCLUDE_DIR}/pxr/imaging/hgiGL")
   add_definitions(-DWITH_HYDRA_DISPLAY_DRIVER)
   list(APPEND SRC_HD_CYCLES display_driver.cpp)
   list(APPEND SRC_HD_CYCLES_HEADERS display_driver.h)
+  find_path(HDCYCLES_EPOXY_INCLUDE_DIR
+    NAMES epoxy/gl.h
+    PATHS
+      "${CYCLES_PRECOMPILED_LIBRARIES_DIR}/epoxy/include"
+      "${PROJECT_SOURCE_DIR}/third_party/cycles/lib/legacy/windows_x64/epoxy/include"
+    NO_DEFAULT_PATH
+  )
+  find_library(HDCYCLES_EPOXY_LIBRARY
+    NAMES epoxy libepoxy
+    PATHS
+      "${CYCLES_PRECOMPILED_LIBRARIES_DIR}/epoxy/lib"
+      "${PROJECT_SOURCE_DIR}/third_party/cycles/lib/legacy/windows_x64/epoxy/lib"
+    NO_DEFAULT_PATH
+  )
+  if(HDCYCLES_EPOXY_INCLUDE_DIR)
+    list(APPEND INC_SYS "${HDCYCLES_EPOXY_INCLUDE_DIR}")
+  endif()
 endif()
 
 # Silence warning from USD headers using deprecated TBB header.
@@ -193,6 +210,16 @@ find_library(HOUDINI_PXR_HGI_LIBRARY
   PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
   NO_DEFAULT_PATH
 )
+find_library(HOUDINI_PXR_HGIGL_LIBRARY
+  NAMES libpxr_hgiGL pxr_hgiGL hgiGL
+  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  NO_DEFAULT_PATH
+)
+find_library(HOUDINI_PXR_HGIINTEROP_LIBRARY
+  NAMES libpxr_hgiInterop pxr_hgiInterop hgiInterop
+  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  NO_DEFAULT_PATH
+)
 
 target_link_libraries(cycles_hydra
   PUBLIC
@@ -200,6 +227,10 @@ target_link_libraries(cycles_hydra
   mtlx_translator
   Houdini
   $<$<BOOL:${HOUDINI_PXR_HGI_LIBRARY}>:${HOUDINI_PXR_HGI_LIBRARY}>
+  $<$<BOOL:${HOUDINI_PXR_HGIGL_LIBRARY}>:${HOUDINI_PXR_HGIGL_LIBRARY}>
+  $<$<BOOL:${HOUDINI_PXR_HGIINTEROP_LIBRARY}>:${HOUDINI_PXR_HGIINTEROP_LIBRARY}>
+  $<$<BOOL:${HDCYCLES_EPOXY_LIBRARY}>:${HDCYCLES_EPOXY_LIBRARY}>
+  $<$<PLATFORM_ID:Windows>:opengl32>
   Houdini::Dep::pxr_hd
   Houdini::Dep::pxr_hdsi
   Houdini::Dep::pxr_hf

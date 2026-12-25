@@ -452,9 +452,72 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     instance->set_receiver_light_set(_receiverLightSet);
   }
 
-  if (HdChangeTracker::IsVisibilityDirty(*dirtyBits, id) || instanceStateDirty) {
+  if (HdChangeTracker::IsVisibilityDirty(*dirtyBits, id) ||
+      HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, TfToken("cycles:object:is_shadow_catcher")) ||
+      HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, TfToken("cycles:object:is_holdout")) ||
+      HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, TfToken("cycles:object:visibility:camera")) ||
+      HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, TfToken("cycles:object:visibility:diffuse")) ||
+      HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, TfToken("cycles:object:visibility:glossy")) ||
+      HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, TfToken("cycles:object:visibility:transmission")) ||
+      HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, TfToken("cycles:object:visibility:shadow")) ||
+      instanceStateDirty || (*dirtyBits & HdChangeTracker::DirtyPrimvar))
+  {
+    auto readBoolAttr = [&](const char *attrName, const char *shortName, const bool fallback) -> bool {
+      const TfToken tokFull(attrName);
+      const TfToken tokShort(shortName);
+      const HdInterpolation interpFull = GetPrimvarInterpolation(sceneDelegate, tokFull);
+      if (interpFull == HdInterpolationConstant || interpFull == HdInterpolationUniform) {
+        return ReadConstantBoolPrimvar(sceneDelegate, id, tokFull, interpFull, fallback);
+      }
+      const HdInterpolation interpShort = GetPrimvarInterpolation(sceneDelegate, tokShort);
+      if (interpShort == HdInterpolationConstant || interpShort == HdInterpolationUniform) {
+        return ReadConstantBoolPrimvar(sceneDelegate, id, tokShort, interpShort, fallback);
+      }
+      VtValue v = sceneDelegate->Get(id, tokFull);
+      if (v.IsEmpty()) {
+        v = sceneDelegate->Get(id, tokShort);
+      }
+      if (v.IsEmpty()) {
+        v = sceneDelegate->Get(id, TfToken(std::string("primvars:") + attrName));
+      }
+      if (v.IsHolding<bool>()) {
+        return v.UncheckedGet<bool>();
+      }
+      if (v.IsHolding<int>()) {
+        return v.UncheckedGet<int>() != 0;
+      }
+      return fallback;
+    };
+
+    const bool isShadowCatcher = readBoolAttr("cycles:object:is_shadow_catcher", "cycles_is_shadow_catcher", false);
+    const bool isHoldout = readBoolAttr("cycles:object:is_holdout", "cycles_is_holdout", false);
+    const bool visCamera = readBoolAttr("cycles:object:visibility:camera", "cycles_vis_camera", true);
+    const bool visDiffuse = readBoolAttr("cycles:object:visibility:diffuse", "cycles_vis_diffuse", true);
+    const bool visGlossy = readBoolAttr("cycles:object:visibility:glossy", "cycles_vis_glossy", true);
+    const bool visTransmission = readBoolAttr("cycles:object:visibility:transmission", "cycles_vis_transmission", true);
+    const bool visShadow = readBoolAttr("cycles:object:visibility:shadow", "cycles_vis_shadow", true);
+
+    uint32_t visMask = PATH_RAY_ALL_VISIBILITY;
+    if (!visCamera) {
+      visMask &= ~PATH_RAY_CAMERA;
+    }
+    if (!visDiffuse) {
+      visMask &= ~PATH_RAY_DIFFUSE;
+    }
+    if (!visGlossy) {
+      visMask &= ~PATH_RAY_GLOSSY;
+    }
+    if (!visTransmission) {
+      visMask &= ~PATH_RAY_TRANSMIT;
+    }
+    if (!visShadow) {
+      visMask &= ~PATH_RAY_SHADOW;
+    }
+
     for (Object *instance : _instances) {
-      instance->set_visibility(Base::IsVisible() && _instanceCount > 0 ? ~0 : 0);
+      instance->set_is_shadow_catcher(isShadowCatcher);
+      instance->set_use_holdout(isHoldout);
+      instance->set_visibility(Base::IsVisible() && _instanceCount > 0 ? visMask : 0);
     }
   }
 

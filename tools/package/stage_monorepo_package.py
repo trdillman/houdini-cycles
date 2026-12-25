@@ -189,6 +189,14 @@ def stage(
                 shutil.copy2(src_dll, bin_dir / src_dll.name)
                 staged_deps.append(src_dll.name)
 
+    # Ensure epoxy-0.dll is staged for WITH_HYDRA_DISPLAY_DRIVER (HgiGL).
+    epoxy_dll = Path(
+        "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/upstream/cycles/lib/legacy/windows_x64/epoxy/bin/epoxy-0.dll"
+    )
+    if epoxy_dll.is_file() and not (bin_dir / epoxy_dll.name).is_file():
+        shutil.copy2(epoxy_dll, bin_dir / epoxy_dll.name)
+        staged_deps.append(epoxy_dll.name)
+
     # 6. Copy package descriptor cycles.json (keep package_manifest.json inside cycles/ so Houdini
     # does not attempt to parse it as a package JSON).
     shutil.copy2(repo_root / "houdini" / "packages" / "cycles.json", out_dir / "cycles.json")

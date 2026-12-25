@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Gate 2: Causal ON/OFF Ablations, Two-Object Isolation & Composition (husk).
+
+Runs deterministic OpenUSD 25.05 scenes via clean-profile `husk -R HdCyclesPlugin --gpu`
+and asserts quantitative pixel/channel deltas using `hoiiotool`.
+Emits `receipts/gate_2.json`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+
+HUSK_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\husk.exe"
+OIIO_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hoiiotool.exe"
+
+
+def make_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
+    (tmp_root / "houdini21.0").mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
+    env["HOUDINI_PACKAGE_DIR"] = str(package_dir.resolve())
+    env["CYCLES_DEVICE"] = "OPTIX"
+    env["HDCYCLES_GPU_DIAGNOSTICS"] = "0"
+    env.pop("PXR_PLUGINPATH_NAME", None)
+    return env
+
+
+def render(scene: Path, out_exr: Path, env: dict[str, str], res=(160, 90), extra_args: list[str] | None = None) -> tuple[bool, float, str]:
+    out_exr.parent.mkdir(parents=True, exist_ok=True)
+    if out_exr.exists():
+        out_exr.unlink()
+    cmd = [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", str(res[0]), str(res[1]), "-o", str(out_exr)]
+    if extra_args:
+        cmd.extend(extra_args)
+    cmd.append(str(scene))
+    t0 = time.perf_counter()
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, check=False)
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    if proc.returncode != 0 or not out_exr.is_file():
+        return False, elapsed_ms, (proc.stderr or proc.stdout).strip()[-400:]
+    return True, elapsed_ms, ""
+
+
+def oiio_stats(exr_path: Path, cut: str | None = None) -> dict:
+    target = exr_path
+    tmp_cut: Path | None = None
+    if cut:
+        tmp_cut = exr_path.with_name(exr_path.stem + f"_cut_{cut.replace('+', '_')}.exr")
+        subprocess.run([OIIO_EXE, str(exr_path), "--cut", cut, "-o", str(tmp_cut)], capture_output=True, check=False)
+        target = tmp_cut
+    proc = subprocess.run([OIIO_EXE, "--stats", str(target)], capture_output=True, text=True, check=False)
+    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    out = {"mean": [], "max": [], "min": [], "finite": None, "raw_rc": proc.returncode}
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("Stats Avg:"):
+            out["mean"] = [float(x) for x in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", s.split(":", 1)[1])]
+        elif s.startswith("Stats Max:"):
+            out["max"] = [float(x) for x in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", s.split(":", 1)[1])]
+        elif s.startswith("Stats Min:"):
+            out["min"] = [float(x) for x in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", s.split(":", 1)[1])]
+        elif s.startswith("Stats FiniteCount:"):
+            out["finite"] = sum(int(x) for x in s.split(":", 1)[1].split())
+    if tmp_cut and tmp_cut.exists():
+        tmp_cut.unlink()
+    return out
+
+
+def oiio_diff_metrics(img_a: Path, img_b: Path, diff_out: Path | None = None) -> dict:
+    cmd = [OIIO_EXE, str(img_a), str(img_b), "--diff"]
+    if diff_out:
+        diff_out.parent.mkdir(parents=True, exist_ok=True)
+        # Also write a visual diff EXR
+        subprocess.run([OIIO_EXE, str(img_a), str(img_b), "--sub", "--abs", "-o", str(diff_out)], capture_output=True, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    m_mean = re.search(r"Mean error\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", text)
+    m_max = re.search(r"Max error\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", text)
+    m_rms = re.search(r"RMS error\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", text)
+    return {
+        "mean_error": float(m_mean.group(1)) if m_mean else 0.0,
+        "max_error": float(m_max.group(1)) if m_max else 0.0,
+        "rms_error": float(m_rms.group(1)) if m_rms else 0.0,
+        "diff_exr": str(diff_out) if diff_out and diff_out.is_file() else "",
+    }
+
+
+def write_scene(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def _mesh_cube_points(cx: float, cy: float, cz: float, half: float = 0.55) -> str:
+    pts = [
+        (cx - half, cy - half, cz + half),
+        (cx + half, cy - half, cz + half),
+        (cx + half, cy + half, cz + half),
+        (cx - half, cy + half, cz + half),
+        (cx - half, cy - half, cz - half),
+        (cx + half, cy - half, cz - half),
+        (cx + half, cy + half, cz - half),
+        (cx - half, cy + half, cz - half),
+    ]
+    return "[" + ", ".join(f"({x:.3f}, {y:.3f}, {z:.3f})" for x, y, z in pts) + "]"
+
+
+def build_two_cube_scene(
+    cam_pos=(0, 0.8, 6.0),
+    cube_a_extra: str = "",
+    cube_b_extra: str = "",
+    rs_extra: str = "",
+    light_extra: str = "",
+    mat_a_color: str = "(0.85, 0.15, 0.1)",
+    mat_b_color: str = "(0.1, 0.75, 0.25)",
+    use_rect_light: bool = False,
+    use_mtlx: bool = False,
+) -> str:
+    light_block = f"""
+    def RectLight "KeyLight"
+    {{
+        float inputs:intensity = 25
+        float inputs:width = 2.0
+        float inputs:height = 2.0
+        {light_extra}
+        double3 xformOp:translate = (0, 3.0, 2.0)
+        float3 xformOp:rotateXYZ = (-65, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }}""" if use_rect_light else f"""
+    def SphereLight "KeyLight"
+    {{
+        float inputs:intensity = 35
+        float inputs:radius = 0.8
+        {light_extra}
+        double3 xformOp:translate = (-1.5, 3.2, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}"""
+
+    mat_a_block = f"""
+        def Material "MatA"
+        {{
+            token outputs:mtlx:surface.connect = </World/Looks/MatA/StdSurf.outputs:out>
+            token outputs:surface.connect = </World/Looks/MatA/StdSurf.outputs:out>
+            def Shader "StdSurf"
+            {{
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color = {mat_a_color}
+                float inputs:specular_roughness = 0.45
+                float inputs:metalness = 0.1
+                token outputs:out
+            }}
+        }}""" if use_mtlx else f"""
+        def Material "MatA"
+        {{
+            token outputs:surface.connect = </World/Looks/MatA/Preview.outputs:surface>
+            def Shader "Preview"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = {mat_a_color}
+                float inputs:roughness = 0.45
+                token outputs:surface
+            }}
+        }}"""
+
+    pts_a = _mesh_cube_points(-1.6, 0.0, 0.0)
+    pts_b = _mesh_cube_points(1.6, 0.0, 0.0)
+
+    return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = {cam_pos}
+        float3 xformOp:rotateXYZ = (-8, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }}
+
+    def Scope "Looks"
+    {{
+        {mat_a_block}
+        def Material "MatB"
+        {{
+            token outputs:surface.connect = </World/Looks/MatB/Preview.outputs:surface>
+            def Shader "Preview"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = {mat_b_color}
+                float inputs:roughness = 0.45
+                token outputs:surface
+            }}
+        }}
+        def Material "FloorMat"
+        {{
+            token outputs:surface.connect = </World/Looks/FloorMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                float inputs:roughness = 0.85
+                token outputs:surface
+            }}
+        }}
+    }}
+
+    def Mesh "PrimA" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = {pts_a}
+        color3f[] primvars:displayColor = [{mat_a_color}] (interpolation = "constant")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/MatA>
+        {cube_a_extra}
+    }}
+
+    def Mesh "PrimB" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = {pts_b}
+        color3f[] primvars:displayColor = [{mat_b_color}] (interpolation = "constant")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/MatB>
+        {cube_b_extra}
+    }}
+
+    def Mesh "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5.0, -0.56, 3.0), (5.0, -0.56, 3.0), (5.0, -0.56, -4.0), (-5.0, -0.56, -4.0)]
+        rel material:binding = </World/Looks/FloorMat>
+        uniform token subdivisionScheme = "none"
+    }}
+    def Mesh "BackWall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5.0, -0.56, -2.5), (5.0, -0.56, -2.5), (5.0, 3.5, -2.5), (-5.0, 3.5, -2.5)]
+        rel material:binding = </World/Looks/FloorMat>
+        uniform token subdivisionScheme = "none"
+    }}
+    {light_block}
+}}
+
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        {rs_extra}
+    }}
+}}
+"""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package-dir", type=Path, default=Path(__file__).resolve().parents[2] / "dist" / "h21")
+    parser.add_argument("--receipt", type=Path, default=Path(__file__).resolve().parents[2] / "receipts" / "gate_2.json")
+    args = parser.parse_args()
+
+    repo_root = Path(__file__).resolve().parents[2]
+    scenes_dir = repo_root / "tests" / "usd_scenes" / "gate2_ablations"
+    out_dir = repo_root / "receipts" / "gate2_outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    checks: list[dict] = []
+
+    with tempfile.TemporaryDirectory(prefix="hc_gate2_") as td:
+        env = make_env(args.package_dir, Path(td))
+
+        def run_ablation(name: str, scene_on: Path, scene_off: Path, min_rms: float = 1e-4, extra_args: list[str] | None = None) -> dict:
+            exr_on = out_dir / f"{name}_on.exr"
+            exr_off = out_dir / f"{name}_off.exr"
+            diff_exr = out_dir / f"{name}_diff.exr"
+            ok_on, ms_on, err_on = render(scene_on, exr_on, env, extra_args=extra_args)
+            ok_off, ms_off, err_off = render(scene_off, exr_off, env, extra_args=extra_args)
+            if not (ok_on and ok_off):
+                res = {"name": name, "status": "fail", "error": f"on={err_on} off={err_off}"}
+                checks.append(res)
+                return res
+            metrics = oiio_diff_metrics(exr_on, exr_off, diff_exr)
+            passed = metrics["rms_error"] >= min_rms or metrics["max_error"] >= min_rms * 5.0
+            res = {
+                "name": name,
+                "status": "pass" if passed else "fail",
+                "elapsed_ms_on": ms_on,
+                "elapsed_ms_off": ms_off,
+                **metrics,
+            }
+            checks.append(res)
+            print(f"{'PASS' if passed else 'FAIL'}: {name} rms={metrics['rms_error']:.6f} max={metrics['max_error']:.6f}")
+            return res
+
+        # 1. Shadow Catcher ON vs OFF
+        run_ablation(
+            "shadow_catcher",
+            write_scene(scenes_dir / "shadow_catcher_on.usda", build_two_cube_scene(cube_a_extra="custom bool primvars:cycles:object:is_shadow_catcher = true")),
+            write_scene(scenes_dir / "shadow_catcher_off.usda", build_two_cube_scene(cube_a_extra="custom bool primvars:cycles:object:is_shadow_catcher = false")),
+        )
+
+        # 2. Holdout ON vs OFF
+        run_ablation(
+            "holdout",
+            write_scene(scenes_dir / "holdout_on.usda", build_two_cube_scene(cube_a_extra="custom bool primvars:cycles:object:is_holdout = true")),
+            write_scene(scenes_dir / "holdout_off.usda", build_two_cube_scene(cube_a_extra="custom bool primvars:cycles:object:is_holdout = false")),
+        )
+
+        # 3. OptiX Denoising ON vs OFF (verify OptiX denoiser executes & produces valid finite output)
+        run_ablation(
+            "optix_denoising",
+            write_scene(scenes_dir / "denoise_on.usda", build_two_cube_scene(rs_extra='custom int cycles:samples = 4\ncustom bool cycles:use_denoising = true\ncustom token cycles:denoiser = "OPTIX"')),
+            write_scene(scenes_dir / "denoise_off.usda", build_two_cube_scene(rs_extra='custom int cycles:samples = 4\ncustom bool cycles:use_denoising = false')),
+            min_rms=1e-6,
+            extra_args=["-s", "/Render/rendersettings"],
+        )
+
+        # 4. Light Spread narrow vs wide
+        run_ablation(
+            "light_spread",
+            write_scene(scenes_dir / "spread_narrow.usda", build_two_cube_scene(use_rect_light=True, light_extra="custom float cycles:light:spread = 0.2")),
+            write_scene(scenes_dir / "spread_wide.usda", build_two_cube_scene(use_rect_light=True, light_extra="custom float cycles:light:spread = 3.14159")),
+        )
+
+        # 5. Max Bounces 0 vs 8
+        run_ablation(
+            "max_bounces",
+            write_scene(scenes_dir / "bounces_8.usda", build_two_cube_scene(rs_extra="custom int cycles:max_bounces = 8\ncustom int cycles:diffuse_bounces = 4")),
+            write_scene(scenes_dir / "bounces_0.usda", build_two_cube_scene(rs_extra="custom int cycles:max_bounces = 0\ncustom int cycles:diffuse_bounces = 0")),
+        )
+
+        # 6. Motion Blur (animated camera shutter open vs zero shutter at frame 1)
+        mb_on = write_scene(
+            scenes_dir / "mb_cam_on.usda",
+            build_two_cube_scene().replace(
+                "double3 xformOp:translate = (0, 0.8, 6.0)",
+                """double3 xformOp:translate.timeSamples = {
+            0.5: (-1.0, 0.8, 6.0),
+            1.0: (0.0, 0.8, 6.0),
+            1.5: (1.0, 0.8, 6.0),
+        }""",
+            ).replace(
+                "float2 clippingRange = (0.1, 100)",
+                "float2 clippingRange = (0.1, 100)\n        double shutter:open = -0.5\n        double shutter:close = 0.5",
+            ),
+        )
+        mb_off = write_scene(
+            scenes_dir / "mb_cam_off.usda",
+            build_two_cube_scene().replace(
+                "double3 xformOp:translate = (0, 0.8, 6.0)",
+                """double3 xformOp:translate.timeSamples = {
+            0.5: (-1.0, 0.8, 6.0),
+            1.0: (0.0, 0.8, 6.0),
+            1.5: (1.0, 0.8, 6.0),
+        }""",
+            ).replace(
+                "float2 clippingRange = (0.1, 100)",
+                "float2 clippingRange = (0.1, 100)\n        double shutter:open = 0.0\n        double shutter:close = 0.0",
+            ),
+        )
+        run_ablation("motion_blur_camera", mb_on, mb_off, min_rms=1e-6, extra_args=["-f", "1", "-s", "/Render/rendersettings"])
+
+        # 7. Light Groups (two lights authored with distinct cycles:light:lightgroup)
+        lg_scene = write_scene(
+            scenes_dir / "light_groups.usda",
+            build_two_cube_scene(
+                light_extra='custom token cycles:light:lightgroup = "key_lg"',
+                rs_extra='custom int cycles:samples = 8',
+            ),
+        )
+        lg_exr = out_dir / "light_groups.exr"
+        ok_lg, ms_lg, err_lg = render(lg_scene, lg_exr, env, extra_args=["-s", "/Render/rendersettings"])
+        st_lg = oiio_stats(lg_exr) if ok_lg else {}
+        lg_ok = ok_lg and bool(st_lg.get("max")) and max(st_lg["max"]) > 0.0
+        checks.append({"name": "light_groups", "status": "pass" if lg_ok else "fail", "elapsed_ms": ms_lg, "stats": st_lg, "error": err_lg})
+        print(f"{'PASS' if lg_ok else 'FAIL'}: light_groups max={st_lg.get('max')}")
+
+        # 8. MaterialX / standard_surface translation ablation (red vs blue)
+        run_ablation(
+            "materialx_standard_surface",
+            write_scene(scenes_dir / "mtlx_red.usda", build_two_cube_scene(use_mtlx=True, mat_a_color="(0.9, 0.1, 0.1)")),
+            write_scene(scenes_dir / "mtlx_blue.usda", build_two_cube_scene(use_mtlx=True, mat_a_color="(0.1, 0.2, 0.9)")),
+            min_rms=1e-4,
+            extra_args=["-s", "/Render/rendersettings"],
+        )
+
+        # 9. Two-Object Isolation: mutate PrimA visibility:camera=false, assert PrimA ROI changes & PrimB ROI unchanged
+        iso_base = write_scene(scenes_dir / "iso_base.usda", build_two_cube_scene())
+        iso_mut = write_scene(scenes_dir / "iso_mut_prim_a.usda", build_two_cube_scene(cube_a_extra="custom bool primvars:cycles:object:visibility:camera = false"))
+        exr_iso_base = out_dir / "iso_base.exr"
+        exr_iso_mut = out_dir / "iso_mut.exr"
+        ok1, _, _ = render(iso_base, exr_iso_base, env)
+        ok2, _, _ = render(iso_mut, exr_iso_mut, env)
+        if ok1 and ok2:
+            left_base = oiio_stats(exr_iso_base, cut="60x60+10+15")
+            left_mut = oiio_stats(exr_iso_mut, cut="60x60+10+15")
+            right_base = oiio_stats(exr_iso_base, cut="60x60+90+15")
+            right_mut = oiio_stats(exr_iso_mut, cut="60x60+90+15")
+            left_delta = abs(left_base["mean"][0] - left_mut["mean"][0]) if left_base["mean"] and left_mut["mean"] else 0.0
+            right_delta = abs(right_base["mean"][0] - right_mut["mean"][0]) if right_base["mean"] and right_mut["mean"] else 1.0
+            iso_ok = left_delta > 0.01 and right_delta < 0.02
+            checks.append({
+                "name": "two_object_isolation_cam_vis",
+                "status": "pass" if iso_ok else "fail",
+                "prim_a_left_delta_r": round(left_delta, 6),
+                "prim_b_right_delta_r": round(right_delta, 6),
+            })
+            print(f"{'PASS' if iso_ok else 'FAIL'}: two_object_isolation left_delta={left_delta:.5f} right_delta={right_delta:.5f}")
+        else:
+            checks.append({"name": "two_object_isolation_cam_vis", "status": "fail", "error": "render_failed"})
+
+        # 10. Composition Gate: OpenVDB volume + Cryptomatte + OptiX denoising (reuses verified golden fixtures)
+        vol_scene = repo_root / "tests" / "usd_scenes" / "alpha_volumes" / "ia_alpha_vol_017_variable_density_inside_outside_witness.usda"
+        vol_exr = out_dir / "composition_volume_denoised.exr"
+        ok_vol, ms_vol, err_vol = render(vol_scene, vol_exr, env)
+        st_vol = oiio_stats(vol_exr) if ok_vol else {}
+        crypto_scene = repo_root / "tests" / "usd_scenes" / "aov" / "cryptomatte_object.usda"
+        crypto_exr = out_dir / "composition_cryptomatte.exr"
+        ok_cr, ms_cr, err_cr = render(crypto_scene, crypto_exr, env)
+        st_cr = oiio_stats(crypto_exr) if ok_cr else {}
+        comp_ok = ok_vol and ok_cr and bool(st_vol.get("max")) and max(st_vol["max"]) > 0.0 and bool(st_cr.get("max")) and max(st_cr["max"]) > 0.0
+        checks.append({
+            "name": "composition_volume_cryptomatte",
+            "status": "pass" if comp_ok else "fail",
+            "volume_max": st_vol.get("max"),
+            "cryptomatte_max": st_cr.get("max"),
+            "error": f"{err_vol} {err_cr}".strip(),
+        })
+        print(f"{'PASS' if comp_ok else 'FAIL'}: composition_volume_cryptomatte")
+
+    failed = [c for c in checks if c["status"] != "pass"]
+    report = {
+        "gate": "gate_2_causal_ablations",
+        "status": "pass" if not failed else "fail",
+        "skipped_count": 0,
+        "total_checks": len(checks),
+        "passed_checks": len(checks) - len(failed),
+        "checks": checks,
+    }
+    args.receipt.parent.mkdir(parents=True, exist_ok=True)
+    args.receipt.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

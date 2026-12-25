@@ -120,8 +120,11 @@ std::string GetDeviceId(const HdRenderSettingsMap &settings)
 std::string GetDeviceType(const HdRenderSettingsMap &settings)
 {
   std::string deviceType = Device::string_from_type(DEVICE_CPU);
-  const HdRenderSettingsMap::const_iterator it =
+  HdRenderSettingsMap::const_iterator it =
       settings.find(HdCyclesRenderSettingsTokens->device);
+  if (it == settings.end()) {
+    it = settings.find(TfToken("cycles:device_type"));
+  }
   if (it != settings.end()) {
     deviceType = VtValue::Cast<std::string>(it->second).GetWithDefault(deviceType);
   }
@@ -678,15 +681,32 @@ void HdCyclesDelegate::SetDrivers(const HdDriverVector &drivers)
 bool HdCyclesDelegate::IsDisplaySupported() const
 {
 #if defined(_WIN32) && defined(WITH_HYDRA_DISPLAY_DRIVER)
-  const bool envEnabled = IprCyclesDisplayDriverEnabled();
+  const std::string envValue = TfGetenv("HDCYCLES_IPR_CYCLES_DISPLAY_DRIVER");
+  bool isHuskBatch = false;
+  if (envValue.empty()) {
+    char modulePath[MAX_PATH] = {};
+    if (GetModuleFileNameA(nullptr, modulePath, MAX_PATH) > 0) {
+      std::string exeName(modulePath);
+      std::transform(exeName.begin(), exeName.end(), exeName.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+      });
+      if (exeName.size() >= 8 && exeName.compare(exeName.size() - 8, 8, "husk.exe") == 0) {
+        isHuskBatch = true;
+      }
+    }
+  }
+  const bool envEnabled = IprCyclesDisplayDriverEnabled() && !isHuskBatch;
+  const bool isBatch = _renderParam && _renderParam->session && _renderParam->session->params.background;
   const bool hasHgi = static_cast<bool>(_hgi);
   const bool isOpenGL = hasHgi && _hgi->GetAPIName() == HgiTokens->OpenGL;
-  const bool supported = envEnabled && isOpenGL;
+  const bool supported = envEnabled && !isBatch && isOpenGL;
   if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") != nullptr) {
     std::fprintf(stderr,
                  "HDCYCLES_IPR_DISPLAY_DIAG event=is_display_supported "
-                 "env_enabled=%d has_hgi=%d is_opengl=%d supported=%d\n",
+                 "env_enabled=%d is_husk=%d is_batch=%d has_hgi=%d is_opengl=%d supported=%d\n",
                  envEnabled ? 1 : 0,
+                 isHuskBatch ? 1 : 0,
+                 isBatch ? 1 : 0,
                  hasHgi ? 1 : 0,
                  isOpenGL ? 1 : 0,
                  supported ? 1 : 0);
@@ -1125,6 +1145,29 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
                            GetNodeValue(scene->integrator, socket)});
   }
 
+  // Expose spec-level cycles:* RenderSettings aliases so husk forwards them
+  // from USD RenderSettings prims into SetRenderSetting().
+  descriptors.push_back({"Device Type", TfToken("cycles:device_type"), VtValue(TfToken(Device::string_from_type(_renderParam->session->params.device.type)))});
+  descriptors.push_back({"Use Adaptive Sampling", TfToken("cycles:use_adaptive_sampling"), VtValue(scene->integrator->get_use_adaptive_sampling())});
+  descriptors.push_back({"Adaptive Threshold", TfToken("cycles:adaptive_threshold"), VtValue(scene->integrator->get_adaptive_threshold())});
+  descriptors.push_back({"Min Samples", TfToken("cycles:min_samples"), VtValue(scene->integrator->get_adaptive_min_samples())});
+  descriptors.push_back({"Seed", TfToken("cycles:seed"), VtValue(scene->integrator->get_seed())});
+  descriptors.push_back({"Max Bounces", TfToken("cycles:max_bounces"), VtValue(scene->integrator->get_max_bounce())});
+  descriptors.push_back({"Diffuse Bounces", TfToken("cycles:diffuse_bounces"), VtValue(scene->integrator->get_max_diffuse_bounce())});
+  descriptors.push_back({"Glossy Bounces", TfToken("cycles:glossy_bounces"), VtValue(scene->integrator->get_max_glossy_bounce())});
+  descriptors.push_back({"Transmission Bounces", TfToken("cycles:transmission_bounces"), VtValue(scene->integrator->get_max_transmission_bounce())});
+  descriptors.push_back({"Volume Bounces", TfToken("cycles:volume_bounces"), VtValue(scene->integrator->get_max_volume_bounce())});
+  descriptors.push_back({"Sample Clamp Direct", TfToken("cycles:sample_clamp_direct"), VtValue(scene->integrator->get_sample_clamp_direct())});
+  descriptors.push_back({"Sample Clamp Indirect", TfToken("cycles:sample_clamp_indirect"), VtValue(scene->integrator->get_sample_clamp_indirect())});
+  descriptors.push_back({"Reflective Caustics", TfToken("cycles:caustics_reflective"), VtValue(scene->integrator->get_caustics_reflective())});
+  descriptors.push_back({"Refractive Caustics", TfToken("cycles:caustics_refractive"), VtValue(scene->integrator->get_caustics_refractive())});
+  descriptors.push_back({"Use Denoising", TfToken("cycles:use_denoising"), VtValue(scene->integrator->get_use_denoise())});
+  descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"), VtValue(TfToken("OPTIX"))});
+  descriptors.push_back({"Denoising Input Passes", TfToken("cycles:denoising_input_passes"), VtValue(TfToken("RGB_ALBEDO_NORMAL"))});
+  descriptors.push_back({"Denoising Start Sample", TfToken("cycles:denoising_start_sample"), VtValue(scene->integrator->get_denoise_start_sample())});
+  descriptors.push_back({"VRAM Limit MB", TfToken("cycles:vram_limit_mb"), VtValue(0)});
+  descriptors.push_back({"Out of Core", TfToken("cycles:out_of_core"), VtValue(true)});
+
   return descriptors;
 }
 
@@ -1208,6 +1251,26 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   else {
     const std::string &keyString = key.GetString();
+    // Map spec-level cycles:* aliases onto Cycles Integrator / Session settings.
+    auto setIntegratorBool = [&](const char *socketName) {
+      if (const SocketType *socket = scene->integrator->type->find_input(ustring(socketName))) {
+        SetNodeValue(scene->integrator, *socket, value);
+        ++_settingsVersion;
+      }
+    };
+    auto setIntegratorInt = [&](const char *socketName) {
+      if (const SocketType *socket = scene->integrator->type->find_input(ustring(socketName))) {
+        SetNodeValue(scene->integrator, *socket, value);
+        ++_settingsVersion;
+      }
+    };
+    auto setIntegratorFloat = [&](const char *socketName) {
+      if (const SocketType *socket = scene->integrator->type->find_input(ustring(socketName))) {
+        SetNodeValue(scene->integrator, *socket, value);
+        ++_settingsVersion;
+      }
+    };
+
     if (keyString.rfind("cycles:integrator:", 0) == 0) {
       const ustring socketName(keyString, sizeof("cycles:integrator:") - 1);
       if (const SocketType *socket = scene->integrator->type->find_input(socketName)) {
@@ -1220,6 +1283,91 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
         }
         ++_settingsVersion;
       }
+    }
+    else if (keyString == "cycles:use_adaptive_sampling") {
+      setIntegratorBool("use_adaptive_sampling");
+    }
+    else if (keyString == "cycles:adaptive_threshold") {
+      setIntegratorFloat("adaptive_threshold");
+    }
+    else if (keyString == "cycles:min_samples") {
+      setIntegratorInt("adaptive_min_samples");
+    }
+    else if (keyString == "cycles:seed") {
+      setIntegratorInt("seed");
+    }
+    else if (keyString == "cycles:max_bounces") {
+      setIntegratorInt("max_bounce");
+    }
+    else if (keyString == "cycles:diffuse_bounces") {
+      setIntegratorInt("max_diffuse_bounce");
+    }
+    else if (keyString == "cycles:glossy_bounces") {
+      setIntegratorInt("max_glossy_bounce");
+    }
+    else if (keyString == "cycles:transmission_bounces") {
+      setIntegratorInt("max_transmission_bounce");
+    }
+    else if (keyString == "cycles:volume_bounces") {
+      setIntegratorInt("max_volume_bounce");
+    }
+    else if (keyString == "cycles:sample_clamp_direct") {
+      setIntegratorFloat("sample_clamp_direct");
+    }
+    else if (keyString == "cycles:sample_clamp_indirect") {
+      setIntegratorFloat("sample_clamp_indirect");
+    }
+    else if (keyString == "cycles:caustics_reflective") {
+      setIntegratorBool("caustics_reflective");
+    }
+    else if (keyString == "cycles:caustics_refractive") {
+      setIntegratorBool("caustics_refractive");
+    }
+    else if (keyString == "cycles:use_denoising") {
+      setIntegratorBool("use_denoise");
+    }
+    else if (keyString == "cycles:denoising_start_sample") {
+      setIntegratorInt("denoise_start_sample");
+    }
+    else if (keyString == "cycles:denoiser") {
+      std::string mode = VtValue::Cast<std::string>(value).GetWithDefault(std::string("OPTIX"));
+      if (value.IsHolding<TfToken>()) {
+        mode = value.UncheckedGet<TfToken>().GetString();
+      }
+      std::transform(mode.begin(), mode.end(), mode.begin(), ::toupper);
+      if (mode == "OPTIX") {
+        scene->integrator->set_denoiser_type(DENOISER_OPTIX);
+        ++_settingsVersion;
+      }
+      else if (mode == "OIDN") {
+        scene->integrator->set_denoiser_type(DENOISER_OPENIMAGEDENOISE);
+        ++_settingsVersion;
+      }
+      else if (mode == "NONE" || mode == "OFF") {
+        scene->integrator->set_use_denoise(false);
+        ++_settingsVersion;
+      }
+    }
+    else if (keyString == "cycles:denoising_input_passes") {
+      std::string passes =
+          VtValue::Cast<std::string>(value).GetWithDefault(std::string("RGB_ALBEDO_NORMAL"));
+      if (value.IsHolding<TfToken>()) {
+        passes = value.UncheckedGet<TfToken>().GetString();
+      }
+      std::transform(passes.begin(), passes.end(), passes.begin(), ::toupper);
+      if (passes == "RGB") {
+        scene->integrator->set_use_denoise_pass_albedo(false);
+        scene->integrator->set_use_denoise_pass_normal(false);
+      }
+      else if (passes == "RGB_ALBEDO") {
+        scene->integrator->set_use_denoise_pass_albedo(true);
+        scene->integrator->set_use_denoise_pass_normal(false);
+      }
+      else {
+        scene->integrator->set_use_denoise_pass_albedo(true);
+        scene->integrator->set_use_denoise_pass_normal(true);
+      }
+      ++_settingsVersion;
     }
   }
 }

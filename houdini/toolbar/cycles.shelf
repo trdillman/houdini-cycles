@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+  <toolshelf name="cycles_shelf" label="Cycles">
+    <memberTool name="cycles_switch_viewport"/>
+    <memberTool name="cycles_drop_rendersettings"/>
+    <memberTool name="cycles_convert_material"/>
+    <memberTool name="cycles_open_diagnostics"/>
+  </toolshelf>
+
+  <tool name="cycles_switch_viewport" label="Switch Viewport to Cycles" icon="LOP_rendersettings">
+    <helpText><![CDATA[Switch the active Solaris Scene Viewer to Cycles (OptiX GPU).]]></helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import solaris_primary_ux
+solaris_primary_ux.switch_to_cycles_solaris()
+]]></script>
+  </tool>
+
+  <tool name="cycles_drop_rendersettings" label="Drop Cycles Render Settings" icon="LOP_rendersettings">
+    <helpText><![CDATA[Create a Cycles Render Settings LOP in /stage.]]></helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import solaris_primary_ux
+solaris_primary_ux.drop_cycles_render_settings()
+]]></script>
+  </tool>
+
+  <tool name="cycles_convert_material" label="Convert Selected to Cycles Material" icon="VOP_principledshader">
+    <helpText><![CDATA[Create a Cycles Material Library / Material Builder for the selected Solaris node.]]></helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import solaris_primary_ux
+solaris_primary_ux.convert_selected_to_cycles_material()
+]]></script>
+  </tool>
+
+  <tool name="cycles_open_diagnostics" label="Open Cycles Diagnostics" icon="MISC_satchel">
+    <helpText><![CDATA[Display Cycles for Houdini backend, kernel, and VRAM diagnostics.]]></helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import solaris_primary_ux
+solaris_primary_ux.open_cycles_diagnostics()
+]]></script>
+  </tool>
+</shelfDocument>

@@ -200,8 +200,14 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
     value = GetLightInputValue(sceneDelegate,
                                id,
-                               TfToken("cycles:light_group"),
-                               TfToken("inputs:cycles:light_group"));
+                               TfToken("cycles:light:lightgroup"),
+                               TfToken("inputs:cycles:light:lightgroup"));
+    if (value.IsEmpty()) {
+      value = GetLightInputValue(sceneDelegate,
+                                 id,
+                                 TfToken("cycles:light_group"),
+                                 TfToken("inputs:cycles:light_group"));
+    }
     if (value.IsHolding<TfToken>()) {
       _object->set_lightgroup(ustring(value.UncheckedGet<TfToken>().GetString()));
     }
@@ -210,6 +216,41 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     }
     else {
       _object->set_lightgroup(ustring());
+    }
+
+    // Spec light controls: spread (radians), is_portal (AreaLight only), max_bounces.
+    if (_lightType == HdPrimTypeTokens->rectLight || _lightType == HdPrimTypeTokens->diskLight) {
+      AreaLight *area_light = static_cast<AreaLight *>(_light);
+      value = GetLightInputValue(sceneDelegate,
+                                 id,
+                                 TfToken("cycles:light:spread"),
+                                 TfToken("inputs:cycles:light:spread"));
+      if (!value.IsEmpty()) {
+        float spread = M_PI_F;
+        if (value.IsHolding<float>()) {
+          spread = value.UncheckedGet<float>();
+        }
+        else if (value.IsHolding<double>()) {
+          spread = static_cast<float>(value.UncheckedGet<double>());
+        }
+        area_light->set_spread(std::clamp(spread, 0.0f, M_PI_F));
+      }
+
+      value = GetLightInputValue(sceneDelegate,
+                                 id,
+                                 TfToken("cycles:light:is_portal"),
+                                 TfToken("inputs:cycles:light:is_portal"));
+      if (value.IsHolding<bool>()) {
+        area_light->set_is_portal(value.UncheckedGet<bool>());
+      }
+    }
+
+    value = GetLightInputValue(sceneDelegate,
+                               id,
+                               TfToken("cycles:light:max_bounces"),
+                               TfToken("inputs:cycles:light:max_bounces"));
+    if (value.IsHolding<int>()) {
+      _light->set_max_bounces(std::max(0, value.UncheckedGet<int>()));
     }
 
     value = GetLightInputValue(sceneDelegate,
