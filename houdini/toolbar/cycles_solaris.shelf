@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+  <toolshelf name="cycles_solaris" label="Cycles">
+    <memberTool name="cycles_switch_solaris"/>
+    <memberTool name="cycles_create_matlib"/>
+    <memberTool name="cycles_export_tx_cache"/>
+    <memberTool name="cycles_launch_direct_ipr"/>
+  </toolshelf>
+
+  <tool name="cycles_switch_solaris" label="Switch to Cycles" icon="ROP_usdrender">
+    <script scriptType="python"><![CDATA[
+from cycles_houdini.solaris_primary_ux import switch_to_cycles_solaris
+switch_to_cycles_solaris()
+]]></script>
+  </tool>
+
+  <tool name="cycles_create_matlib" label="Create Cycles Material Library" icon="LOP_materiallibrary">
+    <script scriptType="python"><![CDATA[
+from cycles_houdini.solaris_primary_ux import create_cycles_material_library
+create_cycles_material_library()
+]]></script>
+  </tool>
+
+  <tool name="cycles_export_tx_cache" label="Export .tx Cache" icon="COP2_file">
+    <script scriptType="python"><![CDATA[
+import hou
+from cycles_houdini.solaris_primary_ux import export_tx_cache
+files = hou.ui.selectFile(title="Select Textures to Convert to .tx", multiple_select=True)
+if files:
+    paths = [p.strip() for p in files.split(";") if p.strip()]
+    results = export_tx_cache(paths)
+    hou.ui.displayMessage(f"Processed {len(results)} texture(s) into Cycles .tx cache.")
+]]></script>
+  </tool>
+
+  <tool name="cycles_launch_direct_ipr" label="Direct /obj IPR" icon="ROP_mantra">
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+product_shell.open_cycles_workspace()
+]]></script>
+  </tool>
+</shelfDocument>

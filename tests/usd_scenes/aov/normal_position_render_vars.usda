@@ -1,0 +1,88 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/World/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double focalLength = 35
+        float horizontalAperture = 20.955
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0.35, 5, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Mesh "AovQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(-1.2, -0.8, 0.0), (1.2, -0.8, 0.0), (1.2, 0.8, 0.0), (-1.2, 0.8, 0.0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+        color3f[] primvars:displayColor = [(0.25, 0.65, 0.95), (0.25, 0.65, 0.95), (0.25, 0.65, 0.95), (0.25, 0.65, 0.95)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+    }
+
+    def RectLight "AreaKey"
+    {
+        float inputs:intensity = 500
+        float width = 4
+        float height = 3
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 3, 3.5, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Render"
+    {
+        def RenderSettings "Settings"
+        {
+            rel camera = </World/Camera>
+            rel products = </World/Render/ProductNormalPosition>
+        }
+
+        def RenderProduct "ProductNormalPosition"
+        {
+            token productType = "raster"
+            token productName = "normal_position_render_vars.exr"
+            rel orderedVars = [
+                </World/Render/Vars/color>,
+                </World/Render/Vars/normal>,
+                </World/Render/Vars/position>
+            ]
+        }
+
+        def Scope "Vars"
+        {
+            def RenderVar "color"
+            {
+                token dataType = "color3f"
+                string driver:parameters:aov:name = "color"
+                string sourceName = "color"
+                token sourceType = "raw"
+            }
+
+            def RenderVar "normal"
+            {
+                token dataType = "normal3f"
+                string driver:parameters:aov:name = "normal"
+                string sourceName = "normal"
+                token sourceType = "raw"
+            }
+
+            def RenderVar "position"
+            {
+                token dataType = "point3f"
+                string driver:parameters:aov:name = "position"
+                string sourceName = "position"
+                token sourceType = "raw"
+            }
+        }
+    }
+}

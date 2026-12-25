@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+
+add_executable(cycles_bridge_tests
+  cycles_bridge_tests.cpp
+)
+target_link_libraries(cycles_bridge_tests PRIVATE cycles_bridge)
+add_test(NAME cycles_bridge_tests COMMAND cycles_bridge_tests)
+
+add_executable(mtlx_translator_tests
+  mtlx_translator_tests.cpp
+)
+target_link_libraries(mtlx_translator_tests PRIVATE mtlx_translator)
+add_test(NAME mtlx_translator_tests COMMAND mtlx_translator_tests)

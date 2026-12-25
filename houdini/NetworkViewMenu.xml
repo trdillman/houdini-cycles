@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mainMenu>
+  <menuBar>
+    <subMenu id="h.network_cycles_menu">
+      <label>Cycles</label>
+      <insertAfter>layout_menu</insertAfter>
+      <scriptItem id="h.cycles_create_direct_product"><label>Create Cycles Render Setup</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.create_direct_product()]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_houdini.open_panel"><label>Open IPR</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.open_cycles_workspace(start_ipr=True)]]></scriptCode></scriptItem>
+      <separatorItem />
+      <subMenu id="h.network_cycles_materials"><label>Materials</label>
+      <scriptItem id="h.cycles_material_creator"><label>Create Cycles Material...</label><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.SHOW_CREATOR, kwargs))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_texture_set_setup"><label>Texture Set Setup...</label><context><expression><![CDATA[
+editor = kwargs.get("editor")
+pwd = editor.pwd() if editor is not None else None
+return pwd is not None and pwd.type().category().name() == "Vop" and pwd.type().name() == "cycles::material_builder::1.0"
+          ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.IMPORT_TEXTURE_SET, kwargs))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_triplanar_setup"><label>Triplanar Setup</label><context><expression><![CDATA[
+return any(node.type().name() == "cycles::image_texture::1.0" for node in hou.selectedNodes())
+          ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.APPLY_TRIPLANAR, kwargs))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_preview_node"><label>Preview Node / Restore</label><context><expression><![CDATA[
+editor = kwargs.get("editor")
+pwd = editor.pwd() if editor is not None else None
+return pwd is not None and pwd.type().category().name() == "Vop" and pwd.type().name() == "cycles::material_builder::1.0"
+          ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.TOGGLE_PREVIEW, kwargs))]]></scriptCode></scriptItem>
+      </subMenu>
+      <separatorItem />
+      <subMenu id="h.network_cycles_solaris_compatibility">
+        <label>Legacy Solaris Compatibility</label>
+        <context><networkCategory>Lop</networkCategory></context>
+        <scriptItem id="h.cycles_migrate_to_direct"><label>Migrate to Direct Cycles</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.migrate_to_direct_cycles()]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_render_controls"><label>Open Legacy Solaris Controls...</label><scriptCode><![CDATA[from cycles_houdini import render_controls_panel
+render_controls_panel.open_render_controls_panel(docked=True)]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_solaris_material_creator"><label>Legacy Solaris Material Creator...</label><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.show_material_creator(location="solaris")]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_create_assign_material"><label>Create / Assign Legacy Solaris Material</label><context><expression><![CDATA[
+editor = kwargs.get("editor")
+pwd = editor.pwd() if editor is not None else None
+return pwd is not None and pwd.type().category().name() == "Lop"
+          ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.CREATE_ASSIGN, kwargs))]]></scriptCode></scriptItem>
+      </subMenu>
+    </subMenu>
+  </menuBar>
+</mainMenu>

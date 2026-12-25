@@ -1,0 +1,115 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/World/Render/Settings"
+    startTimeCode = 1
+    endTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        double focalLength = 35
+        float horizontalAperture = 30
+        float verticalAperture = 16.875
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = -0.5
+        double shutter:close = 0.5
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 6, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "WhiteMat"
+        {
+            token outputs:surface.connect = </World/Looks/WhiteMat/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1, 1, 1)
+                float inputs:roughness = 0.8
+                token outputs:surface
+            }
+        }
+    }
+
+    def Mesh "StaticQuad"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.3, -0.3, -1), (0.3, -0.3, -1), (0.3, 0.3, -1), (-0.3, 0.3, -1)]
+        rel material:binding = </World/Looks/WhiteMat>
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, -0.65, 0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "MovingQuad"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points.timeSamples = {
+            0.5: [(-1.55, -0.3, -1), (-0.95, -0.3, -1), (-0.95, 0.3, -1), (-1.55, 0.3, -1)],
+            1: [(-0.3, -0.3, -1), (0.3, -0.3, -1), (0.3, 0.3, -1), (-0.3, 0.3, -1)],
+            1.5: [(0.95, -0.3, -1), (1.55, -0.3, -1), (1.55, 0.3, -1), (0.95, 0.3, -1)]
+        }
+        rel material:binding = </World/Looks/WhiteMat>
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0.65, 0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float inputs:intensity = 9000
+        float inputs:radius = 2
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 2.5, 4, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Render"
+    {
+        def RenderSettings "Settings"
+        {
+            rel camera = </World/Camera>
+            rel products = </World/Render/Product>
+            int2 resolution = (160, 90)
+        }
+
+        def RenderProduct "Product"
+        {
+            token productType = "raster"
+            token productName = "motion_vector.exr"
+            rel orderedVars = [
+                </World/Render/Vars/color>,
+                </World/Render/Vars/motion>
+            ]
+        }
+
+        def Scope "Vars"
+        {
+            def RenderVar "color"
+            {
+                token dataType = "color3f"
+                string driver:parameters:aov:name = "color"
+                string sourceName = "color"
+                token sourceType = "raw"
+            }
+
+            def RenderVar "motion"
+            {
+                token dataType = "float4"
+                string driver:parameters:aov:name = "motion"
+                string sourceName = "motion"
+                token sourceType = "raw"
+            }
+        }
+    }
+}

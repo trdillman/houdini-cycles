@@ -1,0 +1,72 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "win-h21-optix",
+      "displayName": "Windows Houdini 21.0.440 (CUDA 12.9 + OptiX 9.0, Dual Front-End)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/win-h21-optix",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HOUDINI_ROOT": "C:/Program Files/Side Effects Software/Houdini 21.0.440",
+        "CUDA_TOOLKIT_ROOT_DIR": "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.9",
+        "OPTIX_ROOT_DIR": "C:/ProgramData/NVIDIA Corporation/OptiX SDK 9.0.0",
+        "CYCLES_PRECOMPILED_LIBRARIES_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/upstream/cycles/lib/legacy/windows_x64",
+        "fmt_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/upstream/cycles/lib/official/blender-v5.1-release/windows_x64/fmt/lib/cmake/fmt",
+        "IMATH_ROOT_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/gpu010_deps/blender-v5.1-release-osl-oiio-openexr-provider/imath",
+        "Imath_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/gpu010_deps/blender-v5.1-release-osl-oiio-openexr-provider/imath/lib/cmake/Imath",
+        "OPENEXR_ROOT_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/gpu010_deps/blender-v5.1-release-osl-oiio-openexr-provider/openexr",
+        "OpenEXR_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/gpu010_deps/blender-v5.1-release-osl-oiio-openexr-provider/openexr/lib/cmake/OpenEXR",
+        "OPENIMAGEIO_ROOT_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/gpu010_deps/blender-v5.1-release-osl-oiio-openexr-provider/OpenImageIO",
+        "OpenImageIO_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/gpu010_deps/blender-v5.1-release-osl-oiio-openexr-provider/OpenImageIO/lib/cmake/OpenImageIO",
+        "openjph_DIR": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/gpu010_deps/blender-v5.1-release-osl-oiio-openexr-provider/openjph/lib/cmake/openjph",
+        "USD_ROOT_DIR": "C:/Program Files/Side Effects Software/Houdini 21.0.440/toolkit",
+        "CYCLES_CUDA_BINARIES_ARCH": "sm_89",
+        "WITH_CYCLES_DEVICE_CUDA": "ON",
+        "WITH_CYCLES_DEVICE_OPTIX": "ON",
+        "WITH_CYCLES_CUDA_BINARIES": "ON",
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_OPENIMAGEDENOISE": "OFF",
+        "WITH_CYCLES_OSL": "OFF",
+        "WITH_CYCLES_OPENVDB": "ON",
+        "WITH_CYCLES_NANOVDB": "ON",
+        "WITH_CYCLES_OPENSUBDIV": "ON",
+        "WITH_CYCLES_OPENCOLORIO": "ON",
+        "WITH_CYCLES_USD": "ON",
+        "HOUDINI_CYCLES_BUILD_HYDRA": "ON",
+        "HOUDINI_CYCLES_BUILD_HDK": "ON",
+        "HOUDINI_CYCLES_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "win-host-tests",
+      "displayName": "Windows Host-Only Unit Tests (Fast Contract Verification)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/win-host-tests",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HOUDINI_CYCLES_BUILD_CYCLES_ENGINE": "OFF",
+        "HOUDINI_CYCLES_BUILD_HYDRA": "ON",
+        "HOUDINI_CYCLES_BUILD_HDK": "OFF",
+        "HOUDINI_CYCLES_BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "win-h21-optix",
+      "configurePreset": "win-h21-optix"
+    },
+    {
+      "name": "win-host-tests",
+      "configurePreset": "win-host-tests"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "win-host-tests",
+      "configurePreset": "win-host-tests",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

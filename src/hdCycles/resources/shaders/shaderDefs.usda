@@ -1,0 +1,20 @@
+#usda 1.0
+
+def Shader "cycles_displacement" (
+    doc = "HdCycles controlled native displacement witness shader definition"
+)
+{
+    uniform token info:id = "cycles:displacement"
+    uniform token info:implementationSource = "id"
+
+    float inputs:Height = 0.0
+    float inputs:Midlevel = 0.5
+    float inputs:Scale = 1.0
+    normal3f inputs:Normal = (0.0, 0.0, 0.0)
+
+    token outputs:Displacement (
+        sdrMetadata = {
+            string renderType = "terminal displacement"
+        }
+    )
+}

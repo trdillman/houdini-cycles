@@ -1,0 +1,126 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 20.955
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 0.995, -0.095, 0), (0, 0.095, 0.995, 0), (0, 0.22, 5.2, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "FloorNeutral"
+        {
+            token outputs:surface.connect = </World/Looks/FloorNeutral/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.42, 0.44, 0.46)
+                float inputs:roughness = 0.82
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+
+        def Material "ObjectOrange"
+        {
+            token outputs:surface.connect = </World/Looks/ObjectOrange/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1.0, 0.44, 0.08)
+                float inputs:roughness = 0.48
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+
+        def Material "HdCyclesVolumeDensityMaterial"
+        {
+            float inputs:density = 0
+            token outputs:volume.connect = </World/Looks/HdCyclesVolumeDensityMaterial/Smoke.outputs:out>
+            def Shader "Smoke"
+            {
+                uniform token info:id = "ND_standard_volume_surfaceshader"
+                color3f inputs:color = (0.78, 0.84, 1.0)
+                float inputs:density = 0
+                token outputs:out
+            }
+        }
+    }
+
+    def Mesh "FloorPlane"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3.4, -1.05, 0.8), (3.4, -1.05, 0.8), (3.4, -1.05, -2.8), (-3.4, -1.05, -2.8)]
+        rel material:binding = </World/Looks/FloorNeutral>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "ReadabilityBackdrop"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3.4, -1.05, -2.8), (3.4, -1.05, -2.8), (3.4, 1.8, -2.8), (-3.4, 1.8, -2.8)]
+        rel material:binding = </World/Looks/FloorNeutral>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "SolidCube_InsideVolume"
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = [(-0.28, -0.62, 0.28), (0.28, -0.62, 0.28), (0.28, -0.06, 0.28), (-0.28, -0.06, 0.28), (-0.28, -0.62, -0.28), (0.28, -0.62, -0.28), (0.28, -0.06, -0.28), (-0.28, -0.06, -0.28)]
+        rel material:binding = </World/Looks/ObjectOrange>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "SolidCube_OutsideVolume"
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = [(1.72, -0.62, 0.28), (2.28, -0.62, 0.28), (2.28, -0.06, 0.28), (1.72, -0.06, 0.28), (1.72, -0.62, -0.28), (2.28, -0.62, -0.28), (2.28, -0.06, -0.28), (1.72, -0.06, -0.28)]
+        rel material:binding = </World/Looks/ObjectOrange>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Volume "VariableDensityVolume"
+    {
+        float3[] extent = [(-1.15, -0.82, -0.72), (1.15, 0.82, 0.72)]
+        rel field:density = </World/VariableDensityVolume/density>
+        rel material:binding = </World/Looks/HdCyclesVolumeDensityMaterial>
+
+        def OpenVDBAsset "density"
+        {
+            float3[] extent = [(-1.15, -0.82, -0.72), (1.15, 0.82, 0.72)]
+            int fieldIndex = 0
+            token fieldName = "density"
+            asset filePath = @ia_alpha_vol_017_variable_density.vdb@
+        }
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float inputs:intensity = 8
+        float inputs:radius = 2.3
+        double3 xformOp:translate = (-1.6, 3.1, 2.7)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "FillLight"
+    {
+        float inputs:intensity = 1.5
+        float inputs:radius = 3.5
+        double3 xformOp:translate = (2.4, 2.4, 3.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

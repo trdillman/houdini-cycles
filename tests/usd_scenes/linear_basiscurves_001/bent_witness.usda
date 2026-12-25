@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    startTimeCode = 1
+    endTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+    subLayers = [@./base.usda@]
+)
+
+over "World"
+{
+    def BasisCurves "BentWitness"
+    {
+        uniform token basis = ""
+        int[] curveVertexCounts = [5]
+        float3[] extent = [(-1.04, -0.59, -1.04), (1.04, 0.59, -0.96)]
+        point3f[] points = [
+            (-1, -0.55, -1),
+            (-0.5, 0.55, -1),
+            (0, -0.55, -1),
+            (0.5, 0.55, -1),
+            (1, -0.55, -1)
+        ]
+        uniform token type = "linear"
+        float[] widths = [0.08] (
+            interpolation = "constant"
+        )
+        uniform token wrap = "nonperiodic"
+        rel material:binding = </World/Looks/WhiteMat>
+    }
+}

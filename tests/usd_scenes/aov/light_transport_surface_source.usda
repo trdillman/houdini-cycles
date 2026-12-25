@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "root"
+    doc = "Surface-only Blender-Minimal source with environment disabled for bounded transport compositing."
+    subLayers = [
+        @../blender_minpar/blender_minpar_001_material_smoke.usda@
+    ]
+)
+
+over "root"
+{
+    over "env_light"
+    {
+        float inputs:intensity = 0
+    }
+}

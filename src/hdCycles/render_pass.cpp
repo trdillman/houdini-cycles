@@ -1,0 +1,347 @@
+/* SPDX-FileCopyrightText: 2022 NVIDIA Corporation
+ * SPDX-FileCopyrightText: 2022 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "render_pass.h"
+#include "camera.h"
+#include "render_buffer.h"
+#include "render_delegate.h"
+#include "session.h"
+
+#include "scene/camera.h"
+#include "scene/integrator.h"
+#include "scene/scene.h"
+
+#include "session/session.h"
+
+#include <pxr/imaging/hd/renderPassState.h>
+#include <pxr/base/tf/stringUtils.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+namespace {
+
+void RenderPassDiag(const char *event, const char *details = nullptr)
+{
+  const char *diagFile = std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE");
+  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") == nullptr && !diagFile) {
+    return;
+  }
+
+  std::fprintf(stderr,
+               "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
+               event,
+               details ? " " : "",
+               details ? details : "");
+  std::fflush(stderr);
+
+  if (diagFile) {
+    if (FILE *file = std::fopen(diagFile, "a")) {
+      std::fprintf(file,
+                   "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
+                   event,
+                   details ? " " : "",
+                   details ? details : "");
+      std::fclose(file);
+    }
+  }
+}
+
+void RenderPassDiagAovBinding(const size_t index, const HdRenderPassAovBinding &aovBinding)
+{
+  const char *diagFile = std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE");
+  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") == nullptr && !diagFile) {
+    return;
+  }
+
+  char details[1024];
+  const int format = aovBinding.renderBuffer ? int(aovBinding.renderBuffer->GetFormat()) :
+                                               int(HdFormatInvalid);
+  std::snprintf(details,
+                sizeof(details),
+                "index=%zu name=%s buffer=%p format=%d settings=%zu",
+                index,
+                aovBinding.aovName.GetText(),
+                static_cast<void *>(aovBinding.renderBuffer),
+                format,
+                aovBinding.aovSettings.size());
+  RenderPassDiag("render_pass_aov_binding", details);
+
+  for (const auto &setting : aovBinding.aovSettings) {
+    const std::string value = TfStringify(setting.second);
+    std::snprintf(details,
+                  sizeof(details),
+                  "index=%zu name=%s key=%s value=%s",
+                  index,
+                  aovBinding.aovName.GetText(),
+                  setting.first.GetText(),
+                  value.c_str());
+    RenderPassDiag("render_pass_aov_setting", details);
+  }
+}
+
+}  // namespace
+
+HdCyclesRenderPass::HdCyclesRenderPass(HdRenderIndex *index,
+                                       const HdRprimCollection &collection,
+                                       HdCyclesSession *renderParam)
+    : HdRenderPass(index, collection), _renderParam(renderParam)
+{
+  const auto *const renderDelegate = static_cast<const HdCyclesDelegate *>(
+      GetRenderIndex()->GetRenderDelegate());
+  _renderParam->ConfigureRenderDrivers(renderDelegate->GetHgi(),
+                                       renderDelegate->IsDisplaySupported());
+}
+
+HdCyclesRenderPass::~HdCyclesRenderPass()
+{
+  const SessionLifecycleLock lifecycleLock(_renderParam);
+  lifecycleLock.session->cancel(true);
+}
+
+bool HdCyclesRenderPass::IsConverged() const
+{
+  for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
+    if (aovBinding.renderBuffer && !aovBinding.renderBuffer->IsConverged()) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+void HdCyclesRenderPass::ResetConverged()
+{
+  for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
+    if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
+      renderBuffer->SetConverged(false);
+    }
+  }
+}
+
+void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassState,
+                                  const TfTokenVector & /*renderTags*/)
+{
+  const SessionLifecycleLock lifecycleLock(_renderParam);
+  Session *const session = lifecycleLock.session;
+  Scene *const scene = session->scene.get();
+  auto *const renderDelegate = static_cast<HdCyclesDelegate *>(
+      GetRenderIndex()->GetRenderDelegate());
+
+  if (session->progress.get_cancel()) {
+    return;  // Something went wrong and cannot continue without recreating the session
+  }
+
+  const HdRenderPassAovBindingVector &aovBindings = renderPassState->GetAovBindings();
+  const bool aovBindingsChanged =
+      _renderParam->GetAovBindings() != aovBindings;
+  bool displayAovChanged = false;
+  if (aovBindingsChanged) {
+    for (size_t index = 0; index < aovBindings.size(); ++index) {
+      RenderPassDiagAovBinding(index, aovBindings[index]);
+    }
+  }
+  if (renderDelegate->IsDisplaySupported()) {
+    HdRenderPassAovBinding displayAovBinding;
+    uint64_t selectedResourceRequestSerial = 0;
+    const std::string requestedDisplayAov =
+        VtValue::Cast<std::string>(
+            renderDelegate->GetRenderSetting(HdCyclesRenderSettingsTokens->displayAov))
+            .GetWithDefault(std::string("color"));
+    HdRenderPassAovBinding requestedDisplayAovBinding;
+    for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
+      auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer);
+      if (!renderBuffer) {
+        continue;
+      }
+      const HdFormat format = renderBuffer->GetFormat();
+      const bool displayableFormat = format == HdFormatFloat16Vec3 ||
+                                     format == HdFormatFloat16Vec4 ||
+                                     format == HdFormatFloat32Vec3 ||
+                                     format == HdFormatFloat32Vec4;
+      if (!displayableFormat) {
+        continue;
+      }
+      if (aovBinding.aovName.GetString() == requestedDisplayAov) {
+        requestedDisplayAovBinding = aovBinding;
+      }
+      if (!displayAovBinding.renderBuffer && aovBinding.aovName == HdAovTokens->color) {
+        displayAovBinding = aovBinding;
+      }
+      const uint64_t requestSerial = renderBuffer->GetResourceRequestSerial();
+      if (requestSerial > selectedResourceRequestSerial) {
+        displayAovBinding = aovBinding;
+        selectedResourceRequestSerial = requestSerial;
+      }
+    }
+    if (requestedDisplayAovBinding.renderBuffer) {
+      displayAovBinding = requestedDisplayAovBinding;
+    }
+    {
+      const thread_scoped_lock lock = _renderParam->LockDisplayAovBinding();
+      displayAovChanged = _renderParam->GetDisplayAovBindingLocked().renderBuffer !=
+                          displayAovBinding.renderBuffer;
+    }
+    if (displayAovChanged) {
+      _displayAovResetPending = true;
+      if (displayAovBinding.aovName != HdAovTokens->color) {
+        // Cycles writes only beauty directly into the display-driver Hgi
+        // texture. Clear the newly selected inspection buffer's placeholder
+        // resource once, then retain the display driver's published texture
+        // across subsequent Hydra executes.
+        static_cast<HdCyclesRenderBuffer *>(displayAovBinding.renderBuffer)
+            ->SetResource(VtValue());
+      }
+      char details[256];
+      std::snprintf(details,
+                    sizeof(details),
+                    "name=%s buffer=%p request_serial=%llu",
+                    displayAovBinding.aovName.GetText(),
+                    static_cast<void *>(displayAovBinding.renderBuffer),
+                    static_cast<unsigned long long>(selectedResourceRequestSerial));
+      RenderPassDiag("render_pass_display_aov_selected", details);
+    }
+    _renderParam->SetDisplayAovBinding(displayAovBinding);
+  }
+
+  if (scene->mutex.try_lock()) {
+    RenderPassDiag("render_pass_scene_lock_acquired");
+    const unsigned int settingsVersion = renderDelegate->GetRenderSettingsVersion();
+    const uint64_t sceneContentVersion = _renderParam->GetSceneContentVersion();
+
+    // Update requested AOV bindings
+    if (aovBindingsChanged ||
+        // Need to resync passes when denoising is enabled or disabled to update the pass mode
+        (settingsVersion != _lastSettingsVersion && scene->integrator->use_denoise_is_modified()))
+    {
+      _renderParam->SyncAovBindings(aovBindings);
+
+    }
+
+    // Update camera dimensions to the viewport size
+#if PXR_VERSION >= 2102
+    CameraUtilFraming framing = renderPassState->GetFraming();
+    if (!framing.IsValid()) {
+      const GfVec4f vp = renderPassState->GetViewport();
+      framing = CameraUtilFraming(GfRect2i(GfVec2i(0), int(vp[2]), int(vp[3])));
+    }
+
+    scene->camera->set_full_width(framing.dataWindow.GetWidth());
+    scene->camera->set_full_height(framing.dataWindow.GetHeight());
+#else
+    const GfVec4f vp = renderPassState->GetViewport();
+    scene->camera->set_full_width(int(vp[2]));
+    scene->camera->set_full_height(int(vp[3]));
+#endif
+
+    if (const auto *const camera = static_cast<const HdCyclesCamera *>(
+            renderPassState->GetCamera()))
+    {
+      camera->ApplyCameraSettings(_renderParam, scene->camera);
+    }
+    else {
+      HdCyclesCamera::ApplyCameraSettings(_renderParam,
+                                          renderPassState->GetWorldToViewMatrix(),
+                                          renderPassState->GetProjectionMatrix(),
+                                          renderPassState->GetClipPlanes(),
+                                          scene->camera);
+    }
+
+    BufferParams buffer_params;
+#if PXR_VERSION >= 2102
+    buffer_params.full_x = static_cast<int>(framing.displayWindow.GetMin()[0]);
+    buffer_params.full_y = static_cast<int>(framing.displayWindow.GetMin()[1]);
+    buffer_params.full_width = static_cast<int>(framing.displayWindow.GetSize()[0]);
+    buffer_params.full_height = static_cast<int>(framing.displayWindow.GetSize()[1]);
+
+    buffer_params.window_x = framing.dataWindow.GetMinX() - buffer_params.full_x;
+    buffer_params.window_y = framing.dataWindow.GetMinY() - buffer_params.full_y;
+    buffer_params.window_width = framing.dataWindow.GetWidth();
+    buffer_params.window_height = framing.dataWindow.GetHeight();
+
+    buffer_params.width = buffer_params.window_width;
+    buffer_params.height = buffer_params.window_height;
+#else
+    buffer_params.width = static_cast<int>(vp[2]);
+    buffer_params.height = static_cast<int>(vp[3]);
+    buffer_params.full_width = buffer_params.width;
+    buffer_params.full_height = buffer_params.height;
+    buffer_params.window_width = buffer_params.width;
+    buffer_params.window_height = buffer_params.height;
+#endif
+
+    const bool bufferParamsChanged =
+        !_hasBufferParams || buffer_params.modified(_lastBufferParams);
+    const bool sceneNeedsReset = scene->need_reset();
+    const bool resetInputsChanged = aovBindingsChanged || _displayAovResetPending ||
+                                    bufferParamsChanged ||
+                                    settingsVersion != _lastSettingsVersion ||
+                                    sceneContentVersion != _lastSceneContentVersion;
+    bool displayPrewarmRequired = false;
+    char resetDetails[256];
+    std::snprintf(resetDetails,
+                  sizeof(resetDetails),
+                  "scene_reset=%d reset_pending=%d aov_changed=%d buffer_changed=%d "
+                  "has_buffer=%d width=%d height=%d "
+                  "window_width=%d window_height=%d full_width=%d full_height=%d",
+                  int(sceneNeedsReset),
+                  int(_resetPending),
+                  int(aovBindingsChanged),
+                  int(bufferParamsChanged),
+                  int(_hasBufferParams),
+                  buffer_params.width,
+                  buffer_params.height,
+                  buffer_params.window_width,
+                  buffer_params.window_height,
+                  buffer_params.full_width,
+                  buffer_params.full_height);
+
+    // Reset session if the session, scene, camera, AOV bindings or viewport layout changed
+    if ((sceneNeedsReset && !_resetPending) || resetInputsChanged)
+    {
+      displayPrewarmRequired = true;
+      RenderPassDiag("render_pass_reset_enqueued", resetDetails);
+      _resetPending = true;
+      _lastSettingsVersion = settingsVersion;
+      _lastSceneContentVersion = sceneContentVersion;
+      _lastBufferParams = buffer_params;
+      _hasBufferParams = true;
+
+      // Reset convergence state of all render buffers
+      ResetConverged();
+
+      session->reset(session->params, buffer_params);
+      _displayAovResetPending = false;
+    }
+    else if (!sceneNeedsReset) {
+      _resetPending = false;
+    }
+
+    scene->mutex.unlock();
+
+    // Display updates run on Cycles' render thread, which has no Houdini GL
+    // context. Prime the shared context and PBO on Hydra's draw thread before
+    // the first render update tries to write into them.
+    if (displayPrewarmRequired && renderDelegate->IsDisplaySupported()) {
+      RenderPassDiag("render_pass_display_prewarm");
+      session->draw();
+    }
+
+    // Start Cycles render thread if not already running
+    session->start();
+  }
+  else {
+    RenderPassDiag("render_pass_scene_lock_unavailable");
+  }
+
+  session->draw();
+}
+
+void HdCyclesRenderPass::_MarkCollectionDirty() {}
+
+HDCYCLES_NAMESPACE_CLOSE_SCOPE

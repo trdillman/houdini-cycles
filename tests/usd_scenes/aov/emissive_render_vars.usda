@@ -1,0 +1,92 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/World/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double focalLength = 35
+        float horizontalAperture = 20.955
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0.35, 5.5, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "WarmEmission"
+        {
+            token outputs:surface.connect = </World/Looks/WarmEmission/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1.0, 0.45, 0.08)
+                color3f inputs:emissiveColor = (6.0, 2.7, 0.5)
+                float inputs:roughness = 0.2
+                float inputs:metallic = 0
+                token outputs:surface
+            }
+        }
+    }
+
+    def Mesh "EmissiveQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(-1.1, -0.75, 0), (1.1, -0.75, 0), (1.1, 0.75, 0), (-1.1, 0.75, 0)]
+        rel material:binding = </World/Looks/WarmEmission>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Scope "Render"
+    {
+        def RenderSettings "Settings"
+        {
+            rel camera = </World/Camera>
+            rel products = </World/Render/ProductEmissiveProbe>
+        }
+
+        def RenderProduct "ProductEmissiveProbe"
+        {
+            token productType = "raster"
+            token productName = "emissive_render_vars.exr"
+            rel orderedVars = [
+                </World/Render/Vars/color>,
+                </World/Render/Vars/emissive>,
+                </World/Render/Vars/emission>
+            ]
+        }
+
+        def Scope "Vars"
+        {
+            def RenderVar "color"
+            {
+                token dataType = "color3f"
+                string driver:parameters:aov:name = "color"
+                string sourceName = "color"
+                token sourceType = "raw"
+            }
+
+            def RenderVar "emissive"
+            {
+                token dataType = "color3f"
+                string driver:parameters:aov:name = "emissive"
+                string sourceName = "emissive"
+                token sourceType = "raw"
+            }
+
+            def RenderVar "emission"
+            {
+                token dataType = "color3f"
+                string driver:parameters:aov:name = "emission"
+                string sourceName = "emission"
+                token sourceType = "raw"
+            }
+        }
+    }
+}

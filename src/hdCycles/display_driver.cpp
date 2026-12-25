@@ -1,0 +1,670 @@
+/* SPDX-FileCopyrightText: 2022 NVIDIA Corporation
+ * SPDX-FileCopyrightText: 2022 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#ifdef _WIN32
+// Include first to avoid "NOGDI" definition set in Cycles headers
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <Windows.h>
+#endif
+
+#include "display_driver.h"
+#include "render_buffer.h"
+#include "session.h"
+
+#include <epoxy/gl.h>
+#include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hgiGL/texture.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+namespace {
+
+void DisplayDriverDiag(const char *event, const char *details = nullptr)
+{
+  const char *diagFile = std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE");
+  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") == nullptr && !diagFile) {
+    return;
+  }
+
+  std::fprintf(stderr,
+               "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
+               event,
+               details ? " " : "",
+               details ? details : "");
+  std::fflush(stderr);
+
+  if (diagFile) {
+    if (FILE *file = std::fopen(diagFile, "a")) {
+      std::fprintf(file,
+                   "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
+                   event,
+                   details ? " " : "",
+                   details ? details : "");
+      std::fclose(file);
+    }
+  }
+}
+
+bool SkipDisplayTextureDestroy()
+{
+  const char *value = std::getenv("HDCYCLES_IPR_SKIP_DISPLAY_TEXTURE_DESTROY");
+  return value && std::strcmp(value, "1") == 0;
+}
+
+}  // namespace
+
+HdCyclesDisplayDriver::HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *hgi)
+    : _renderParam(renderParam), _hgi(hgi)
+{
+  DisplayDriverDiag("display_driver_ctor");
+#ifdef _WIN32
+  // The Cycles session may request its first display update before the render
+  // pass executes. Create the shared context while Hydra's Houdini GL context
+  // is current so that first update can use GPU interop immediately.
+  gl_context_create();
+  DisplayDriverDiag(gl_context_ && gl_pbo_id_ ? "display_driver_ctor_context_ready" :
+                                               "display_driver_ctor_context_deferred");
+#endif
+}
+
+HdCyclesDisplayDriver::~HdCyclesDisplayDriver()
+{
+  DisplayDriverDiag("display_driver_dtor");
+  const bool hasGlResources = bool(texture_) || gl_pbo_id_ || gl_render_sync_ || gl_upload_sync_;
+  const bool glContextEnabled = hasGlResources && gl_context_enable();
+
+  if (texture_) {
+    if (SkipDisplayTextureDestroy()) {
+      DisplayDriverDiag("display_driver_dtor_skip_texture_destroy");
+    }
+    else {
+      DisplayDriverDiag("display_driver_dtor_destroy_texture_enter");
+      _hgi->DestroyTexture(&texture_);
+      DisplayDriverDiag("display_driver_dtor_destroy_texture_return");
+    }
+  }
+
+  if (gl_pbo_id_ || gl_render_sync_ || gl_upload_sync_) {
+    if (glContextEnabled) {
+      if (gl_upload_sync_) {
+        DisplayDriverDiag("display_driver_dtor_delete_upload_sync_enter");
+        glDeleteSync((GLsync)gl_upload_sync_);
+        gl_upload_sync_ = nullptr;
+        DisplayDriverDiag("display_driver_dtor_delete_upload_sync_return");
+      }
+      if (gl_render_sync_) {
+        DisplayDriverDiag("display_driver_dtor_delete_render_sync_enter");
+        glDeleteSync((GLsync)gl_render_sync_);
+        gl_render_sync_ = nullptr;
+        DisplayDriverDiag("display_driver_dtor_delete_render_sync_return");
+      }
+      if (gl_pbo_id_) {
+        DisplayDriverDiag("display_driver_dtor_delete_pbo_enter");
+        glDeleteBuffers(1, &gl_pbo_id_);
+        gl_pbo_id_ = 0;
+        graphics_interop_buffer_.clear();
+        DisplayDriverDiag("display_driver_dtor_delete_pbo_return");
+      }
+    }
+    else {
+      DisplayDriverDiag("display_driver_dtor_skip_gl_cleanup_no_context");
+    }
+  }
+
+  if (glContextEnabled) {
+    gl_context_disable();
+  }
+
+  DisplayDriverDiag("display_driver_dtor_context_dispose_enter");
+  gl_context_dispose();
+  DisplayDriverDiag("display_driver_dtor_context_dispose_return");
+}
+
+bool HdCyclesDisplayDriver::gl_context_create(const bool waitForLock)
+{
+  thread_scoped_lock lock(mutex_, std::defer_lock);
+  if (!waitForLock && !lock.try_lock()) {
+    DisplayDriverDiag("display_driver_context_create_return_update_busy");
+    return false;
+  }
+  if (waitForLock) {
+    lock.lock();
+  }
+
+#ifdef _WIN32
+  if (!gl_context_) {
+    HDC current_dc = wglGetCurrentDC();
+    HGLRC current_context = wglGetCurrentContext();
+    if (!current_dc || !current_context) {
+      return false;
+    }
+
+    HWND hwnd = CreateWindowA("STATIC",
+                              "HdCycles",
+                              WS_OVERLAPPEDWINDOW | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                              0,
+                              0,
+                              64,
+                              64,
+                              nullptr,
+                              nullptr,
+                              GetModuleHandle(nullptr),
+                              nullptr);
+    if (!hwnd) {
+      return false;
+    }
+
+    HDC hidden_dc = GetDC(hwnd);
+    if (!hidden_dc) {
+      DestroyWindow(hwnd);
+      return false;
+    }
+
+    int pixelFormat = GetPixelFormat(current_dc);
+    if (pixelFormat <= 0) {
+      ReleaseDC(hwnd, hidden_dc);
+      DestroyWindow(hwnd);
+      return false;
+    }
+    PIXELFORMATDESCRIPTOR pfd = {sizeof(pfd)};
+    if (!DescribePixelFormat(current_dc, pixelFormat, sizeof(pfd), &pfd) ||
+        !SetPixelFormat(hidden_dc, pixelFormat, &pfd))
+    {
+      ReleaseDC(hwnd, hidden_dc);
+      DestroyWindow(hwnd);
+      return false;
+    }
+
+    hdc_ = hidden_dc;
+    hwnd_ = hwnd;
+
+    gl_context_ = wglCreateContext((HDC)hdc_);
+    if (!TF_VERIFY(gl_context_) || !TF_VERIFY(wglShareLists(current_context, (HGLRC)gl_context_)))
+    {
+      if (gl_context_) {
+        TF_VERIFY(wglDeleteContext((HGLRC)gl_context_));
+        gl_context_ = nullptr;
+      }
+      ReleaseDC((HWND)hwnd_, (HDC)hdc_);
+      DestroyWindow((HWND)hwnd_);
+      hdc_ = nullptr;
+      hwnd_ = nullptr;
+      return false;
+    }
+  }
+  if (!gl_context_) {
+    return false;
+  }
+  if (!wglGetCurrentContext()) {
+    return false;
+  }
+#endif
+
+  gl_pbo_create();
+  return gl_pbo_id_ != 0;
+}
+
+void HdCyclesDisplayDriver::gl_pbo_create()
+{
+  if (!gl_pbo_id_) {
+    glGenBuffers(1, &gl_pbo_id_);
+    graphics_interop_buffer_.clear();
+  }
+}
+
+bool HdCyclesDisplayDriver::gl_context_enable()
+{
+#ifdef _WIN32
+  if (!hdc_ || !gl_context_) {
+    return false;
+  }
+
+  mutex_.lock();
+
+  // Do not change context if this is called in the main thread
+  if (wglGetCurrentContext() == nullptr) {
+    if (!TF_VERIFY(wglMakeCurrent((HDC)hdc_, (HGLRC)gl_context_))) {
+      mutex_.unlock();
+      return false;
+    }
+  }
+
+  return true;
+#else
+  return false;
+#endif
+}
+
+void HdCyclesDisplayDriver::gl_context_disable()
+{
+#ifdef _WIN32
+  if (wglGetCurrentContext() == gl_context_) {
+    TF_VERIFY(wglMakeCurrent(nullptr, nullptr));
+  }
+
+  mutex_.unlock();
+#endif
+}
+
+void HdCyclesDisplayDriver::gl_context_dispose()
+{
+#ifdef _WIN32
+  if (gl_context_) {
+    TF_VERIFY(wglDeleteContext((HGLRC)gl_context_));
+    gl_context_ = nullptr;
+  }
+  if (hwnd_ && hdc_) {
+    ReleaseDC((HWND)hwnd_, (HDC)hdc_);
+    hdc_ = nullptr;
+  }
+  if (hwnd_) {
+    DestroyWindow((HWND)hwnd_);
+    hwnd_ = nullptr;
+  }
+#endif
+}
+
+void HdCyclesDisplayDriver::next_tile_begin() {}
+
+bool HdCyclesDisplayDriver::update_begin(const Params &params,
+                                         int /*texture_width*/,
+                                         int /*texture_height*/)
+{
+  DisplayDriverDiag("display_driver_update_begin_enter");
+#ifdef _WIN32
+  gl_context_create();
+#endif
+
+  if (!gl_context_enable()) {
+    if (!warned_context_failure_.exchange(true)) {
+      TF_WARN("HdCycles display update skipped because the shared WGL context is not current.");
+    }
+    update_active_ = false;
+    DisplayDriverDiag("display_driver_update_begin_return_no_context");
+    return true;
+  }
+
+  gl_pbo_create();
+  if (!gl_pbo_id_) {
+    if (!warned_unready_update_.exchange(true)) {
+      TF_WARN(
+          "HdCycles display update skipped until Houdini Hydra draw initializes the shared "
+          "OpenGL context and display buffer resource.");
+    }
+    gl_context_disable();
+    update_active_ = false;
+    DisplayDriverDiag("display_driver_update_begin_return_no_pbo");
+    return true;
+  }
+
+  if (gl_render_sync_) {
+    glWaitSync((GLsync)gl_render_sync_, 0, GL_TIMEOUT_IGNORED);
+    glDeleteSync((GLsync)gl_render_sync_);
+    gl_render_sync_ = nullptr;
+  }
+
+  if (pbo_size_.x != params.full_size.x || pbo_size_.y != params.full_size.y) {
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, gl_pbo_id_);
+    glBufferData(GL_PIXEL_UNPACK_BUFFER,
+                 sizeof(half4) * params.full_size.x * params.full_size.y,
+                 nullptr,
+                 GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+
+    pbo_size_ = params.full_size;
+    graphics_interop_buffer_.clear();
+  }
+
+  need_update_ = true;
+  update_active_ = true;
+
+  DisplayDriverDiag("display_driver_update_begin_return");
+  return true;
+}
+
+void HdCyclesDisplayDriver::update_end()
+{
+  DisplayDriverDiag("display_driver_update_end_enter");
+  if (!update_active_) {
+    DisplayDriverDiag("display_driver_update_end_return_inactive");
+    return;
+  }
+
+  if (gl_upload_sync_) {
+    glDeleteSync((GLsync)gl_upload_sync_);
+    gl_upload_sync_ = nullptr;
+  }
+  gl_upload_sync_ = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  glFlush();
+
+  gl_context_disable();
+  update_active_ = false;
+
+  // The Cycles render thread has completed the GPU display update, but the
+  // Hgi texture is published by draw() on Hydra's GL thread. Keep the display
+  // AOV unconverged until that draw occurs so Houdini schedules the handoff.
+  {
+    const thread_scoped_lock lock = _renderParam->LockDisplayAovBinding();
+    auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(
+        _renderParam->GetDisplayAovBindingLocked().renderBuffer);
+    if (renderBuffer && renderBuffer->IsResourceUsed()) {
+      renderBuffer->SetConverged(false);
+      DisplayDriverDiag("display_driver_gpu_upload_pending");
+    }
+  }
+  DisplayDriverDiag("display_driver_update_end_return");
+}
+
+void HdCyclesDisplayDriver::flush()
+{
+  DisplayDriverDiag("display_driver_flush_enter");
+  if (!gl_context_enable()) {
+    DisplayDriverDiag("display_driver_flush_return_no_context");
+    return;
+  }
+
+  if (gl_upload_sync_) {
+    glWaitSync((GLsync)gl_upload_sync_, 0, GL_TIMEOUT_IGNORED);
+  }
+
+  if (gl_render_sync_) {
+    glWaitSync((GLsync)gl_render_sync_, 0, GL_TIMEOUT_IGNORED);
+  }
+
+  gl_context_disable();
+  DisplayDriverDiag("display_driver_flush_return");
+}
+
+half4 *HdCyclesDisplayDriver::map_texture_buffer()
+{
+  if (!update_active_ || !gl_pbo_id_) {
+    DisplayDriverDiag("display_driver_map_texture_buffer_return_inactive");
+    return nullptr;
+  }
+
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, gl_pbo_id_);
+
+  auto *const mapped_rgba_pixels = static_cast<half4 *>(
+      glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY));
+
+  if (need_zero_ && mapped_rgba_pixels) {
+    memset(mapped_rgba_pixels, 0, sizeof(half4) * pbo_size_.x * pbo_size_.y);
+    need_zero_ = false;
+  }
+
+  return mapped_rgba_pixels;
+}
+
+void HdCyclesDisplayDriver::unmap_texture_buffer()
+{
+  if (!update_active_) {
+    DisplayDriverDiag("display_driver_unmap_texture_buffer_return_inactive");
+    return;
+  }
+
+  glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
+
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+}
+
+GraphicsInteropDevice HdCyclesDisplayDriver::graphics_interop_get_device()
+{
+  GraphicsInteropDevice interop_device;
+  interop_device.type = GraphicsInteropDevice::OPENGL;
+  return interop_device;
+}
+
+void HdCyclesDisplayDriver::graphics_interop_update_buffer()
+{
+  if (!update_active_ || !gl_pbo_id_) {
+    graphics_interop_buffer_.clear();
+    DisplayDriverDiag("display_driver_interop_update_return_inactive");
+    return;
+  }
+
+  if (graphics_interop_buffer_.is_empty()) {
+    graphics_interop_buffer_.assign(
+        GraphicsInteropDevice::OPENGL, gl_pbo_id_, pbo_size_.x * pbo_size_.y * sizeof(half4));
+  }
+
+  if (need_zero_) {
+    graphics_interop_buffer_.zero();
+    need_zero_ = false;
+  }
+}
+
+void HdCyclesDisplayDriver::graphics_interop_activate()
+{
+  interop_active_ = gl_context_enable();
+  if (!interop_active_) {
+    graphics_interop_buffer_.clear();
+    DisplayDriverDiag("display_driver_interop_activate_return_no_context");
+  }
+}
+
+void HdCyclesDisplayDriver::graphics_interop_deactivate()
+{
+  if (interop_active_) {
+    gl_context_disable();
+    interop_active_ = false;
+  }
+}
+
+void HdCyclesDisplayDriver::zero()
+{
+  need_zero_ = true;
+}
+
+void HdCyclesDisplayDriver::draw(const Params &params)
+{
+  DisplayDriverDiag("display_driver_draw_enter");
+  HdCyclesRenderBuffer *displayRenderBuffer = nullptr;
+  uint64_t displayResourceRequestSerial = 0;
+  HdFormat renderBufferFormat = HdFormatInvalid;
+  bool isBeauty = false;
+  {
+    const thread_scoped_lock displayAovBindingLock = _renderParam->LockDisplayAovBinding();
+    const HdRenderPassAovBinding &displayAovBinding =
+        _renderParam->GetDisplayAovBindingLocked();
+    auto *const renderBuffer =
+        static_cast<HdCyclesRenderBuffer *>(displayAovBinding.renderBuffer);
+    if (!renderBuffer) {
+      DisplayDriverDiag("display_driver_draw_return_no_matching_buffer");
+      DisplayDriverDiag("display_driver_draw_return_no_display_aov_buffer");
+      return;
+    }
+    if (renderBuffer->GetWidth() != params.size.x ||
+        renderBuffer->GetHeight() != params.size.y)
+    {
+      char dimensions[160];
+      std::snprintf(dimensions,
+                    sizeof(dimensions),
+                    "buffer_width=%u buffer_height=%u tile_width=%d tile_height=%d",
+                    renderBuffer->GetWidth(),
+                    renderBuffer->GetHeight(),
+                    params.size.x,
+                    params.size.y);
+      DisplayDriverDiag("display_driver_draw_return_no_matching_buffer");
+      DisplayDriverDiag("display_driver_draw_return_size_mismatch", dimensions);
+      return;
+    }
+
+    if (!renderBuffer->IsResourceUsed()) {
+      DisplayDriverDiag("display_driver_draw_return_resource_unused");
+      return;
+    }
+
+    displayRenderBuffer = renderBuffer;
+    displayResourceRequestSerial = renderBuffer->GetResourceRequestSerial();
+    renderBufferFormat = renderBuffer->GetFormat();
+    isBeauty = displayAovBinding.aovName == HdAovTokens->color;
+  }
+  DisplayDriverDiag("display_driver_draw_binding_snapshot_released");
+
+  if (!gl_context_create(false) || !gl_context_ || !gl_pbo_id_) {
+    if (!warned_context_failure_.exchange(true)) {
+      TF_WARN("HdCycles display driver could not initialize the shared OpenGL context for draw.");
+    }
+    DisplayDriverDiag("display_driver_draw_return_no_context");
+    return;
+  }
+
+  const bool isFloat16 = renderBufferFormat == HdFormatFloat16Vec3 ||
+                         renderBufferFormat == HdFormatFloat16Vec4;
+  const bool isFloat32 = renderBufferFormat == HdFormatFloat32Vec3 ||
+                         renderBufferFormat == HdFormatFloat32Vec4;
+  const bool hasThreeChannels = renderBufferFormat == HdFormatFloat16Vec3 ||
+                                renderBufferFormat == HdFormatFloat32Vec3;
+  if (!isFloat16 && !isFloat32) {
+    TF_WARN("HdCycles display driver does not support render buffer format %d.",
+            int(renderBufferFormat));
+    return;
+  }
+
+  thread_scoped_lock lock(mutex_, std::try_to_lock);
+  if (!lock.owns_lock()) {
+    DisplayDriverDiag("display_driver_draw_return_update_busy");
+    return;
+  }
+
+  const GfVec3i dimensions(params.size.x, params.size.y, 1);
+  const HgiFormat textureFormat = isFloat32 ?
+                                             (hasThreeChannels ? HgiFormatFloat32Vec3 :
+                                                                 HgiFormatFloat32Vec4) :
+                                             (hasThreeChannels ? HgiFormatFloat16Vec3 :
+                                                                 HgiFormatFloat16Vec4);
+  if (!texture_ || texture_->GetDescriptor().dimensions != dimensions ||
+      texture_->GetDescriptor().format != textureFormat)
+  {
+    if (texture_) {
+      _hgi->DestroyTexture(&texture_);
+    }
+
+    HgiTextureDesc texDesc;
+    texDesc.usage = HgiTextureUsageBitsColorTarget | HgiTextureUsageBitsShaderRead;
+    texDesc.format = textureFormat;
+    texDesc.type = HgiTextureType2D;
+    texDesc.dimensions = dimensions;
+    texDesc.sampleCount = HgiSampleCount1;
+
+    texture_ = _hgi->CreateTexture(texDesc);
+  }
+
+  HgiGLTexture *const texture = dynamic_cast<HgiGLTexture *>(texture_.Get());
+  if (!texture) {
+    DisplayDriverDiag("display_driver_upload_failure_non_gl_texture");
+    return;
+  }
+  if ((isBeauty && !need_update_) || pbo_size_.x != params.size.x ||
+      pbo_size_.y != params.size.y)
+  {
+    DisplayDriverDiag("display_driver_draw_return_not_ready");
+    return;
+  }
+
+  if (gl_upload_sync_) {
+    glWaitSync((GLsync)gl_upload_sync_, 0, GL_TIMEOUT_IGNORED);
+    glDeleteSync((GLsync)gl_upload_sync_);
+    gl_upload_sync_ = nullptr;
+  }
+
+  const GLenum pixelFormat = hasThreeChannels ? GL_RGB : GL_RGBA;
+  const GLenum pixelType = isFloat32 ? GL_FLOAT : GL_HALF_FLOAT;
+  const void *uploadPixels = nullptr;
+  std::vector<uint8_t> selectedAovPixels;
+
+  if (!isBeauty) {
+    const thread_scoped_lock selectedAovBindingLock =
+        _renderParam->LockDisplayAovBinding();
+    auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(
+        _renderParam->GetDisplayAovBindingLocked().renderBuffer);
+    if (renderBuffer != displayRenderBuffer ||
+        renderBuffer->GetResourceRequestSerial() != displayResourceRequestSerial)
+    {
+      DisplayDriverDiag("display_driver_draw_binding_replaced_before_aov_copy");
+      return;
+    }
+    selectedAovPixels = renderBuffer->CopyPixels();
+    const size_t expectedSize = size_t(pbo_size_.x) * size_t(pbo_size_.y) *
+                                HdDataSizeOfFormat(renderBufferFormat);
+    if (selectedAovPixels.size() < expectedSize) {
+      DisplayDriverDiag("display_driver_upload_failure_selected_aov_pixels_incomplete");
+      return;
+    }
+    uploadPixels = selectedAovPixels.data();
+    DisplayDriverDiag("display_driver_upload_selected_aov_pixels");
+  }
+
+  glBindTexture(GL_TEXTURE_2D, texture->GetTextureId());
+  if (isBeauty) {
+    // The Cycles display PBO is always RGBA16F. OpenGL performs the
+    // component/type conversion directly into the Hgi texture's RGB(A)
+    // 16/32-bit internal format, avoiding a GPU-to-CPU readback.
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, gl_pbo_id_);
+  }
+
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  const GLenum uploadPixelFormat = isBeauty ? GL_RGBA : pixelFormat;
+  const GLenum uploadPixelType = isBeauty ? GL_HALF_FLOAT : pixelType;
+  glTexSubImage2D(GL_TEXTURE_2D,
+                  0,
+                  0,
+                  0,
+                  pbo_size_.x,
+                  pbo_size_.y,
+                  uploadPixelFormat,
+                  uploadPixelType,
+                  uploadPixels);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+
+  gl_render_sync_ = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+  glFlush();
+
+  if (isBeauty) {
+    need_update_ = false;
+  }
+  {
+    const thread_scoped_lock publishBindingLock = _renderParam->LockDisplayAovBinding();
+    auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(
+        _renderParam->GetDisplayAovBindingLocked().renderBuffer);
+    if (renderBuffer != displayRenderBuffer ||
+        renderBuffer->GetResourceRequestSerial() != displayResourceRequestSerial)
+    {
+      DisplayDriverDiag("display_driver_draw_binding_replaced_before_publish");
+      return;
+    }
+    HdCyclesRenderBuffer *presentationBuffer = renderBuffer;
+    if (!isBeauty) {
+      // Houdini's Scene Viewer compositor presents Hydra's color AOV. Keep
+      // inspection data in its native RenderVar, but publish the selected
+      // texture through color so the user can actually see it.
+      for (const HdRenderPassAovBinding &binding : _renderParam->GetAovBindings()) {
+        if (binding.aovName == HdAovTokens->color && binding.renderBuffer) {
+          presentationBuffer = static_cast<HdCyclesRenderBuffer *>(binding.renderBuffer);
+          break;
+        }
+      }
+    }
+    renderBuffer->SetResource(VtValue(texture_));
+    if (presentationBuffer != renderBuffer) {
+      presentationBuffer->SetResource(VtValue(texture_));
+    }
+    presentationBuffer->SetConverged(true);
+    renderBuffer->SetConverged(true);
+  }
+  DisplayDriverDiag("display_driver_upload_success_resource_published");
+  DisplayDriverDiag("display_driver_draw_return_uploaded");
+}
+
+HDCYCLES_NAMESPACE_CLOSE_SCOPE

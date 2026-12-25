@@ -1,0 +1,189 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "IA-ALPHA-MTLX-RUNTIME-006 controlled scalar response probe. No broad MaterialX support or material correctness claim."
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double focalLength = 32
+        float horizontalAperture = 20.955
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0.35, 6.2, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "MaterialXNonMetal"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/MaterialXNonMetal/StandardSurface.outputs:out>
+            token outputs:surface.connect = </World/Looks/MaterialXNonMetal/StandardSurface.outputs:out>
+
+            def Shader "StandardSurface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/MaterialXNonMetal/BaseColorTexture.outputs:out>
+                float inputs:specular_roughness = 0.18
+                float inputs:metalness = 0.0
+                token outputs:out
+            }
+
+            def Shader "BaseColorTexture"
+            {
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @../materials_alpha/textures/aft001_base_color_checker.png@
+                token inputs:signature = "color3"
+                color3f outputs:out
+            }
+        }
+
+        def Material "MaterialXMetal"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/MaterialXMetal/StandardSurface.outputs:out>
+            token outputs:surface.connect = </World/Looks/MaterialXMetal/StandardSurface.outputs:out>
+
+            def Shader "StandardSurface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/MaterialXMetal/BaseColorTexture.outputs:out>
+                float inputs:specular_roughness = 0.18
+                float inputs:metalness = 1.0
+                token outputs:out
+            }
+
+            def Shader "BaseColorTexture"
+            {
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @../materials_alpha/textures/aft001_base_color_checker.png@
+                token inputs:signature = "color3"
+                color3f outputs:out
+            }
+        }
+
+        def Material "PreviewNonMetal"
+        {
+            token outputs:surface.connect = </World/Looks/PreviewNonMetal/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.32, 0.32, 0.32)
+                float inputs:roughness = 0.18
+                float inputs:metallic = 0.0
+                token outputs:surface
+            }
+        }
+
+        def Material "PreviewMetal"
+        {
+            token outputs:surface.connect = </World/Looks/PreviewMetal/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.32, 0.32, 0.32)
+                float inputs:roughness = 0.18
+                float inputs:metallic = 1.0
+                token outputs:surface
+            }
+        }
+
+        def Material "FloorMat"
+        {
+            token outputs:surface.connect = </World/Looks/FloorMat/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.18, 0.18, 0.18)
+                float inputs:roughness = 0.7
+                float inputs:metallic = 0.0
+                token outputs:surface
+            }
+        }
+    }
+
+    def Mesh "MtlxNonMetalCurved"
+    {
+        int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        int[] faceVertexIndices = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+        point3f[] points = [(-0.525731, 0.850651, 0), (0.525731, 0.850651, 0), (-0.525731, -0.850651, 0), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (0, 0.525731, 0.850651), (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (-0.850651, 0, -0.525731), (-0.850651, 0, 0.525731)]
+        normal3f[] normals = [(-0.525731, 0.850651, 0), (0.525731, 0.850651, 0), (-0.525731, -0.850651, 0), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (0, 0.525731, 0.850651), (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (-0.850651, 0, -0.525731), (-0.850651, 0, 0.525731)] (
+            interpolation = "vertex"
+        )
+        texCoord2f[] primvars:st = [(0.16, 0.85), (0.84, 0.85), (0.16, 0.15), (0.84, 0.15), (0.5, 0.24), (0.5, 0.76), (0.5, 0.24), (0.5, 0.76), (0.92, 0.5), (0.74, 0.5), (0.08, 0.5), (0.26, 0.5)] (
+            interpolation = "vertex"
+        )
+        matrix4d xformOp:transform = ( (0.58, 0, 0, 0), (0, 0.58, 0, 0), (0, 0, 0.58, 0), (-1.35, 0.25, 0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+        rel material:binding = </World/Looks/MaterialXNonMetal>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "MtlxMetalCurved"
+    {
+        int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        int[] faceVertexIndices = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+        point3f[] points = [(-0.525731, 0.850651, 0), (0.525731, 0.850651, 0), (-0.525731, -0.850651, 0), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (0, 0.525731, 0.850651), (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (-0.850651, 0, -0.525731), (-0.850651, 0, 0.525731)]
+        normal3f[] normals = [(-0.525731, 0.850651, 0), (0.525731, 0.850651, 0), (-0.525731, -0.850651, 0), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (0, 0.525731, 0.850651), (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (-0.850651, 0, -0.525731), (-0.850651, 0, 0.525731)] (
+            interpolation = "vertex"
+        )
+        texCoord2f[] primvars:st = [(0.16, 0.85), (0.84, 0.85), (0.16, 0.15), (0.84, 0.15), (0.5, 0.24), (0.5, 0.76), (0.5, 0.24), (0.5, 0.76), (0.92, 0.5), (0.74, 0.5), (0.08, 0.5), (0.26, 0.5)] (
+            interpolation = "vertex"
+        )
+        matrix4d xformOp:transform = ( (0.58, 0, 0, 0), (0, 0.58, 0, 0), (0, 0, 0.58, 0), (-0.45, 0.25, 0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+        rel material:binding = </World/Looks/MaterialXMetal>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "PreviewNonMetalCurved"
+    {
+        int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        int[] faceVertexIndices = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+        point3f[] points = [(-0.525731, 0.850651, 0), (0.525731, 0.850651, 0), (-0.525731, -0.850651, 0), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (0, 0.525731, 0.850651), (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (-0.850651, 0, -0.525731), (-0.850651, 0, 0.525731)]
+        normal3f[] normals = [(-0.525731, 0.850651, 0), (0.525731, 0.850651, 0), (-0.525731, -0.850651, 0), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (0, 0.525731, 0.850651), (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (-0.850651, 0, -0.525731), (-0.850651, 0, 0.525731)] (
+            interpolation = "vertex"
+        )
+        matrix4d xformOp:transform = ( (0.58, 0, 0, 0), (0, 0.58, 0, 0), (0, 0, 0.58, 0), (0.45, 0.25, 0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+        rel material:binding = </World/Looks/PreviewNonMetal>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "PreviewMetalCurved"
+    {
+        int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        int[] faceVertexIndices = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+        point3f[] points = [(-0.525731, 0.850651, 0), (0.525731, 0.850651, 0), (-0.525731, -0.850651, 0), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (0, 0.525731, 0.850651), (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (-0.850651, 0, -0.525731), (-0.850651, 0, 0.525731)]
+        normal3f[] normals = [(-0.525731, 0.850651, 0), (0.525731, 0.850651, 0), (-0.525731, -0.850651, 0), (0.525731, -0.850651, 0), (0, -0.525731, 0.850651), (0, 0.525731, 0.850651), (0, -0.525731, -0.850651), (0, 0.525731, -0.850651), (0.850651, 0, -0.525731), (0.850651, 0, 0.525731), (-0.850651, 0, -0.525731), (-0.850651, 0, 0.525731)] (
+            interpolation = "vertex"
+        )
+        matrix4d xformOp:transform = ( (0.58, 0, 0, 0), (0, 0.58, 0, 0), (0, 0, 0.58, 0), (1.35, 0.25, 0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+        rel material:binding = </World/Looks/PreviewMetal>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "FloorPlane"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(-3.5, -0.35, -0.75), (3.5, -0.35, -0.75), (3.5, -0.35, 1.25), (-3.5, -0.35, 1.25)]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)]
+        rel material:binding = </World/Looks/FloorMat>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float intensity = 72000
+        float radius = 4.0
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.0, 2.0, 4.2, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}

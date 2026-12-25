@@ -1,0 +1,57 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    startTimeCode = 1
+    endTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Scope "Looks"
+    {
+        def Material "VelocityVolume"
+        {
+            float inputs:cycles:volume_density = 0.8
+            color3f inputs:cycles:volume_color = (0.12, 0.28, 0.8)
+            color3f inputs:cycles:volume_emission_color = (0.15, 0.55, 1.0)
+            float inputs:cycles:volume_emission_strength = 8
+            token outputs:cycles:volume.connect = </World/Looks/VelocityVolume/VolumeShader.outputs:Volume>
+
+            def Shader "VolumeShader"
+            {
+                uniform token info:id = "cycles_principled_volume"
+                color3f inputs:color = (0.12, 0.28, 0.8)
+                float inputs:density = 0.8
+                string inputs:density_attribute = "density"
+                color3f inputs:emission_color = (0.15, 0.55, 1.0)
+                float inputs:emission_strength = 8
+                token outputs:Volume
+            }
+        }
+    }
+
+    def Volume "VelocityVolume"
+    {
+        float3[] extent = [(-0.9, -0.9, -0.9), (0.9, 0.9, 0.9)]
+        rel field:density = </World/VelocityVolume/density>
+        rel field:velocity = </World/VelocityVolume/velocity>
+        rel material:binding = </World/Looks/VelocityVolume>
+
+        def OpenVDBAsset "density"
+        {
+            int fieldIndex = 0
+            token fieldName = "density"
+            asset filePath = @production_alpha_volume_velocity.vdb@
+        }
+
+        def OpenVDBAsset "velocity"
+        {
+            int fieldIndex = 1
+            token fieldName = "velocity"
+            asset filePath = @production_alpha_volume_velocity.vdb@
+        }
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "cycles_houdini.node_ui_annotations.v1",
+  "catalog_sha256": "e85000dd3f261bb720e6083267ef70aa89247db632e5364bf5e1d95932eada84",
+  "sockets": {
+    "environment_texture.filename": {"widget": "asset"},
+    "float_curve.curve": {"widget": "float_curve"},
+    "ies_light.ies": {"widget": "asset"},
+    "image_texture.filename": {"widget": "asset"},
+    "image_texture.tiles": {"widget": "integer_array"},
+    "rgb_curves.curves": {"widget": "color_curve"},
+    "rgb_ramp.ramp": {"widget": "color_ramp"},
+    "rgb_ramp.ramp_alpha": {"widget": "float_curve"},
+    "texture_coordinate.ob_tfm": {"widget": "transform"},
+    "vector_curves.curves": {"widget": "vector_curve"}
+  }
+}

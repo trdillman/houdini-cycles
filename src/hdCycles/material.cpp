@@ -1,0 +1,2277 @@
+/* SPDX-FileCopyrightText: 2022 NVIDIA Corporation
+ * SPDX-FileCopyrightText: 2022 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "material.h"
+#include "material_catalog_util.h"
+#include "node_util.h"
+#include "session.h"
+#include "usd_texture_colorspace.h"
+#include "scene/scene.h"
+#include "scene/shader.h"
+#include "scene/shader_graph.h"
+#include "scene/shader_nodes.h"
+#include "util/md5.h"
+
+#ifdef HDCYCLES_WITH_HOUDINI_FS_TEXTURES
+#  include <FS/FS_Reader.h>
+#  include <UT/UT_IStream.h>
+#endif
+
+#include <pxr/base/gf/vec3f.h>
+#include <pxr/imaging/hd/sceneDelegate.h>
+#include <pxr/usd/ar/resolver.h>
+#include <pxr/usd/sdf/assetPath.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <random>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+// clang-format off
+TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
+    ((cyclesSurface, "cycles:surface"))
+    ((cyclesDisplacement, "cycles:displacement"))
+    ((cyclesVolume, "cycles:volume"))
+    ((emissionColor, "emission_color"))
+    ((emissionStrength, "Emission Strength"))
+    (UsdPreviewSurface)
+    (UsdUVTexture)
+    ((NDStandardSurfaceSurfaceShader, "ND_standard_surface_surfaceshader"))
+    ((NDImageColor3, "ND_image_color3"))
+    (UsdPrimvarReader_float)
+    (UsdPrimvarReader_float2)
+    (UsdPrimvarReader_float3)
+    (UsdPrimvarReader_float4)
+    (UsdPrimvarReader_int)
+    (UsdTransform2d)
+    (a)
+    (rgb)
+    (r)
+    (g)
+    (b)
+    (result)
+    (out)
+    (st)
+    (wrapS)
+    (wrapT)
+    (periodic)
+);
+// clang-format on
+
+bool IsNonzeroUsdPreviewEmission(const VtValue &value)
+{
+  if (value.CanCast<GfVec3f>()) {
+    const GfVec3f color = VtValue::Cast<GfVec3f>(value).UncheckedGet<GfVec3f>();
+    return color[0] != 0.0f || color[1] != 0.0f || color[2] != 0.0f;
+  }
+
+  return false;
+}
+
+// Simple class to handle remapping of USDPreviewSurface nodes and parameters to Cycles equivalents
+class UsdToCyclesMapping {
+  using ParamMap = std::unordered_map<TfToken, ustring, TfToken::HashFunctor>;
+
+ public:
+  UsdToCyclesMapping(const char *nodeType, ParamMap paramMap)
+      : _nodeType(nodeType), _paramMap(std::move(paramMap))
+  {
+  }
+
+  ustring nodeType() const
+  {
+    return _nodeType;
+  }
+
+  virtual std::string parameterName(const TfToken &name,
+                                    const ShaderInput *inputConnection,
+                                    VtValue * /*value*/ = nullptr) const
+  {
+    // UsdNode.name -> Node.input
+    // These all follow a simple pattern that we can just remap
+    // based on the name or 'Node.input' type
+    if (inputConnection) {
+      if (name == CyclesMaterialTokens->a) {
+        return "alpha";
+      }
+      if (name == CyclesMaterialTokens->rgb) {
+        return "color";
+      }
+      // TODO: Is there a better mapping than 'color'?
+      if (name == CyclesMaterialTokens->r || name == CyclesMaterialTokens->g ||
+          name == CyclesMaterialTokens->b)
+      {
+        return "color";
+      }
+
+      if (name == CyclesMaterialTokens->result) {
+        switch (inputConnection->socket_type.type) {
+          case SocketType::BOOLEAN:
+          case SocketType::FLOAT:
+          case SocketType::INT:
+          case SocketType::UINT:
+            return "alpha";
+          case SocketType::COLOR:
+          case SocketType::VECTOR:
+          case SocketType::POINT:
+          case SocketType::NORMAL:
+          default:
+            return "color";
+        }
+      }
+    }
+
+    // Simple mapping case
+    const auto it = _paramMap.find(name);
+    return it != _paramMap.end() ? it->second.string() : name.GetString();
+  }
+
+ private:
+  const ustring _nodeType;
+  ParamMap _paramMap;
+};
+
+class UsdToCyclesUsdTexture : public UsdToCyclesMapping {
+ public:
+  using UsdToCyclesMapping::UsdToCyclesMapping;
+
+  std::string parameterName(const TfToken &name,
+                            const ShaderInput *inputConnection,
+                            VtValue *value) const override
+  {
+    if (value) {
+      // UsdUVTexture uses the portable tokens sRGB, raw and auto. Cycles uses
+      // internal identifiers for the same contracts, so passing the USD token
+      // through verbatim makes both sRGB and raw fall back to scene-linear.
+      if (name == TfToken("sourceColorSpace")) {
+        std::string valueString;
+        bool valueIsString = false;
+        if (value->IsHolding<TfToken>()) {
+          valueString = value->UncheckedGet<TfToken>().GetString();
+          valueIsString = true;
+        }
+        else if (value->IsHolding<std::string>()) {
+          valueString = value->UncheckedGet<std::string>();
+          valueIsString = true;
+        }
+
+        if (valueIsString) {
+          *value = VtValue(std::string(UsdTextureColorSpaceIdentifier(valueString)));
+        }
+        return "colorspace";
+      }
+
+      // Remap UsdUVTexture.wrapS and UsdUVTexture.wrapT to cycles_image_texture.extension
+      if (name == CyclesMaterialTokens->wrapS || name == CyclesMaterialTokens->wrapT) {
+        const std::string valueString = VtValue::Cast<std::string>(*value).Get<std::string>();
+
+        // A value of 'repeat' in USD is equivalent to 'periodic' in Cycles
+        if (valueString == "repeat") {
+          *value = VtValue(CyclesMaterialTokens->periodic);
+        }
+
+        return "extension";
+      }
+    }
+
+    return UsdToCyclesMapping::parameterName(name, inputConnection, value);
+  }
+};
+
+namespace {
+
+bool VolumeDiagnosticsEnabled()
+{
+  const char *value = std::getenv("HDCYCLES_VOLUME_DIAGNOSTICS");
+  return value && value[0] != '\0' && value[0] != '0';
+}
+
+bool DisplacementDiagnosticsEnabled()
+{
+  const char *value = std::getenv("HDCYCLES_DISPLACEMENT_DIAGNOSTICS");
+  if (value && value[0] != '\0' && value[0] != '0') {
+    return true;
+  }
+
+  value = std::getenv("HDCYCLES_IA_ALPHA_DISP005_RESOURCE_LOG");
+  return value && value[0] != '\0' && value[0] != '0';
+}
+
+bool NativeGlassDiagnosticsEnabled()
+{
+  const char *value = std::getenv("HDCYCLES_NATIVE_GLASS_DIAGNOSTICS");
+  return value && value[0] != '\0' && value[0] != '0';
+}
+
+bool NativePrincipledDiagnosticsEnabled()
+{
+  const char *value = std::getenv("HDCYCLES_NATIVE_PRINCIPLED_DIAGNOSTICS");
+  return value && value[0] != '\0' && value[0] != '0';
+}
+
+bool NativeNodeDiagnosticsEnabled()
+{
+  const char *value = std::getenv("HDCYCLES_NATIVE_NODE_DIAGNOSTICS");
+  return value && value[0] != '\0' && value[0] != '0';
+}
+
+bool TextureDiagnosticsEnabled()
+{
+  const char *value = std::getenv("HDCYCLES_TEXTURE_DIAGNOSTICS");
+  return value && value[0] != '\0' && value[0] != '0';
+}
+
+const char *BoolString(const bool value)
+{
+  return value ? "true" : "false";
+}
+
+bool CanReadLocalFile(const std::string &path)
+{
+  if (path.empty()) {
+    return false;
+  }
+
+  FILE *file = std::fopen(path.c_str(), "rb");
+  if (file == nullptr) {
+    return false;
+  }
+
+  std::fclose(file);
+  return true;
+}
+
+bool StartsWith(const std::string &value, const char *prefix)
+{
+  const std::string prefixString(prefix);
+  return value.rfind(prefixString, 0) == 0;
+}
+
+std::string TextureExtensionForCachePath(const std::string &path)
+{
+  const size_t queryStart = path.find('?');
+  const size_t searchEnd = queryStart == std::string::npos ? path.size() : queryStart;
+  const size_t dot = path.rfind('.', searchEnd);
+  if (dot == std::string::npos || dot + 1 >= searchEnd) {
+    return ".bin";
+  }
+
+  std::string extension = path.substr(dot, searchEnd - dot);
+  for (char &ch : extension) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return extension;
+}
+
+std::filesystem::path TextureCacheDirectory()
+{
+  const char *configured = std::getenv("HDCYCLES_TEXTURE_CACHE_DIR");
+  if (configured && configured[0] != '\0') {
+    return std::filesystem::path(configured);
+  }
+
+  return std::filesystem::temp_directory_path() / "hdcycles_texture_cache";
+}
+
+std::string StableCacheFilenameForTexture(const std::string &source,
+                                          const std::string &contentDigest = std::string())
+{
+  return "hdcycles_texture_" + CCL_NS::util_md5_string(source + "\n" + contentDigest) +
+         TextureExtensionForCachePath(source);
+}
+
+std::filesystem::path UniqueTextureCacheTempPath(const std::filesystem::path &outputPath)
+{
+  std::random_device randomDevice;
+  for (int attempt = 0; attempt < 16; ++attempt) {
+    std::ostringstream suffix;
+    suffix << "."
+           << std::hex << std::hash<std::thread::id>{}(std::this_thread::get_id()) << "."
+           << randomDevice() << "." << attempt << ".tmp";
+    std::filesystem::path tmpPath(outputPath.string() + suffix.str());
+    if (!std::filesystem::exists(tmpPath)) {
+      return tmpPath;
+    }
+  }
+
+  return std::filesystem::path(outputPath.string() + ".tmp");
+}
+
+bool IsReadableNonEmptyFile(const std::filesystem::path &path)
+{
+  std::error_code error;
+  return std::filesystem::exists(path, error) && !error && std::filesystem::file_size(path, error) > 0 &&
+         !error;
+}
+
+std::vector<int> DiscoverUdimTiles(const std::string &filename)
+{
+  const std::filesystem::path pattern_path(filename);
+  const std::string pattern = pattern_path.filename().string();
+  const size_t token_pos = pattern.find("<UDIM>");
+  if (token_pos == std::string::npos) {
+    return {};
+  }
+
+  const std::string prefix = pattern.substr(0, token_pos);
+  const std::string suffix = pattern.substr(token_pos + 6);
+  const std::filesystem::path directory = pattern_path.has_parent_path() ?
+                                              pattern_path.parent_path() :
+                                              std::filesystem::path(".");
+  std::vector<int> tiles;
+  std::error_code error;
+  for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end;
+       it.increment(error))
+  {
+    std::error_code file_error;
+    if (!it->is_regular_file(file_error) || file_error) {
+      continue;
+    }
+
+    const std::string name = it->path().filename().string();
+    if (name.size() != prefix.size() + 4 + suffix.size() ||
+        name.compare(0, prefix.size(), prefix) != 0 ||
+        name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+    {
+      continue;
+    }
+
+    const std::string digits = name.substr(prefix.size(), 4);
+    if (!std::all_of(digits.begin(), digits.end(), [](const unsigned char ch) {
+          return std::isdigit(ch) != 0;
+        }))
+    {
+      continue;
+    }
+
+    const int tile = (digits[0] - '0') * 1000 + (digits[1] - '0') * 100 +
+                     (digits[2] - '0') * 10 + (digits[3] - '0');
+    if (tile >= 1001 && tile <= 1999) {
+      tiles.push_back(tile);
+    }
+  }
+
+  if (error) {
+    TF_WARN("Could not scan Cycles UDIM texture directory '%s': %s",
+            directory.string().c_str(),
+            error.message().c_str());
+  }
+  std::sort(tiles.begin(), tiles.end());
+  tiles.erase(std::unique(tiles.begin(), tiles.end()), tiles.end());
+  return tiles;
+}
+
+void SetImageTextureUdimTiles(CCL_NS::Node *node,
+                              const std::string &filename,
+                              const SdfPath &material_id,
+                              const SdfPath &node_path)
+{
+  const std::vector<int> discovered_tiles = DiscoverUdimTiles(filename);
+  array<int> cycles_tiles;
+  cycles_tiles.reserve(discovered_tiles.size());
+  for (const int tile : discovered_tiles) {
+    cycles_tiles.push_back_slow(tile);
+  }
+  static_cast<ImageTextureNode *>(node)->set_tiles(cycles_tiles);
+
+  if (filename.find("<UDIM>") == std::string::npos) {
+    return;
+  }
+  if (discovered_tiles.empty()) {
+    TF_WARN("Cycles UDIM texture pattern '%s' matched no tiles", filename.c_str());
+    return;
+  }
+  if (TextureDiagnosticsEnabled()) {
+    std::ostringstream tile_list;
+    for (size_t i = 0; i < discovered_tiles.size(); ++i) {
+      tile_list << (i == 0 ? "" : ",") << discovered_tiles[i];
+    }
+    std::fprintf(stderr,
+                 "HDCYCLES_UDIM_DIAGNOSTICS material=%s node=%s pattern=%s "
+                 "tileCount=%zu tiles=%s\n",
+                 material_id.GetText(),
+                 node_path.GetText(),
+                 filename.c_str(),
+                 discovered_tiles.size(),
+                 tile_list.str().c_str());
+    std::fflush(stderr);
+  }
+}
+
+std::string MaterializeHoudiniFsTexture(const std::string &source)
+{
+  if (!StartsWith(source, "opdef:")) {
+    return source;
+  }
+
+#ifndef HDCYCLES_WITH_HOUDINI_FS_TEXTURES
+  TF_WARN("Houdini FS support is unavailable; image texture resource '%s' was not materialized",
+          source.c_str());
+  return source;
+#else
+  FS_Reader reader(source.c_str());
+  if (!reader.isGood()) {
+    TF_WARN("Houdini FS reader could not open image texture resource '%s'", source.c_str());
+    return source;
+  }
+
+  UT_IStream *input = reader.getStream();
+  if (input == nullptr) {
+    TF_WARN("Houdini FS reader returned no stream for image texture resource '%s'", source.c_str());
+    return source;
+  }
+
+  try {
+    const std::filesystem::path cacheDir = TextureCacheDirectory();
+    std::filesystem::create_directories(cacheDir);
+    const std::filesystem::path provisionalPath =
+        cacheDir / StableCacheFilenameForTexture(source);
+    const std::filesystem::path tmpPath = UniqueTextureCacheTempPath(provisionalPath);
+
+    std::ofstream output(tmpPath, std::ios::binary | std::ios::trunc);
+    if (!output.good()) {
+      TF_WARN("Could not create materialized image texture '%s' for Houdini resource '%s'",
+              tmpPath.string().c_str(),
+              source.c_str());
+      return source;
+    }
+
+    CCL_NS::MD5Hash contentHash;
+    char buffer[64 * 1024];
+    while (!input->isEof()) {
+      const exint bytesRead = input->bread(buffer, sizeof(buffer));
+      if (bytesRead <= 0) {
+        break;
+      }
+      contentHash.append(reinterpret_cast<const uint8_t *>(buffer),
+                         static_cast<int>(bytesRead));
+      output.write(buffer, bytesRead);
+      if (!output.good()) {
+        TF_WARN("Could not write materialized image texture '%s' for Houdini resource '%s'",
+                tmpPath.string().c_str(),
+                source.c_str());
+        std::error_code removeError;
+        std::filesystem::remove(tmpPath, removeError);
+        return source;
+      }
+    }
+    output.close();
+
+    if (!output.good()) {
+      TF_WARN("Could not close materialized image texture '%s' for Houdini resource '%s'",
+              tmpPath.string().c_str(),
+              source.c_str());
+      std::error_code removeError;
+      std::filesystem::remove(tmpPath, removeError);
+      return source;
+    }
+
+    if (!IsReadableNonEmptyFile(tmpPath)) {
+      TF_WARN("Materialized Houdini image texture resource '%s' produced no bytes", source.c_str());
+      std::error_code removeError;
+      std::filesystem::remove(tmpPath, removeError);
+      return source;
+    }
+
+    const std::string contentDigest = contentHash.get_hex();
+    const std::filesystem::path outputPath =
+        cacheDir / StableCacheFilenameForTexture(source, contentDigest);
+    if (IsReadableNonEmptyFile(outputPath)) {
+      std::error_code removeError;
+      std::filesystem::remove(tmpPath, removeError);
+      return outputPath.string();
+    }
+
+    std::error_code renameError;
+    std::filesystem::rename(tmpPath, outputPath, renameError);
+    if (renameError) {
+      if (IsReadableNonEmptyFile(outputPath)) {
+        std::error_code removeError;
+        std::filesystem::remove(tmpPath, removeError);
+        return outputPath.string();
+      }
+      TF_WARN("Could not finalize materialized Houdini image texture '%s': %s",
+              outputPath.string().c_str(),
+              renameError.message().c_str());
+      std::error_code removeError;
+      std::filesystem::remove(tmpPath, removeError);
+      return source;
+    }
+
+    if (TextureDiagnosticsEnabled()) {
+      std::fprintf(stderr,
+                   "HDCYCLES_TEXTURE_DIAGNOSTICS event=materialized_houdini_resource source=%s "
+                   "path=%s bytes=%llu\n",
+                   source.c_str(),
+                   outputPath.string().c_str(),
+                   static_cast<unsigned long long>(std::filesystem::file_size(outputPath)));
+      std::fflush(stderr);
+    }
+
+    return outputPath.string();
+  }
+  catch (const std::exception &ex) {
+    TF_WARN("Could not materialize Houdini image texture resource '%s': %s",
+            source.c_str(),
+            ex.what());
+    return source;
+  }
+#endif
+}
+
+void DescribeTextureFileValue(const VtValue &value,
+                              std::string *sourceType,
+                              std::string *assetPath,
+                              std::string *resolvedPath,
+                              std::string *resolverPath)
+{
+  *sourceType = value.GetTypeName();
+  assetPath->clear();
+  resolvedPath->clear();
+  resolverPath->clear();
+
+  if (value.IsHolding<SdfAssetPath>()) {
+    const SdfAssetPath &path = value.UncheckedGet<SdfAssetPath>();
+    *sourceType = "SdfAssetPath";
+    *assetPath = path.GetAssetPath();
+    *resolvedPath = path.GetResolvedPath();
+    if (!assetPath->empty()) {
+      *resolverPath = ArGetResolver().Resolve(*assetPath).GetPathString();
+    }
+    return;
+  }
+  if (value.CanCast<SdfAssetPath>()) {
+    const SdfAssetPath path = VtValue::Cast<SdfAssetPath>(value).UncheckedGet<SdfAssetPath>();
+    *sourceType = "SdfAssetPath(cast)";
+    *assetPath = path.GetAssetPath();
+    *resolvedPath = path.GetResolvedPath();
+    if (!assetPath->empty()) {
+      *resolverPath = ArGetResolver().Resolve(*assetPath).GetPathString();
+    }
+    return;
+  }
+  if (value.IsHolding<std::string>()) {
+    *assetPath = value.UncheckedGet<std::string>();
+    if (!assetPath->empty()) {
+      *resolverPath = ArGetResolver().Resolve(*assetPath).GetPathString();
+    }
+    return;
+  }
+  if (value.IsHolding<TfToken>()) {
+    *assetPath = value.UncheckedGet<TfToken>().GetString();
+    if (!assetPath->empty()) {
+      *resolverPath = ArGetResolver().Resolve(*assetPath).GetPathString();
+    }
+    return;
+  }
+}
+
+void LogTextureFilenameDiagnostic(const SdfPath &materialId,
+                                  const SdfPath &nodePath,
+                                  const TfToken &usdParameter,
+                                  const std::string &cyclesInput,
+                                  const VtValue &sourceValue,
+                                  const std::string &cyclesFilename)
+{
+  if (!TextureDiagnosticsEnabled()) {
+    return;
+  }
+
+  std::string sourceType;
+  std::string assetPath;
+  std::string resolvedPath;
+  std::string resolverPath;
+  DescribeTextureFileValue(sourceValue, &sourceType, &assetPath, &resolvedPath, &resolverPath);
+  const bool localFileReadable = CanReadLocalFile(cyclesFilename);
+
+  if (std::getenv("HDCYCLES_TEXTURE_DIAGNOSTICS") != nullptr) {
+    std::fprintf(stderr,
+                 "HDCYCLES_TEXTURE_DIAGNOSTICS material=%s node=%s usdParameter=%s "
+                 "cyclesInput=%s sourceType=%s assetPath=%s resolvedPath=%s "
+                 "resolverPath=%s cyclesFilename=%s localFileReadable=%s\n",
+                 materialId.GetText(),
+                 nodePath.GetText(),
+                 usdParameter.GetText(),
+                 cyclesInput.c_str(),
+                 sourceType.c_str(),
+                 assetPath.c_str(),
+                 resolvedPath.c_str(),
+                 resolverPath.c_str(),
+                 cyclesFilename.c_str(),
+                 BoolString(localFileReadable));
+    std::fflush(stderr);
+  }
+
+  TF_STATUS("HDCYCLES_TEXTURE_DIAGNOSTICS material=%s node=%s usdParameter=%s cyclesInput=%s sourceType=%s assetPath=%s resolvedPath=%s resolverPath=%s cyclesFilename=%s localFileReadable=%s",
+            materialId.GetText(),
+            nodePath.GetText(),
+            usdParameter.GetText(),
+            cyclesInput.c_str(),
+            sourceType.c_str(),
+            assetPath.c_str(),
+            resolvedPath.c_str(),
+            resolverPath.c_str(),
+            cyclesFilename.c_str(),
+            BoolString(localFileReadable));
+}
+
+bool IsDisplacementTerminal(const TfToken &terminalName)
+{
+  return terminalName == HdMaterialTerminalTokens->displacement ||
+         terminalName == CyclesMaterialTokens->cyclesDisplacement;
+}
+
+bool IsControlledNativeDisplacementNodeType(const TfToken &nodeTypeId)
+{
+  return nodeTypeId == TfToken("cycles_displacement") ||
+         nodeTypeId == CyclesMaterialTokens->cyclesDisplacement;
+}
+
+const char *DisplacementMethodName(const DisplacementMethod method)
+{
+  switch (method) {
+    case DISPLACE_BUMP:
+      return "bump";
+    case DISPLACE_TRUE:
+      return "true";
+    case DISPLACE_BOTH:
+      return "both";
+    default:
+      return "unknown";
+  }
+}
+
+bool IsDisplacementParameter(const TfToken &parameterName)
+{
+  return parameterName == TfToken("Height") || parameterName == TfToken("Midlevel") ||
+         parameterName == TfToken("Scale");
+}
+
+const char *DisplacementDiagnosticValue(const VtValue &value)
+{
+  static thread_local char buffer[128];
+
+  if (value.IsHolding<float>()) {
+    std::snprintf(buffer, sizeof(buffer), "%g", value.UncheckedGet<float>());
+    return buffer;
+  }
+  if (value.IsHolding<double>()) {
+    std::snprintf(buffer, sizeof(buffer), "%g", value.UncheckedGet<double>());
+    return buffer;
+  }
+  if (value.IsHolding<int>()) {
+    std::snprintf(buffer, sizeof(buffer), "%d", value.UncheckedGet<int>());
+    return buffer;
+  }
+  if (value.IsHolding<TfToken>()) {
+    std::snprintf(buffer, sizeof(buffer), "%s", value.UncheckedGet<TfToken>().GetText());
+    return buffer;
+  }
+  if (value.IsHolding<std::string>()) {
+    std::snprintf(buffer, sizeof(buffer), "%s", value.UncheckedGet<std::string>().c_str());
+    return buffer;
+  }
+
+std::snprintf(buffer, sizeof(buffer), "<%s>", value.GetTypeName().c_str());
+  return buffer;
+}
+bool IsAlphaVolumeWitnessMaterial(const SdfPath &materialId)
+{
+  const std::string materialName = materialId.GetName();
+  return materialId == SdfPath("/World/Looks/NativeCyclesPrincipledVolume") ||
+         materialId == SdfPath("/World/Looks/MinimalSmokeMaterial") ||
+         materialName == "HdCyclesVolumeDensityMaterial";
+}
+
+bool IsEmptyNetwork(const HdMaterialNetwork2 &network)
+{
+  return network.nodes.empty() && network.terminals.empty();
+}
+
+bool IsCyclesVolumeCompatibilityPlaceholder(const HdMaterialNetwork2 &network)
+{
+  if (network.nodes.size() != 1 || network.terminals.size() != 1 || !network.primvars.empty()) {
+    return false;
+  }
+
+  const auto &nodeEntry = *network.nodes.begin();
+  const HdMaterialNode2 &node = nodeEntry.second;
+  const auto terminal = network.terminals.find(HdMaterialTerminalTokens->volume);
+  return node.nodeTypeId == TfToken("cycles_principled_volume") &&
+         node.inputConnections.empty() && terminal != network.terminals.end() &&
+         terminal->second.upstreamNode == nodeEntry.first &&
+         (terminal->second.upstreamOutputName.IsEmpty() ||
+          terminal->second.upstreamOutputName == TfToken("Volume"));
+}
+
+bool ReadFloatValue(const VtValue &value, float *result)
+{
+  if (!result || value.IsEmpty()) {
+    return false;
+  }
+  if (value.IsHolding<float>()) {
+    *result = value.UncheckedGet<float>();
+    return true;
+  }
+  if (value.IsHolding<double>()) {
+    *result = static_cast<float>(value.UncheckedGet<double>());
+    return true;
+  }
+  if (value.IsHolding<int>()) {
+    *result = static_cast<float>(value.UncheckedGet<int>());
+    return true;
+  }
+  return false;
+}
+
+bool ReadColorValue(const VtValue &value, GfVec3f *result)
+{
+  if (!result || value.IsEmpty() || !value.CanCast<GfVec3f>()) {
+    return false;
+  }
+
+  *result = VtValue::Cast<GfVec3f>(value).UncheckedGet<GfVec3f>();
+  return true;
+}
+
+struct CyclesVolumeCompatibilityParameters {
+  float density = 0.0f;
+  GfVec3f color = GfVec3f(0.5f);
+  float emissionStrength = 0.0f;
+  GfVec3f emissionColor = GfVec3f(1.0f);
+  bool useTemperature = false;
+  float temperature = 1000.0f;
+};
+
+bool GetCyclesVolumeCompatibilityParameters(
+    HdSceneDelegate *sceneDelegate,
+    const SdfPath &materialId,
+    CyclesVolumeCompatibilityParameters *parameters)
+{
+  if (!sceneDelegate || !parameters) {
+    return false;
+  }
+
+  const VtValue densityValue =
+      sceneDelegate->Get(materialId, TfToken("inputs:cycles:volume_density"));
+  if (!ReadFloatValue(densityValue, &parameters->density)) {
+    return false;
+  }
+
+  ReadColorValue(sceneDelegate->Get(materialId, TfToken("inputs:cycles:volume_color")),
+                 &parameters->color);
+  ReadFloatValue(sceneDelegate->Get(materialId,
+                                    TfToken("inputs:cycles:volume_emission_strength")),
+                 &parameters->emissionStrength);
+  ReadColorValue(sceneDelegate->Get(materialId,
+                                     TfToken("inputs:cycles:volume_emission_color")),
+                 &parameters->emissionColor);
+  parameters->useTemperature =
+      ReadFloatValue(sceneDelegate->Get(materialId, TfToken("inputs:temperature")),
+                     &parameters->temperature);
+  return true;
+}
+
+float GetAlphaVolumeWitnessDensity(HdSceneDelegate *sceneDelegate,
+                                   const SdfPath &materialId)
+{
+  constexpr float fallbackDensity = 8.0f;
+  if (!sceneDelegate) {
+    return fallbackDensity;
+  }
+
+  const TfToken densityTokens[] = {
+      TfToken("density"), TfToken("inputs:density"), TfToken("Density")};
+  const SdfPath densitySourcePaths[] = {materialId, materialId.AppendChild(TfToken("Smoke"))};
+  for (const SdfPath &densitySourcePath : densitySourcePaths) {
+    for (const TfToken &densityToken : densityTokens) {
+      const VtValue value = sceneDelegate->Get(densitySourcePath, densityToken);
+      float density = fallbackDensity;
+      if (ReadFloatValue(value, &density)) {
+        if (VolumeDiagnosticsEnabled()) {
+          std::fprintf(stderr,
+                       "HDCYCLES_VOLUME_DIAGNOSTICS material=%s alpha_volume_witness_density_source=%s token=%s value=%g\n",
+                       materialId.GetText(),
+                       densitySourcePath.GetText(),
+                       densityToken.GetText(),
+                       density);
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s alpha_volume_witness_density_source=%s token=%s value=%g",
+                    materialId.GetText(),
+                    densitySourcePath.GetText(),
+                    densityToken.GetText(),
+                    density);
+        }
+        return density;
+      }
+    }
+  }
+
+  if (VolumeDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_VOLUME_DIAGNOSTICS material=%s alpha_volume_witness_density_source=fallback value=%g\n",
+                 materialId.GetText(),
+                 fallbackDensity);
+    std::fflush(stderr);
+    TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s alpha_volume_witness_density_source=fallback value=%g",
+              materialId.GetText(),
+              fallbackDensity);
+  }
+  return fallbackDensity;
+}
+
+HdMaterialNetwork2 MakeCyclesVolumeCompatibilityNetwork(
+    const SdfPath &materialId,
+    const CyclesVolumeCompatibilityParameters &parameters)
+{
+  HdMaterialNetwork2 network;
+  const SdfPath volumeNodePath = materialId.AppendChild(TfToken("VolumeShader"));
+
+  HdMaterialNode2 volumeNode;
+  volumeNode.nodeTypeId = TfToken("cycles_principled_volume");
+  volumeNode.parameters[TfToken("density")] = VtValue(parameters.density);
+  volumeNode.parameters[TfToken("color")] = VtValue(parameters.color);
+  volumeNode.parameters[TfToken("emission_strength")] = VtValue(parameters.emissionStrength);
+  volumeNode.parameters[TfToken("emission_color")] = VtValue(parameters.emissionColor);
+  if (parameters.useTemperature) {
+    volumeNode.parameters[TfToken("blackbody_intensity")] = VtValue(1.0f);
+    volumeNode.parameters[TfToken("temperature")] = VtValue(parameters.temperature);
+    volumeNode.parameters[TfToken("temperature_attribute")] =
+        VtValue(std::string("temperature"));
+  }
+  network.nodes[volumeNodePath] = volumeNode;
+
+  HdMaterialConnection2 volumeConnection;
+  volumeConnection.upstreamNode = volumeNodePath;
+  volumeConnection.upstreamOutputName = TfToken("volume");
+  network.terminals[HdMaterialTerminalTokens->volume] = volumeConnection;
+
+  return network;
+}
+
+class UsdToCycles {
+  const UsdToCyclesMapping UsdPreviewSurface = {
+      "principled_bsdf",
+      {
+          {TfToken("diffuseColor"), ustring("base_color")},
+          {TfToken("roughness"), ustring("roughness")},
+          {TfToken("metallic"), ustring("metallic")},
+          {TfToken("emissiveColor"), ustring("emission_color")},
+          {TfToken("specularColor"), ustring("specular")},
+          {TfToken("clearcoatRoughness"), ustring("coat_roughness")},
+          {TfToken("opacity"), ustring("alpha")},
+          // opacityThreshold
+          // occlusion
+          // displacement
+      }};
+  const UsdToCyclesUsdTexture UsdUVTexture = {
+      "image_texture",
+      {
+          {CyclesMaterialTokens->st, ustring("vector")},
+          {CyclesMaterialTokens->wrapS, ustring("extension")},
+          {CyclesMaterialTokens->wrapT, ustring("extension")},
+          {TfToken("file"), ustring("filename")},
+          {TfToken("sourceColorSpace"), ustring("colorspace")},
+      }};
+  const UsdToCyclesMapping MaterialXStandardSurface = {
+      "principled_bsdf",
+      {
+          {TfToken("base_color"), ustring("base_color")},
+          {TfToken("specular_roughness"), ustring("roughness")},
+          {TfToken("metalness"), ustring("metallic")},
+          {CyclesMaterialTokens->out, ustring("BSDF")},
+      }};
+  const UsdToCyclesMapping MaterialXImageColor3 = {
+      "image_texture",
+      {
+          {TfToken("file"), ustring("filename")},
+          {CyclesMaterialTokens->out, ustring("color")},
+      }};
+  const UsdToCyclesMapping UsdPrimvarReader = {"attribute",
+                                                {{TfToken("varname"), ustring("attribute")}}};
+
+ public:
+  const UsdToCyclesMapping *findUsd(const TfToken &usdNodeType)
+  {
+    if (usdNodeType == CyclesMaterialTokens->UsdPreviewSurface) {
+      return &UsdPreviewSurface;
+    }
+    if (usdNodeType == CyclesMaterialTokens->UsdUVTexture) {
+      return &UsdUVTexture;
+    }
+    if (usdNodeType == CyclesMaterialTokens->NDStandardSurfaceSurfaceShader) {
+      return &MaterialXStandardSurface;
+    }
+    if (usdNodeType == CyclesMaterialTokens->NDImageColor3) {
+      return &MaterialXImageColor3;
+    }
+    if (usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float ||
+        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float2 ||
+        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float3 ||
+        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float4 ||
+        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_int)
+    {
+      return &UsdPrimvarReader;
+    }
+
+    return nullptr;
+  }
+  const UsdToCyclesMapping *findCycles(const ustring & /*cyclesNodeType*/)
+  {
+    return nullptr;
+  }
+};
+TfStaticData<UsdToCycles> sUsdToCyles;
+
+bool IsApprovedMaterialXScalarTextureBridge(const UsdToCyclesMapping *inputMapping,
+                                            const TfToken &dstSocketName,
+                                            const UsdToCyclesMapping *outputMapping,
+                                            const TfToken &upstreamOutputName,
+                                            const ShaderInput *input)
+{
+  return inputMapping ==
+             sUsdToCyles->findUsd(CyclesMaterialTokens->NDStandardSurfaceSurfaceShader) &&
+         outputMapping == sUsdToCyles->findUsd(CyclesMaterialTokens->NDImageColor3) &&
+         upstreamOutputName == CyclesMaterialTokens->out &&
+         (dstSocketName == TfToken("specular_roughness") || dstSocketName == TfToken("metalness")) &&
+         input->socket_type.type == SocketType::FLOAT;
+}
+
+}  // namespace
+
+HdCyclesMaterial::HdCyclesMaterial(const SdfPath &sprimId) : HdMaterial(sprimId) {}
+
+HdCyclesMaterial::~HdCyclesMaterial() = default;
+
+HdDirtyBits HdCyclesMaterial::GetInitialDirtyBitsMask() const
+{
+  return DirtyBits::DirtyResource | DirtyBits::DirtyParams;
+}
+
+void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
+                            HdRenderParam *renderParam,
+                            HdDirtyBits *dirtyBits)
+{
+  if (*dirtyBits == DirtyBits::Clean) {
+    return;
+  }
+
+  Initialize(renderParam);
+
+  const SceneLock lock(renderParam);
+
+  const bool dirtyParams = (*dirtyBits & DirtyBits::DirtyParams);
+  const bool dirtyResource = (*dirtyBits & DirtyBits::DirtyResource);
+
+  VtValue value;
+  const SdfPath &id = GetId();
+
+  if (dirtyResource || dirtyParams) {
+    if (VolumeDiagnosticsEnabled()) {
+      std::fprintf(stderr,
+                   "HDCYCLES_VOLUME_DIAGNOSTICS material_sync_enter material=%s dirtyResource=%s dirtyParams=%s dirtyBits=%u\n",
+                   id.GetText(),
+                   dirtyResource ? "true" : "false",
+                   dirtyParams ? "true" : "false",
+                   static_cast<unsigned>(*dirtyBits));
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material_sync_enter material=%s dirtyResource=%s dirtyParams=%s dirtyBits=%u",
+                id.GetText(),
+                dirtyResource ? "true" : "false",
+                dirtyParams ? "true" : "false",
+                static_cast<unsigned>(*dirtyBits));
+    }
+
+    value = sceneDelegate->GetMaterialResource(id);
+    if (VolumeDiagnosticsEnabled()) {
+      std::fprintf(stderr,
+                   "HDCYCLES_VOLUME_DIAGNOSTICS material=%s resource_empty=%s resource_type=%s isNetwork2=%s isNetworkMap=%s\n",
+                   id.GetText(),
+                   value.IsEmpty() ? "true" : "false",
+                   value.IsEmpty() ? "<empty>" : value.GetTypeName().c_str(),
+                   value.IsHolding<HdMaterialNetwork2>() ? "true" : "false",
+                   value.IsHolding<HdMaterialNetworkMap>() ? "true" : "false");
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s resource_empty=%s resource_type=%s isNetwork2=%s isNetworkMap=%s",
+                id.GetText(),
+                value.IsEmpty() ? "true" : "false",
+                value.IsEmpty() ? "<empty>" : value.GetTypeName().c_str(),
+                value.IsHolding<HdMaterialNetwork2>() ? "true" : "false",
+                value.IsHolding<HdMaterialNetworkMap>() ? "true" : "false");
+    }
+    if (DisplacementDiagnosticsEnabled()) {
+      std::fprintf(stderr,
+                   "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s resource_empty=%s resource_type=%s isNetwork2=%s isNetworkMap=%s\n",
+                   id.GetText(),
+                   value.IsEmpty() ? "true" : "false",
+                   value.IsEmpty() ? "<empty>" : value.GetTypeName().c_str(),
+                   value.IsHolding<HdMaterialNetwork2>() ? "true" : "false",
+                   value.IsHolding<HdMaterialNetworkMap>() ? "true" : "false");
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s resource_empty=%s resource_type=%s isNetwork2=%s isNetworkMap=%s",
+                id.GetText(),
+                value.IsEmpty() ? "true" : "false",
+                value.IsEmpty() ? "<empty>" : value.GetTypeName().c_str(),
+                value.IsHolding<HdMaterialNetwork2>() ? "true" : "false",
+                value.IsHolding<HdMaterialNetworkMap>() ? "true" : "false");
+    }
+
+    const HdMaterialNetwork2 *network = nullptr;
+    std::unique_ptr<HdMaterialNetwork2> networkConverted;
+    const bool alphaVolumeWitnessMaterial = IsAlphaVolumeWitnessMaterial(id);
+    if (VolumeDiagnosticsEnabled()) {
+      std::fprintf(stderr,
+                   "HDCYCLES_VOLUME_DIAGNOSTICS material=%s alpha_volume_witness_material_match=%s\n",
+                   id.GetText(),
+                   alphaVolumeWitnessMaterial ? "true" : "false");
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s alpha_volume_witness_material_match=%s",
+                id.GetText(),
+                alphaVolumeWitnessMaterial ? "true" : "false");
+    }
+    if (value.IsHolding<HdMaterialNetwork2>()) {
+      network = &value.UncheckedGet<HdMaterialNetwork2>();
+      if (DisplacementDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network2_nodes=%zu network2_terminals=%zu\n",
+                     id.GetText(),
+                     network->nodes.size(),
+                     network->terminals.size());
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network2_nodes=%zu network2_terminals=%zu",
+                  id.GetText(),
+                  network->nodes.size(),
+                  network->terminals.size());
+        for (const auto &terminalEntry : network->terminals) {
+          std::fprintf(stderr,
+                       "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network2_terminal=%s\n",
+                       id.GetText(),
+                       terminalEntry.first.GetText());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network2_terminal=%s",
+                    id.GetText(),
+                    terminalEntry.first.GetText());
+        }
+      }
+    }
+    else if (value.IsHolding<HdMaterialNetworkMap>()) {
+      const auto &networkOld = value.UncheckedGet<HdMaterialNetworkMap>();
+      if (VolumeDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_VOLUME_DIAGNOSTICS material=%s network_map_contexts=%zu network_map_terminals=%zu\n",
+                     id.GetText(),
+                     networkOld.map.size(),
+                     networkOld.terminals.size());
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s network_map_contexts=%zu network_map_terminals=%zu",
+                  id.GetText(),
+                  networkOld.map.size(),
+                  networkOld.terminals.size());
+        for (const auto &networkEntry : networkOld.map) {
+          std::fprintf(stderr,
+                       "HDCYCLES_VOLUME_DIAGNOSTICS material=%s network_map_context=%s nodes=%zu relationships=%zu primvars=%zu\n",
+                       id.GetText(),
+                       networkEntry.first.GetText(),
+                       networkEntry.second.nodes.size(),
+                       networkEntry.second.relationships.size(),
+                       networkEntry.second.primvars.size());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s network_map_context=%s nodes=%zu relationships=%zu primvars=%zu",
+                    id.GetText(),
+                    networkEntry.first.GetText(),
+                    networkEntry.second.nodes.size(),
+                    networkEntry.second.relationships.size(),
+                     networkEntry.second.primvars.size());
+        }
+      }
+      if (DisplacementDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network_map_contexts=%zu network_map_terminals=%zu\n",
+                     id.GetText(),
+                     networkOld.map.size(),
+                     networkOld.terminals.size());
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network_map_contexts=%zu network_map_terminals=%zu",
+                  id.GetText(),
+                  networkOld.map.size(),
+                  networkOld.terminals.size());
+        for (const auto &terminalEntry : networkOld.terminals) {
+          std::fprintf(stderr,
+                       "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network_map_terminal=%s\n",
+                       id.GetText(),
+                       terminalEntry.GetText());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network_map_terminal=%s",
+                    id.GetText(),
+                    terminalEntry.GetText());
+        }
+        for (const auto &networkEntry : networkOld.map) {
+          std::fprintf(stderr,
+                       "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network_map_context=%s nodes=%zu relationships=%zu primvars=%zu\n",
+                       id.GetText(),
+                       networkEntry.first.GetText(),
+                       networkEntry.second.nodes.size(),
+                       networkEntry.second.relationships.size(),
+                       networkEntry.second.primvars.size());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network_map_context=%s nodes=%zu relationships=%zu primvars=%zu",
+                    id.GetText(),
+                    networkEntry.first.GetText(),
+                    networkEntry.second.nodes.size(),
+                    networkEntry.second.relationships.size(),
+                    networkEntry.second.primvars.size());
+          for (const auto &relationship : networkEntry.second.relationships) {
+            const bool inputIsTerminal = std::find(networkOld.terminals.begin(),
+                                                   networkOld.terminals.end(),
+                                                   relationship.inputId) != networkOld.terminals.end();
+            std::fprintf(stderr,
+                         "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network_map_relationship context=%s inputId=%s inputName=%s outputId=%s outputName=%s inputIsTerminal=%s\n",
+                         id.GetText(),
+                         networkEntry.first.GetText(),
+                         relationship.inputId.GetText(),
+                         relationship.inputName.GetText(),
+                         relationship.outputId.GetText(),
+                         relationship.outputName.GetText(),
+                         inputIsTerminal ? "true" : "false");
+            std::fflush(stderr);
+            TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s network_map_relationship context=%s inputId=%s inputName=%s outputId=%s outputName=%s inputIsTerminal=%s",
+                      id.GetText(),
+                      networkEntry.first.GetText(),
+                      relationship.inputId.GetText(),
+                      relationship.inputName.GetText(),
+                      relationship.outputId.GetText(),
+                      relationship.outputName.GetText(),
+                      inputIsTerminal ? "true" : "false");
+          }
+        }
+      }
+      // In the case of only parameter updates, there is no need to waste time converting to a
+      // HdMaterialNetwork2, as supporting HdMaterialNetworkMap for parameters only is trivial.
+      if (!_nodes.empty() && !dirtyResource) {
+        for (const auto &networkEntry : networkOld.map) {
+          UpdateParameters(networkEntry.second);
+        }
+        _shader->tag_modified();
+      }
+      else {
+        networkConverted = std::make_unique<HdMaterialNetwork2>();
+#if PXR_VERSION >= 2205
+        *networkConverted = HdConvertToHdMaterialNetwork2(networkOld);
+#else
+        HdMaterialNetwork2ConvertFromHdMaterialNetworkMap(networkOld, networkConverted.get());
+#endif
+        if (DisplacementDiagnosticsEnabled()) {
+          std::fprintf(stderr,
+                       "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s converted_network_nodes=%zu converted_network_terminals=%zu\n",
+                       id.GetText(),
+                       networkConverted->nodes.size(),
+                       networkConverted->terminals.size());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s converted_network_nodes=%zu converted_network_terminals=%zu",
+                    id.GetText(),
+                    networkConverted->nodes.size(),
+                    networkConverted->terminals.size());
+          for (const auto &terminalEntry : networkConverted->terminals) {
+            std::fprintf(stderr,
+                         "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s converted_network_terminal=%s upstreamNode=%s upstreamOutput=%s\n",
+                         id.GetText(),
+                         terminalEntry.first.GetText(),
+                         terminalEntry.second.upstreamNode.GetText(),
+                         terminalEntry.second.upstreamOutputName.GetText());
+            std::fflush(stderr);
+            TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s converted_network_terminal=%s upstreamNode=%s upstreamOutput=%s",
+                      id.GetText(),
+                      terminalEntry.first.GetText(),
+                      terminalEntry.second.upstreamNode.GetText(),
+                      terminalEntry.second.upstreamOutputName.GetText());
+          }
+        }
+        CyclesVolumeCompatibilityParameters volumeParameters;
+        const bool volumeCompatibilityEligible =
+            IsEmptyNetwork(*networkConverted) ||
+            IsCyclesVolumeCompatibilityPlaceholder(*networkConverted);
+        const bool cyclesVolumeCompatibilityMaterial =
+            volumeCompatibilityEligible &&
+            GetCyclesVolumeCompatibilityParameters(sceneDelegate, id, &volumeParameters);
+        if (volumeCompatibilityEligible &&
+            (cyclesVolumeCompatibilityMaterial || alphaVolumeWitnessMaterial))
+        {
+          if (!cyclesVolumeCompatibilityMaterial) {
+            volumeParameters.density = GetAlphaVolumeWitnessDensity(sceneDelegate, id);
+          }
+          *networkConverted = MakeCyclesVolumeCompatibilityNetwork(id, volumeParameters);
+          if (VolumeDiagnosticsEnabled()) {
+            std::fprintf(stderr,
+                         "HDCYCLES_VOLUME_DIAGNOSTICS material=%s volume_compatibility_network_synthesized=true explicit=%s density=%g emissionStrength=%g temperatureEnabled=%s temperature=%g nodes=%zu terminals=%zu\n",
+                         id.GetText(),
+                         cyclesVolumeCompatibilityMaterial ? "true" : "false",
+                         volumeParameters.density,
+                         volumeParameters.emissionStrength,
+                         volumeParameters.useTemperature ? "true" : "false",
+                         volumeParameters.temperature,
+                         networkConverted->nodes.size(),
+                         networkConverted->terminals.size());
+            std::fflush(stderr);
+            TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s volume_compatibility_network_synthesized=true explicit=%s density=%g emissionStrength=%g temperatureEnabled=%s temperature=%g nodes=%zu terminals=%zu",
+                      id.GetText(),
+                      cyclesVolumeCompatibilityMaterial ? "true" : "false",
+                      volumeParameters.density,
+                      volumeParameters.emissionStrength,
+                      volumeParameters.useTemperature ? "true" : "false",
+                      volumeParameters.temperature,
+                      networkConverted->nodes.size(),
+                      networkConverted->terminals.size());
+          }
+        }
+        network = networkConverted.get();
+      }
+    }
+    else {
+      TF_RUNTIME_ERROR("Could not get a HdMaterialNetwork2.");
+    }
+
+    if (network) {
+      if (VolumeDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_VOLUME_DIAGNOSTICS material=%s network_nodes=%zu terminals=%zu dirtyResource=%s\n",
+                     id.GetText(),
+                     network->nodes.size(),
+                     network->terminals.size(),
+                     dirtyResource ? "true" : "false");
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s network_nodes=%zu terminals=%zu dirtyResource=%s",
+                  id.GetText(),
+                  network->nodes.size(),
+                  network->terminals.size(),
+                  dirtyResource ? "true" : "false");
+      }
+      if (!_nodes.empty() && !dirtyResource) {
+        UpdateParameters(*network);
+        _shader->tag_modified();
+      }
+      else {
+        if (PopulateShaderGraph(*network)) {
+          _shader->tag_modified();
+        }
+        else {
+          _nodes.clear();
+          _shader->set_graph(make_unique<ShaderGraph>());
+          _shader->set_displacement_method(DISPLACE_BUMP);
+          _shader->tag_modified();
+        }
+      }
+    }
+  }
+
+  if (_shader->is_modified()) {
+    _shader->tag_update(lock.scene);
+    static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
+  }
+
+  *dirtyBits = DirtyBits::Clean;
+}
+
+bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
+                                        const std::map<TfToken, VtValue> &parameters,
+                                        const SdfPath &nodePath)
+{
+  for (const auto &param : parameters) {
+    // OpenUSD 25.05 synthesizes `typeName:<param>` metadata entries inside
+    // HdMaterialNode2.parameters during HdMaterialNetworkMap conversion; they
+    // describe USD attribute types, not Cycles shader sockets.
+    if (param.first.GetString().rfind("typeName:", 0) == 0) {
+      continue;
+    }
+    VtValue value = param.second;
+
+    // See if the parameter name is in USDPreviewSurface terms, and needs to be converted
+    const UsdToCyclesMapping *inputMapping = nodeDesc.mapping;
+    std::string inputName = inputMapping ? inputMapping->parameterName(param.first, nullptr, &value) :
+                                           param.first.GetString();
+    if (nodeDesc.strict_native &&
+        !hdcycles_catalog::DecodeCyclesAuthoringName(inputName, &inputName))
+    {
+      TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                       "reason=invalid_encoded_parameter authored=%s",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeDesc.runtime_type.c_str(),
+                       param.first.GetText());
+      return false;
+    }
+
+    // Find the input to write the parameter value to
+    const SocketType *input = nullptr;
+    for (const SocketType &socket : nodeDesc.node->type->inputs) {
+      if ((nodeDesc.strict_native && socket.name.string() == inputName) ||
+          (!nodeDesc.strict_native &&
+           (string_iequals(socket.name.string(), inputName) || socket.ui_name == inputName)))
+      {
+        input = &socket;
+        break;
+      }
+    }
+
+    if (!input) {
+      TF_WARN("Could not find parameter '%s' on node '%s'",
+              param.first.GetText(),
+              nodePath.GetText());
+      if (DisplacementDiagnosticsEnabled() && IsDisplacementParameter(param.first)) {
+        std::fprintf(stderr,
+                     "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s parameter_missing_socket node=%s authored=%s mapped=%s value=%s type=%s\n",
+                     GetId().GetText(),
+                     nodePath.GetText(),
+                     param.first.GetText(),
+                     inputName.c_str(),
+                     DisplacementDiagnosticValue(value),
+                     value.GetTypeName().c_str());
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s parameter_missing_socket node=%s authored=%s mapped=%s value=%s type=%s",
+                  GetId().GetText(),
+                  nodePath.GetText(),
+                  param.first.GetText(),
+                  inputName.c_str(),
+                  DisplacementDiagnosticValue(value),
+                  value.GetTypeName().c_str());
+      }
+      if (nodeDesc.strict_native) {
+        std::fprintf(stderr,
+                     "HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                     "reason=missing_parameter_socket authored=%s decoded=%s\n",
+                     GetId().GetText(),
+                     nodePath.GetText(),
+                     nodeDesc.runtime_type.c_str(),
+                     param.first.GetText(),
+                     inputName.c_str());
+        std::fflush(stderr);
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                         "reason=missing_parameter_socket authored=%s decoded=%s",
+                         GetId().GetText(),
+                         nodePath.GetText(),
+                         nodeDesc.runtime_type.c_str(),
+                         param.first.GetText(),
+                         inputName.c_str());
+        return false;
+      }
+      continue;
+    }
+
+    if (DisplacementDiagnosticsEnabled() && IsDisplacementParameter(param.first)) {
+      std::fprintf(stderr,
+                   "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s parameter_apply node=%s authored=%s mapped=%s socket=%s value=%s type=%s\n",
+                   GetId().GetText(),
+                   nodePath.GetText(),
+                   param.first.GetText(),
+                   inputName.c_str(),
+                   input->name.string().c_str(),
+                   DisplacementDiagnosticValue(value),
+                   value.GetTypeName().c_str());
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s parameter_apply node=%s authored=%s mapped=%s socket=%s value=%s type=%s",
+                GetId().GetText(),
+                nodePath.GetText(),
+                param.first.GetText(),
+                inputName.c_str(),
+                input->name.string().c_str(),
+                DisplacementDiagnosticValue(value),
+                value.GetTypeName().c_str());
+    }
+
+    if (nodeDesc.strict_native) {
+      std::string diagnostic;
+      if (!TrySetNodeValue(nodeDesc.node, *input, value, &diagnostic)) {
+        std::fprintf(stderr,
+                     "HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                     "socket=%s expectedType=%d actualType=%s reason=%s\n",
+                     GetId().GetText(),
+                     nodePath.GetText(),
+                     nodeDesc.runtime_type.c_str(),
+                     input->name.string().c_str(),
+                     int(input->type),
+                     value.GetTypeName().c_str(),
+                     diagnostic.c_str());
+        std::fflush(stderr);
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                         "socket=%s expectedType=%d actualType=%s reason=%s",
+                         GetId().GetText(),
+                         nodePath.GetText(),
+                         nodeDesc.runtime_type.c_str(),
+                         input->name.string().c_str(),
+                         int(input->type),
+                         value.GetTypeName().c_str(),
+                         diagnostic.c_str());
+        return false;
+      }
+    }
+    else {
+      SetNodeValue(nodeDesc.node, *input, value);
+    }
+    if (inputName == "filename" && nodeDesc.node->type->name == "image_texture") {
+      std::string cyclesFilename = nodeDesc.node->get_string(*input).string();
+      const std::string materializedFilename = MaterializeHoudiniFsTexture(cyclesFilename);
+      if (materializedFilename != cyclesFilename) {
+        cyclesFilename = materializedFilename;
+        nodeDesc.node->set(*input, ustring(cyclesFilename));
+      }
+      SetImageTextureUdimTiles(nodeDesc.node, cyclesFilename, GetId(), nodePath);
+      LogTextureFilenameDiagnostic(GetId(),
+                                   nodePath,
+                                   param.first,
+                                   inputName,
+                                   param.second,
+                                   cyclesFilename);
+    }
+
+    if (DisplacementDiagnosticsEnabled() && IsDisplacementParameter(param.first)) {
+      std::fprintf(stderr,
+                   "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s parameter_applied node=%s authored=%s socket=%s\n",
+                   GetId().GetText(),
+                   nodePath.GetText(),
+                   param.first.GetText(),
+                   input->name.string().c_str());
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s parameter_applied node=%s authored=%s socket=%s",
+                GetId().GetText(),
+                nodePath.GetText(),
+                param.first.GetText(),
+                input->name.string().c_str());
+    }
+
+    if (param.first == TfToken("emissiveColor") &&
+        inputName == CyclesMaterialTokens->emissionColor.GetString() &&
+        IsNonzeroUsdPreviewEmission(value))
+    {
+      const SocketType *emissionStrengthInput = nullptr;
+      for (const SocketType &socket : nodeDesc.node->type->inputs) {
+        if (socket.ui_name == CyclesMaterialTokens->emissionStrength.GetString()) {
+          emissionStrengthInput = &socket;
+          break;
+        }
+      }
+      if (emissionStrengthInput) {
+        SetNodeValue(nodeDesc.node, *emissionStrengthInput, VtValue(1.0f));
+      }
+    }
+  }
+  return true;
+}
+
+void HdCyclesMaterial::UpdateParameters(const HdMaterialNetwork &network)
+{
+  for (const HdMaterialNode &nodeEntry : network.nodes) {
+    const SdfPath &nodePath = nodeEntry.path;
+
+    const auto nodeIt = _nodes.find(nodePath);
+    if (nodeIt == _nodes.end()) {
+      TF_RUNTIME_ERROR("Could not update parameters on missing node '%s'", nodePath.GetText());
+      continue;
+    }
+
+    UpdateParameters(nodeIt->second, nodeEntry.parameters, nodePath);
+  }
+}
+
+void HdCyclesMaterial::UpdateParameters(const HdMaterialNetwork2 &network)
+{
+  for (const auto &nodeEntry : network.nodes) {
+    const SdfPath &nodePath = nodeEntry.first;
+
+    const auto nodeIt = _nodes.find(nodePath);
+    if (nodeIt == _nodes.end()) {
+      TF_RUNTIME_ERROR("Could not update parameters on missing node '%s'", nodePath.GetText());
+      continue;
+    }
+
+    UpdateParameters(nodeIt->second, nodeEntry.second.parameters, nodePath);
+  }
+}
+
+bool HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
+                                         const HdMaterialNode2 &matNode,
+                                         const SdfPath &nodePath,
+                                         ShaderGraph *shaderGraph)
+{
+  for (const auto &connection : matNode.inputConnections) {
+    const TfToken &dstSocketName = connection.first;
+
+    const UsdToCyclesMapping *inputMapping = nodeDesc.mapping;
+    std::string inputName = inputMapping ? inputMapping->parameterName(dstSocketName, nullptr) :
+                                           dstSocketName.GetString();
+    if (nodeDesc.strict_native &&
+        !hdcycles_catalog::DecodeCyclesAuthoringName(inputName, &inputName))
+    {
+      TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                       "reason=invalid_encoded_input authored=%s",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeDesc.runtime_type.c_str(),
+                       dstSocketName.GetText());
+      return false;
+    }
+
+    // Find the input to connect to on the passed in node
+    ShaderInput *input = nullptr;
+    for (ShaderInput *in : nodeDesc.node->inputs) {
+      if ((nodeDesc.strict_native && in->socket_type.name.string() == inputName) ||
+          (!nodeDesc.strict_native &&
+           string_iequals(in->socket_type.name.string(), inputName)))
+      {
+        input = in;
+        break;
+      }
+    }
+
+    if (!input) {
+      TF_WARN("Ignoring connection on '%s.%s', input '%s' was not found",
+              nodePath.GetText(),
+              dstSocketName.GetText(),
+              dstSocketName.GetText());
+      if (nodeDesc.strict_native) {
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                         "reason=missing_connection_input authored=%s decoded=%s",
+                         GetId().GetText(),
+                         nodePath.GetText(),
+                         nodeDesc.runtime_type.c_str(),
+                         dstSocketName.GetText(),
+                         inputName.c_str());
+        return false;
+      }
+      continue;
+    }
+
+    // Now find the output to connect from
+    const auto &connectedNodes = connection.second;
+    if (connectedNodes.size() != 1) {
+      if (nodeDesc.strict_native) {
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                         "socket=%s reason=expected_one_connection actual=%zu",
+                         GetId().GetText(),
+                         nodePath.GetText(),
+                         nodeDesc.runtime_type.c_str(),
+                         inputName.c_str(),
+                         connectedNodes.size());
+        return false;
+      }
+      if (connectedNodes.empty()) {
+        continue;
+      }
+    }
+
+    // TODO: Hydra allows multiple connections of the same input
+    //       Unsure how to handle this in Cycles, so just use the first
+    if (connectedNodes.size() > 1) {
+      TF_WARN(
+          "Ignoring multiple connections to '%s.%s'", nodePath.GetText(), dstSocketName.GetText());
+    }
+
+    const SdfPath &upstreamNodePath = connectedNodes.front().upstreamNode;
+    const TfToken &upstreamOutputName = connectedNodes.front().upstreamOutputName;
+
+    const auto srcNodeIt = _nodes.find(upstreamNodePath);
+    if (srcNodeIt == _nodes.end()) {
+      TF_WARN("Ignoring connection from '%s.%s' to '%s.%s', node '%s' was not found",
+              upstreamNodePath.GetText(),
+              upstreamOutputName.GetText(),
+              nodePath.GetText(),
+              dstSocketName.GetText(),
+              upstreamNodePath.GetText());
+      if (nodeDesc.strict_native) {
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                         "socket=%s reason=missing_upstream_node upstream=%s",
+                         GetId().GetText(),
+                         nodePath.GetText(),
+                         nodeDesc.runtime_type.c_str(),
+                         inputName.c_str(),
+                         upstreamNodePath.GetText());
+        return false;
+      }
+      continue;
+    }
+
+    const UsdToCyclesMapping *outputMapping = srcNodeIt->second.mapping;
+    std::string outputName = outputMapping ? outputMapping->parameterName(upstreamOutputName, input) :
+                                            upstreamOutputName.GetString();
+    if (srcNodeIt->second.strict_native &&
+        !hdcycles_catalog::DecodeCyclesAuthoringName(outputName, &outputName))
+    {
+      TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                       "reason=invalid_encoded_output authored=%s",
+                       GetId().GetText(),
+                       upstreamNodePath.GetText(),
+                       srcNodeIt->second.runtime_type.c_str(),
+                       upstreamOutputName.GetText());
+      return false;
+    }
+
+    ShaderOutput *output = nullptr;
+    for (ShaderOutput *out : srcNodeIt->second.node->outputs) {
+      if ((srcNodeIt->second.strict_native && out->socket_type.name.string() == outputName) ||
+          (!srcNodeIt->second.strict_native &&
+           string_iequals(out->socket_type.name.string(), outputName)))
+      {
+        output = out;
+        break;
+      }
+    }
+
+    if (!output) {
+      TF_WARN("Ignoring connection from '%s.%s' to '%s.%s', output '%s' was not found",
+              upstreamNodePath.GetText(),
+              upstreamOutputName.GetText(),
+              nodePath.GetText(),
+              dstSocketName.GetText(),
+              upstreamOutputName.GetText());
+      if (nodeDesc.strict_native || srcNodeIt->second.strict_native) {
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s from=%s.%s to=%s.%s "
+                         "reason=missing_connection_output",
+                         GetId().GetText(),
+                         upstreamNodePath.GetText(),
+                         outputName.c_str(),
+                         nodePath.GetText(),
+                         inputName.c_str());
+        return false;
+      }
+      continue;
+    }
+
+    if (IsApprovedMaterialXScalarTextureBridge(
+            inputMapping, dstSocketName, outputMapping, upstreamOutputName, input))
+    {
+      SeparateColorNode *const separateNode = shaderGraph->create_node<SeparateColorNode>();
+      shaderGraph->connect(output, separateNode->input("Color"));
+      shaderGraph->connect(separateNode->output("Red"), input);
+      continue;
+    }
+
+    if ((nodeDesc.strict_native || srcNodeIt->second.strict_native) &&
+        output->socket_type.type != input->socket_type.type)
+    {
+      TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s from=%s.%s to=%s.%s "
+                       "reason=incompatible_socket_types outputType=%d inputType=%d",
+                       GetId().GetText(),
+                       upstreamNodePath.GetText(),
+                       outputName.c_str(),
+                       nodePath.GetText(),
+                       inputName.c_str(),
+                       int(output->socket_type.type),
+                       int(input->socket_type.type));
+      return false;
+    }
+
+    shaderGraph->connect(output, input);
+  }
+  return true;
+}
+
+bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
+{
+  _nodes.clear();
+
+  unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+  bool enable_true_displacement = false;
+  auto reject_graph = [&](const char *reason) -> bool {
+    std::fprintf(stderr,
+                 "HDCYCLES_MATERIAL_REJECTED material=%s catalog=%s reason=%s\n",
+                 GetId().GetText(),
+                 "e85000dd3f261bb720e6083267ef70aa89247db632e5364bf5e1d95932eada84",
+                 reason);
+    std::fflush(stderr);
+    TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s catalog=%s reason=%s",
+                     GetId().GetText(),
+                     "e85000dd3f261bb720e6083267ef70aa89247db632e5364bf5e1d95932eada84",
+                     reason);
+    _nodes.clear();
+    graph.reset();
+    return false;
+  };
+
+  // Iterate all the nodes first and build a complete but unconnected graph with parameters set
+  for (const auto &nodeEntry : networkMap.nodes) {
+    NodeDesc nodeDesc = {};
+    const SdfPath &nodePath = nodeEntry.first;
+
+    const auto nodeIt = _nodes.find(nodePath);
+    // Create new node only if it does not exist yet
+    if (nodeIt != _nodes.end()) {
+      nodeDesc = nodeIt->second;
+    }
+    else {
+      // E.g. cycles_principled_bsdf or UsdPreviewSurface
+      const std::string &nodeTypeId = nodeEntry.second.nodeTypeId.GetString();
+
+      std::string runtimeType;
+      const hdcycles_catalog::NativeIdentifierStatus identifierStatus =
+          hdcycles_catalog::ParseCyclesNodeIdentifier(nodeTypeId, &runtimeType);
+      if (identifierStatus == hdcycles_catalog::NativeIdentifierStatus::Invalid) {
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s "
+                         "reason=invalid_native_identifier nodeTypeId=%s",
+                         GetId().GetText(),
+                         nodePath.GetText(),
+                         nodeTypeId.c_str());
+        return reject_graph("invalid_native_identifier");
+      }
+
+      ustring cyclesType(nodeTypeId);
+      if (identifierStatus == hdcycles_catalog::NativeIdentifierStatus::Valid) {
+        nodeDesc.strict_native = true;
+        nodeDesc.runtime_type = runtimeType;
+        cyclesType = runtimeType;
+        nodeDesc.mapping = sUsdToCyles->findCycles(cyclesType);
+      }
+      else {
+        // Check if any remapping is needed (e.g. for USDPreviewSurface to Cycles nodes)
+        nodeDesc.mapping = sUsdToCyles->findUsd(nodeEntry.second.nodeTypeId);
+        if (nodeDesc.mapping) {
+          cyclesType = nodeDesc.mapping->nodeType();
+        }
+      }
+
+      if (DisplacementDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s node_create_attempt=%s nodeTypeId=%s cyclesType=%s\n",
+                     GetId().GetText(),
+                     nodePath.GetText(),
+                     nodeTypeId.c_str(),
+                     cyclesType.c_str());
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s node_create_attempt=%s nodeTypeId=%s cyclesType=%s",
+                  GetId().GetText(),
+                  nodePath.GetText(),
+                  nodeTypeId.c_str(),
+                  cyclesType.c_str());
+      }
+      if (cyclesType == "displacement") {
+        nodeDesc.node = graph->create_node<DisplacementNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (cyclesType == "image_texture") {
+        nodeDesc.node = graph->create_node<ImageTextureNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (cyclesType == "normal_map") {
+        nodeDesc.node = graph->create_node<NormalMapNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (cyclesType == "bump") {
+        nodeDesc.node = graph->create_node<BumpNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (cyclesType == "emission") {
+        nodeDesc.node = graph->create_node<EmissionNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (cyclesType == "mix_closure") {
+        nodeDesc.node = graph->create_node<MixClosureNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (cyclesType == "material_output") {
+        nodeDesc.node = graph->create_node<MixClosureNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (cyclesType == "principled_volume") {
+        nodeDesc.node = graph->create_node<PrincipledVolumeNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (cyclesType == "glass_bsdf") {
+        nodeDesc.node = graph->create_node<GlassBsdfNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+        if (NativeGlassDiagnosticsEnabled()) {
+          std::fprintf(stderr,
+                       "HDCYCLES_NATIVE_GLASS_DIAGNOSTICS event=ingested material=%s node=%s "
+                       "nodeTypeId=%s cyclesType=glass_bsdf\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeTypeId.c_str());
+          std::fflush(stderr);
+        }
+      }
+      else if (cyclesType == "principled_bsdf") {
+        nodeDesc.node = graph->create_node<PrincipledBsdfNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+        if (NativePrincipledDiagnosticsEnabled()) {
+          std::fprintf(stderr,
+                       "HDCYCLES_NATIVE_PRINCIPLED_DIAGNOSTICS event=ingested material=%s "
+                       "node=%s nodeTypeId=%s cyclesType=principled_bsdf\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeTypeId.c_str());
+          std::fflush(stderr);
+        }
+      }
+      else if (cyclesType == "displacement") {
+        nodeDesc.node = graph->create_node<DisplacementNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      // If it's a native Cycles' node-type, just do the lookup now.
+      else if (const NodeType *nodeType = NodeType::find(cyclesType)) {
+        nodeDesc.node = graph->create_node(nodeType);
+        _nodes.emplace(nodePath, nodeDesc);
+        if (DisplacementDiagnosticsEnabled() && cyclesType == "displacement") {
+          std::fprintf(stderr,
+                       "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s node_create_success=%s nodeTypeId=%s cyclesType=%s method=node_type_lookup\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeTypeId.c_str(),
+                       cyclesType.c_str());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s node_create_success=%s nodeTypeId=%s cyclesType=%s method=node_type_lookup",
+                    GetId().GetText(),
+                    nodePath.GetText(),
+                    nodeTypeId.c_str(),
+                    cyclesType.c_str());
+        }
+        if (VolumeDiagnosticsEnabled() && nodeDesc.strict_native) {
+          std::fprintf(stderr,
+                       "HDCYCLES_VOLUME_DIAGNOSTICS material=%s native_node=%s nodeTypeId=%s cyclesType=%s\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeTypeId.c_str(),
+                       cyclesType.c_str());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s native_node=%s nodeTypeId=%s cyclesType=%s",
+                    GetId().GetText(),
+                    nodePath.GetText(),
+                    nodeTypeId.c_str(),
+                    cyclesType.c_str());
+        }
+      }
+      else if (cyclesType == "displacement" &&
+               (nodeTypeId == "cycles_displacement" || nodeTypeId == "cycles:displacement" ||
+                nodeTypeId == "displacement"))
+      {
+        nodeDesc.node = graph->create_node<DisplacementNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+        if (DisplacementDiagnosticsEnabled()) {
+          std::fprintf(stderr,
+                       "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s node_create_success=%s nodeTypeId=%s cyclesType=%s method=direct_displacement_node\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeTypeId.c_str(),
+                       cyclesType.c_str());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s node_create_success=%s nodeTypeId=%s cyclesType=%s method=direct_displacement_node",
+                    GetId().GetText(),
+                    nodePath.GetText(),
+                    nodeTypeId.c_str(),
+                    cyclesType.c_str());
+        }
+      }
+      else {
+        if (DisplacementDiagnosticsEnabled()) {
+          std::fprintf(stderr,
+                       "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s node_create_failed=%s nodeTypeId=%s cyclesType=%s\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeTypeId.c_str(),
+                       cyclesType.c_str());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s node_create_failed=%s nodeTypeId=%s cyclesType=%s",
+                    GetId().GetText(),
+                    nodePath.GetText(),
+                    nodeTypeId.c_str(),
+                    cyclesType.c_str());
+        }
+        if (VolumeDiagnosticsEnabled()) {
+          std::fprintf(stderr,
+                       "HDCYCLES_VOLUME_DIAGNOSTICS material=%s node_create_failed=%s nodeTypeId=%s cyclesType=%s\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       nodeTypeId.c_str(),
+                       cyclesType.c_str());
+          std::fflush(stderr);
+          TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s node_create_failed=%s nodeTypeId=%s cyclesType=%s",
+                    GetId().GetText(),
+                    nodePath.GetText(),
+                    nodeTypeId.c_str(),
+                    cyclesType.c_str());
+        }
+        TF_RUNTIME_ERROR("Could not create node '%s'", nodePath.GetText());
+        if (nodeDesc.strict_native) {
+          return reject_graph("missing_native_node_type");
+        }
+        continue;
+      }
+      if (nodeDesc.node && nodeDesc.strict_native && NativeNodeDiagnosticsEnabled())
+      {
+        std::fprintf(stderr,
+                     "HDCYCLES_NATIVE_NODE_DIAGNOSTICS event=ingested material=%s node=%s "
+                     "nodeTypeId=%s cyclesType=%s\n",
+                     GetId().GetText(),
+                     nodePath.GetText(),
+                     nodeTypeId.c_str(),
+                     cyclesType.c_str());
+        std::fflush(stderr);
+      }
+    }
+
+    if (!UpdateParameters(nodeDesc, nodeEntry.second.parameters, nodePath)) {
+      return reject_graph("parameter_translation_failed");
+    }
+  }
+
+  // Now that all nodes have been constructed, iterate the network again and build up any
+  // connections between nodes
+  for (const auto &nodeEntry : networkMap.nodes) {
+    const SdfPath &nodePath = nodeEntry.first;
+
+    const auto nodeIt = _nodes.find(nodePath);
+    if (nodeIt == _nodes.end()) {
+      TF_RUNTIME_ERROR("Could not find node '%s' to connect", nodePath.GetText());
+      return reject_graph("connection_node_missing");
+    }
+
+    if (!UpdateConnections(nodeIt->second, nodeEntry.second, nodePath, graph.get())) {
+      return reject_graph("connection_translation_failed");
+    }
+  }
+
+  // Finally connect the terminals to the graph output (Surface, Volume, Displacement)
+  for (const auto &terminalEntry : networkMap.terminals) {
+    const TfToken &terminalName = terminalEntry.first;
+    const HdMaterialConnection2 &connection = terminalEntry.second;
+
+    const auto nodeIt = _nodes.find(connection.upstreamNode);
+    if (nodeIt == _nodes.end()) {
+      if (DisplacementDiagnosticsEnabled() && IsDisplacementTerminal(terminalName)) {
+        std::fprintf(stderr,
+                     "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal_upstream_node_missing=%s upstreamOutput=%s\n",
+                     GetId().GetText(),
+                     connection.upstreamNode.GetText(),
+                     connection.upstreamOutputName.GetText());
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal_upstream_node_missing=%s upstreamOutput=%s",
+                  GetId().GetText(),
+                  connection.upstreamNode.GetText(),
+                  connection.upstreamOutputName.GetText());
+      }
+      TF_RUNTIME_ERROR("Could not find terminal node '%s'", connection.upstreamNode.GetText());
+      return reject_graph("terminal_node_missing");
+    }
+
+    ShaderNode *const node = nodeIt->second.node;
+
+    const char *inputName = nullptr;
+    const char *outputName = nullptr;
+    std::string outputNameStorage;
+    if (terminalName == HdMaterialTerminalTokens->surface ||
+        terminalName == CyclesMaterialTokens->cyclesSurface)
+    {
+      inputName = "Surface";
+      // Legacy mapped nodes retain their compatibility default. Catalog-native nodes are
+      // resolved by exact socket type below rather than guessing a renderer socket name.
+      if (nodeIt->second.strict_native) {
+        outputName = nullptr;
+      }
+      else if (node->type->name == "add_closure" || node->type->name == "mix_closure") {
+        outputName = "Closure";
+      }
+      else if (node->type->name == "emission") {
+        outputName = "Emission";
+      }
+      else {
+        outputName = "BSDF";
+      }
+    }
+    else if (terminalName == HdMaterialTerminalTokens->displacement ||
+             terminalName == CyclesMaterialTokens->cyclesDisplacement)
+    {
+      inputName = "Displacement";
+      outputName = nodeIt->second.strict_native ? nullptr : "Displacement";
+    }
+    else if (terminalName == HdMaterialTerminalTokens->volume ||
+             terminalName == CyclesMaterialTokens->cyclesVolume)
+    {
+      inputName = "Volume";
+      outputName = nodeIt->second.strict_native ? nullptr : "Volume";
+    }
+
+    if (VolumeDiagnosticsEnabled()) {
+      std::fprintf(stderr,
+                   "HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal=%s upstreamNode=%s upstreamOutput=%s input=%s output=%s\n",
+                   GetId().GetText(),
+                   terminalName.GetText(),
+                   connection.upstreamNode.GetText(),
+                   connection.upstreamOutputName.GetText(),
+                   inputName ? inputName : "<null>",
+                   outputName ? outputName : "<null>");
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal=%s upstreamNode=%s upstreamOutput=%s input=%s output=%s",
+                GetId().GetText(),
+                terminalName.GetText(),
+                connection.upstreamNode.GetText(),
+                connection.upstreamOutputName.GetText(),
+                inputName ? inputName : "<null>",
+                outputName ? outputName : "<null>");
+    }
+    if (DisplacementDiagnosticsEnabled() && IsDisplacementTerminal(terminalName)) {
+      std::fprintf(stderr,
+                   "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal=%s upstreamNode=%s upstreamOutput=%s input=%s output=%s\n",
+                   GetId().GetText(),
+                   terminalName.GetText(),
+                   connection.upstreamNode.GetText(),
+                   connection.upstreamOutputName.GetText(),
+                   inputName ? inputName : "<null>",
+                   outputName ? outputName : "<null>");
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal=%s upstreamNode=%s upstreamOutput=%s input=%s output=%s",
+                GetId().GetText(),
+                terminalName.GetText(),
+                connection.upstreamNode.GetText(),
+                connection.upstreamOutputName.GetText(),
+                inputName ? inputName : "<null>",
+                outputName ? outputName : "<null>");
+    }
+
+    if (!connection.upstreamOutputName.IsEmpty()) {
+      outputNameStorage = connection.upstreamOutputName.GetString();
+      if (nodeIt->second.strict_native &&
+          !hdcycles_catalog::DecodeCyclesAuthoringName(outputNameStorage, &outputNameStorage))
+      {
+        return reject_graph("invalid_terminal_output_name");
+      }
+      outputName = outputNameStorage.c_str();
+    }
+
+    ShaderInput *const input = inputName ? graph->output()->input(inputName) : nullptr;
+    if (!input) {
+      if (VolumeDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_input_missing=%s requestedInput=%s\n",
+                     GetId().GetText(),
+                     terminalName.GetText(),
+                     inputName ? inputName : "<null>");
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_input_missing=%s requestedInput=%s",
+                  GetId().GetText(),
+                  terminalName.GetText(),
+                  inputName ? inputName : "<null>");
+      }
+      if (DisplacementDiagnosticsEnabled() && IsDisplacementTerminal(terminalName)) {
+        std::fprintf(stderr,
+                     "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal_input_missing=%s requestedInput=%s\n",
+                     GetId().GetText(),
+                     terminalName.GetText(),
+                     inputName ? inputName : "<null>");
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal_input_missing=%s requestedInput=%s",
+                  GetId().GetText(),
+                  terminalName.GetText(),
+                  inputName ? inputName : "<null>");
+      }
+      TF_RUNTIME_ERROR("Could not find terminal input '%s.%s'",
+                       connection.upstreamNode.GetText(),
+                       inputName ? inputName : "<null>");
+      return reject_graph("terminal_input_missing");
+    }
+
+    if (!connection.upstreamOutputName.IsEmpty() && nodeIt->second.mapping) {
+      outputNameStorage = nodeIt->second.mapping->parameterName(connection.upstreamOutputName, input, nullptr);
+      outputName = outputNameStorage.c_str();
+    }
+
+    ShaderOutput *output = nullptr;
+    if (nodeIt->second.strict_native) {
+      if (!outputName) {
+        for (ShaderOutput *candidate : node->outputs) {
+          if (candidate->socket_type.type == input->socket_type.type) {
+            if (output) {
+              return reject_graph("ambiguous_terminal_output");
+            }
+            output = candidate;
+          }
+        }
+        if (output) {
+          outputNameStorage = output->socket_type.name.string();
+          outputName = outputNameStorage.c_str();
+        }
+      }
+      else {
+        for (ShaderOutput *candidate : node->outputs) {
+          if (candidate->socket_type.name.string() == outputName) {
+            output = candidate;
+            break;
+          }
+        }
+      }
+    }
+    else {
+      output = outputName ? node->output(outputName) : nullptr;
+    }
+    if (!output) {
+      if (VolumeDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_output_missing=%s requestedOutput=%s node=%s\n",
+                     GetId().GetText(),
+                     terminalName.GetText(),
+                     outputName ? outputName : "<null>",
+                     connection.upstreamNode.GetText());
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_output_missing=%s requestedOutput=%s node=%s",
+                  GetId().GetText(),
+                  terminalName.GetText(),
+                  outputName ? outputName : "<null>",
+                  connection.upstreamNode.GetText());
+      }
+      if (DisplacementDiagnosticsEnabled() && IsDisplacementTerminal(terminalName)) {
+        std::fprintf(stderr,
+                     "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal_output_missing=%s requestedOutput=%s node=%s\n",
+                     GetId().GetText(),
+                     terminalName.GetText(),
+                     outputName ? outputName : "<null>",
+                     connection.upstreamNode.GetText());
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal_output_missing=%s requestedOutput=%s node=%s",
+                  GetId().GetText(),
+                  terminalName.GetText(),
+                  outputName ? outputName : "<null>",
+                  connection.upstreamNode.GetText());
+      }
+      TF_RUNTIME_ERROR("Could not find terminal output '%s.%s'",
+                       connection.upstreamNode.GetText(),
+                       outputName ? outputName : "<null>");
+      return reject_graph("terminal_output_missing");
+    }
+
+    if (nodeIt->second.strict_native && output->socket_type.type != input->socket_type.type) {
+      return reject_graph("terminal_socket_type_mismatch");
+    }
+
+    graph->connect(output, input);
+    if (IsDisplacementTerminal(terminalName)) {
+      const auto upstreamNodeEntry = networkMap.nodes.find(connection.upstreamNode);
+      if (upstreamNodeEntry != networkMap.nodes.end() &&
+          IsControlledNativeDisplacementNodeType(upstreamNodeEntry->second.nodeTypeId) &&
+          node->type->name == "displacement")
+      {
+        enable_true_displacement = true;
+      }
+    }
+    if (VolumeDiagnosticsEnabled()) {
+      std::fprintf(stderr,
+                   "HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_connected=%s input=%s output=%s\n",
+                   GetId().GetText(),
+                   terminalName.GetText(),
+                   inputName ? inputName : "<null>",
+                   outputName ? outputName : "<null>");
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_connected=%s input=%s output=%s",
+                GetId().GetText(),
+                terminalName.GetText(),
+                inputName ? inputName : "<null>",
+                outputName ? outputName : "<null>");
+    }
+    if (DisplacementDiagnosticsEnabled() && IsDisplacementTerminal(terminalName)) {
+      std::fprintf(stderr,
+                   "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal_connected=%s input=%s output=%s\n",
+                   GetId().GetText(),
+                   terminalName.GetText(),
+                   inputName ? inputName : "<null>",
+                   outputName ? outputName : "<null>");
+      std::fflush(stderr);
+      TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s terminal_connected=%s input=%s output=%s",
+                GetId().GetText(),
+                terminalName.GetText(),
+                 inputName ? inputName : "<null>",
+                 outputName ? outputName : "<null>");
+    }
+    const auto upstreamNetworkNodeIt = networkMap.nodes.find(connection.upstreamNode);
+    if (IsDisplacementTerminal(terminalName) &&
+        upstreamNetworkNodeIt != networkMap.nodes.end() &&
+        IsControlledNativeDisplacementNodeType(upstreamNetworkNodeIt->second.nodeTypeId))
+    {
+      const DisplacementMethod beforeMethod = _shader->get_displacement_method();
+      enable_true_displacement = true;
+      const DisplacementMethod afterMethod = _shader->get_displacement_method();
+      if (DisplacementDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s shader_displacement_method_propagated terminal=%s upstreamNode=%s nodeTypeId=%s before=%s after=%s\n",
+                     GetId().GetText(),
+                     terminalName.GetText(),
+                     connection.upstreamNode.GetText(),
+                     upstreamNetworkNodeIt->second.nodeTypeId.GetText(),
+                     DisplacementMethodName(beforeMethod),
+                     DisplacementMethodName(afterMethod));
+        std::fflush(stderr);
+        TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS material=%s shader_displacement_method_propagated terminal=%s upstreamNode=%s nodeTypeId=%s before=%s after=%s",
+                  GetId().GetText(),
+                  terminalName.GetText(),
+                  connection.upstreamNode.GetText(),
+                  upstreamNetworkNodeIt->second.nodeTypeId.GetText(),
+                  DisplacementMethodName(beforeMethod),
+                  DisplacementMethodName(afterMethod));
+      }
+    }
+  }
+
+  // Create the instanceId AOV output
+  {
+    const ustring instanceId(HdAovTokens->instanceId.GetString());
+
+    OutputAOVNode *aovNode = graph->create_node<OutputAOVNode>();
+    aovNode->set_name(instanceId);
+
+    AttributeNode *instanceIdNode = graph->create_node<AttributeNode>();
+    instanceIdNode->set_attribute(instanceId);
+
+    graph->connect(instanceIdNode->output("Fac"), aovNode->input("Value"));
+
+    const ustring elementId(HdAovTokens->elementId.GetString());
+
+    OutputAOVNode *elementAovNode = graph->create_node<OutputAOVNode>();
+    elementAovNode->set_name(elementId);
+
+    AttributeNode *elementIdNode = graph->create_node<AttributeNode>();
+    elementIdNode->set_attribute(elementId);
+
+    graph->connect(elementIdNode->output("Fac"), elementAovNode->input("Value"));
+  }
+
+  _shader->set_displacement_method(enable_true_displacement ? DISPLACE_TRUE : DISPLACE_BUMP);
+  _shader->set_graph(std::move(graph));
+  return true;
+}
+
+void HdCyclesMaterial::Finalize(HdRenderParam *renderParam)
+{
+  if (!_shader) {
+    return;
+  }
+
+  const SceneLock lock(renderParam);
+  const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
+
+  _nodes.clear();
+
+  if (!keep_nodes) {
+    lock.scene->delete_node(_shader);
+  }
+  _shader = nullptr;
+}
+
+void HdCyclesMaterial::Initialize(HdRenderParam *renderParam)
+{
+  if (_shader) {
+    return;
+  }
+
+  const SceneLock lock(renderParam);
+
+  _shader = lock.scene->create_node<Shader>();
+  _shader->name = GetId().GetString();
+  _shader->set_graph(make_unique<ShaderGraph>());
+}
+
+HDCYCLES_NAMESPACE_CLOSE_SCOPE

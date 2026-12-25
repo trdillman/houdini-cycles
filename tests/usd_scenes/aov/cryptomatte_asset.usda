@@ -1,0 +1,149 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/cycles_settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double focalLength = 42
+        float horizontalAperture = 24
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 6, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Mesh "LeftOuter" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-2.2, -1.1, 0), (-1.2, -1.1, 0), (-1.2, 1.1, 0), (-2.2, 1.1, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        string primvars:cryptomatte_asset = "hero_left" (interpolation = "constant")
+        rel material:binding = </World/Looks/LeftMaterial>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "LeftInner" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.0, -1.1, 0), (-0.2, -1.1, 0), (-0.2, 1.1, 0), (-1.0, 1.1, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        string primvars:cryptomatte_asset = "hero_left" (interpolation = "uniform")
+        rel material:binding = </World/Looks/LeftMaterial>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "RightInner" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.2, -1.1, 0), (1.0, -1.1, 0), (1.0, 1.1, 0), (0.2, 1.1, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        int primvars:cryptomatte_asset = 42 (interpolation = "constant")
+        rel material:binding = </World/Looks/RightMaterial>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "RightOuter" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(1.2, -1.1, 0), (2.2, -1.1, 0), (2.2, 1.1, 0), (1.2, 1.1, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        int primvars:cryptomatte_asset = 42 (interpolation = "uniform")
+        rel material:binding = </World/Looks/RightMaterial>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Scope "Looks"
+    {
+        def Material "LeftMaterial"
+        {
+            token outputs:surface.connect = </World/Looks/LeftMaterial/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.12, 0.05)
+                float inputs:roughness = 0.35
+                token outputs:surface
+            }
+        }
+        def Material "RightMaterial"
+        {
+            token outputs:surface.connect = </World/Looks/RightMaterial/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.2, 0.8)
+                float inputs:roughness = 0.55
+                token outputs:surface
+            }
+        }
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float intensity = 500
+        float radius = 2
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 4, 4, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}
+
+def Scope "Render"
+{
+    def Scope "Vars"
+    {
+        def RenderVar "color"
+        {
+            uniform token dataType = "color3f"
+            custom string driver:parameters:aov:name = "color"
+            uniform string sourceName = "color"
+            uniform token sourceType = "raw"
+        }
+        def RenderVar "cryptomatte_object"
+        {
+            uniform token dataType = "float4"
+            custom string driver:parameters:aov:name = "cryptomatte_object"
+            uniform string sourceName = "cryptomatte_object"
+            uniform token sourceType = "raw"
+        }
+        def RenderVar "cryptomatte_material"
+        {
+            uniform token dataType = "float4"
+            custom string driver:parameters:aov:name = "cryptomatte_material"
+            uniform string sourceName = "cryptomatte_material"
+            uniform token sourceType = "raw"
+        }
+        def RenderVar "cryptomatte_asset"
+        {
+            uniform token dataType = "float4"
+            custom string driver:parameters:aov:name = "cryptomatte_asset"
+            uniform string sourceName = "cryptomatte_asset"
+            uniform token sourceType = "raw"
+        }
+    }
+
+    def RenderProduct "product"
+    {
+        rel camera = </World/Camera>
+        string driver:parameters:husk:OpenEXR:compression = "zips"
+        rel orderedVars = [</Render/Vars/color>, </Render/Vars/cryptomatte_asset>, </Render/Vars/cryptomatte_material>, </Render/Vars/cryptomatte_object>]
+        token productName = "cryptomatte_asset.exr"
+        uniform token productType = "raster"
+        uniform int2 resolution = (160, 96)
+    }
+
+    def RenderSettings "cycles_settings"
+    {
+        rel camera = </World/Camera>
+        custom int cycles:samples = 32
+        rel products = </Render/product>
+        uniform int2 resolution = (160, 96)
+    }
+}

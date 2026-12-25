@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<menuDocument>
+  <menu>
+    <subMenu id="h.cycles_node_menu">
+      <label>Cycles</label>
+      <context><expression><![CDATA[
+node = kwargs.get("node")
+if node is not None and node.type().category().name() in ("Object", "Lop"):
+    return True
+while node is not None:
+    if node.type().category().name() == "Vop" and node.type().name() == "cycles::material_builder::1.0":
+        return True
+    node = node.parent()
+return False
+      ]]></expression></context>
+      <scriptItem id="h.cycles_create_direct_product_on_node"><label>Create Cycles Render Setup</label><context><networkCategory>Object</networkCategory></context><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.create_direct_product()]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_install_object_properties_on_node"><label>Add Cycles OBJ Properties</label><context><expression><![CDATA[
+node = kwargs.get("node")
+return node is not None and node.type().category().name() == "Object" and node.type().name() not in ("cycles::render_setup::3.0", "cycles::universal_light::1.0")
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.install_object_properties(node=kwargs.get("node"))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_remove_object_properties_on_node"><label>Remove Cycles OBJ Properties</label><context><expression><![CDATA[
+node = kwargs.get("node")
+return node is not None and node.type().category().name() == "Object" and node.userData("cycles_object_controls_version") is not None
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.remove_object_properties(node=kwargs.get("node"))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_create_assign_material_on_object"><label>Create &amp; Assign Cycles Material...</label><context><expression><![CDATA[
+node = kwargs.get("node")
+return node is not None and node.type().category().name() == "Object" and node.type().name() == "geo"
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.show_material_creator_for_object(kwargs)]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_texture_set_setup_on_node"><label>Texture Set Setup...</label><context><expression><![CDATA[
+node = kwargs.get("node")
+while node is not None:
+    if node.type().category().name() == "Vop" and node.type().name() == "cycles::material_builder::1.0":
+        return True
+    node = node.parent()
+return False
+          ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.IMPORT_TEXTURE_SET, kwargs))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_triplanar_setup_on_node"><label>Triplanar Setup</label><context><expression><![CDATA[
+return kwargs.get("node") is not None and kwargs["node"].type().name() == "cycles::image_texture::1.0"
+          ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.APPLY_TRIPLANAR, kwargs))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_preview_node_on_node"><label>Preview Node / Restore</label><context><expression><![CDATA[
+node = kwargs.get("node")
+while node is not None:
+    if node.type().category().name() == "Vop" and node.type().name() == "cycles::material_builder::1.0":
+        return True
+    node = node.parent()
+return False
+          ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.TOGGLE_PREVIEW, kwargs))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_direct_light_placer_on_node"><label>Place Cycles Light</label><context><expression><![CDATA[
+node = kwargs.get("node")
+if node is None or node.type().name() != "cycles::light::1.0":
+    return False
+from cycles_houdini import direct_light
+try:
+    return direct_light.resolve_reference(node).mode != "dome"
+except Exception:
+    return True
+      ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.activate_direct_light_placer(node=kwargs.get("node"))]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_direct_focus_picker_on_node"><label>Pick Cycles Camera Focus</label><context><expression><![CDATA[
+node = kwargs.get("node")
+return node is not None and (node.type().name().split("::", 1)[0] == "cam" or node.type().name() == "cycles::render_setup::3.0")
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.activate_direct_focus_picker(node=kwargs.get("node"))]]></scriptCode></scriptItem>
+      <subMenu id="h.cycles_node_solaris_compatibility">
+        <label>Legacy Solaris Compatibility</label>
+        <context><networkCategory>Lop</networkCategory></context>
+        <scriptItem id="h.cycles_install_object_controls_on_node"><label>Add Legacy Solaris Geometry Controls</label><context><expression><![CDATA[
+return kwargs.get("node") is not None and kwargs["node"].type().name().split("::", 1)[0] == "rendergeometrysettings"
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import geometry_settings_bridge
+geometry_settings_bridge.install_cycles_geometry_controls_on_context(kwargs)]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_create_assign_material_on_node"><label>Create / Assign Legacy Solaris Material</label><context><networkCategory>Lop</networkCategory></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.execute_material_action(material_workflow.MaterialActionRequest(material_workflow.MaterialAction.CREATE_ASSIGN, kwargs))]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_edit_material_on_node"><label>Legacy Solaris Material Creator...</label><context><networkCategory>Lop</networkCategory></context><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.show_material_creator(location="solaris")]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_light_placer_on_node"><label>Legacy Solaris Light Placer</label><context><expression><![CDATA[
+return kwargs.get("node") is not None and kwargs["node"].type().name() == "cycles::universal_light::1.0"
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.activate_light_placer(node=kwargs.get("node"))]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_focus_picker_on_node"><label>Legacy Solaris Focus Picker</label><context><expression><![CDATA[
+node = kwargs.get("node")
+return node is not None and (node.type().name().split("::", 1)[0] == "camera" or node.type().name() == "cycles::render_setup::2.0")
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.activate_focus_picker()]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_install_light_controls_on_node"><label>Install Legacy Solaris Light Controls</label><context><expression><![CDATA[
+return kwargs.get("node") is not None and kwargs["node"].type().name().split("::", 1)[0] in ("light", "distantlight", "domelight")
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import light_settings_bridge
+light_settings_bridge.install_cycles_light_controls_on_context(kwargs)]]></scriptCode></scriptItem>
+        <scriptItem id="h.cycles_install_camera_controls_on_node"><label>Install Legacy Solaris Camera Controls</label><context><expression><![CDATA[
+return kwargs.get("node") is not None and kwargs["node"].type().name().split("::", 1)[0] == "camera"
+        ]]></expression></context><scriptCode><![CDATA[from cycles_houdini import camera_settings_bridge
+camera_settings_bridge.install_cycles_camera_controls_on_context(kwargs)]]></scriptCode></scriptItem>
+      </subMenu>
+    </subMenu>
+  </menu>
+</menuDocument>

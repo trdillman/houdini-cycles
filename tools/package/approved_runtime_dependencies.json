@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "runtime_set_id": "ia-alpha-windows-houdini-20.5.278",
+  "houdini_version": "20.5.278",
+  "renderer": "HdCyclesPlugin",
+  "approved_runtime_sets": [
+    {
+      "id": "ia_alpha_disp017_coherent_h205",
+      "status": "fixture_scoped_alpha_lock_candidate",
+      "runtime_manifest": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/artifacts/runtime_manifests/20.5.278/ia_alpha_disp017_coherent_h205_runtime.json",
+      "stage_root": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/artifacts/runtime_stage/ia_alpha_disp017_coherent_h205",
+      "package_json": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/artifacts/runtime_stage/ia_alpha_disp017_coherent_h205/cycles_houdini.json",
+      "source_branch": "task/IA-ALPHA-DISP-017-controlled-material-resource-delivery",
+      "source_commit": "fc7966360d981b9e7bb91c5903c5f9734c5eb5f8",
+      "binaries": [
+        {
+          "name": "hdCycles.dll",
+          "relative_path": "usd_plugins/hydra/hdCycles.dll",
+          "sha256": "1107f35caded3ddf56e6a74050bbe2acabbea7b23d60d2dd9495f9713d0b6a06"
+        },
+        {
+          "name": "hdCyclesDiscovery.dll",
+          "relative_path": "usd_plugins/hydra/hdCyclesDiscovery.dll",
+          "sha256": "2573c241fb591fc82a218fa301cf93c8cadf1785df7a3966d1eefdb99e94f061"
+        }
+      ],
+      "approved_for": [
+        "fixture-scoped alpha lock replay",
+        "package-local husk smoke tests",
+        "three approved DISP-017 feature-lock candidate fixtures"
+      ],
+      "nonclaims": [
+        "No broad Alpha release readiness",
+        "No production readiness",
+        "No displacement support claim",
+        "No broad MaterialX or AOV semantics claim"
+      ]
+    }
+  ],
+  "dependency_roots": [
+    {
+      "name": "primary_precompiled_root",
+      "path": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/artifacts/cache/task-approved-deps/ia-alpha-gpu-ipr-013/coherent-precompiled/windows_x64",
+      "status": "approved_for_current_runtime_set"
+    },
+    {
+      "name": "fmt_dir",
+      "path": "J:/Users/Tyler/blender-5.1-source/blender-1/lib/windows_x64/fmt/lib/cmake/fmt",
+      "status": "approved_for_current_runtime_set"
+    },
+    {
+      "name": "legacy_runtime_chain_source",
+      "path": "C:/Users/Tyler/Downloads/cycles_houdini_agent_ops_package_v2/artifacts/runtime_stage/ia_alpha_pkg_001_disp014_v3/bin",
+      "status": "approved_for_current_runtime_set",
+      "note": "Legacy runtime chain required for Houdini to list HdCyclesPlugin without unsupported."
+    }
+  ]
+}

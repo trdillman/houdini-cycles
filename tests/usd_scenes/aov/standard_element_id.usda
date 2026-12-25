@@ -1,0 +1,89 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/World/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 40
+        float verticalAperture = 20
+        float2 clippingRange = (0.1, 100)
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 6, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Emitter"
+        {
+            token outputs:surface.connect = </World/Looks/Emitter/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.05, 0.05, 0.05)
+                color3f inputs:emissiveColor = (1, 1, 1)
+                float inputs:roughness = 1
+                token outputs:surface
+            }
+        }
+    }
+
+    def Mesh "ThreeFaces"
+    {
+        int[] faceVertexCounts = [4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        point3f[] points = [
+            (-1.7, -0.55, 0), (-0.7, -0.55, 0), (-0.7, 0.55, 0), (-1.7, 0.55, 0),
+            (-0.5, -0.55, 0), (0.5, -0.55, 0), (0.5, 0.55, 0), (-0.5, 0.55, 0),
+            (0.7, -0.55, 0), (1.7, -0.55, 0), (1.7, 0.55, 0), (0.7, 0.55, 0)
+        ]
+        rel material:binding = </World/Looks/Emitter>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Scope "Render"
+    {
+        def RenderSettings "Settings"
+        {
+            rel camera = </World/Camera>
+            rel products = </World/Render/Product>
+            int2 resolution = (192, 96)
+        }
+
+        def RenderProduct "Product"
+        {
+            token productType = "raster"
+            token productName = "standard_element_id.exr"
+            rel orderedVars = [
+                </World/Render/Vars/color>,
+                </World/Render/Vars/elementId>
+            ]
+        }
+
+        def Scope "Vars"
+        {
+            def RenderVar "color"
+            {
+                token dataType = "color3f"
+                string driver:parameters:aov:name = "color"
+                string sourceName = "color"
+                token sourceType = "raw"
+            }
+
+            def RenderVar "elementId"
+            {
+                token dataType = "int"
+                string driver:parameters:aov:name = "elementId"
+                string sourceName = "elementId"
+                token sourceType = "raw"
+            }
+        }
+    }
+}

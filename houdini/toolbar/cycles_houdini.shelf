@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+  <shelfSet name="cycles_houdini" label="Cycles">
+    <memberToolshelf name="Cycles"/>
+  </shelfSet>
+
+  <toolshelf name="Cycles" label="Cycles">
+    <memberTool name="cycles_houdini_direct_product"/>
+    <memberTool name="cycles_houdini_direct_ipr_panel"/>
+    <memberTool name="cycles_houdini_direct_light"/>
+    <memberTool name="cycles_houdini_direct_light_placer"/>
+    <memberTool name="cycles_houdini_direct_focus_picker"/>
+    <memberTool name="cycles_houdini_install_object_controls"/>
+    <memberTool name="cycles_houdini_material_creator"/>
+    <memberTool name="cycles_houdini_guided_demo"/>
+    <memberTool name="cycles_houdini_smoke_fire_gallery"/>
+    <memberTool name="cycles_houdini_particles_points_gallery"/>
+  </toolshelf>
+
+  <tool name="cycles_houdini_direct_product" label="Cycles Render Setup" icon="Cycles_RenderSetup.svg">
+    <helpText>Create or focus the connected OBJ, MAT, and OUT Cycles renderer product.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+product_shell.create_direct_product()
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_direct_ipr_panel" label="Cycles IPR" icon="Cycles_IPR.svg">
+    <helpText>Open the dedicated Cycles workspace and start direct IPR. The status pane reports renderer, device, lifecycle, sample, AOV, and region state.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+product_shell.open_cycles_workspace(start_ipr=True)
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_direct_light" label="Cycles Light" icon="Cycles_Light.svg">
+    <helpText>Create the direct Cycles Light Object used by the canonical OBJ/SOP/MAT renderer workflow.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+product_shell.create_direct_light()
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_direct_light_placer" label="Light Placer" icon="Cycles_Placer.svg">
+    <helpText>Place the selected Cycles Light by clicking the surface it should light. Select exactly one Cycles Light first; dome lighting has no position to place.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+try:
+    product_shell.activate_direct_light_placer()
+except (ValueError, RuntimeError) as failure:
+    # Both entry points state their own precondition ("Select exactly one Cycles
+    # Light before placement"). From the OP menu a node is always under the
+    # cursor, so the raise is unreachable; from a shelf button it is the normal
+    # way to be told what to select, and a traceback window is the wrong way to
+    # say it.
+    hou.ui.displayMessage(str(failure), severity=hou.severityType.Message)
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_direct_focus_picker" label="Focus Picker" icon="Cycles_Focus.svg">
+    <helpText>Set the bound camera's focus distance by clicking the surface that should be in focus.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+try:
+    product_shell.activate_direct_focus_picker()
+except (ValueError, RuntimeError) as failure:
+    hou.ui.displayMessage(str(failure), severity=hou.severityType.Message)
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_install_object_controls" label="+OBJ Properties" icon="Cycles_Object.svg">
+    <helpText>Add Cycles visibility, subdivision, motion, ID, linking, and Cryptomatte controls to selected Object nodes.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+product_shell.install_object_properties()
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_material_creator" label="Cycles Material Creator..." icon="Cycles_Material.svg">
+    <toolSubmenu>Cycles</toolSubmenu>
+    <helpText>Create, assign, and edit an editable native Cycles material under /mat.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import material_workflow
+material_workflow.show_material_creator_from_tool(kwargs)
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_guided_demo" label="Cycles Guided Studio" icon="Cycles_Guided.svg">
+    <helpText>Open the Cycles Guided Studio for OBJ/SOP/MAT/OUT authoring, Scene Viewer IPR, AOV selection, and EXR final renders.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+product_shell.open_structural_studio()
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_smoke_fire_gallery" label="Smoke &amp; Fire Gallery" icon="Cycles_SmokeGallery.svg">
+    <helpText>Open the Smoke, Fire and VDB gallery: Pyro fire and smoke, a procedural cloud and a VDB modelled from a mesh, each with a Cycles Principled Volume.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+product_shell.open_smoke_fire_gallery()
+]]></script>
+  </tool>
+  <tool name="cycles_houdini_particles_points_gallery" label="Particles &amp; Points Gallery" icon="Cycles_ParticlesGallery.svg">
+    <helpText>Open the Particles and Points gallery: a POP fountain, a POP wind swarm, a Vellum grain pile and a point-cloud scan, rendered as Cycles points sized by pscale.</helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import product_shell
+product_shell.open_particles_points_gallery()
+]]></script>
+  </tool>
+</shelfDocument>

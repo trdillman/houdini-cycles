@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mainMenu>
+  <menuBar>
+    <subMenu id="render_menu">
+      <subMenu id="render_create_submenu">
+        <scriptItem id="h.create_cycles_direct">
+          <label>Cycles Render Setup</label>
+          <scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.create_direct_product()]]></scriptCode>
+        </scriptItem>
+      </subMenu>
+    </subMenu>
+    <subMenu id="cycles_houdini_menu">
+      <label>Cycles</label>
+      <insertBefore>help_menu</insertBefore>
+      <scriptItem id="cycles_houdini_create_direct_product"><label>Create Cycles Render Setup</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.create_direct_product()]]></scriptCode></scriptItem>
+      <scriptItem id="h.cycles_houdini.open_panel"><label>Open IPR</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.open_cycles_workspace(start_ipr=True)]]></scriptCode></scriptItem>
+      <separatorItem id="cycles_houdini_menu_sep_direct" />
+      <scriptItem id="cycles_houdini_install_object_properties"><label>Add Cycles OBJ Properties</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.install_object_properties()]]></scriptCode></scriptItem>
+      <scriptItem id="cycles_houdini_remove_object_properties"><label>Remove Cycles OBJ Properties</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.remove_object_properties()]]></scriptCode></scriptItem>
+      <scriptItem id="cycles_houdini_create_direct_light"><label>Create Cycles Light</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.create_direct_light()]]></scriptCode></scriptItem>
+      <subMenu id="cycles_houdini_materials_menu"><label>Materials</label>
+        <scriptItem id="cycles_houdini_material_creator"><label>Create Cycles Material...</label><scriptCode><![CDATA[from cycles_houdini import material_workflow
+material_workflow.show_material_creator()]]></scriptCode></scriptItem>
+      </subMenu>
+      <separatorItem id="cycles_houdini_menu_sep_help" />
+      <subMenu id="cycles_houdini_help_menu"><label>Help &amp; Learning</label>
+        <scriptItem id="cycles_houdini_guided_demo"><label>Open Guided Studio</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.open_structural_studio()]]></scriptCode></scriptItem>
+        <scriptItem id="cycles_houdini_smoke_fire_gallery"><label>Open Smoke &amp; Fire Gallery</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.open_smoke_fire_gallery()]]></scriptCode></scriptItem>
+        <scriptItem id="cycles_houdini_particles_points_gallery"><label>Open Particles &amp; Points Gallery</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.open_particles_points_gallery()]]></scriptCode></scriptItem>
+        <scriptItem id="cycles_houdini_user_guide"><label>User Guide</label><scriptCode><![CDATA[from cycles_houdini import artist_tools
+artist_tools.open_cycles_help('guide')]]></scriptCode></scriptItem>
+        <scriptItem id="cycles_houdini_quick_start"><label>Quick Start</label><scriptCode><![CDATA[from cycles_houdini import artist_tools
+artist_tools.open_cycles_help('quickstart')]]></scriptCode></scriptItem>
+        <scriptItem id="cycles_houdini_known_limitations"><label>Known Limitations</label><scriptCode><![CDATA[from cycles_houdini import artist_tools
+artist_tools.open_cycles_help('limitations')]]></scriptCode></scriptItem>
+        <scriptItem id="cycles_houdini_about"><label>About Cycles for Houdini</label><scriptCode><![CDATA[from cycles_houdini import about_support
+about_support.show_about()]]></scriptCode></scriptItem>
+      </subMenu>
+      <separatorItem id="cycles_houdini_menu_sep_compatibility" />
+      <subMenu id="cycles_houdini_solaris_compatibility">
+        <label>Legacy Solaris Compatibility</label>
+        <scriptItem id="cycles_houdini_migrate_to_direct"><label>Migrate to Direct Cycles</label><scriptCode><![CDATA[from cycles_houdini import product_shell
+product_shell.migrate_to_direct_cycles()]]></scriptCode></scriptItem>
+        <scriptItem id="cycles_houdini_render_controls_menu"><label>Open Legacy Solaris Controls...</label><scriptCode><![CDATA[from cycles_houdini import render_controls_panel
+render_controls_panel.open_render_controls_panel(docked=True)]]></scriptCode></scriptItem>
+      </subMenu>
+    </subMenu>
+  </menuBar>
+</mainMenu>

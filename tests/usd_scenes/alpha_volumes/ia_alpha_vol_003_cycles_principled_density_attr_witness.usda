@@ -1,0 +1,54 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double focalLength = 45
+        float horizontalAperture = 20.955
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 0.939693, 0.342020, 0), (0, -0.342020, 0.939693, 0), (0, 0.35, 3.0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "NativeCyclesPrincipledVolume"
+        {
+            token outputs:volume.connect = </World/Looks/NativeCyclesPrincipledVolume/VolumeShader.outputs:Volume>
+
+            def Shader "VolumeShader"
+            {
+                uniform token info:id = "cycles_principled_volume"
+                color3f inputs:Color = (0.85, 0.92, 1.0)
+                float inputs:Density = 8.0
+                string inputs:density_attribute = "density"
+                token outputs:Volume
+            }
+        }
+    }
+
+    def Volume "TinyDensity"
+    {
+        rel field:density = </World/TinyDensity/density>
+        rel material:binding = </World/Looks/NativeCyclesPrincipledVolume>
+
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @ia_alpha_vol_001_tiny_density.vdb@
+            token fieldName = "density"
+        }
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float inputs:intensity = 25000
+        float inputs:radius = 2.0
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-1.2, 2.2, 2.0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}

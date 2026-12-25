@@ -1,0 +1,79 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/World/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double focalLength = 35
+        float horizontalAperture = 20.955
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0.35, 5, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Mesh "AovQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(-1.2, -0.8, 0.0), (1.2, -0.8, 0.0), (1.2, 0.8, 0.0), (-1.2, 0.8, 0.0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+        color3f[] primvars:displayColor = [(0.25, 0.65, 0.95), (0.25, 0.65, 0.95), (0.25, 0.65, 0.95), (0.25, 0.65, 0.95)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+    }
+
+    def RectLight "AreaKey"
+    {
+        float inputs:intensity = 500
+        float width = 4
+        float height = 3
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 3, 3.5, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Render"
+    {
+        def RenderSettings "Settings"
+        {
+            rel camera = </World/Camera>
+            rel products = </World/Render/ProductDiffuseColor>
+        }
+
+        def RenderProduct "ProductDiffuseColor"
+        {
+            token productType = "raster"
+            token productName = "ia_alpha_aov_output_smoke_001_diffuse_color_render_var.exr"
+            rel orderedVars = [
+                </World/Render/Vars/color>,
+                </World/Render/Vars/diffuse_color>
+            ]
+        }
+
+        def Scope "Vars"
+        {
+            def RenderVar "color"
+            {
+                token dataType = "color3f"
+                string driver:parameters:aov:name = "color"
+                string sourceName = "color"
+                token sourceType = "raw"
+            }
+
+            def RenderVar "diffuse_color"
+            {
+                token dataType = "color3f"
+                string driver:parameters:aov:name = "diffuse_color"
+                string sourceName = "diffuse_color"
+                token sourceType = "raw"
+            }
+        }
+    }
+}

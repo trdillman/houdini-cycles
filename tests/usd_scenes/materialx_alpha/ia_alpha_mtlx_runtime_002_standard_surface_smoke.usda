@@ -1,0 +1,112 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "IA-ALPHA-MTLX-RUNTIME-002 controlled MaterialX Standard Surface runtime smoke. No broad MaterialX support or material correctness claim."
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 42
+        float horizontalAperture = 20.955
+        float verticalAperture = 11.787
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0.35, 5.8, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "MaterialXStandardSurface"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/MaterialXStandardSurface/StandardSurface.outputs:out>
+            token outputs:surface.connect = </World/Looks/MaterialXStandardSurface/StandardSurface.outputs:out>
+
+            def Shader "StandardSurface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/MaterialXStandardSurface/BaseColorTexture.outputs:out>
+                float inputs:specular_roughness = 0.42
+                float inputs:metalness = 0.18
+                token outputs:out
+            }
+
+            def Shader "BaseColorTexture"
+            {
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @../materials_alpha/textures/aft001_base_color_checker.png@
+                token inputs:signature = "color3"
+                color3f outputs:out
+            }
+        }
+
+        def Material "UsdPreviewSurfaceControl"
+        {
+            token outputs:surface.connect = </World/Looks/UsdPreviewSurfaceControl/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.18, 0.18, 0.18)
+                color3f inputs:diffuseColor.connect = </World/Looks/UsdPreviewSurfaceControl/BaseColorTexture.outputs:rgb>
+                float inputs:roughness = 0.42
+                float inputs:metallic = 0.18
+                token outputs:surface
+            }
+
+            def Shader "BaseColorTexture"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @../materials_alpha/textures/aft001_base_color_checker.png@
+                token inputs:sourceColorSpace = "sRGB"
+                float2 inputs:st.connect = </World/Looks/UsdPreviewSurfaceControl/UVReader.outputs:result>
+                token inputs:wrapS = "repeat"
+                token inputs:wrapT = "repeat"
+                float3 outputs:rgb
+            }
+
+            def Shader "UVReader"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+        }
+    }
+
+    def Mesh "MaterialXQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(-2.8, -1.0, 0), (-0.25, -1.0, 0), (-0.25, 1.0, 0), (-2.8, 1.0, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "varying"
+        )
+        rel material:binding = </World/Looks/MaterialXStandardSurface>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "PreviewControlQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(0.25, -1.0, 0), (2.8, -1.0, 0), (2.8, 1.0, 0), (0.25, 1.0, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "varying"
+        )
+        rel material:binding = </World/Looks/UsdPreviewSurfaceControl>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float intensity = 900
+        float radius = 1.2
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (1.5, 3.2, 3.6, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}

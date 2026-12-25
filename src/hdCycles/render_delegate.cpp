@@ -1,0 +1,1280 @@
+/* SPDX-FileCopyrightText: 2022 NVIDIA Corporation
+ * SPDX-FileCopyrightText: 2022 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "render_delegate.h"
+#include "camera.h"
+#include "curves.h"
+#include "field.h"
+#include "instancer.h"
+#include "light.h"
+#include "material.h"
+#include "mesh.h"
+#include "node_util.h"
+#include "pointcloud.h"
+#include "render_buffer.h"
+#include "render_pass.h"
+#include "session.h"
+#include "volume.h"
+#include "scene/film.h"
+#include "scene/integrator.h"
+#include "scene/scene.h"
+#include "session/session.h"
+
+#include <pxr/base/tf/getenv.h>
+#include <pxr/base/tf/stringUtils.h>
+#include <pxr/imaging/hd/extComputation.h>
+#include <pxr/imaging/hd/renderIndex.h>
+#include <pxr/imaging/hd/renderSettings.h>
+#include <pxr/imaging/hd/utils.h>
+#include <pxr/imaging/hgi/tokens.h>
+
+#include <cctype>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+
+HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+TF_DEFINE_PUBLIC_TOKENS(HdCyclesRenderSettingsTokens, HD_CYCLES_RENDER_SETTINGS_TOKENS);
+
+// clang-format off
+TF_DEFINE_PRIVATE_TOKENS(_tokens,
+    (cycles)
+    (openvdbAsset)
+);
+// clang-format on
+
+namespace {
+
+const TfToken kEmissionAov("emission");
+const TfToken kPositionAov("position");
+const TfToken kVolumeAov("volume");
+const TfToken kAoAov("ao");
+const TfToken kDiffuseColorAov("diffuse_color");
+const TfToken kGlossyColorAov("glossy_color");
+const TfToken kDiffuseDirectAov("diffuse_direct");
+const TfToken kDiffuseIndirectAov("diffuse_indirect");
+const TfToken kGlossyDirectAov("glossy_direct");
+const TfToken kGlossyIndirectAov("glossy_indirect");
+const TfToken kRoughnessAov("roughness");
+const TfToken kSampleCountAov("sample_count");
+const TfToken kMotionAov("motion");
+const TfToken kCryptomatteObjectAov("cryptomatte_object");
+const TfToken kCryptomatteObject01Aov("cryptomatte_object01");
+const TfToken kCryptomatteMaterialAov("cryptomatte_material");
+const TfToken kCryptomatteMaterial01Aov("cryptomatte_material01");
+const TfToken kCryptomatteAssetAov("cryptomatte_asset");
+const TfToken kCryptomatteAsset01Aov("cryptomatte_asset01");
+
+const TfTokenVector kSupportedRPrimTypes = {
+    HdPrimTypeTokens->basisCurves,
+    HdPrimTypeTokens->mesh,
+    HdPrimTypeTokens->points,
+#ifdef WITH_OPENVDB
+    HdPrimTypeTokens->volume,
+#endif
+};
+
+const TfTokenVector kSupportedSPrimTypes = {
+    HdPrimTypeTokens->camera,
+    HdPrimTypeTokens->material,
+    HdPrimTypeTokens->diskLight,
+    HdPrimTypeTokens->distantLight,
+    HdPrimTypeTokens->domeLight,
+    HdPrimTypeTokens->rectLight,
+    HdPrimTypeTokens->sphereLight,
+    HdPrimTypeTokens->extComputation,
+};
+
+const TfTokenVector kSupportedBPrimTypes = {
+    HdPrimTypeTokens->renderBuffer,
+    HdPrimTypeTokens->renderSettings,
+#ifdef WITH_OPENVDB
+    _tokens->openvdbAsset,
+#endif
+};
+
+bool VolumeDiagnosticsEnabled()
+{
+  const std::string value = TfGetenv("HDCYCLES_VOLUME_DIAGNOSTICS");
+  return !value.empty() && value[0] != '0';
+}
+
+bool GpuDiagnosticsEnabled()
+{
+  const std::string value = TfGetenv("HDCYCLES_GPU_DIAGNOSTICS");
+  return !value.empty() && value[0] != '0';
+}
+
+std::string GetDeviceId(const HdRenderSettingsMap &settings)
+{
+  const HdRenderSettingsMap::const_iterator it = settings.find(HdCyclesRenderSettingsTokens->deviceId);
+  if (it == settings.end()) {
+    return TfGetenv("CYCLES_DEVICE_ID");
+  }
+  return VtValue::Cast<std::string>(it->second).GetWithDefault(std::string());
+}
+
+std::string GetDeviceType(const HdRenderSettingsMap &settings)
+{
+  std::string deviceType = Device::string_from_type(DEVICE_CPU);
+  const HdRenderSettingsMap::const_iterator it =
+      settings.find(HdCyclesRenderSettingsTokens->device);
+  if (it != settings.end()) {
+    deviceType = VtValue::Cast<std::string>(it->second).GetWithDefault(deviceType);
+  }
+  else {
+    const std::string deviceTypeEnv = TfGetenv("CYCLES_DEVICE");
+    if (!deviceTypeEnv.empty()) {
+      deviceType = deviceTypeEnv;
+    }
+  }
+  std::transform(deviceType.begin(), deviceType.end(), deviceType.begin(), ::toupper);
+  return deviceType;
+}
+
+void GpuDiagnosticsWrite(const char *format, ...)
+{
+  char message[4096];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(message, sizeof(message), format, args);
+  va_end(args);
+
+  std::fputs(message, stderr);
+  std::fflush(stderr);
+
+  const std::string path = TfGetenv("HDCYCLES_GPU_DIAGNOSTICS_FILE");
+  if (!path.empty()) {
+    if (FILE *file = std::fopen(path.c_str(), "a")) {
+      std::fputs(message, file);
+      std::fclose(file);
+    }
+  }
+}
+
+bool EnvFlagEnabled(const char *name, const bool fallback = false)
+{
+  std::string value = TfGetenv(name);
+  if (value.empty()) {
+    return fallback;
+  }
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  return value == "1" || value == "true" || value == "yes" || value == "on";
+}
+
+int EnvIntClamped(const char *name, const int fallback, const int minValue, const int maxValue)
+{
+  const std::string value = TfGetenv(name);
+  if (value.empty()) {
+    return fallback;
+  }
+
+  try {
+    size_t consumed = 0;
+    const int parsed = std::stoi(value, &consumed);
+    if (consumed != value.size()) {
+      TF_WARN("Ignoring invalid integer environment value %s=%s", name, value.c_str());
+      return fallback;
+    }
+    return std::min(std::max(minValue, parsed), maxValue);
+  }
+  catch (...) {
+    TF_WARN("Ignoring invalid integer environment value %s=%s", name, value.c_str());
+    return fallback;
+  }
+}
+
+int IprMaxSamples()
+{
+  return EnvIntClamped("HDCYCLES_IPR_MAX_SAMPLES", Integrator::MAX_SAMPLES, 1, Integrator::MAX_SAMPLES);
+}
+
+int IprDefaultSamples()
+{
+  return EnvIntClamped("HDCYCLES_IPR_DEFAULT_SAMPLES", std::min(64, IprMaxSamples()), 1, IprMaxSamples());
+}
+
+bool IprCyclesDisplayDriverEnabled()
+{
+  return EnvFlagEnabled("HDCYCLES_IPR_CYCLES_DISPLAY_DRIVER", true);
+}
+
+void GpuDiagnosticsLogDevice(const char *label, const DeviceInfo &info)
+{
+  GpuDiagnosticsWrite(
+      "HDCYCLES_GPU_DIAGNOSTICS %s type=%s id=%s description=%s num=%d "
+      "display=%s gpuQueue=%s nanovdb=%s multiCount=%zu error=%s\n",
+      label,
+      Device::string_from_type(info.type).c_str(),
+      info.id.c_str(),
+      info.description.c_str(),
+      info.num,
+      info.display_device ? "true" : "false",
+      info.has_gpu_queue ? "true" : "false",
+      info.has_nanovdb ? "true" : "false",
+      info.multi_devices.size(),
+      info.error_msg.c_str());
+}
+
+const char *VolumeDiagnosticsOpenVDBState()
+{
+#ifdef WITH_OPENVDB
+  return "true";
+#else
+  return "false";
+#endif
+}
+
+SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
+{
+  SessionParams params;
+  params.threads = 0;
+  params.background = false;
+  params.use_resolution_divider = false;
+
+  HdRenderSettingsMap::const_iterator it;
+
+  // Pull all setting that contribute to device creation first
+  it = settings.find(HdCyclesRenderSettingsTokens->threads);
+  if (it != settings.end()) {
+    params.threads = VtValue::Cast<int>(it->second).GetWithDefault(params.threads);
+  }
+
+  const std::string deviceType = GetDeviceType(settings);
+
+  const DeviceType requestedDeviceType = Device::type_from_string(deviceType.c_str());
+  const std::string requestedDeviceId = GetDeviceId(settings);
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS device_request settingOrEnv=%s env_CYCLES_DEVICE=%s "
+        "requestedType=%s requestedId=%s threads=%d background=%s\n",
+        deviceType.c_str(),
+        TfGetenv("CYCLES_DEVICE").c_str(),
+        Device::string_from_type(requestedDeviceType).c_str(),
+        requestedDeviceId.c_str(),
+        params.threads,
+        params.background ? "true" : "false");
+  }
+
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS before_available_devices type=%s\n",
+        Device::string_from_type(requestedDeviceType).c_str());
+  }
+  vector<DeviceInfo> devices = Device::available_devices(DEVICE_MASK(requestedDeviceType));
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS after_available_devices type=%s count=%zu\n",
+        Device::string_from_type(requestedDeviceType).c_str(),
+        devices.size());
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS requested_available_count type=%s count=%zu\n",
+        Device::string_from_type(requestedDeviceType).c_str(),
+        devices.size());
+    for (size_t i = 0; i < devices.size(); ++i) {
+      GpuDiagnosticsLogDevice("requested_available_device", devices[i]);
+    }
+  }
+  if (!requestedDeviceId.empty()) {
+    const auto selected = std::find_if(
+        devices.begin(), devices.end(), [&](const DeviceInfo &info) { return info.id == requestedDeviceId; });
+    if (selected == devices.end()) {
+      TF_RUNTIME_ERROR("Cycles device affinity '%s' is unavailable for device type %s.",
+                       requestedDeviceId.c_str(),
+                       Device::string_from_type(requestedDeviceType).c_str());
+      if (GpuDiagnosticsEnabled()) {
+        GpuDiagnosticsWrite(
+            "HDCYCLES_GPU_DIAGNOSTICS requested_device_id_unavailable type=%s id=%s "
+            "fallback=CPU\n",
+            Device::string_from_type(requestedDeviceType).c_str(),
+            requestedDeviceId.c_str());
+      }
+      devices.clear();
+    }
+    else {
+      const DeviceInfo selectedDevice = *selected;
+      devices.assign(1, selectedDevice);
+      if (GpuDiagnosticsEnabled()) {
+        GpuDiagnosticsLogDevice("matched_device_affinity", selectedDevice);
+      }
+    }
+  }
+  if (devices.empty()) {
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS requested_device_unavailable type=%s fallback=CPU\n",
+          Device::string_from_type(requestedDeviceType).c_str());
+    }
+    devices = Device::available_devices(DEVICE_MASK_CPU);
+    if (!devices.empty()) {
+      params.device = devices.front();
+      if (GpuDiagnosticsEnabled()) {
+        GpuDiagnosticsLogDevice("selected_fallback_device", params.device);
+      }
+    }
+    else if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS fallback_cpu_unavailable\n");
+    }
+  }
+  else {
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS before_multi_device count=%zu\n", devices.size());
+    }
+    params.device = Device::get_multi_device(devices, params.threads, params.background);
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS after_multi_device\n");
+      GpuDiagnosticsLogDevice("selected_requested_device", params.device);
+      for (size_t i = 0; i < params.device.multi_devices.size(); ++i) {
+        GpuDiagnosticsLogDevice("selected_multi_subdevice", params.device.multi_devices[i]);
+      }
+    }
+  }
+
+  return params;
+}
+
+std::string GetNamespacedSettingString(const VtDictionary &settings, const char *name)
+{
+  const auto it = settings.find(name);
+  if (it == settings.end()) {
+    return {};
+  }
+  if (it->second.IsHolding<std::string>()) {
+    return it->second.UncheckedGet<std::string>();
+  }
+  if (it->second.IsHolding<TfToken>()) {
+    return it->second.UncheckedGet<TfToken>().GetString();
+  }
+  return {};
+}
+
+class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
+ public:
+  explicit HdCyclesRenderSettingsProbe(const SdfPath &id) : HdRenderSettings(id) {}
+
+ protected:
+  void _Sync(HdSceneDelegate *sceneDelegate,
+             HdRenderParam *renderParam,
+             const HdDirtyBits *dirtyBits) override
+  {
+    const VtDictionary &settings = GetNamespacedSettings();
+    const std::string device = GetNamespacedSettingString(settings, "cycles:device");
+    const std::string deviceId = GetNamespacedSettingString(settings, "cycles:device_id");
+    auto *cyclesSession = static_cast<HdCyclesSession *>(renderParam);
+    SdfPath activeRenderSettingsPath;
+    const bool sceneIndexActive =
+        HdUtils::HasActiveRenderSettingsPrim(
+            sceneDelegate->GetRenderIndex().GetTerminalSceneIndex(), &activeRenderSettingsPath) &&
+        activeRenderSettingsPath == GetId();
+    const bool active = IsActive() || sceneIndexActive;
+    const SdfPathVector renderSettingsPrimIds =
+        sceneDelegate->GetRenderIndex().GetBprimSubtree(
+            HdPrimTypeTokens->renderSettings, SdfPath::AbsoluteRootPath());
+    const bool soleRenderSettingsPrim =
+        renderSettingsPrimIds.size() == 1 && renderSettingsPrimIds.front() == GetId();
+    const bool solePrimFallback =
+        soleRenderSettingsPrim && !GetId().IsEmpty() && IsValid() && !device.empty() && !active;
+    const bool eligible = active || solePrimFallback;
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=render_settings_sync id=%s eligible=%s "
+          "active=%s sole_prim_fallback=%s render_settings_prim_count=%zu "
+          "legacy_active=%s scene_index_active=%s active_path=%s valid=%s settings=%zu "
+          "dirty=%u scene_content=%llu device=%s device_id=%s\n",
+          GetId().GetText(),
+          eligible ? "true" : "false",
+          active ? "true" : "false",
+          solePrimFallback ? "true" : "false",
+          renderSettingsPrimIds.size(),
+          IsActive() ? "true" : "false",
+          sceneIndexActive ? "true" : "false",
+          activeRenderSettingsPath.GetText(),
+          IsValid() ? "true" : "false",
+          settings.size(),
+          static_cast<unsigned int>(*dirtyBits),
+          static_cast<unsigned long long>(cyclesSession->GetSceneContentVersion()),
+          device.c_str(),
+          deviceId.c_str());
+    }
+
+    if (!eligible || !IsValid()) {
+      return;
+    }
+
+    if (device.empty()) {
+      return;
+    }
+    std::string requestedType = device;
+    std::transform(requestedType.begin(), requestedType.end(), requestedType.begin(), ::toupper);
+    if (deviceId.empty() && requestedType != "CPU") {
+      TF_RUNTIME_ERROR("Active Cycles Render Settings prim %s requests device %s without "
+                       "cycles:device_id; session replacement was rejected.",
+                       GetId().GetText(),
+                       device.c_str());
+      return;
+    }
+
+    HdRenderSettingsMap sessionSettings;
+    sessionSettings[HdCyclesRenderSettingsTokens->device] = VtValue(device);
+    if (!deviceId.empty()) {
+      sessionSettings[HdCyclesRenderSettingsTokens->deviceId] = VtValue(deviceId);
+    }
+    sessionSettings[HdCyclesRenderSettingsTokens->threads] =
+        VtValue(cyclesSession->session->params.threads);
+    const SessionParams sessionParams = GetSessionParams(sessionSettings);
+
+    if (Device::string_from_type(sessionParams.device.type) != requestedType ||
+        (!deviceId.empty() && sessionParams.device.id != deviceId))
+    {
+      TF_RUNTIME_ERROR("Active Cycles Render Settings prim %s requested %s/%s but resolved "
+                       "%s/%s; session replacement was rejected.",
+                       GetId().GetText(),
+                       requestedType.c_str(),
+                       deviceId.c_str(),
+                       Device::string_from_type(sessionParams.device.type).c_str(),
+                       sessionParams.device.id.c_str());
+      if (GpuDiagnosticsEnabled()) {
+        GpuDiagnosticsWrite(
+            "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=session_replace_rejected "
+            "reason=device_resolution_mismatch requested_type=%s requested_id=%s "
+            "resolved_type=%s resolved_id=%s\n",
+            requestedType.c_str(),
+            deviceId.c_str(),
+            Device::string_from_type(sessionParams.device.type).c_str(),
+            sessionParams.device.id.c_str());
+      }
+      return;
+    }
+
+    const DeviceInfo &currentDevice = cyclesSession->session->params.device;
+    if (currentDevice.type == sessionParams.device.type &&
+        currentDevice.id == sessionParams.device.id)
+    {
+      if (GpuDiagnosticsEnabled()) {
+        GpuDiagnosticsWrite(
+            "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=session_replace_not_needed "
+            "selected_type=%s selected_id=%s\n",
+            Device::string_from_type(currentDevice.type).c_str(),
+            currentDevice.id.c_str());
+      }
+      return;
+    }
+
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=session_replace_begin "
+          "requested_type=%s requested_id=%s\n",
+          requestedType.c_str(),
+          deviceId.c_str());
+    }
+
+    /* Scene-authored device settings arrive after delegate construction. Replace only the device
+     * identity; rebuilding SessionParams from the device-only map would silently restore Cycles'
+     * defaults for samples, time limits, tiles, and every other live session control. */
+    SessionParams replacementParams = cyclesSession->session->params;
+    replacementParams.device = sessionParams.device;
+
+    std::string reason;
+    if (!cyclesSession->ReplaceOwnedSession(replacementParams, reason)) {
+      if (reason != "scene_device_replacement_not_allowed") {
+        TF_RUNTIME_ERROR("Active Cycles Render Settings prim %s could not replace the newly "
+                         "restarted delegate session: %s.",
+                         GetId().GetText(),
+                         reason.c_str());
+      }
+      if (GpuDiagnosticsEnabled()) {
+        GpuDiagnosticsWrite(
+            "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=session_replace_rejected reason=%s\n",
+            reason.c_str());
+      }
+      return;
+    }
+
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsLogDevice("active_session_device", cyclesSession->session->device->info);
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=session_replace_complete "
+          "selected_type=%s selected_id=%s\n",
+          Device::string_from_type(sessionParams.device.type).c_str(),
+          sessionParams.device.id.c_str());
+    }
+  }
+};
+
+}  // namespace
+
+bool HdCyclesDelegate::ValidateDeviceSettings(const HdRenderSettingsMap &settingsMap,
+                                              std::string *errorMessage)
+{
+  const std::string requestedDeviceId = GetDeviceId(settingsMap);
+  const std::string requestedDeviceTypeName = GetDeviceType(settingsMap);
+  const DeviceType requestedDeviceType =
+      Device::type_from_string(requestedDeviceTypeName.c_str());
+  const vector<DeviceInfo> devices =
+      Device::available_devices(DEVICE_MASK(requestedDeviceType));
+  if (requestedDeviceId.empty()) {
+    if (requestedDeviceType == DEVICE_CPU || !devices.empty()) {
+      return true;
+    }
+    if (errorMessage != nullptr) {
+      *errorMessage = TfStringPrintf(
+          "Cycles could not create the render delegate because no compatible %s device is "
+          "available. Select CPU or repair the GPU driver/runtime; CPU fallback is disabled for "
+          "explicit GPU selections.",
+          requestedDeviceTypeName.c_str());
+    }
+    return false;
+  }
+
+  const auto selected = std::find_if(
+      devices.begin(),
+      devices.end(),
+      [&](const DeviceInfo &info) { return info.id == requestedDeviceId; });
+  if (selected != devices.end()) {
+    return true;
+  }
+
+  if (errorMessage != nullptr) {
+    *errorMessage = TfStringPrintf(
+        "Cycles could not create the render delegate because the explicitly selected %s device "
+        "'%s' is unavailable. Choose a live device or All compatible devices; "
+        "CPU fallback is disabled for explicit device selections.",
+        requestedDeviceTypeName.c_str(),
+        requestedDeviceId.c_str());
+  }
+  return false;
+}
+
+HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
+                                   Session *session_,
+                                   const bool keep_nodes)
+    : HdRenderDelegate()
+{
+  _deviceId = GetDeviceId(settingsMap);
+
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS render_delegate_ctor_enter external_session=%s settings=%zu\n",
+        session_ ? "true" : "false",
+        settingsMap.size());
+  }
+
+  if (VolumeDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_VOLUME_DIAGNOSTICS render_delegate_ctor_enter env=%s withOpenVDB=%s\n",
+                 TfGetenv("HDCYCLES_VOLUME_DIAGNOSTICS").c_str(),
+                 VolumeDiagnosticsOpenVDBState());
+    std::fflush(stderr);
+    TF_WARN("HDCYCLES_VOLUME_DIAGNOSTICS render_delegate_ctor_enter env=%s withOpenVDB=%s",
+            TfGetenv("HDCYCLES_VOLUME_DIAGNOSTICS").c_str(),
+            VolumeDiagnosticsOpenVDBState());
+  }
+
+  if (session_) {
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS before_hdcycles_session external=true\n");
+    }
+    _renderParam = std::make_unique<HdCyclesSession>(session_, keep_nodes);
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS after_hdcycles_session external=true\n");
+    }
+  }
+  else {
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS before_get_session_params\n");
+    }
+    const SessionParams sessionParams = GetSessionParams(settingsMap);
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS after_get_session_params type=%s id=%s\n",
+          Device::string_from_type(sessionParams.device.type).c_str(),
+          sessionParams.device.id.c_str());
+      GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS before_hdcycles_session external=false\n");
+    }
+    const bool allowSceneDeviceReplacement =
+        settingsMap.find(HdCyclesRenderSettingsTokens->device) == settingsMap.end() &&
+        settingsMap.find(HdCyclesRenderSettingsTokens->deviceId) == settingsMap.end();
+    _renderParam = std::make_unique<HdCyclesSession>(sessionParams, allowSceneDeviceReplacement);
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS after_hdcycles_session external=false\n");
+    }
+  }
+
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsLogDevice("active_session_device", _renderParam->session->device->info);
+  }
+
+  if (settingsMap.find(HdCyclesRenderSettingsTokens->samples) == settingsMap.end()) {
+    _renderParam->session->set_samples(IprDefaultSamples());
+  }
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=ipr_sample_limits "
+        "default=%d max=%d effective=%d settings_has_samples=%d env_default=%s env_max=%s\n",
+        IprDefaultSamples(),
+        IprMaxSamples(),
+        _renderParam->session->params.samples,
+        settingsMap.find(HdCyclesRenderSettingsTokens->samples) != settingsMap.end() ? 1 : 0,
+        TfGetenv("HDCYCLES_IPR_DEFAULT_SAMPLES").c_str(),
+        TfGetenv("HDCYCLES_IPR_MAX_SAMPLES").c_str());
+  }
+
+  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") != nullptr) {
+    std::fprintf(stderr,
+                 "HDCYCLES_IPR_DISPLAY_DIAG event=render_delegate_ipr_env "
+                 "display_driver_enabled=%d default_samples=%d max_samples=%d\n",
+                 IprCyclesDisplayDriverEnabled() ? 1 : 0,
+                 IprDefaultSamples(),
+                 IprMaxSamples());
+  }
+
+  if (VolumeDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_VOLUME_DIAGNOSTICS render_delegate_created env=%s withOpenVDB=%s\n",
+                 TfGetenv("HDCYCLES_VOLUME_DIAGNOSTICS").c_str(),
+                 VolumeDiagnosticsOpenVDBState());
+    std::fflush(stderr);
+    TF_WARN("HDCYCLES_VOLUME_DIAGNOSTICS render_delegate_created env=%s withOpenVDB=%s",
+            TfGetenv("HDCYCLES_VOLUME_DIAGNOSTICS").c_str(),
+            VolumeDiagnosticsOpenVDBState());
+  }
+
+  for (const auto &setting : settingsMap) {
+    // Skip over the settings known to be used for initialization only
+    if (setting.first == HdCyclesRenderSettingsTokens->device ||
+        setting.first == HdCyclesRenderSettingsTokens->deviceId ||
+        setting.first == HdCyclesRenderSettingsTokens->threads)
+    {
+      continue;
+    }
+
+    SetRenderSetting(setting.first, setting.second);
+  }
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=delegate_ctor_complete scene_content=%llu\n",
+        static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
+  }
+}
+
+HdCyclesDelegate::~HdCyclesDelegate() = default;
+
+void HdCyclesDelegate::SetDrivers(const HdDriverVector &drivers)
+{
+  for (HdDriver *hdDriver : drivers) {
+    if (hdDriver->name == HgiTokens->renderDriver && hdDriver->driver.IsHolding<Hgi *>()) {
+      _hgi = hdDriver->driver.UncheckedGet<Hgi *>();
+      break;
+    }
+  }
+}
+
+bool HdCyclesDelegate::IsDisplaySupported() const
+{
+#if defined(_WIN32) && defined(WITH_HYDRA_DISPLAY_DRIVER)
+  const bool envEnabled = IprCyclesDisplayDriverEnabled();
+  const bool hasHgi = static_cast<bool>(_hgi);
+  const bool isOpenGL = hasHgi && _hgi->GetAPIName() == HgiTokens->OpenGL;
+  const bool supported = envEnabled && isOpenGL;
+  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") != nullptr) {
+    std::fprintf(stderr,
+                 "HDCYCLES_IPR_DISPLAY_DIAG event=is_display_supported "
+                 "env_enabled=%d has_hgi=%d is_opengl=%d supported=%d\n",
+                 envEnabled ? 1 : 0,
+                 hasHgi ? 1 : 0,
+                 isOpenGL ? 1 : 0,
+                 supported ? 1 : 0);
+  }
+  return supported;
+#else
+  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") != nullptr) {
+    std::fprintf(stderr,
+                 "HDCYCLES_IPR_DISPLAY_DIAG event=is_display_supported "
+                 "env_enabled=0 has_hgi=0 is_opengl=0 supported=0\n");
+  }
+  return false;
+#endif
+}
+
+const TfTokenVector &HdCyclesDelegate::GetSupportedRprimTypes() const
+{
+  return kSupportedRPrimTypes;
+}
+
+const TfTokenVector &HdCyclesDelegate::GetSupportedSprimTypes() const
+{
+  return kSupportedSPrimTypes;
+}
+
+const TfTokenVector &HdCyclesDelegate::GetSupportedBprimTypes() const
+{
+  return kSupportedBPrimTypes;
+}
+
+HdRenderParam *HdCyclesDelegate::GetRenderParam() const
+{
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=get_render_param scene_content=%llu\n",
+        static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
+  }
+  return _renderParam.get();
+}
+
+HdResourceRegistrySharedPtr HdCyclesDelegate::GetResourceRegistry() const
+{
+  return HdResourceRegistrySharedPtr();
+}
+
+bool HdCyclesDelegate::IsPauseSupported() const
+{
+  return true;
+}
+
+bool HdCyclesDelegate::Pause()
+{
+  _renderParam->session->set_pause(true);
+  return true;
+}
+
+bool HdCyclesDelegate::Resume()
+{
+  _renderParam->session->set_pause(false);
+  return true;
+}
+
+HdRenderPassSharedPtr HdCyclesDelegate::CreateRenderPass(HdRenderIndex *index,
+                                                         const HdRprimCollection &collection)
+{
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=create_render_pass scene_content=%llu\n",
+        static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
+  }
+  return HdRenderPassSharedPtr(new HdCyclesRenderPass(index, collection, _renderParam.get()));
+}
+
+HdInstancer *HdCyclesDelegate::CreateInstancer(HdSceneDelegate *delegate,
+                                               const SdfPath &instancerId
+#if PXR_VERSION < 2102
+                                               ,
+                                               const SdfPath &parentId
+#endif
+)
+{
+  return new HdCyclesInstancer(delegate,
+                               instancerId
+#if PXR_VERSION < 2102
+                               ,
+                               parentId
+#endif
+  );
+}
+
+void HdCyclesDelegate::DestroyInstancer(HdInstancer *instancer)
+{
+  delete instancer;
+}
+
+HdRprim *HdCyclesDelegate::CreateRprim(const TfToken &typeId,
+                                       const SdfPath &rprimId
+#if PXR_VERSION < 2102
+                                       ,
+                                       const SdfPath &instancerId
+#endif
+)
+{
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=create_rprim type=%s id=%s "
+        "scene_content=%llu\n",
+        typeId.GetText(),
+        rprimId.GetText(),
+        static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
+  }
+  if (VolumeDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_VOLUME_DIAGNOSTICS create_rprim type=%s id=%s withOpenVDB=%s\n",
+                 typeId.GetText(),
+                 rprimId.GetText(),
+                 VolumeDiagnosticsOpenVDBState());
+    std::fflush(stderr);
+    TF_WARN("HDCYCLES_VOLUME_DIAGNOSTICS create_rprim type=%s id=%s withOpenVDB=%s",
+            typeId.GetText(),
+            rprimId.GetText(),
+            VolumeDiagnosticsOpenVDBState());
+  }
+
+  if (typeId == HdPrimTypeTokens->mesh) {
+    return new HdCyclesMesh(rprimId
+#if PXR_VERSION < 2102
+                            ,
+                            instancerId
+#endif
+    );
+  }
+  if (typeId == HdPrimTypeTokens->basisCurves) {
+    return new HdCyclesCurves(rprimId
+#if PXR_VERSION < 2102
+                              ,
+                              instancerId
+#endif
+    );
+  }
+  if (typeId == HdPrimTypeTokens->points) {
+    return new HdCyclesPoints(rprimId
+#if PXR_VERSION < 2102
+                              ,
+                              instancerId
+#endif
+    );
+  }
+#ifdef WITH_OPENVDB
+  if (typeId == HdPrimTypeTokens->volume) {
+    return new HdCyclesVolume(rprimId
+#  if PXR_VERSION < 2102
+                              ,
+                              instancerId
+#  endif
+    );
+  }
+#endif
+
+  TF_CODING_ERROR("Unknown Rprim type %s", typeId.GetText());
+  return nullptr;
+}
+
+void HdCyclesDelegate::DestroyRprim(HdRprim *rPrim)
+{
+  delete rPrim;
+}
+
+HdSprim *HdCyclesDelegate::CreateSprim(const TfToken &typeId, const SdfPath &sprimId)
+{
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=create_sprim type=%s id=%s "
+        "scene_content=%llu\n",
+        typeId.GetText(),
+        sprimId.GetText(),
+        static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
+  }
+  if (VolumeDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_VOLUME_DIAGNOSTICS create_sprim type=%s id=%s withOpenVDB=%s\n",
+                 typeId.GetText(),
+                 sprimId.GetText(),
+                 VolumeDiagnosticsOpenVDBState());
+    std::fflush(stderr);
+    TF_WARN("HDCYCLES_VOLUME_DIAGNOSTICS create_sprim type=%s id=%s withOpenVDB=%s",
+            typeId.GetText(),
+            sprimId.GetText(),
+            VolumeDiagnosticsOpenVDBState());
+  }
+
+  if (typeId == HdPrimTypeTokens->camera) {
+    return new HdCyclesCamera(sprimId);
+  }
+  if (typeId == HdPrimTypeTokens->material) {
+    return new HdCyclesMaterial(sprimId);
+  }
+  if (typeId == HdPrimTypeTokens->diskLight || typeId == HdPrimTypeTokens->distantLight ||
+      typeId == HdPrimTypeTokens->domeLight || typeId == HdPrimTypeTokens->rectLight ||
+      typeId == HdPrimTypeTokens->sphereLight)
+  {
+    return new HdCyclesLight(sprimId, typeId);
+  }
+  if (typeId == HdPrimTypeTokens->extComputation) {
+    return new HdExtComputation(sprimId);
+  }
+
+  TF_CODING_ERROR("Unknown Sprim type %s", typeId.GetText());
+  return nullptr;
+}
+
+HdSprim *HdCyclesDelegate::CreateFallbackSprim(const TfToken &typeId)
+{
+  return CreateSprim(typeId, SdfPath::EmptyPath());
+}
+
+void HdCyclesDelegate::DestroySprim(HdSprim *sPrim)
+{
+  delete sPrim;
+}
+
+HdBprim *HdCyclesDelegate::CreateBprim(const TfToken &typeId, const SdfPath &bprimId)
+{
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=create_bprim type=%s id=%s "
+        "scene_content=%llu\n",
+        typeId.GetText(),
+        bprimId.GetText(),
+        static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
+  }
+  if (VolumeDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_VOLUME_DIAGNOSTICS create_bprim type=%s id=%s withOpenVDB=%s\n",
+                 typeId.GetText(),
+                 bprimId.GetText(),
+                 VolumeDiagnosticsOpenVDBState());
+    std::fflush(stderr);
+    TF_WARN("HDCYCLES_VOLUME_DIAGNOSTICS create_bprim type=%s id=%s withOpenVDB=%s",
+            typeId.GetText(),
+            bprimId.GetText(),
+            VolumeDiagnosticsOpenVDBState());
+  }
+
+  if (typeId == HdPrimTypeTokens->renderBuffer) {
+    return new HdCyclesRenderBuffer(bprimId, IsDisplaySupported() ? _hgi : nullptr);
+  }
+  if (typeId == HdPrimTypeTokens->renderSettings) {
+    return new HdCyclesRenderSettingsProbe(bprimId);
+  }
+#ifdef WITH_OPENVDB
+  if (typeId == _tokens->openvdbAsset) {
+    return new HdCyclesField(bprimId, typeId);
+  }
+#endif
+
+  TF_CODING_ERROR("Unknown Bprim type %s", typeId.GetText());
+  return nullptr;
+}
+
+HdBprim *HdCyclesDelegate::CreateFallbackBprim(const TfToken &typeId)
+{
+  return CreateBprim(typeId, SdfPath::EmptyPath());
+}
+
+void HdCyclesDelegate::DestroyBprim(HdBprim *bPrim)
+{
+  delete bPrim;
+}
+
+void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
+{
+  TF_UNUSED(tracker);
+
+  if (GpuDiagnosticsEnabled()) {
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=commit_resources scene_content=%llu\n",
+        static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
+  }
+  const SceneLock lock(_renderParam.get());
+
+  _renderParam->UpdateScene();
+}
+
+TfToken HdCyclesDelegate::GetMaterialBindingPurpose() const
+{
+  return HdTokens->full;
+}
+
+#if HD_API_VERSION < 41
+TfToken HdCyclesDelegate::GetMaterialNetworkSelector() const
+{
+  return _tokens->cycles;
+}
+#else
+TfTokenVector HdCyclesDelegate::GetMaterialRenderContexts() const
+{
+  return {_tokens->cycles};
+}
+#endif
+
+VtDictionary HdCyclesDelegate::GetRenderStats() const
+{
+  const Stats &stats = _renderParam->session->stats;
+  const Progress &progress = _renderParam->session->progress;
+
+  double totalTime;
+  double renderTime;
+  progress.get_time(totalTime, renderTime);
+  const double fractionDone = progress.get_progress();
+
+  std::string status;
+  std::string substatus;
+  progress.get_status(status, substatus);
+  if (!substatus.empty()) {
+    status += " | " + substatus;
+  }
+
+  return {{"rendererName", VtValue("Cycles")},
+          {"rendererVersion", VtValue(GfVec3i(0, 0, 0))},
+          {"percentDone", VtValue(floor_to_int(fractionDone * 100))},
+          {"fractionDone", VtValue(fractionDone)},
+          {"loadClockTime", VtValue(totalTime - renderTime)},
+          {"peakMemory", VtValue(stats.mem_peak)},
+          {"totalClockTime", VtValue(totalTime)},
+          {"totalMemory", VtValue(stats.mem_used)},
+          {"renderProgressAnnotation", VtValue(status)}};
+}
+
+HdAovDescriptor HdCyclesDelegate::GetDefaultAovDescriptor(const TfToken &name) const
+{
+  if (name == HdAovTokens->color) {
+    HdFormat colorFormat = HdFormatFloat32Vec4;
+    if (IsDisplaySupported()) {
+      // Can use Cycles 'DisplayDriver' in OpenGL, but it only supports 'half4' format
+      colorFormat = HdFormatFloat16Vec4;
+    }
+
+    return HdAovDescriptor(colorFormat, false, VtValue(GfVec4f(0.0f)));
+  }
+  if (name == HdAovTokens->depth) {
+    return HdAovDescriptor(HdFormatFloat32, false, VtValue(1.0f));
+  }
+  if (name == HdAovTokens->normal) {
+    return HdAovDescriptor(HdFormatFloat32Vec3, false, VtValue(GfVec3f(0.0f)));
+  }
+  if (name == kEmissionAov || name == kPositionAov || name == kVolumeAov ||
+      name == kAoAov || name == kDiffuseColorAov || name == kGlossyColorAov ||
+      name == kDiffuseDirectAov ||
+      name == kDiffuseIndirectAov || name == kGlossyDirectAov || name == kGlossyIndirectAov)
+  {
+    return HdAovDescriptor(HdFormatFloat32Vec3, false, VtValue(GfVec3f(0.0f)));
+  }
+  if (name == kRoughnessAov) {
+    return HdAovDescriptor(HdFormatFloat32, false, VtValue(0.0f));
+  }
+  if (name == kSampleCountAov) {
+    return HdAovDescriptor(HdFormatFloat32, false, VtValue(0.0f));
+  }
+  if (name == kMotionAov || name == kCryptomatteObjectAov ||
+      name == kCryptomatteObject01Aov || name == kCryptomatteMaterialAov ||
+      name == kCryptomatteMaterial01Aov || name == kCryptomatteAssetAov ||
+      name == kCryptomatteAsset01Aov)
+  {
+    return HdAovDescriptor(HdFormatFloat32Vec4, false, VtValue(GfVec4f(0.0f)));
+  }
+  if (name == HdAovTokens->primId || name == HdAovTokens->instanceId ||
+      name == HdAovTokens->elementId)
+  {
+    return HdAovDescriptor(HdFormatInt32, false, VtValue(-1));
+  }
+
+  return HdAovDescriptor();
+}
+
+HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() const
+{
+  Scene *const scene = _renderParam->session->scene.get();
+
+  HdRenderSettingDescriptorList descriptors;
+
+  descriptors.push_back({
+      "Device",
+      HdCyclesRenderSettingsTokens->device,
+      VtValue(TfToken(Device::string_from_type(_renderParam->session->params.device.type))),
+  });
+  descriptors.push_back({
+      "Device ID",
+      HdCyclesRenderSettingsTokens->deviceId,
+      VtValue(_deviceId),
+  });
+  descriptors.push_back({
+      "Time Limit",
+      HdCyclesRenderSettingsTokens->timeLimit,
+      VtValue(0.0),
+  });
+  descriptors.push_back({
+      "Sample Count",
+      HdCyclesRenderSettingsTokens->samples,
+      VtValue(IprDefaultSamples()),
+  });
+  descriptors.push_back({
+      "Sample Offset",
+      HdCyclesRenderSettingsTokens->sampleOffset,
+      VtValue(0),
+  });
+  descriptors.push_back({
+      "Display AOV",
+      HdCyclesRenderSettingsTokens->displayAov,
+      VtValue(_displayAov),
+  });
+  descriptors.push_back({
+      "Film Exposure",
+      HdCyclesRenderSettingsTokens->filmExposure,
+      VtValue(scene->film->get_exposure()),
+  });
+  descriptors.push_back({
+      "Mist Start",
+      HdCyclesRenderSettingsTokens->mistStart,
+      VtValue(scene->film->get_mist_start()),
+  });
+  descriptors.push_back({
+      "Mist Depth",
+      HdCyclesRenderSettingsTokens->mistDepth,
+      VtValue(scene->film->get_mist_depth()),
+  });
+  descriptors.push_back({
+      "Mist Falloff",
+      HdCyclesRenderSettingsTokens->mistFalloff,
+      VtValue(scene->film->get_mist_falloff()),
+  });
+
+  for (const SocketType &socket : scene->integrator->type->inputs) {
+    descriptors.push_back({socket.ui_name.string(),
+                           TfToken("cycles:integrator:" + socket.name.string()),
+                           GetNodeValue(scene->integrator, socket)});
+  }
+
+  return descriptors;
+}
+
+void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
+{
+  Scene *const scene = _renderParam->session->scene.get();
+  Session *const session = _renderParam->session;
+
+  if (GpuDiagnosticsEnabled() &&
+      (key == HdCyclesRenderSettingsTokens->device ||
+       key == HdCyclesRenderSettingsTokens->deviceId))
+  {
+    const std::string settingValue =
+        VtValue::Cast<std::string>(value).GetWithDefault(std::string());
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=set_render_setting key=%s value=%s "
+        "scene_content=%llu\n",
+        key.GetText(),
+        settingValue.c_str(),
+        static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
+  }
+
+  if (key == HdCyclesRenderSettingsTokens->stageMetersPerUnit) {
+    _renderParam->SetStageMetersPerUnit(
+        VtValue::Cast<double>(value).GetWithDefault(_renderParam->GetStageMetersPerUnit()));
+  }
+  else if (key == HdCyclesRenderSettingsTokens->timeLimit) {
+    session->set_time_limit(
+        VtValue::Cast<double>(value).GetWithDefault(session->params.time_limit));
+  }
+  else if (key == HdCyclesRenderSettingsTokens->samples) {
+    int samples = VtValue::Cast<int>(value).GetWithDefault(session->params.samples);
+    samples = std::min(std::max(1, samples), IprMaxSamples());
+    session->set_samples(samples);
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=set_render_setting "
+          "key=cycles:samples effective=%d max=%d\n",
+          samples,
+          IprMaxSamples());
+    }
+  }
+  else if (key == HdCyclesRenderSettingsTokens->sampleOffset) {
+    session->params.sample_subset_offset = VtValue::Cast<int>(value).GetWithDefault(
+        session->params.sample_subset_offset);
+    session->params.sample_subset_length = Integrator::MAX_SAMPLES;
+    session->params.use_sample_subset = session->params.sample_subset_offset > 0;
+    ++_settingsVersion;
+  }
+  else if (key == HdCyclesRenderSettingsTokens->displayAov) {
+    _displayAov = VtValue::Cast<std::string>(value).GetWithDefault(std::string("color"));
+    if (_displayAov == "beauty") {
+      _displayAov = "color";
+    }
+    ++_settingsVersion;
+  }
+  else if (key == HdCyclesRenderSettingsTokens->filmExposure) {
+    const float exposure =
+        VtValue::Cast<float>(value).GetWithDefault(scene->film->get_exposure());
+    if (!std::isfinite(exposure)) {
+      TF_WARN("Ignoring non-finite Cycles film exposure");
+      return;
+    }
+    scene->film->set_exposure(exposure);
+    ++_settingsVersion;
+  }
+  else if (key == HdCyclesRenderSettingsTokens->mistStart) {
+    scene->film->set_mist_start(
+        VtValue::Cast<float>(value).GetWithDefault(scene->film->get_mist_start()));
+    ++_settingsVersion;
+  }
+  else if (key == HdCyclesRenderSettingsTokens->mistDepth) {
+    scene->film->set_mist_depth(
+        VtValue::Cast<float>(value).GetWithDefault(scene->film->get_mist_depth()));
+    ++_settingsVersion;
+  }
+  else if (key == HdCyclesRenderSettingsTokens->mistFalloff) {
+    scene->film->set_mist_falloff(
+        VtValue::Cast<float>(value).GetWithDefault(scene->film->get_mist_falloff()));
+    ++_settingsVersion;
+  }
+  else {
+    const std::string &keyString = key.GetString();
+    if (keyString.rfind("cycles:integrator:", 0) == 0) {
+      const ustring socketName(keyString, sizeof("cycles:integrator:") - 1);
+      if (const SocketType *socket = scene->integrator->type->find_input(socketName)) {
+        SetNodeValue(scene->integrator, *socket, value);
+        if (GpuDiagnosticsEnabled() && socketName == ustring("use_deterministic_gpu")) {
+          GpuDiagnosticsWrite(
+              "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=deterministic_gpu_scheduling "
+              "enabled=%d\n",
+              scene->integrator->get_use_deterministic_gpu() ? 1 : 0);
+        }
+        ++_settingsVersion;
+      }
+    }
+  }
+}
+
+VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
+{
+  Scene *const scene = _renderParam->session->scene.get();
+  Session *const session = _renderParam->session;
+
+  if (key == HdCyclesRenderSettingsTokens->stageMetersPerUnit) {
+    return VtValue(_renderParam->GetStageMetersPerUnit());
+  }
+  if (key == HdCyclesRenderSettingsTokens->device) {
+    return VtValue(TfToken(Device::string_from_type(session->params.device.type)));
+  }
+  if (key == HdCyclesRenderSettingsTokens->deviceId) {
+    return VtValue(_deviceId);
+  }
+  if (key == HdCyclesRenderSettingsTokens->threads) {
+    return VtValue(session->params.threads);
+  }
+  if (key == HdCyclesRenderSettingsTokens->timeLimit) {
+    return VtValue(session->params.time_limit);
+  }
+  if (key == HdCyclesRenderSettingsTokens->samples) {
+    return VtValue(session->params.samples);
+  }
+  if (key == HdCyclesRenderSettingsTokens->sampleOffset) {
+    return VtValue((session->params.use_sample_subset) ? session->params.sample_subset_offset : 0);
+  }
+  if (key == HdCyclesRenderSettingsTokens->displayAov) {
+    return VtValue(_displayAov);
+  }
+  if (key == HdCyclesRenderSettingsTokens->filmExposure) {
+    return VtValue(scene->film->get_exposure());
+  }
+  if (key == HdCyclesRenderSettingsTokens->mistStart) {
+    return VtValue(scene->film->get_mist_start());
+  }
+  if (key == HdCyclesRenderSettingsTokens->mistDepth) {
+    return VtValue(scene->film->get_mist_depth());
+  }
+  if (key == HdCyclesRenderSettingsTokens->mistFalloff) {
+    return VtValue(scene->film->get_mist_falloff());
+  }
+
+  const std::string &keyString = key.GetString();
+  if (keyString.rfind("cycles:integrator:", 0) == 0) {
+    const ustring socketName(keyString, sizeof("cycles:integrator:") - 1);
+    if (const SocketType *socket = scene->integrator->type->find_input(socketName)) {
+      return GetNodeValue(scene->integrator, *socket);
+    }
+  }
+
+  return VtValue();
+}
+
+HDCYCLES_NAMESPACE_CLOSE_SCOPE

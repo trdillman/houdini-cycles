@@ -1,0 +1,95 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    endTimeCode = 1
+    framesPerSecond = 24
+    startTimeCode = 1
+    timeCodesPerSecond = 24
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 20.955
+        double3 xformOp:translate = (0, 0.15, 4)
+        double3 xformOp:rotateXYZ = (-2, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float inputs:intensity = 5000
+        float inputs:radius = 3
+        double3 xformOp:translate = (0, 2.5, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "DensityVolumeMaterial"
+        {
+            token outputs:volume.connect = </World/Looks/DensityVolumeMaterial/Volume.outputs:out>
+            token outputs:mtlx:volume.connect = </World/Looks/DensityVolumeMaterial/Volume.outputs:out>
+
+            def Shader "Volume"
+            {
+                uniform token info:id = "ND_volume"
+                string inputs:vdf.connect = </World/Looks/DensityVolumeMaterial/Scatter.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Scatter"
+            {
+                uniform token info:id = "ND_anisotropic_vdf"
+                vector3f inputs:scattering.connect = </World/Looks/DensityVolumeMaterial/DensityColor.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "DensityColor"
+            {
+                uniform token info:id = "ND_multiply_color3FA"
+                color3f inputs:in1 = (1, 1, 1)
+                float inputs:in2.connect = </World/Looks/DensityVolumeMaterial/Density.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "Density"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                string inputs:geomprop = "density"
+                float outputs:out
+            }
+        }
+    }
+
+    def Volume "TinyDensity" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+        rel field:density = </World/TinyDensity/density>
+        rel material:binding = </World/Looks/DensityVolumeMaterial>
+
+        def OpenVDBAsset "density"
+        {
+            float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+            int fieldIndex.timeSamples = {
+                1: 0,
+            }
+            token fieldName.timeSamples = {
+                1: "density",
+            }
+            asset filePath.timeSamples = {
+                1: @ia_alpha_vol_001_tiny_density.vdb@,
+            }
+            point3f[] primvars:P = [(0, 0, 0)] (
+                interpolation = "uniform"
+            )
+            int[] primvars:P:indices = None
+            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+        }
+    }
+}

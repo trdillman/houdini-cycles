@@ -1,0 +1,52 @@
+{
+  "enable": "$HOUDINI_VERSION == '21.0.440'",
+  "path": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage",
+  "hpath": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/houdini",
+  "env": [
+    {
+      "CYCLES_HOUDINI_ROOT": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage"
+    },
+    {
+      "CYCLES_KERNEL_PATH": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/source"
+    },
+    {
+      "CYCLES_OSL_PATH": {
+        "method": "prepend",
+        "value": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/osl"
+      }
+    },
+    {
+      "PXR_PLUGINPATH_NAME": {
+        "method": "prepend",
+        "value": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/hdCycles"
+      }
+    },
+    {
+      "PXR_PLUGINPATH_NAME": {
+        "method": "prepend",
+        "value": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/sdrCycles"
+      }
+    },
+    {
+      "PATH": {
+        "method": "prepend",
+        "value": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/bin"
+      }
+    },
+    {
+      "PYTHONPATH": {
+        "method": "prepend",
+        "value": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/houdini/python3.11libs"
+      }
+    },
+    {
+      "HOUDINI_MENU_PATH": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/houdini;&"
+    },
+    {
+      "HDCYCLES_IPR_CYCLES_DISPLAY_DRIVER": "1"
+    },
+    {
+      "HDCYCLES_GPU_DIAGNOSTICS": "0"
+    }
+  ]
+}

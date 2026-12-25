@@ -1,0 +1,18 @@
+{
+  "enable": true,
+  "path": "/path/to/artifacts/staging/cycles-houdini/<houdini-version>/<task-id>",
+  "env": [
+    {
+      "PXR_PLUGINPATH_NAME": {
+        "method": "append",
+        "value": "/path/to/artifacts/staging/cycles-houdini/<houdini-version>/<task-id>/usd_plugins/hydra"
+      }
+    },
+    {
+      "PATH": {
+        "method": "append",
+        "value": "/path/to/artifacts/staging/cycles-houdini/<houdini-version>/<task-id>/bin"
+      }
+    }
+  ]
+}

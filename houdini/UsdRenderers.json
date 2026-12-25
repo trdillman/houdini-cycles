@@ -1,0 +1,22 @@
+{
+  "HdCyclesPlugin": {
+    "valid": true,
+        "menulabel": "Cycles (Legacy Solaris)",
+    "menupriority": 20,
+    "showinviewportmenu": true,
+    "viewportrenderer": true,
+    "aovsupport": true,
+    "drawmodesupport": false,
+    "allowbackgroundupdate": false,
+    "pauseonupdate": true,
+    "destroyifdeactivated": true,
+    "defaultpurposes": [
+      "geometry",
+      "render",
+      "proxy"
+    ],
+    "preloadlibraries": [
+      "$CYCLES_HOUDINI_ROOT/hydra/hdCycles.dll"
+    ]
+  }
+}

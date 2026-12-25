@@ -1,0 +1,199 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "IA-ALPHA-MTLX-RUNTIME-009 controlled roughness/metallic texture response probe. No broad MaterialX support or material correctness claim."
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double focalLength = 42
+        float horizontalAperture = 20.955
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0.2, 6.0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "MtlxRoughnessTexture"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/MtlxRoughnessTexture/StandardSurface.outputs:out>
+            token outputs:surface.connect = </World/Looks/MtlxRoughnessTexture/StandardSurface.outputs:out>
+
+            def Shader "StandardSurface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color = (0.62, 0.62, 0.62)
+                float inputs:specular_roughness.connect = </World/Looks/MtlxRoughnessTexture/RoughnessTexture.outputs:out>
+                float inputs:metalness = 0.0
+                token outputs:out
+            }
+
+            def Shader "RoughnessTexture"
+            {
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @../materials_alpha/textures/aft001_roughness_split.ppm@
+                token inputs:signature = "color3"
+                color3f outputs:out
+            }
+        }
+
+        def Material "MtlxMetallicTexture"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/MtlxMetallicTexture/StandardSurface.outputs:out>
+            token outputs:surface.connect = </World/Looks/MtlxMetallicTexture/StandardSurface.outputs:out>
+
+            def Shader "StandardSurface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color = (0.72, 0.46, 0.22)
+                float inputs:specular_roughness = 0.18
+                float inputs:metalness.connect = </World/Looks/MtlxMetallicTexture/MetallicTexture.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "MetallicTexture"
+            {
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @../materials_alpha/textures/aft001_metallic_split.ppm@
+                token inputs:signature = "color3"
+                color3f outputs:out
+            }
+        }
+
+        def Material "PreviewRoughnessTexture"
+        {
+            token outputs:surface.connect = </World/Looks/PreviewRoughnessTexture/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.62, 0.62, 0.62)
+                float inputs:roughness.connect = </World/Looks/PreviewRoughnessTexture/RoughnessTexture.outputs:rgb>
+                float inputs:metallic = 0.0
+                token outputs:surface
+            }
+
+            def Shader "RoughnessTexture"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @../materials_alpha/textures/aft001_roughness_split.ppm@
+                token inputs:sourceColorSpace = "raw"
+                float2 inputs:st.connect = </World/Looks/PreviewRoughnessTexture/UVReader.outputs:result>
+                token inputs:wrapS = "clamp"
+                token inputs:wrapT = "clamp"
+                float3 outputs:rgb
+            }
+
+            def Shader "UVReader"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+        }
+
+        def Material "PreviewMetallicTexture"
+        {
+            token outputs:surface.connect = </World/Looks/PreviewMetallicTexture/Preview.outputs:surface>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.72, 0.46, 0.22)
+                float inputs:roughness = 0.18
+                float inputs:metallic.connect = </World/Looks/PreviewMetallicTexture/MetallicTexture.outputs:rgb>
+                token outputs:surface
+            }
+
+            def Shader "MetallicTexture"
+            {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @../materials_alpha/textures/aft001_metallic_split.ppm@
+                token inputs:sourceColorSpace = "raw"
+                float2 inputs:st.connect = </World/Looks/PreviewMetallicTexture/UVReader.outputs:result>
+                token inputs:wrapS = "clamp"
+                token inputs:wrapT = "clamp"
+                float3 outputs:rgb
+            }
+
+            def Shader "UVReader"
+            {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }
+        }
+    }
+
+    def Mesh "MtlxRoughnessTextureQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(-2.7, 0.15, 0), (-0.2, 0.15, 0), (-0.2, 1.3, 0), (-2.7, 1.3, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "varying"
+        )
+        rel material:binding = </World/Looks/MtlxRoughnessTexture>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "PreviewRoughnessTextureQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(0.2, 0.15, 0), (2.7, 0.15, 0), (2.7, 1.3, 0), (0.2, 1.3, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "varying"
+        )
+        rel material:binding = </World/Looks/PreviewRoughnessTexture>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "MtlxMetallicTextureQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(-2.7, -1.3, 0), (-0.2, -1.3, 0), (-0.2, -0.15, 0), (-2.7, -0.15, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "varying"
+        )
+        rel material:binding = </World/Looks/MtlxMetallicTexture>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "PreviewMetallicTextureQuad"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(0.2, -1.3, 0), (2.7, -1.3, 0), (2.7, -0.15, 0), (0.2, -0.15, 0)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "varying"
+        )
+        rel material:binding = </World/Looks/PreviewMetallicTexture>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float intensity = 5000
+        float radius = 0.8
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-0.8, 2.8, 3.4, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def SphereLight "SpecularProbeLight"
+    {
+        float intensity = 3200
+        float radius = 0.25
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-1.5, 1.4, 2.1, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}

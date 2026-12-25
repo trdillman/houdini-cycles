@@ -1,0 +1,101 @@
+#usda 1.0
+(
+    defaultPrim = "root"
+    doc = "Cycles light-transport AOV witness: direct and indirect diffuse/glossy passes over the Blender material sphere fixture."
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/cycles_settings"
+    subLayers = [
+        @./light_transport_surface_source.usda@
+    ]
+    upAxis = "Z"
+)
+
+def Scope "Render"
+{
+    def Scope "Products"
+    {
+        def Scope "Vars"
+        {
+            def RenderVar "color"
+            {
+                uniform token dataType = "color3f"
+                custom string driver:parameters:aov:name = "color"
+                uniform string sourceName = "color"
+                uniform token sourceType = "raw"
+            }
+
+            def RenderVar "diffuse_direct"
+            {
+                uniform token dataType = "color3f"
+                custom string driver:parameters:aov:name = "diffuse_direct"
+                uniform string sourceName = "diffuse_direct"
+                uniform token sourceType = "raw"
+            }
+
+            def RenderVar "diffuse_indirect"
+            {
+                uniform token dataType = "color3f"
+                custom string driver:parameters:aov:name = "diffuse_indirect"
+                uniform string sourceName = "diffuse_indirect"
+                uniform token sourceType = "raw"
+            }
+
+            def RenderVar "glossy_direct"
+            {
+                uniform token dataType = "color3f"
+                custom string driver:parameters:aov:name = "glossy_direct"
+                uniform string sourceName = "glossy_direct"
+                uniform token sourceType = "raw"
+            }
+
+            def RenderVar "glossy_indirect"
+            {
+                uniform token dataType = "color3f"
+                custom string driver:parameters:aov:name = "glossy_indirect"
+                uniform string sourceName = "glossy_indirect"
+                uniform token sourceType = "raw"
+            }
+
+            def RenderVar "diffuse_color"
+            {
+                uniform token dataType = "color3f"
+                custom string driver:parameters:aov:name = "diffuse_color"
+                uniform string sourceName = "diffuse_color"
+                uniform token sourceType = "raw"
+            }
+
+            def RenderVar "glossy_color"
+            {
+                uniform token dataType = "color3f"
+                custom string driver:parameters:aov:name = "glossy_color"
+                uniform string sourceName = "glossy_color"
+                uniform token sourceType = "raw"
+            }
+        }
+
+        def RenderProduct "beauty"
+        {
+            rel camera = </root/BLENDER_MINPAR_001_Camera/Camera_001>
+            string driver:parameters:husk:OpenEXR:compression = "zips"
+            rel orderedVars = [
+                </Render/Products/Vars/color>,
+                </Render/Products/Vars/diffuse_direct>,
+                </Render/Products/Vars/diffuse_indirect>,
+                </Render/Products/Vars/glossy_direct>,
+                </Render/Products/Vars/glossy_indirect>,
+                </Render/Products/Vars/diffuse_color>,
+                </Render/Products/Vars/glossy_color>
+            ]
+            token productName = "light_transport_breakdown.exr"
+            uniform token productType = "raster"
+            uniform int2 resolution = (320, 180)
+        }
+    }
+
+    def RenderSettings "cycles_settings"
+    {
+        rel camera = </root/BLENDER_MINPAR_001_Camera/Camera_001>
+        rel products = </Render/Products/beauty>
+        uniform int2 resolution = (320, 180)
+    }
+}

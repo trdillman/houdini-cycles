@@ -1,0 +1,23 @@
+# Build artifacts
+build/
+dist/
+receipts/
+out/
+.vs/
+*.user
+*.suo
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Caches & temp outputs
+.cache/
+*.oso
+*.tx
+*.exr
+*.png
+!tests/usd_scenes/**/*.png

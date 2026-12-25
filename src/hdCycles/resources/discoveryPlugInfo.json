@@ -1,0 +1,28 @@
+{
+    "Plugins": [
+        {
+            "Info": {
+                "ShaderResources": "shaders",
+                "Types": {
+                    "HdCyclesDisplacementDiscoveryPlugin": {
+                        "bases": [
+                            "NdrDiscoveryPlugin"
+                        ],
+                        "displayName": "HdCycles controlled displacement discovery"
+                    },
+                    "HdCyclesDisplacementParserPlugin": {
+                        "bases": [
+                            "NdrParserPlugin"
+                        ],
+                        "displayName": "HdCycles controlled displacement parser"
+                    }
+                }
+            },
+            "LibraryPath": "@PLUG_INFO_DISCOVERY_LIBRARY_PATH@",
+            "Name": "hdCyclesDiscovery",
+            "ResourcePath": "@PLUG_INFO_DISCOVERY_RESOURCE_PATH@",
+            "Root": "@PLUG_INFO_DISCOVERY_ROOT@",
+            "Type": "library"
+        }
+    ]
+}

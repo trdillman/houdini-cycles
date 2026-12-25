@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pythonPanelDocument>
+  <interface name="cycles_houdini_render_controls" label="Legacy Solaris Render Target" icon="Cycles_RenderSetup.svg" help_url="">
+    <script><![CDATA[from cycles_houdini import render_controls_panel
+
+def onCreateInterface():
+    return render_controls_panel.create_panel_widget()
+]]></script>
+  </interface>
+  <interface name="cycles_houdini_ipr" label="Cycles IPR" icon="Cycles_IPR.svg" help_url="">
+    <script><![CDATA[from cycles_houdini import direct_ipr_panel
+
+def onCreateInterface():
+    return direct_ipr_panel.create_ipr_panel_widget()
+]]></script>
+    <includeInPaneTabMenu menu_position="211" create_separator="false"/>
+  </interface>
+</pythonPanelDocument>

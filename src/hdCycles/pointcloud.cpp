@@ -1,0 +1,321 @@
+/* SPDX-FileCopyrightText: 2022 NVIDIA Corporation
+ * SPDX-FileCopyrightText: 2022 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "pointcloud.h"
+#include "attribute.h"
+#include "geometry.inl"
+#include "scene/pointcloud.h"
+
+#include <pxr/imaging/hd/extComputationUtils.h>
+
+#include <cstdio>
+#include <cstdlib>
+
+HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+namespace {
+
+constexpr unsigned int kPointMotionSteps = 3;
+
+bool PointMotionDiagnosticsEnabled()
+{
+  const char *value = std::getenv("HDCYCLES_POINT_MOTION_DIAGNOSTICS");
+  return value && value[0] != '\0' && value[0] != '0';
+}
+
+bool PointsDiffer(const VtVec3fArray &samplePoints, const array<float3> &centerPoints)
+{
+  if (samplePoints.size() != centerPoints.size()) {
+    return true;
+  }
+
+  for (size_t i = 0; i < centerPoints.size(); ++i) {
+    const GfVec3f &samplePoint = samplePoints[i];
+    const float3 &centerPoint = centerPoints[i];
+    if (samplePoint[0] != centerPoint.x || samplePoint[1] != centerPoint.y ||
+        samplePoint[2] != centerPoint.z)
+    {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+void ResetPointMotion(PointCloud *pointCloud)
+{
+  pointCloud->attributes.remove(ATTR_STD_MOTION_VERTEX_POSITION);
+  pointCloud->set_motion_steps(1);
+  pointCloud->set_use_motion_blur(false);
+}
+
+void PopulatePointMotion(PointCloud *pointCloud,
+                         HdSceneDelegate *sceneDelegate,
+                         const SdfPath &id,
+                         const array<float3> &centerPoints)
+{
+  HdTimeSampleArray<VtValue, kPointMotionSteps> boxedSamples;
+  sceneDelegate->SamplePrimvar(id, HdTokens->points, &boxedSamples);
+
+  HdTimeSampleArray<VtVec3fArray, kPointMotionSteps> pointSamples;
+  if (!pointSamples.UnboxFrom(boxedSamples) || pointSamples.count < 2) {
+    return;
+  }
+
+  const float openTime = pointSamples.times[0];
+  const float closeTime = pointSamples.times[pointSamples.count - 1];
+  const VtVec3fArray openPoints = pointSamples.Resample(openTime);
+  const VtVec3fArray closePoints = pointSamples.Resample(closeTime);
+
+  if (openPoints.size() != centerPoints.size() || closePoints.size() != centerPoints.size()) {
+    TF_WARN("Ignoring point-cloud motion with changing point count for %s", id.GetText());
+    return;
+  }
+
+  const array<float> &radii = pointCloud->get_radius();
+  if (radii.size() != centerPoints.size()) {
+    TF_WARN("Ignoring point-cloud motion with invalid radius count for %s", id.GetText());
+    return;
+  }
+
+  if (!PointsDiffer(openPoints, centerPoints) && !PointsDiffer(closePoints, centerPoints)) {
+    return;
+  }
+
+  pointCloud->set_motion_steps(kPointMotionSteps);
+  pointCloud->set_use_motion_blur(true);
+  Attribute *motionPoints = pointCloud->attributes.add(ATTR_STD_MOTION_VERTEX_POSITION);
+  float4 *motionData = motionPoints->data_float4();
+
+  for (size_t i = 0; i < centerPoints.size(); ++i) {
+    const GfVec3f &openPoint = openPoints[i];
+    const GfVec3f &closePoint = closePoints[i];
+    const float radius = radii[i];
+    motionData[i] = make_float4(openPoint[0], openPoint[1], openPoint[2], radius);
+    motionData[centerPoints.size() + i] =
+        make_float4(closePoint[0], closePoint[1], closePoint[2], radius);
+  }
+
+  if (PointMotionDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_POINT_MOTION prim=%s sampled_steps=%zu cycles_steps=%u points=%zu "
+                 "open=%g close=%g\n",
+                 id.GetText(),
+                 pointSamples.count,
+                 kPointMotionSteps,
+                 centerPoints.size(),
+                 openTime,
+                 closeTime);
+  }
+}
+
+}  // namespace
+
+HdCyclesPoints::HdCyclesPoints(const SdfPath &rprimId
+#if PXR_VERSION < 2102
+                               ,
+                               const SdfPath &instancerId
+#endif
+                               )
+    : HdCyclesGeometry(rprimId
+#if PXR_VERSION < 2102
+                       ,
+                       instancerId
+#endif
+      )
+{
+}
+
+HdCyclesPoints::~HdCyclesPoints() = default;
+
+HdDirtyBits HdCyclesPoints::GetInitialDirtyBitsMask() const
+{
+  HdDirtyBits bits = HdCyclesGeometry::GetInitialDirtyBitsMask();
+  bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths |
+          HdChangeTracker::DirtyPrimvar;
+  return bits;
+}
+
+HdDirtyBits HdCyclesPoints::_PropagateDirtyBits(HdDirtyBits bits) const
+{
+  // Points and widths always have to be updated together
+  if (bits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
+    bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths;
+  }
+
+  return bits;
+}
+
+void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
+{
+  if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
+    const size_t numPoints = _geom->num_points();
+
+    const bool pointsValid = PopulatePoints(sceneDelegate);
+    const bool widthsValid = PopulateWidths(sceneDelegate);
+    if (pointsValid && widthsValid) {
+      PopulatePointMotion(_geom, sceneDelegate, GetId(), _geom->get_points());
+    }
+
+    rebuild = _geom->num_points() != numPoints;
+
+    array<int> shaders;
+    shaders.reserve(_geom->num_points());
+    for (size_t i = 0; i < _geom->num_points(); ++i) {
+      shaders.push_back_reserved(0);
+    }
+
+    _geom->set_shader(shaders);
+  }
+
+  if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
+    PopulatePrimvars(sceneDelegate);
+  }
+}
+
+bool HdCyclesPoints::PopulatePoints(HdSceneDelegate *sceneDelegate)
+{
+  ResetPointMotion(_geom);
+
+  VtValue value;
+
+  for (const HdExtComputationPrimvarDescriptor &desc :
+       sceneDelegate->GetExtComputationPrimvarDescriptors(GetId(), HdInterpolationVertex))
+  {
+    if (desc.name == HdTokens->points) {
+      auto valueStore = HdExtComputationUtils::GetComputedPrimvarValues({desc}, sceneDelegate);
+      const auto valueStoreIt = valueStore.find(desc.name);
+      if (valueStoreIt != valueStore.end()) {
+        value = std::move(valueStoreIt->second);
+      }
+      break;
+    }
+  }
+
+  if (value.IsEmpty()) {
+    value = GetPrimvar(sceneDelegate, HdTokens->points);
+  }
+
+  if (!value.IsHolding<VtVec3fArray>()) {
+    TF_WARN("Invalid points data for %s", GetId().GetText());
+    return false;
+  }
+
+  const auto &points = value.UncheckedGet<VtVec3fArray>();
+
+  array<float3> pointsDataCycles;
+  pointsDataCycles.reserve(points.size());
+
+  for (const GfVec3f &point : points) {
+    pointsDataCycles.push_back_reserved(make_float3(point[0], point[1], point[2]));
+  }
+
+  _geom->set_points(pointsDataCycles);
+  return true;
+}
+
+bool HdCyclesPoints::PopulateWidths(HdSceneDelegate *sceneDelegate)
+{
+  const VtValue value = GetPrimvar(sceneDelegate, HdTokens->widths);
+  const HdInterpolation interpolation = GetPrimvarInterpolation(sceneDelegate, HdTokens->widths);
+
+  if (!value.IsHolding<VtFloatArray>()) {
+    TF_WARN("Invalid widths data for %s", GetId().GetText());
+    return false;
+  }
+
+  const auto &widths = value.UncheckedGet<VtFloatArray>();
+
+  array<float> radiusDataCycles;
+  radiusDataCycles.reserve(_geom->num_points());
+
+  if (interpolation == HdInterpolationConstant) {
+    if (widths.size() != 1) {
+      TF_WARN("Invalid constant widths data for %s", GetId().GetText());
+      return false;
+    }
+
+    const float constantRadius = widths[0] * 0.5f;
+
+    for (size_t i = 0; i < _geom->num_points(); ++i) {
+      radiusDataCycles.push_back_reserved(constantRadius);
+    }
+  }
+  else if (interpolation == HdInterpolationVertex) {
+    if (widths.size() != _geom->num_points()) {
+      TF_WARN("Invalid vertex widths data for %s", GetId().GetText());
+      return false;
+    }
+
+    for (size_t i = 0; i < _geom->num_points(); ++i) {
+      radiusDataCycles.push_back_reserved(widths[i] * 0.5f);
+    }
+  }
+  else {
+    TF_WARN("Unsupported widths interpolation for %s", GetId().GetText());
+    return false;
+  }
+
+  _geom->set_radius(radiusDataCycles);
+  return true;
+}
+
+void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
+{
+  Scene *const scene = (Scene *)_geom->get_owner();
+
+  const std::pair<HdInterpolation, AttributeElement> interpolations[] = {
+      std::make_pair(HdInterpolationVertex, ATTR_ELEMENT_VERTEX),
+      std::make_pair(HdInterpolationConstant, ATTR_ELEMENT_OBJECT),
+  };
+
+  for (const auto &interpolation : interpolations) {
+    for (const HdPrimvarDescriptor &desc :
+         GetPrimvarDescriptors(sceneDelegate, interpolation.first))
+    {
+      // Skip special primvars that are handled separately
+      if (desc.name == HdTokens->points || desc.name == HdTokens->widths) {
+        continue;
+      }
+
+      const VtValue value = GetPrimvar(sceneDelegate, desc.name);
+      if (value.IsEmpty()) {
+        continue;
+      }
+
+      const ustring name(desc.name.GetString());
+
+      AttributeStandard std = ATTR_STD_NONE;
+      if (desc.role == HdPrimvarRoleTokens->textureCoordinate) {
+        std = ATTR_STD_UV;
+      }
+      else if (interpolation.first == HdInterpolationVertex) {
+        if (desc.name == HdTokens->displayColor || desc.role == HdPrimvarRoleTokens->color) {
+          std = ATTR_STD_VERTEX_COLOR;
+        }
+        else if (desc.name == HdTokens->normals) {
+          std = ATTR_STD_VERTEX_NORMAL;
+        }
+      }
+      else if (desc.name == HdTokens->displayColor &&
+               interpolation.first == HdInterpolationConstant)
+      {
+        if (value.IsHolding<VtVec3fArray>() && value.GetArraySize() == 1) {
+          const GfVec3f color = value.UncheckedGet<VtVec3fArray>()[0];
+          _instances[0]->set_color(make_float3(color[0], color[1], color[2]));
+        }
+      }
+
+      // Skip attributes that are not needed
+      if ((std != ATTR_STD_NONE && _geom->need_attribute(scene, std)) ||
+          _geom->need_attribute(scene, name))
+      {
+        ApplyPrimvars(_geom->attributes, name, value, interpolation.second, std);
+      }
+    }
+  }
+}
+
+HDCYCLES_NAMESPACE_CLOSE_SCOPE

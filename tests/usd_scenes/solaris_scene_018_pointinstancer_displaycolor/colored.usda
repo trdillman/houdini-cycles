@@ -1,0 +1,14 @@
+#usda 1.0
+(
+    subLayers = [@./base.usda@]
+)
+
+over "World"
+{
+    over "ColorInstancer"
+    {
+        color3f[] primvars:displayColor = [(1, 0.02, 0.01), (0.01, 0.03, 1)] (
+            interpolation = "vertex"
+        )
+    }
+}

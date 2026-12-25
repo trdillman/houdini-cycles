@@ -1,0 +1,50 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    startTimeCode = 1
+    endTimeCode = 1
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        double focalLength = 35
+        float horizontalAperture = 7
+        float verticalAperture = 3.9375
+        float2 clippingRange = (0.1, 100)
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 6, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Scope "Prototypes"
+    {
+        def Mesh "ColorCard"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-3, -3, 0), (3, -3, 0), (3, 3, 0), (-3, 3, 0)]
+            normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]
+            uniform token subdivisionScheme = "none"
+        }
+    }
+
+    def PointInstancer "ColorInstancer"
+    {
+        rel prototypes = </World/Prototypes/ColorCard>
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(-8, 0, -1), (8, 0, -1)]
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float inputs:intensity = 12000
+        float inputs:radius = 3
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 2.5, 4, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}

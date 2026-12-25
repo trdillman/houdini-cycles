@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+cmake_minimum_required(VERSION 3.22)
+if(POLICY CMP0144)
+  cmake_policy(SET CMP0144 NEW)
+endif()
+
+project(houdini_cycles VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Default to symbol hiding on non-Windows so Cycles' internal OIIO/OSL/LLVM never collide with Houdini
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
+# Ensure NDEBUG is defined on non-Debug configs so Houdini pxr.h never flips _DEBUG on
+add_compile_definitions(
+  $<$<CONFIG:Debug>:DEBUG>
+  $<$<CONFIG:Debug>:_DEBUG>
+  $<$<CONFIG:Release>:NDEBUG>
+  $<$<CONFIG:MinSizeRel>:NDEBUG>
+  $<$<CONFIG:RelWithDebInfo>:NDEBUG>
+)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+option(HOUDINI_CYCLES_BUILD_HYDRA "Build primary Solaris / Hydra 2 front-end (hdCycles, sdrCycles, mtlx_translator)" ON)
+option(HOUDINI_CYCLES_BUILD_HDK "Build preserved Direct HDK front-end (hdk_bridge)" ON)
+option(HOUDINI_CYCLES_BUILD_TESTS "Build CTest unit and contract suites" ON)
+option(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE "Build embedded third_party/cycles engine targets" ON)
+option(HOUDINI_CYCLES_ALLOW_OIDN_ABI "Allow linking Cycles OIDN inside Houdini 21 process" OFF)
+
+# Force third_party/cycles to build core engine libraries only; top-level src/ owns Hydra & HDK targets
+set(CYCLES_STANDALONE_REPOSITORY TRUE)
+set(WITH_CYCLES_STANDALONE OFF CACHE BOOL "" FORCE)
+set(WITH_CYCLES_STANDALONE_GUI OFF CACHE BOOL "" FORCE)
+set(WITH_CYCLES_HYDRA_RENDER_DELEGATE OFF CACHE BOOL "" FORCE)
+set(WITH_CYCLES_HYDRA_TESTS OFF CACHE BOOL "" FORCE)
+set(WITH_CYCLES_HOUDINI_DIRECT OFF CACHE BOOL "" FORCE)
+set(WITH_CYCLES_HOUDINI_TESTS OFF CACHE BOOL "" FORCE)
+
+if(HOUDINI_ROOT AND EXISTS "${HOUDINI_ROOT}/toolkit/include/UT/UT_Version.h")
+  include(Houdini21Toolchain)
+  houdini_cycles_configure_hdk()
+  set(HOUDINI_CYCLES_HAS_HDK TRUE)
+else()
+  set(HOUDINI_CYCLES_HAS_HDK FALSE)
+  message(STATUS "HOUDINI_ROOT not set or incomplete; building host-only cycles_bridge & unit tests.")
+endif()
+
+if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cycles/CMakeLists.txt")
+  if(OpenImageIO_DIR)
+    find_package(OpenImageIO CONFIG QUIET)
+    if(TARGET OpenImageIO::OpenImageIO)
+      get_target_property(_oiio_inc OpenImageIO::OpenImageIO INTERFACE_INCLUDE_DIRECTORIES)
+      if(_oiio_inc)
+        set(_oiio_clean_inc)
+        foreach(_d IN LISTS _oiio_inc)
+          if(EXISTS "${_d}")
+            list(APPEND _oiio_clean_inc "${_d}")
+          endif()
+        endforeach()
+        set_target_properties(OpenImageIO::OpenImageIO PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${_oiio_clean_inc}")
+      endif()
+      if(NOT TARGET bf::dependencies::openimageio)
+        add_library(bf::dependencies::openimageio ALIAS OpenImageIO::OpenImageIO)
+      endif()
+    endif()
+  endif()
+  add_subdirectory(third_party/cycles)
+endif()
+
+# Shared C++ core
+add_subdirectory(src/cycles_bridge)
+
+# Primary front-end: Solaris / USD Hydra 2
+if(HOUDINI_CYCLES_BUILD_HYDRA)
+  add_subdirectory(src/mtlx_translator)
+  if(HOUDINI_CYCLES_HAS_HDK)
+    add_subdirectory(src/sdrCycles)
+    add_subdirectory(src/hdCycles)
+  endif()
+endif()
+
+# Preserved secondary front-end: Classic Direct HDK
+if(HOUDINI_CYCLES_BUILD_HDK AND HOUDINI_CYCLES_HAS_HDK)
+  add_subdirectory(src/hdk_bridge)
+endif()
+
+if(HOUDINI_CYCLES_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests/cpp)
+endif()
