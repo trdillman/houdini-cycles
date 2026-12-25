@@ -3,6 +3,9 @@ build/
 dist/
 receipts/
 out/
+
+# Pinned local upstream clone (commit tracked in README / docs)
+third_party/cycles/
 .vs/
 *.user
 *.suo
