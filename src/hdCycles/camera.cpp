@@ -354,6 +354,16 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
     motion[i] = convert_camera_transform(_transformSamples.values[i], metersPerUnit);
   }
   cam->set_motion(motion);
+  if (std::getenv("HDCYCLES_CAMERA_DIAG") != nullptr) {
+    std::fprintf(stderr,
+                 "HDCYCLES_CAMERA_DIAG id=%s shutterOpen=%g shutterClose=%g shutterTime=%g transformSamples=%zu\n",
+                 GetId().GetText(),
+                 _shutterOpen,
+                 _shutterClose,
+                 shutterTime,
+                 _transformSamples.count);
+    std::fflush(stderr);
+  }
 }
 
 void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,

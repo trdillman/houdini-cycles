@@ -613,6 +613,10 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
     GpuDiagnosticsLogDevice("active_session_device", _renderParam->session->device->info);
   }
 
+#if defined(WITH_OPTIX) && !defined(WITH_OPENIMAGEDENOISE)
+  _renderParam->session->scene->integrator->set_denoiser_type(DENOISER_OPTIX);
+  _renderParam->session->scene->integrator->set_denoise_use_gpu(true);
+#endif
   if (settingsMap.find(HdCyclesRenderSettingsTokens->samples) == settingsMap.end()) {
     _renderParam->session->set_samples(IprDefaultSamples());
   }
@@ -1162,7 +1166,8 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Reflective Caustics", TfToken("cycles:caustics_reflective"), VtValue(scene->integrator->get_caustics_reflective())});
   descriptors.push_back({"Refractive Caustics", TfToken("cycles:caustics_refractive"), VtValue(scene->integrator->get_caustics_refractive())});
   descriptors.push_back({"Use Denoising", TfToken("cycles:use_denoising"), VtValue(scene->integrator->get_use_denoise())});
-  descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"), VtValue(TfToken("OPTIX"))});
+  const DenoiserType currentDenoiser = scene->integrator->get_denoiser_type();
+  descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"), VtValue(TfToken(currentDenoiser == DENOISER_OPTIX ? "OPTIX" : "OIDN"))});
   descriptors.push_back({"Denoising Input Passes", TfToken("cycles:denoising_input_passes"), VtValue(TfToken("RGB_ALBEDO_NORMAL"))});
   descriptors.push_back({"Denoising Start Sample", TfToken("cycles:denoising_start_sample"), VtValue(scene->integrator->get_denoise_start_sample())});
   descriptors.push_back({"VRAM Limit MB", TfToken("cycles:vram_limit_mb"), VtValue(0)});
@@ -1325,6 +1330,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
     else if (keyString == "cycles:use_denoising") {
       setIntegratorBool("use_denoise");
+#if defined(WITH_OPTIX) && !defined(WITH_OPENIMAGEDENOISE)
+      scene->integrator->set_denoiser_type(DENOISER_OPTIX);
+      scene->integrator->set_denoise_use_gpu(true);
+#endif
+      scene->integrator->tag_modified();
     }
     else if (keyString == "cycles:denoising_start_sample") {
       setIntegratorInt("denoise_start_sample");
@@ -1337,14 +1347,18 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       std::transform(mode.begin(), mode.end(), mode.begin(), ::toupper);
       if (mode == "OPTIX") {
         scene->integrator->set_denoiser_type(DENOISER_OPTIX);
+        scene->integrator->set_denoise_use_gpu(true);
+        scene->integrator->tag_modified();
         ++_settingsVersion;
       }
       else if (mode == "OIDN") {
         scene->integrator->set_denoiser_type(DENOISER_OPENIMAGEDENOISE);
+        scene->integrator->tag_modified();
         ++_settingsVersion;
       }
       else if (mode == "NONE" || mode == "OFF") {
         scene->integrator->set_use_denoise(false);
+        scene->integrator->tag_modified();
         ++_settingsVersion;
       }
     }

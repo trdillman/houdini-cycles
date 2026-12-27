@@ -94,6 +94,21 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
               sceneDelegate->GetRenderIndex().GetBprim(_tokens->openvdbAsset, field.fieldId)))
       {
         const ustring name(field.fieldName.GetString());
+        if (VolumeDiagnosticsEnabled()) {
+          const auto &shaders = _geom->get_used_shaders();
+          for (size_t si = 0; si < shaders.size(); ++si) {
+            if (auto *sh = static_cast<Shader *>(shaders[si])) {
+              std::fprintf(stderr,
+                           "HDCYCLES_VOLUME_DIAGNOSTICS volume=%s shader[%zu]=%s has_volume=%d has_graph=%d\n",
+                           GetId().GetText(),
+                           si,
+                           sh->name.c_str(),
+                           sh->has_volume ? 1 : 0,
+                           sh->graph ? 1 : 0);
+            }
+          }
+          std::fflush(stderr);
+        }
 
         AttributeStandard std = ATTR_STD_NONE;
         if (name == Attribute::standard_name(ATTR_STD_VOLUME_DENSITY)) {

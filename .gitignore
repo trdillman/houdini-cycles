@@ -24,3 +24,4 @@ __pycache__/
 *.exr
 *.png
 !tests/usd_scenes/**/*.png
+houdini/otls/backup/

@@ -7,6 +7,7 @@
 #include "instancer.h"
 #include "material.h"
 #include "session.h"
+#include "scene/film.h"
 #include "scene/geometry.h"
 #include "scene/object.h"
 #include "scene/scene.h"
@@ -518,6 +519,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       instance->set_is_shadow_catcher(isShadowCatcher);
       instance->set_use_holdout(isHoldout);
       instance->set_visibility(Base::IsVisible() && _instanceCount > 0 ? visMask : 0);
+    }
+    if (isShadowCatcher) {
+      lock.scene->film->set_use_approximate_shadow_catcher(true);
+      lock.scene->film->tag_modified();
     }
   }
 

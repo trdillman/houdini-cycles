@@ -1785,6 +1785,10 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
         nodeDesc.node = graph->create_node<PrincipledVolumeNode>();
         _nodes.emplace(nodePath, nodeDesc);
       }
+      else if (nodeTypeId == "ND_standard_volume_surfaceshader") {
+        nodeDesc.node = graph->create_node<PrincipledVolumeNode>();
+        _nodes.emplace(nodePath, nodeDesc);
+      }
       else if (cyclesType == "glass_bsdf") {
         nodeDesc.node = graph->create_node<GlassBsdfNode>();
         _nodes.emplace(nodePath, nodeDesc);
@@ -2161,17 +2165,13 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
     }
     if (VolumeDiagnosticsEnabled()) {
       std::fprintf(stderr,
-                   "HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_connected=%s input=%s output=%s\n",
+                   "HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_connected=%s input=%s output=%s shader_node=%s\n",
                    GetId().GetText(),
                    terminalName.GetText(),
                    inputName ? inputName : "<null>",
-                   outputName ? outputName : "<null>");
+                   outputName ? outputName : "<null>",
+                   node->type->name.c_str());
       std::fflush(stderr);
-      TF_STATUS("HDCYCLES_VOLUME_DIAGNOSTICS material=%s terminal_connected=%s input=%s output=%s",
-                GetId().GetText(),
-                terminalName.GetText(),
-                inputName ? inputName : "<null>",
-                outputName ? outputName : "<null>");
     }
     if (DisplacementDiagnosticsEnabled() && IsDisplacementTerminal(terminalName)) {
       std::fprintf(stderr,
