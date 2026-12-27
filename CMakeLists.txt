@@ -73,6 +73,7 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/th
 endif()
 
 # Shared C++ core
+add_subdirectory(src/common)
 add_subdirectory(src/cycles_bridge)
 
 # Primary front-end: Solaris / USD Hydra 2

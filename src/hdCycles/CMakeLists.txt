@@ -223,6 +223,7 @@ find_library(HOUDINI_PXR_HGIINTEROP_LIBRARY
 
 target_link_libraries(cycles_hydra
   PUBLIC
+  cycles_common
   cycles_bridge
   mtlx_translator
   Houdini

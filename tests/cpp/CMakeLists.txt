@@ -6,6 +6,12 @@ add_executable(cycles_bridge_tests
 target_link_libraries(cycles_bridge_tests PRIVATE cycles_bridge)
 add_test(NAME cycles_bridge_tests COMMAND cycles_bridge_tests)
 
+add_executable(common_tx_cache_tests
+  common_tx_cache_tests.cpp
+)
+target_link_libraries(common_tx_cache_tests PRIVATE cycles_common)
+add_test(NAME common_tx_cache_tests COMMAND common_tx_cache_tests)
+
 add_executable(mtlx_translator_tests
   mtlx_translator_tests.cpp
 )

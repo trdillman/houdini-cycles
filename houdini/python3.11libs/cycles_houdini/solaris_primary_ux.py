@@ -7,6 +7,7 @@ Cycles Render Settings LOP authoring, and background OIIO maketx .tx cache expor
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -22,49 +23,131 @@ def get_tx_cache_dir() -> Path:
     return cache_dir
 
 
+def find_maketx_executable(preferred: str = "") -> tuple[str, str]:
+    """Locate Houdini imaketx or OIIO maketx. Returns (path, flavor)."""
+    if preferred:
+        resolved = shutil.which(preferred) or (preferred if Path(preferred).is_file() else "")
+        if resolved:
+            flavor = "imaketx" if "imaketx" in Path(resolved).stem.lower() else "maketx"
+            return resolved, flavor
+
+    search_dirs: list[Path] = []
+    for env_name in ("HFS", "HOUDINI_ROOT"):
+        val = os.environ.get(env_name, "")
+        if val:
+            search_dirs.append(Path(val) / "bin")
+    default_h21 = Path(r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin")
+    if default_h21.is_dir():
+        search_dirs.append(default_h21)
+
+    for exe_name, flavor in (("imaketx.exe", "imaketx"), ("imaketx", "imaketx"), ("maketx.exe", "maketx"), ("maketx", "maketx")):
+        for d in search_dirs:
+            cand = d / exe_name
+            if cand.is_file():
+                return str(cand), flavor
+        found = shutil.which(exe_name)
+        if found:
+            return found, flavor
+    return "", ""
+
+
 def resolve_tx_path(source_path: Path, colorspace: str = "") -> Path:
-    digest = hashlib.sha256(f"{source_path.as_posix()}|{colorspace}".encode("utf-8")).hexdigest()[:16]
+    size = 0
+    mtime_ns = 0
+    try:
+        st = source_path.stat()
+        size = st.st_size
+        mtime_ns = st.st_mtime_ns
+    except OSError:
+        pass
+    payload = f"{source_path.as_posix()}|{size}|{mtime_ns}|{colorspace}"
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
     return get_tx_cache_dir() / f"{source_path.stem}_{digest}.tx"
+
+
+def _convert_single_tx(
+    raw: str | Path,
+    colorspace: str,
+    exe: str,
+    flavor: str,
+    dry_run: bool,
+) -> dict:
+    src = Path(raw)
+    if not src.exists():
+        return {"source": str(src), "status": "missing"}
+    if src.suffix.lower() == ".tx":
+        return {"source": str(src), "tx": str(src), "status": "already_tx"}
+
+    dst = resolve_tx_path(src, colorspace=colorspace)
+    if dst.is_file() and dst.stat().st_size > 0:
+        return {"source": str(src), "tx": str(dst), "status": "cached", "tool": flavor}
+
+    tmp_dst = dst.with_name(f"{dst.name}.tmp.{os.getpid()}.tx")
+    if flavor == "imaketx":
+        cmd = [exe or "imaketx", str(src), str(tmp_dst), "-x", "64", "-y", "64", "-F", "OpenEXR", "--newer"]
+        if colorspace:
+            cmd.extend(["-c", colorspace, "linear"])
+    else:
+        cmd = [exe or "maketx", "--oiio", "--tile", "64", "64", "--compression", "zip", "--format", "exr"]
+        if colorspace:
+            cmd.extend(["--colorconvert", colorspace, "linear"])
+        cmd.extend(["-o", str(tmp_dst), str(src)])
+
+    if dry_run:
+        return {"source": str(src), "tx": str(dst), "status": "dry_run", "tool": flavor or "maketx", "cmd": cmd}
+    if not exe:
+        return {"source": str(src), "tx": str(dst), "status": "error", "error": "maketx_not_found"}
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not tmp_dst.is_file():
+        try:
+            tmp_dst.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {
+            "source": str(src),
+            "tx": str(dst),
+            "status": "error",
+            "tool": flavor,
+            "returncode": proc.returncode,
+            "stderr": (proc.stderr or proc.stdout).strip(),
+        }
+
+    try:
+        os.replace(tmp_dst, dst)
+    except OSError as exc:
+        try:
+            tmp_dst.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {"source": str(src), "tx": str(dst), "status": "error", "tool": flavor, "error": str(exc)}
+
+    return {
+        "source": str(src),
+        "tx": str(dst),
+        "status": "ok",
+        "tool": flavor,
+        "returncode": 0,
+        "stderr": proc.stderr.strip(),
+    }
 
 
 def export_tx_cache(
     texture_paths: Iterable[str | Path],
     colorspace: str = "",
-    maketx_executable: str = "maketx",
+    maketx_executable: str = "",
     dry_run: bool = False,
+    max_workers: int = 4,
 ) -> list[dict]:
-    """Convert texture files to tiled mipmapped .tx files via OIIO maketx."""
-    results: list[dict] = []
-    maketx_bin = shutil.which(maketx_executable) or maketx_executable
-
-    for raw in texture_paths:
-        src = Path(raw)
-        if not src.exists():
-            results.append({"source": str(src), "status": "missing"})
-            continue
-        if src.suffix.lower() == ".tx":
-            results.append({"source": str(src), "tx": str(src), "status": "already_tx"})
-            continue
-
-        dst = resolve_tx_path(src, colorspace=colorspace)
-        cmd = [maketx_bin, "--oiio", "--tile", "64", "64", "--compression", "zip", "--format", "exr"]
-        if colorspace:
-            cmd.extend(["--colorconvert", colorspace, "linear"])
-        cmd.extend(["-o", str(dst), str(src)])
-
-        if dry_run:
-            results.append({"source": str(src), "tx": str(dst), "status": "dry_run", "cmd": cmd})
-            continue
-
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        results.append({
-            "source": str(src),
-            "tx": str(dst),
-            "status": "ok" if proc.returncode == 0 else "error",
-            "returncode": proc.returncode,
-            "stderr": proc.stderr.strip(),
-        })
-    return results
+    """Convert texture files to tiled mipmapped .tx files via imaketx or OIIO maketx."""
+    paths = list(texture_paths)
+    if not paths:
+        return []
+    exe, flavor = find_maketx_executable(maketx_executable)
+    if max_workers <= 1 or len(paths) == 1:
+        return [_convert_single_tx(raw, colorspace, exe, flavor, dry_run) for raw in paths]
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(paths))) as pool:
+        return list(pool.map(lambda p: _convert_single_tx(p, colorspace, exe, flavor, dry_run), paths))
 
 
 def switch_to_cycles_solaris() -> dict:

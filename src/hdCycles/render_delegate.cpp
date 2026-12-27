@@ -1040,6 +1040,8 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
           {"peakMemory", VtValue(stats.mem_peak)},
           {"totalClockTime", VtValue(totalTime)},
           {"totalMemory", VtValue(stats.mem_used)},
+          {"cycles:vram_limit_mb", VtValue(_vramLimitMb)},
+          {"cycles:out_of_core", VtValue(_outOfCore)},
           {"renderProgressAnnotation", VtValue(status)}};
 }
 
@@ -1386,6 +1388,28 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       }
       ++_settingsVersion;
     }
+    else if (keyString == "cycles:vram_limit_mb") {
+      _vramLimitMb = std::max(0, VtValue::Cast<int>(value).GetWithDefault(_vramLimitMb));
+      if (GpuDiagnosticsEnabled()) {
+        GpuDiagnosticsWrite(
+            "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=vram_policy "
+            "vram_limit_mb=%d out_of_core=%d\n",
+            _vramLimitMb,
+            _outOfCore ? 1 : 0);
+      }
+      ++_settingsVersion;
+    }
+    else if (keyString == "cycles:out_of_core") {
+      _outOfCore = VtValue::Cast<bool>(value).GetWithDefault(_outOfCore);
+      if (GpuDiagnosticsEnabled()) {
+        GpuDiagnosticsWrite(
+            "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=vram_policy "
+            "vram_limit_mb=%d out_of_core=%d\n",
+            _vramLimitMb,
+            _outOfCore ? 1 : 0);
+      }
+      ++_settingsVersion;
+    }
   }
 }
 
@@ -1429,6 +1453,12 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
   }
   if (key == HdCyclesRenderSettingsTokens->mistFalloff) {
     return VtValue(scene->film->get_mist_falloff());
+  }
+  if (key == TfToken("cycles:vram_limit_mb")) {
+    return VtValue(_vramLimitMb);
+  }
+  if (key == TfToken("cycles:out_of_core")) {
+    return VtValue(_outOfCore);
   }
 
   const std::string &keyString = key.GetString();

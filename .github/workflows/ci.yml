@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  release:
+    types: [published]
+
+jobs:
+  host-unit-tests:
+    name: Host Unit Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (host-only, no Cycles engine)
+        run: >
+          cmake -S . -B build/host-tests
+          -DCMAKE_BUILD_TYPE=Release
+          -DHOUDINI_CYCLES_BUILD_CYCLES_ENGINE=OFF
+          -DHOUDINI_CYCLES_BUILD_HYDRA=ON
+          -DHOUDINI_CYCLES_BUILD_HDK=OFF
+          -DHOUDINI_CYCLES_BUILD_TESTS=ON
+
+      - name: Build unit tests
+        run: cmake --build build/host-tests --config Release --parallel
+
+      - name: Run CTest
+        run: ctest --test-dir build/host-tests -C Release --output-on-failure
+
+  houdini-gpu-matrix:
+    name: Houdini ${{ matrix.houdini_version }} (${{ matrix.platform }})
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        houdini_version: ["21.0", "22.0"]
+        include:
+          - platform: windows-cuda-optix
+            runner: [self-hosted, windows, gpu, cuda-optix]
+            preset: win-h21-optix
+          - platform: linux-cuda-optix
+            runner: [self-hosted, linux, gpu, cuda-optix]
+            preset: linux-h21-optix
+          - platform: linux-hip
+            runner: [self-hosted, linux, gpu, hip]
+            preset: linux-h21-hip
+          - platform: macos-metal
+            runner: [self-hosted, macos, gpu, metal]
+            preset: macos-h21-metal
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure & Build
+        run: |
+          cmake --preset ${{ matrix.preset }}
+          cmake --build --preset ${{ matrix.preset }}
+
+      - name: Stage Houdini Package
+        run: python tools/package/stage_monorepo_package.py --build-dir build/${{ matrix.preset }} --out-dir dist/h${{ matrix.houdini_version }}
+
+      - name: Run Strict Release Gates (1-4)
+        run: python tests/harness/run_all_gates.py --package-dir dist/h${{ matrix.houdini_version }}
+
+      - name: Build Versioned Release ZIP
+        run: python tools/package/build_release_zip.py --package-dir dist/h${{ matrix.houdini_version }}
+
+      - name: Upload Release Artifacts & Gate Receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cycles-for-houdini-${{ matrix.houdini_version }}-${{ matrix.platform }}
+          path: |
+            dist/releases/*.zip
+            receipts/gate_*.json

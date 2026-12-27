@@ -119,6 +119,8 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   PXR_NS::Hgi *_hgi = nullptr;
   std::string _deviceId;
   std::string _displayAov = "color";
+  int _vramLimitMb = 0;
+  bool _outOfCore = true;
   std::unique_ptr<HdCyclesSession> _renderParam;
 };
 
