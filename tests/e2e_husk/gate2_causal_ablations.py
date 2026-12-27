@@ -614,8 +614,17 @@ def main() -> int:
         if dn_res["status"] == "pass":
             st_on = oiio_stats(out_dir / "optix_denoising_on.exr")
             st_off = oiio_stats(out_dir / "optix_denoising_off.exr")
+            dn_std_on = sum(st_on["stddev"][:3]) / 3.0 if len(st_on["stddev"]) >= 3 else 0.0
+            dn_std_off = sum(st_off["stddev"][:3]) / 3.0 if len(st_off["stddev"]) >= 3 else 0.0
             dn_res["stddev_denoised_rgb"] = st_on["stddev"][:3]
             dn_res["stddev_raw_rgb"] = st_off["stddev"][:3]
+            dn_res["mean_stddev_denoised"] = dn_std_on
+            dn_res["mean_stddev_raw"] = dn_std_off
+            if not (dn_std_on < dn_std_off):
+                dn_res["status"] = "fail"
+                print(f"FAIL: optix_denoising stddev did not drop (denoised={dn_std_on:.6f} raw={dn_std_off:.6f})")
+            else:
+                print(f"  optix_denoising stddev drop: raw={dn_std_off:.6f} -> denoised={dn_std_on:.6f}")
 
         # 3. Light Spread narrow vs wide
         run_ablation(

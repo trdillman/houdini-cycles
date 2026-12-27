@@ -99,22 +99,33 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
   VtValue value;
   const SdfPath &id = GetId();
 
-#if PXR_VERSION >= 2102
-  if (*dirtyBits & DirtyBits::DirtyTransform) {
-    sceneDelegate->SampleTransform(id, &_transformSamples);
-
-    bool transform_found = false;
-    for (size_t i = 0; i < _transformSamples.count; ++i) {
-      if (_transformSamples.times[i] == 0.0f) {
-        _transform = _transformSamples.values[i];
-        _data.SetTransform(_transform);
-        transform_found = true;
-        break;
-      }
+  if (*dirtyBits & DirtyBits::DirtyParams) {
+    value = sceneDelegate->GetCameraParamValue(id, HdCameraTokens->shutterOpen);
+    if (!value.IsEmpty()) {
+      _shutterOpen = value.Get<double>();
     }
 
-    if (!transform_found && _transformSamples.count) {
-      _transform = _transformSamples.values[0];
+    value = sceneDelegate->GetCameraParamValue(id, HdCameraTokens->shutterClose);
+    if (!value.IsEmpty()) {
+      _shutterClose = value.Get<double>();
+    }
+  }
+
+#if PXR_VERSION >= 2102
+  if (*dirtyBits & (DirtyBits::DirtyTransform | DirtyBits::DirtyParams)) {
+    if (_shutterClose > _shutterOpen) {
+      sceneDelegate->SampleTransform(
+          id,
+          static_cast<float>(_shutterOpen),
+          static_cast<float>(_shutterClose),
+          &_transformSamples);
+    }
+    else {
+      sceneDelegate->SampleTransform(id, &_transformSamples);
+    }
+
+    if (_transformSamples.count > 0) {
+      _transform = _transformSamples.Resample(0.0f);
       _data.SetTransform(_transform);
     }
   }
@@ -349,9 +360,21 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
     cam->set_fisheye_fov(GfDegreesToRadians(std::clamp(_cyclesFisheyeFov, 1.0f, 360.0f)));
   }
 
-  array<Transform> motion(_transformSamples.count);
-  for (size_t i = 0; i < _transformSamples.count; ++i) {
-    motion[i] = convert_camera_transform(_transformSamples.values[i], metersPerUnit);
+  array<Transform> motion;
+  if (_shutterClose > _shutterOpen && _transformSamples.count > 1) {
+    const float t0 = static_cast<float>(_shutterOpen);
+    const float t2 = static_cast<float>(_shutterClose);
+    const float t1 = 0.5f * (t0 + t2);
+    motion.resize(3);
+    motion[0] = convert_camera_transform(_transformSamples.Resample(t0), metersPerUnit);
+    motion[1] = convert_camera_transform(_transformSamples.Resample(t1), metersPerUnit);
+    motion[2] = convert_camera_transform(_transformSamples.Resample(t2), metersPerUnit);
+  }
+  else {
+    motion.resize(_transformSamples.count);
+    for (size_t i = 0; i < _transformSamples.count; ++i) {
+      motion[i] = convert_camera_transform(_transformSamples.values[i], metersPerUnit);
+    }
   }
   cam->set_motion(motion);
   if (std::getenv("HDCYCLES_CAMERA_DIAG") != nullptr) {

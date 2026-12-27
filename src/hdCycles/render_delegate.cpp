@@ -339,6 +339,8 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
     }
   }
 
+    params.denoise_device = params.device;
+
   return params;
 }
 
@@ -482,6 +484,7 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
      * defaults for samples, time limits, tiles, and every other live session control. */
     SessionParams replacementParams = cyclesSession->session->params;
     replacementParams.device = sessionParams.device;
+    replacementParams.denoise_device = sessionParams.device;
 
     std::string reason;
     if (!cyclesSession->ReplaceOwnedSession(replacementParams, reason)) {

@@ -147,6 +147,6 @@ def Scope "Render"
         custom int cycles:glossy_bounces = 4
         custom bool cycles:use_denoising = true
 custom token cycles:denoiser = "OPTIX"
-custom int cycles:denoising_start_sample = 1
+custom int cycles:denoising_start_sample = 0
     }
 }

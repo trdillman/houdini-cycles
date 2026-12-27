@@ -42,7 +42,7 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
 
  private:
   PXR_NS::GfCamera _data;
-  PXR_NS::HdTimeSampleArray<PXR_NS::GfMatrix4d, 2> _transformSamples;
+  PXR_NS::HdTimeSampleArray<PXR_NS::GfMatrix4d, 8> _transformSamples;
   std::string _cyclesCameraType = "standard";
   std::string _cyclesPanoramaType = "equirectangular";
   float _cyclesFisheyeFov = 180.0f;
