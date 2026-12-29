@@ -396,7 +396,7 @@ def step5_capture_and_load_ocio():
             state["viewer"].setHydraRenderer(state["cycles_target"])
             hou.setFrame(1)
         flush()
-        QtCore.QTimer.singleShot(4500, step6_grab_ocio_and_finish)
+        QtCore.QTimer.singleShot(6500, step6_grab_ocio_and_finish)
     except Exception as exc:
         fail(exc)
 

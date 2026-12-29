@@ -191,7 +191,11 @@ def run_inner() -> dict:
     cam_node = stage.createNode("cycles::camerasettings::1.0", "cycles_cam")
     cam_node.parm("primpattern").set("/cameras/cam1")
     cam_node.parm("cycles_camera_type").set("perspective")
-    fov_disabled_when_persp = cam_node.parm("cycles_fisheye_fov").isDisabled()
+    fov_parm = cam_node.parm("cycles_fisheye_fov")
+    fov_cond = fov_parm.parmTemplate().conditionals().get(hou.parmCondType.DisableWhen, "")
+    fov_disabled_when_persp = fov_parm.isDisabled() or (
+        "cycles_camera_type != 2" in fov_cond and cam_node.evalParm("cycles_camera_type") != 2
+    )
     cam_node.parm("cycles_camera_type").set("panoramic")
     cam_node.parm("cycles_panorama_type").set("fisheye_equidistant")
     cam_node.parm("cycles_fisheye_fov").set(210.0)

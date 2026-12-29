@@ -346,7 +346,7 @@ def build_camerasettings_hda(otls_dir: Path) -> None:
         menu_labels=("Equirectangular", "Fisheye Equidistant", "Fisheye Equisolid", "Fisheye Lens Polynomial", "Mirrorball"),
         default_value=0,
     )
-    t_pt.setConditional(hou.parmCondType.DisableWhen, "{ cycles_camera_type != panoramic }")
+    t_pt.setConditional(hou.parmCondType.DisableWhen, "{ cycles_camera_type != 2 }")
     f_cam.addParmTemplate(t_pt)
     for pname, plabel, dval, mn, mx in (
         ("cycles_fisheye_fov", "Fisheye FOV", 180.0, 1.0, 360.0),
@@ -358,7 +358,7 @@ def build_camerasettings_hda(otls_dir: Path) -> None:
         ("cycles_longitude_max", "Longitude Max", 180.0, -180.0, 180.0),
     ):
         tp = hou.FloatParmTemplate(pname, plabel, 1, default_value=(dval,), min=mn, max=mx)
-        tp.setConditional(hou.parmCondType.DisableWhen, "{ cycles_camera_type != panoramic }")
+        tp.setConditional(hou.parmCondType.DisableWhen, "{ cycles_camera_type != 2 }")
         f_cam.addParmTemplate(tp)
     f_cam.addParmTemplate(
         hou.MenuParmTemplate(
@@ -370,7 +370,7 @@ def build_camerasettings_hda(otls_dir: Path) -> None:
         )
     )
     t_rsd = hou.FloatParmTemplate("cycles_rolling_shutter_duration", "Rolling Shutter Duration", 1, default_value=(0.0,), min=0.0, max=1.0)
-    t_rsd.setConditional(hou.parmCondType.DisableWhen, "{ cycles_rolling_shutter_type == none }")
+    t_rsd.setConditional(hou.parmCondType.DisableWhen, "{ cycles_rolling_shutter_type == 0 }")
     f_cam.addParmTemplate(t_rsd)
     ptg.append(f_cam)
 
