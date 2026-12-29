@@ -1,4 +1,3 @@
-#include <iostream>
 // SPDX-License-Identifier: Apache-2.0
 #include "scene_index_filters.h"
 
@@ -70,7 +69,6 @@ void HdCyclesSceneIndexFilter::_PrimsDirtied(
 HdSceneIndexBaseRefPtr HdCyclesSceneIndexPlugin::_AppendSceneIndex(
     const HdSceneIndexBaseRefPtr &inputScene,
     const HdContainerDataSourceHandle &inputArgs) {
-  if (std::getenv("HDCYCLES_GPU_DIAGNOSTICS")) std::fprintf(stderr, "Cycles scene_index appended\n");
   // Cycles consumes mesh Rprims. Ask Hydra to tessellate USD analytic
   // shapes, preserving prim paths, bindings and change notifications.
   const auto mesh = HdRetainedTypedSampledDataSource<TfToken>::New(
@@ -88,23 +86,15 @@ TF_REGISTRY_FUNCTION(TfType) {
 }
 
 TF_REGISTRY_FUNCTION(HdSceneIndexPlugin) {
-  if (std::getenv("HDCYCLES_GPU_DIAGNOSTICS")) std::fprintf(stderr, "Cycles scene_index registered\n");
-  HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
-      "", [](const std::string &id, const HdSceneIndexBaseRefPtr &scene, const HdContainerDataSourceHandle &args) {
-        if (args) {
-          for (auto key : args->GetNames()) {
-            auto ds = HdSampledDataSource::Cast(args->Get(key));
-            if (ds) std::cerr << "scene_index " << id << " " << key << "=" << ds->GetValue(0) << std::endl;
-          }
-        }
-        return scene;
-      }, nullptr, 0, HdSceneIndexPluginRegistry::InsertionOrderAtStart);
+  // Use the callback path so Houdini need not rediscover a second plugin
+  // from the same DLL while the renderer is being instantiated.
   HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
       "Cycles",
-      _tokens->sceneIndexPluginName,
-      nullptr,
-      0,
-      HdSceneIndexPluginRegistry::InsertionOrderAtStart);
+      [](const std::string &, const HdSceneIndexBaseRefPtr &scene,
+         const HdContainerDataSourceHandle &args) {
+        return HdCyclesSceneIndexPlugin().AppendSceneIndex(scene, args);
+      },
+      nullptr, 0, HdSceneIndexPluginRegistry::InsertionOrderAtStart);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

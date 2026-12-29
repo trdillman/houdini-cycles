@@ -43,7 +43,7 @@ def check_receipt(name: str, data: dict, head: str) -> bool:
     names = {c.get("name") for c in checks}
     minimum, required = {
         "gate_1": (12, {"classic_tiled_concave_reopen", "tx_srgb_pixel"}),
-        "gate_2": (24, {"camera_fisheye_equisolid_stage_scale", "vram_texture_budget"}),
+        "gate_2": (25, {"analytic_shapes", "camera_fisheye_equisolid_stage_scale", "vram_texture_budget"}),
         "gate_3": (4, {"viewport_hud_overlay", "windowed_viewport_ipr"}),
     }[name]
     return (len(checks) >= minimum and required <= names and len(names) == len(checks) and all(names)
