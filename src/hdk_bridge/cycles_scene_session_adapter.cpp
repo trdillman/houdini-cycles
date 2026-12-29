@@ -2155,7 +2155,9 @@ void configure_scene_render_settings(Scene *scene,
   scene->integrator->set_sample_clamp_indirect(snapshot.render.sample_clamp_indirect);
   scene->integrator->set_seed(snapshot.render.seed);
   scene->integrator->set_use_light_tree(snapshot.render.use_light_tree);
-  DenoiserType denoiser_type = DENOISER_NONE;
+  // Tile files serialize the type even when denoising is disabled. The disk
+  // reader accepts only concrete algorithms. The use flag below controls execution.
+  DenoiserType denoiser_type = DENOISER_OPENIMAGEDENOISE;
   if (snapshot.render.use_denoise) {
     if (!device) {
       throw std::logic_error("Direct Cycles denoising requires an active render device");
