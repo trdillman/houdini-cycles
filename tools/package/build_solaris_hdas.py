@@ -61,6 +61,22 @@ _set("cycles:denoising_start_sample", Sdf.ValueTypeNames.Int, int(node.evalParm(
 
 # HUD
 _set("cycles:hud:enabled", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles_hud_enabled")))
+
+# Preserve a valid upstream choice unless the artist specifies a camera.
+rel = UsdRender.Settings(prim).CreateCameraRel()
+path = node.evalParm("camera").strip()
+if path:
+    if not Sdf.Path.IsValidPathString(path) or not path.startswith("/") or not Sdf.Path(path).IsPrimPath():
+        raise hou.NodeError("Camera must be an absolute USD prim path.")
+    rel.SetTargets([Sdf.Path(path)])
+    if not UsdGeom.Camera.Get(stage, path):
+        raise hou.NodeWarning("No USD camera found at " + path)
+elif not any(UsdGeom.Camera.Get(stage, target) for target in rel.GetTargets()):
+    from itertools import islice
+    cameras = list(islice((p.GetPath() for p in stage.Traverse() if p.IsA(UsdGeom.Camera)), 2))
+    rel.SetTargets(cameras if len(cameras) == 1 else [])
+    if len(cameras) > 1:
+        raise hou.NodeWarning("Multiple cameras found. Set Camera to the desired USD prim path.")
 '''
 
 
@@ -154,6 +170,7 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
     subnet.setGenericFlag(hou.nodeFlag.Display, False)
 
     rs = subnet.createNode("rendersettings", "usd_rendersettings")
+    rs.parm("camera_control").set("none")
     rs.parm("primpath").set('`chs("../primpath")`')
     py = subnet.createNode("pythonscript", "author_cycles_attrs")
     py.setInput(0, rs)
@@ -167,6 +184,8 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
 
     ptg = hou.ParmTemplateGroup()
     ptg.append(hou.StringParmTemplate("primpath", "Render Settings Prim", 1, default_value=("/Render/rendersettings",)))
+
+    ptg.append(hou.StringParmTemplate("camera", "Camera", 1, default_value=("",)))
 
     # Sampling folder
     f_samp = hou.FolderParmTemplate("sampling_tab", "Sampling", folder_type=hou.folderType.Tabs)
@@ -252,6 +271,35 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
     f_hud = hou.FolderParmTemplate("hud_tab", "Viewport HUD", folder_type=hou.folderType.Tabs)
     f_hud.addParmTemplate(hou.ToggleParmTemplate("cycles_hud_enabled", "Enable Viewport HUD", default_value=True))
     ptg.append(f_hud)
+
+    help_text = {
+        "primpath": "USD path for the RenderSettings prim. Select this prim for the final render.",
+        "camera": "Enter a USD camera path such as /cameras/main. Leave blank to keep an upstream camera or use the only camera in the scene.",
+        "samples": "Maximum samples per pixel. Higher values reduce noise and increase render time.",
+        "use_adaptive_sampling": "Stop sampling individual pixels when their estimated noise is low enough.",
+        "adaptive_threshold": "Lower values require cleaner pixels before sampling stops.",
+        "min_samples": "Samples per pixel before testing for convergence. Zero lets Cycles choose.",
+        "seed": "Change the random sampling pattern. Keep this fixed for comparisons.",
+        "max_bounces": "Maximum light path depth across all types of bounce.",
+        "sample_clamp_direct": "Limit bright direct samples to reduce fireflies. Zero disables clamping.",
+        "sample_clamp_indirect": "Limit bright bounced samples. Zero disables clamping.",
+        "caustics_reflective": "Include light focused by glossy reflections.",
+        "caustics_refractive": "Include light focused by refraction through transparent surfaces.",
+        "device_type": "Request a rendering backend. Availability depends on the build and hardware.",
+        "device_mask": "Author the Cycles device mask. Check render diagnostics for the active device.",
+        "use_denoising": "Filter sampling noise. Inspect fine detail before committing to a final render.",
+        "denoiser": "Choose OptiX on compatible NVIDIA hardware or OpenImageDenoise.",
+        "denoising_input_passes": "Select the auxiliary passes used to preserve surface detail.",
+        "denoising_start_sample": "First sample at which to apply viewport denoising.",
+        "hud_enabled": "Show device, samples, elapsed time and memory in the Cycles Solaris viewport.",
+    }
+    for kind in ("diffuse", "glossy", "transmission", "volume"):
+        help_text[kind + "_bounces"] = f"Limit {kind} bounces within the overall Max Bounces limit."
+    for key, text in help_text.items():
+        name = key if key in ("primpath", "camera") else "cycles_" + key
+        template = ptg.find(name)
+        template.setHelp(text)
+        ptg.replace(name, template)
 
     # Note: set ptg onto subnet BEFORE createDigitalAsset? updateFromNode copies it.
     subnet.setParmTemplateGroup(ptg)

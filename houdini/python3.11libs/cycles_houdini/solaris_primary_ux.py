@@ -173,8 +173,12 @@ def switch_to_cycles_solaris() -> dict:
         for pane in hou.ui.paneTabs():
             if pane.type() == hou.paneTabType.SceneViewer:
                 try:
-                    pane.setHydraRenderer("Cycles")
-                    switched_viewports += 1
+                    target = next((name for name in pane.hydraRenderers()
+                                   if name == "Cycles" or name.startswith("Cycles (")), None)
+                    if target:
+                        pane.setHydraRenderer(target)
+                        if pane.currentHydraRenderer() == target:
+                            switched_viewports += 1
                 except Exception:
                     pass
 

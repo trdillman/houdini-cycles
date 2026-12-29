@@ -67,7 +67,26 @@ def run_inner() -> dict:
     sphere.parm("primpath").set("/World/SphereA")
 
     rs = stage_net.createNode("cycles::rendersettings::1.0", "cycles_rs")
-    rs.setInput(0, sphere)
+    camera = stage_net.createNode("camera", "custom_camera")
+    camera.setInput(0, sphere)
+    camera.parm("primpath").set("/cameras/custom")
+    rs.setInput(0, camera)
+
+    def camera_targets():
+        stage = rs.stage()
+        return [str(t) for t in stage.GetPrimAtPath("/Render/rendersettings").GetRelationship("camera").GetTargets()]
+
+    automatic = camera_targets()
+    second = stage_net.createNode("camera", "shot_camera")
+    second.setInput(0, camera)
+    second.parm("primpath").set("/cameras/shot")
+    rs.setInput(0, second)
+    rs.parm("camera").set("/cameras/shot")
+    explicit = camera_targets()
+    if automatic != ["/cameras/custom"] or explicit != ["/cameras/shot"]:
+        raise AssertionError(f"Unexpected camera bindings: {automatic}, {explicit}")
+    for name in ("camera", "cycles_samples", "cycles_hud_enabled"):
+        assert rs.parm(name).parmTemplate().help(), name
     gs = stage_net.createNode("cycles::geomsettings::1.0", "cycles_gs")
     gs.setInput(0, rs)
     gs.parm("primpattern").set("/World/SphereA")

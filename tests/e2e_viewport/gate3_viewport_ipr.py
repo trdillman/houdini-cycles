@@ -322,7 +322,10 @@ def step2_switch_cycles():
             raise RuntimeError(f"Cycles renderer not found in {renderers}")
         state["cycles_target"] = target
         t0 = time.perf_counter()
-        state["viewer"].setHydraRenderer(target)
+        from cycles_houdini.solaris_primary_ux import switch_to_cycles_solaris
+        switched = switch_to_cycles_solaris()
+        if not switched["switched_viewports"] or state["viewer"].currentHydraRenderer() != target:
+            raise RuntimeError(f"Shelf did not activate {target}: {switched}")
         state["events"].append({"event": "switch_to_cycles", "target": target, "ms": round((time.perf_counter() - t0) * 1000, 1)})
         flush()
         QtCore.QTimer.singleShot(4500, step3_grab_and_tumble)
