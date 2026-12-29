@@ -632,7 +632,7 @@ bool HdCyclesDisplayDriver::composite_hud(const GLuint beauty_texture,
   glGenVertexArrays(1, &vao);
   glBindVertexArray(vao);
   glUseProgram(hud_program_);
-  glViewport(kViewportHudInset, pbo_size_.y - kViewportHudInset - hud_height_,
+  glViewport(kViewportHudInset, pbo_size_.y - 52 - hud_height_,
              hud_width_, hud_height_);
   glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
   glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -690,6 +690,7 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   HdCyclesRenderBuffer *displayRenderBuffer = nullptr;
   uint64_t displayResourceRequestSerial = 0;
   HdFormat renderBufferFormat = HdFormatInvalid;
+  bool wasConverged = false;
   bool isBeauty = false;
   {
     const thread_scoped_lock displayAovBindingLock = _renderParam->LockDisplayAovBinding();
@@ -723,6 +724,7 @@ void HdCyclesDisplayDriver::draw(const Params &params)
       return;
     }
 
+    wasConverged = renderBuffer->IsConverged();
     displayRenderBuffer = renderBuffer;
     displayResourceRequestSerial = renderBuffer->GetResourceRequestSerial();
     renderBufferFormat = renderBuffer->GetFormat();
@@ -776,7 +778,7 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   const int hudWidthLimit = std::min(pbo_size_.x - 2 * kViewportHudInset, kViewportHudMaxWidth);
   if (isBeauty && !hud_program_failed_ && _renderParam->IsViewportHudEnabled() &&
       IsViewportHudAllowed() && hudWidthLimit >= kViewportHudMinWidth &&
-      pbo_size_.y >= 140)
+      pbo_size_.y >= 180  // Leave space for the Solaris View menu.)
   {
     hudState = _renderParam->GetViewportHudState();
     hudLines = FormatViewportHudLines(hudState, hudWidthLimit);
@@ -790,7 +792,7 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   const bool finished = !isBeauty || _renderParam->session->progress.get_progress() >= 1.0 ||
                         _renderParam->session->progress.get_cancel();
   if (isBeauty && !need_update_ && !newTextureNeeded && !hudChanged &&
-      (!finished || displayRenderBuffer->IsConverged())) {
+      (!finished || wasConverged)) {
     DisplayDriverDiag("display_driver_draw_return_not_ready");
     return;
   }

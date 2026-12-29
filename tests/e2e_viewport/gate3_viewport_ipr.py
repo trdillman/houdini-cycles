@@ -495,7 +495,9 @@ def _read_png_rgb(png_path: Path) -> tuple[int, int, bytes]:
     pix = data[idx + 1:]
     if maxval != 255 or len(pix) != pw * ph * 3:
         raise ValueError("Expected an 8-bit RGB PPM matching the header")
-    return pw, ph, pix
+    # Houdini 21 writes PPM scanlines bottom first. Match Qt PNG coordinates.
+    stride = pw * 3
+    return pw, ph, b"".join(pix[i:i + stride] for i in range(len(pix) - stride, -1, -stride))
 
 
 def _find_ocio_chart_patches_in_png(png_path: Path) -> tuple[list[tuple[str, list[float]]], str]:
