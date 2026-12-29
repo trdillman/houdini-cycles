@@ -1475,15 +1475,17 @@ def Scope "Render"
                 max_patch_delta = max(max_patch_delta, delta)
             ocio_ok = max_patch_delta < 0.02
             checks.append({
-                "name": "ocio_viewport_vs_husk_parity",
+                "name": "ocio_husk_transform_parity",
                 "status": "pass" if ocio_ok else "fail",
+                "buffer_a_source": "husk_linear_exr",
+                "buffer_b_source": "authored_scene_linear_emissive_chart",
                 "max_patch_delta": round(max_patch_delta, 5),
                 "max_allowed_delta": 0.02,
                 "patches": patch_deltas,
             })
-            print(f"{'PASS' if ocio_ok else 'FAIL'}: ocio_viewport_vs_husk_parity max_delta={max_patch_delta:.5f} (<0.02)")
+            print(f"{'PASS' if ocio_ok else 'FAIL'}: ocio_husk_transform_parity max_delta={max_patch_delta:.5f} (<0.02)")
         else:
-            checks.append({"name": "ocio_viewport_vs_husk_parity", "status": "fail", "error": "render_failed"})
+            checks.append({"name": "ocio_husk_transform_parity", "status": "fail", "error": "render_failed"})
 
     failed = [c for c in checks if c["status"] != "pass"]
     report = {
