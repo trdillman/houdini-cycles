@@ -42,11 +42,14 @@ def make_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
     return env
 
 
-def render(scene: Path, out_exr: Path, env: dict[str, str], res=(160, 90), extra_args: list[str] | None = None) -> tuple[bool, float, str]:
+def render(scene: Path, out_exr: Path, env: dict[str, str], res=(160, 90), extra_args: list[str] | None = None, use_gpu: bool = True) -> tuple[bool, float, str]:
     out_exr.parent.mkdir(parents=True, exist_ok=True)
     if out_exr.exists():
         out_exr.unlink()
-    cmd = [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", str(res[0]), str(res[1]), "-o", str(out_exr)]
+    cmd = [HUSK_EXE, "-R", "HdCyclesPlugin"]
+    if use_gpu:
+        cmd.append("--gpu")
+    cmd.extend(["-r", str(res[0]), str(res[1]), "-o", str(out_exr)])
     if extra_args:
         cmd.extend(extra_args)
     cmd.append(str(scene))
@@ -1486,6 +1489,44 @@ def Scope "Render"
             print(f"{'PASS' if ocio_ok else 'FAIL'}: ocio_husk_transform_parity max_delta={max_patch_delta:.5f} (<0.02)")
         else:
             checks.append({"name": "ocio_husk_transform_parity", "status": "fail", "error": "render_failed"})
+
+        # 18. cpu_bvh_parity (CPU BVH2 vs OptiX GPU reference on curves + lighting)
+        cpu_env = env.copy()
+        cpu_env["CYCLES_DEVICE"] = "CPU"
+        cpu_scene = write_scene(
+            scenes_dir / "cpu_bvh_parity.usda",
+            build_curves_scene(0.04, True).replace(
+                "custom int cycles:samples = 8",
+                'custom int cycles:samples = 16\n        custom token cycles:device_type = "CPU"',
+            ),
+        )
+        gpu_scene = write_scene(
+            scenes_dir / "cpu_bvh_optix_ref.usda",
+            build_curves_scene(0.04, True).replace(
+                "custom int cycles:samples = 8",
+                'custom int cycles:samples = 16\n        custom token cycles:device_type = "OPTIX"',
+            ),
+        )
+        cpu_exr = out_dir / "cpu_bvh_parity.exr"
+        gpu_exr = out_dir / "cpu_bvh_optix_ref.exr"
+        ok_cpu, log_cpu, err_cpu = render(cpu_scene, cpu_exr, cpu_env, extra_args=["-s", "/Render/rendersettings"], use_gpu=False)
+        ok_gpu, log_gpu, err_gpu = render(gpu_scene, gpu_exr, env, extra_args=["-s", "/Render/rendersettings"])
+        if ok_cpu and ok_gpu:
+            d_cpu = oiio_diff_metrics(cpu_exr, gpu_exr, out_dir / "cpu_bvh_diff.exr")
+            st_cpu = oiio_stats(cpu_exr)
+            non_black = bool(st_cpu.get("max")) and max(st_cpu["max"]) > 0.05
+            cpu_ok = non_black and d_cpu["rms_error"] < 0.05
+            checks.append({
+                "name": "cpu_bvh_parity",
+                "status": "pass" if cpu_ok else "fail",
+                "bvh_mode": "cycles_bvh2_cpu",
+                "rms_vs_optix": d_cpu["rms_error"],
+                "max_rms": 0.05,
+                "cpu_max": st_cpu.get("max"),
+            })
+            print(f"{'PASS' if cpu_ok else 'FAIL'}: cpu_bvh_parity rms_vs_optix={d_cpu['rms_error']:.6f} (<0.05)")
+        else:
+            checks.append({"name": "cpu_bvh_parity", "status": "fail", "error": f"{err_cpu} {err_gpu}".strip()})
 
     failed = [c for c in checks if c["status"] != "pass"]
     report = {

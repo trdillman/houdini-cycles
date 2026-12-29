@@ -73,6 +73,7 @@ def main() -> int:
     gpu = gpu_info()
 
     gates = [
+        ("gate_abi_audit", [sys.executable, str(repo_root / "tools" / "ci" / "check_dll_abi.py"), "--package-dir", str(args.package_dir), "--out", str(receipts_dir / "gate_abi_audit.json")]),
         ("gate_1", [sys.executable, str(repo_root / "tests" / "e2e_husk" / "gate1_ui_plumbing.py"), "--package-dir", str(args.package_dir), "--receipt", str(receipts_dir / "gate_1.json")]),
         ("gate_2", [sys.executable, str(repo_root / "tests" / "e2e_husk" / "gate2_causal_ablations.py"), "--package-dir", str(args.package_dir), "--receipt", str(receipts_dir / "gate_2.json")]),
         ("gate_3", [sys.executable, str(repo_root / "tests" / "e2e_viewport" / "gate3_viewport_ipr.py"), "--package-dir", str(args.package_dir), "--receipt", str(receipts_dir / "gate_3.json")] + (["--skip-gui"] if args.skip_gui else [])),
