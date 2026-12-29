@@ -8,7 +8,7 @@
 #include "util/log.h"
 
 #ifdef WITH_OPENVDB
-#  include "hydra/session.h"
+#  include "session.h"
 #  include "scene/image_vdb.h"
 #  include "scene/scene.h"
 #endif

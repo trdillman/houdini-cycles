@@ -7,7 +7,7 @@
 #include "material.h"
 #include "output_driver.h"
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
-#  include "hydra/display_driver.h"
+#  include "display_driver.h"
 #endif
 #include "scene/object.h"
 #include "scene/shader.h"
