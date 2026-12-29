@@ -1,0 +1,36 @@
+Cycles for Houdini (Solaris / Hydra 2)
+Copyright 2026 houdini-cycles contributors
+
+This product includes software licensed under the Apache License, Version 2.0:
+
+1. Cycles Render Engine (upstream)
+   Copyright 2011-2026 Blender Foundation
+   License: Apache License, Version 2.0
+   Source: https://github.com/blender/cycles
+
+2. hdCycles Hydra Render Delegate (upstream base)
+   Copyright 2022 NVIDIA Corporation
+   Copyright 2022 Blender Foundation
+   License: Apache License, Version 2.0
+
+Prominent Modifications (Apache License 2.0, Section 4(b)):
+- src/hdCycles/render_delegate.{h,cpp}: Added Solaris/Hydra 2 spec-level cycles:*
+  RenderSettings descriptors and aliases, OptiX denoise_device propagation,
+  cycles:vram_limit_mb / cycles:out_of_core policy plumbing (auto-tile and
+  texture_limit), and husk.exe batch auto-detection for HgiGL display driver.
+- src/hdCycles/camera.{h,cpp}: Added 4-arg shutter-interval transform sampling
+  and 3-step resampling across [shutterOpen, shutterClose], plus shutter interval
+  propagation to HdCyclesSession.
+- src/hdCycles/mesh.{h,cpp}: Added shutter-interval 4-arg SamplePrimvar support
+  for vertex deformation motion blur.
+- src/hdCycles/instancer.{h,cpp} and src/hdCycles/geometry.inl: Added nested
+  PointInstancer custom instance-rate primvar propagation (float, int, color3f)
+  onto Cycles Object attributes.
+- src/hdCycles/material.{h,cpp}: Added MaterialX ND_open_pbr_surface_surfaceshader,
+  ND_standard_volume_surfaceshader, Karma (kma_principled_bsdf, kma_standard_surface,
+  kma_geompropvalue), ND_geompropvalue_* mappings, diagnostic magenta fallback
+  with structured warning (HDCYCLES_SHADER_FALLBACK), and live .tx cache hook
+  (CYCLES_TX_CACHE_DIR) with hit/miss telemetry.
+- src/hdCycles/geometry.inl: Enabled approximate shadow catcher mode when
+  cycles:object:is_shadow_catcher is authored.
+- src/common/: Added shared C++17 .tx cache manager (cycles_common).

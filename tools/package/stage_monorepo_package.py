@@ -197,11 +197,19 @@ def stage(
         shutil.copy2(epoxy_dll, bin_dir / epoxy_dll.name)
         staged_deps.append(epoxy_dll.name)
 
-    # 6. Copy package descriptor cycles.json (keep package_manifest.json inside cycles/ so Houdini
-    # does not attempt to parse it as a package JSON).
+    # 6. Copy package descriptor cycles.json and Apache 2.0 / third-party notices
+    # (keep package_manifest.json inside cycles/ so Houdini does not parse it as a package JSON).
     shutil.copy2(repo_root / "houdini" / "packages" / "cycles.json", out_dir / "cycles.json")
+    for notice_name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
+        src_notice = repo_root / notice_name
+        if src_notice.is_file():
+            shutil.copy2(src_notice, out_dir / "cycles" / notice_name)
 
     manifest = {
+        "cycles_json_sha256": sha256_file(out_dir / "cycles.json"),
+        "license_sha256": sha256_file(out_dir / "cycles" / "LICENSE"),
+        "notice_sha256": sha256_file(out_dir / "cycles" / "NOTICE"),
+        "third_party_notices_sha256": sha256_file(out_dir / "cycles" / "THIRD_PARTY_NOTICES.txt"),
         "hdCycles_dll_sha256": sha256_file(hd_dir / "hdCycles.dll"),
         "hdCyclesDiscovery_dll_sha256": sha256_file(hd_dir / "hdCyclesDiscovery.dll"),
         "sdrCycles_dll_sha256": sha256_file(sdr_dir / "sdrCycles.dll"),

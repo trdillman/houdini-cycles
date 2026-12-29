@@ -265,6 +265,9 @@ def main() -> int:
         extra = sorted(actual_rels - set(expected.keys()) - {"release_manifest.json", "SHA256SUMS.txt"})
 
         hash_ok = not (missing or mismatched or extra)
+        required_notices = ["cycles/LICENSE", "cycles/NOTICE", "cycles/THIRD_PARTY_NOTICES.txt"]
+        missing_notices = [n for n in required_notices if n not in expected or not (extract_dir / n).is_file()]
+        notices_verified = not missing_notices
 
         # 2. Scrubbed-env hython DLL provenance check
         env = build_scrubbed_env(extract_dir, prefs_root, repo_root)
@@ -331,7 +334,7 @@ def main() -> int:
                 diff_rms = float(m.group(1))
 
         husk_ok = husk_rc == 0 and out_exr.is_file() and diff_rms > 0.05 and optix_active
-        passed = hash_ok and hp.returncode == 0 and all_dlls_isolated and husk_ok
+        passed = hash_ok and notices_verified and hp.returncode == 0 and all_dlls_isolated and husk_ok
 
         report = {
             "gate": "gate_clean_install_zip",
@@ -344,6 +347,8 @@ def main() -> int:
             "mismatched_files": mismatched,
             "extra_files": extra,
             "hash_verified": hash_ok,
+            "notices_verified": notices_verified,
+            "missing_notices": missing_notices,
             "hython_rc": hp.returncode,
             "hython_stderr": (hp.stderr or "")[-400:] if hp.returncode != 0 else "",
             "loaded_plugins": probe_data.get("loaded_plugins", []),
