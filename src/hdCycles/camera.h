@@ -46,8 +46,8 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
   std::string _cyclesCameraType = "standard";
   std::string _cyclesPanoramaType = "equirectangular";
   float _cyclesFisheyeFov = 180.0f;
-  float _cyclesFisheyeLens = 10.5f;
-  float _cyclesFisheyeSensorWidth = 32.0f;
+  float _cyclesFisheyeLensMm = 10.5f;
+  float _cyclesFisheyeSensorWidthMm = 32.0f;
   float _cyclesLatitudeMin = -90.0f;
   float _cyclesLatitudeMax = 90.0f;
   float _cyclesLongitudeMin = -180.0f;

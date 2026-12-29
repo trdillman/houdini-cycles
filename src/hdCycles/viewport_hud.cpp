@@ -2,114 +2,165 @@
 #include "viewport_hud.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
-#include <cstring>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-void ViewportHudStore::SetEnabled(bool enabled)
+namespace {
+
+constexpr int kTextScale = 2;
+constexpr int kTextPadding = 12;
+constexpr int kGlyphAdvance = 6 * kTextScale;
+constexpr int kLineHeight = 18;
+
+using Glyph = std::array<uint8_t, 7>;
+
+constexpr Glyph kLetters[] = {
+    {14, 17, 17, 31, 17, 17, 17}, {30, 17, 17, 30, 17, 17, 30}, // A B
+    {14, 17, 16, 16, 16, 17, 14}, {30, 17, 17, 17, 17, 17, 30}, // C D
+    {31, 16, 16, 30, 16, 16, 31}, {31, 16, 16, 30, 16, 16, 16}, // E F
+    {14, 17, 16, 23, 17, 17, 15}, {17, 17, 17, 31, 17, 17, 17}, // G H
+    {31, 4, 4, 4, 4, 4, 31},     {7, 2, 2, 2, 18, 18, 12},     // I J
+    {17, 18, 20, 24, 20, 18, 17}, {16, 16, 16, 16, 16, 16, 31}, // K L
+    {17, 27, 21, 21, 17, 17, 17}, {17, 25, 25, 21, 19, 19, 17}, // M N
+    {14, 17, 17, 17, 17, 17, 14}, {30, 17, 17, 30, 16, 16, 16}, // O P
+    {14, 17, 17, 17, 21, 18, 13}, {30, 17, 17, 30, 20, 18, 17}, // Q R
+    {15, 16, 16, 14, 1, 1, 30},   {31, 4, 4, 4, 4, 4, 4},       // S T
+    {17, 17, 17, 17, 17, 17, 14}, {17, 17, 17, 17, 17, 10, 4},  // U V
+    {17, 17, 17, 21, 21, 21, 10}, {17, 17, 10, 4, 10, 17, 17},  // W X
+    {17, 17, 10, 4, 4, 4, 4},     {31, 1, 2, 4, 8, 16, 31},     // Y Z
+};
+
+constexpr Glyph kDigits[] = {
+    {14, 17, 19, 21, 25, 17, 14}, {4, 12, 4, 4, 4, 4, 14},    // 0 1
+    {14, 17, 1, 2, 4, 8, 31},     {30, 1, 1, 14, 1, 1, 30},    // 2 3
+    {2, 6, 10, 18, 31, 2, 2},     {31, 16, 16, 30, 1, 1, 30},  // 4 5
+    {14, 16, 16, 30, 17, 17, 14}, {31, 1, 2, 4, 8, 8, 8},      // 6 7
+    {14, 17, 17, 14, 17, 17, 14}, {14, 17, 17, 15, 1, 1, 14},  // 8 9
+};
+
+Glyph GetGlyph(const char value)
 {
-  std::lock_guard<std::mutex> lock(_mutex);
-  _state.enabled = enabled;
+  if (value >= 'A' && value <= 'Z') {
+    return kLetters[value - 'A'];
+  }
+  if (value >= '0' && value <= '9') {
+    return kDigits[value - '0'];
+  }
+  switch (value) {
+    case ' ': return {};
+    case '.': return {0, 0, 0, 0, 0, 12, 12};
+    case ':': return {0, 12, 12, 0, 12, 12, 0};
+    case '/': return {1, 1, 2, 4, 8, 16, 16};
+    case '-': return {0, 0, 0, 31, 0, 0, 0};
+    case '%': return {17, 2, 4, 8, 17, 0, 0};
+    case '|': return {4, 4, 4, 4, 4, 4, 4};
+    case '(': return {2, 4, 8, 8, 8, 4, 2};
+    case ')': return {8, 4, 2, 2, 2, 4, 8};
+    default: return {14, 17, 1, 2, 4, 0, 4};
+  }
 }
 
-bool ViewportHudStore::IsEnabled() const
+}  // namespace
+
+int GetViewportHudPercent(const ViewportHudState &state)
 {
-  std::lock_guard<std::mutex> lock(_mutex);
-  return _state.enabled;
+  return std::isfinite(state.progress) ?
+             static_cast<int>(std::round(std::clamp(state.progress, 0.0, 1.0) * 100.0)) :
+             0;
 }
 
-void ViewportHudStore::Update(const ViewportHudState &state)
-{
-  std::lock_guard<std::mutex> lock(_mutex);
-  const bool keepEnabled = _state.enabled;
-  _state = state;
-  _state.enabled = keepEnabled;
-}
-
-ViewportHudState ViewportHudStore::Snapshot() const
-{
-  std::lock_guard<std::mutex> lock(_mutex);
-  return _state;
-}
-
-ViewportHudStore &GlobalViewportHudStore()
-{
-  static ViewportHudStore s_store;
-  return s_store;
-}
-
-std::vector<std::string> FormatViewportHudLines(const ViewportHudState &state)
+std::vector<std::string> FormatViewportHudLines(const ViewportHudState &state,
+                                                 const int width_limit)
 {
   std::vector<std::string> lines;
-  if (!state.enabled) {
+  const int maxChars = (width_limit - 2 * kTextPadding) / kGlyphAdvance;
+  if (maxChars < 4) {
     return lines;
   }
-  char buf[160];
-  std::snprintf(buf,
-                sizeof(buf),
-                "Cycles | %s | Sample %d/%d",
-                state.backend.empty() ? "OPTIX" : state.backend.c_str(),
-                state.sample,
-                state.max_samples);
-  lines.emplace_back(buf);
+
+  lines.emplace_back("Cycles | " + state.backend);
+  char buffer[128];
+  std::snprintf(buffer, sizeof(buffer), "Sample %d/%d | %d%% | %.1fs",
+                state.sample, state.max_samples, GetViewportHudPercent(state), state.elapsed_s);
+  lines.emplace_back(buffer);
   if (!state.status_banner.empty()) {
     lines.push_back(state.status_banner);
   }
-  if (state.vram_mb > 0) {
-    std::snprintf(buf, sizeof(buf), "VRAM: %llu MB | %.1fs",
-                  static_cast<unsigned long long>(state.vram_mb), state.elapsed_s);
-    lines.emplace_back(buf);
+  std::snprintf(buffer, sizeof(buffer), "Cycles memory %.1f MiB",
+                static_cast<double>(state.memory_bytes) / (1024 * 1024));
+  lines.emplace_back(buffer);
+  std::snprintf(buffer, sizeof(buffer), "Process TX cache %llu hit / %llu miss",
+                static_cast<unsigned long long>(state.tx_cache_hits),
+                static_cast<unsigned long long>(state.tx_cache_misses));
+  lines.emplace_back(buffer);
+
+  for (std::string &line : lines) {
+    for (char &value : line) {
+      if (value >= 'a' && value <= 'z') {
+        value -= 'a' - 'A';
+      }
+    }
+    if (line.size() > static_cast<size_t>(maxChars)) {
+      line.resize(maxChars - 3);
+      line += "...";
+    }
   }
   return lines;
 }
 
-void RasterizeViewportHudRgba8(const ViewportHudState &state,
+void RasterizeViewportHudRgba8(const std::vector<std::string> &lines,
+                               const int progress_percent,
                                int &out_w,
                                int &out_h,
                                std::vector<uint8_t> &out_rgba)
 {
-  const std::vector<std::string> lines = FormatViewportHudLines(state);
-  if (lines.empty()) {
-    out_w = 0;
-    out_h = 0;
-    out_rgba.clear();
-    return;
+  size_t maxChars = 0;
+  for (const std::string &line : lines) {
+    maxChars = std::max(maxChars, line.size());
   }
-  out_w = 300;
-  out_h = 18 + static_cast<int>(lines.size()) * 14;
-  out_rgba.assign(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 4, 0);
+  out_w = 2 * kTextPadding + static_cast<int>(maxChars) * kGlyphAdvance;
+  out_h = 2 * kTextPadding + static_cast<int>(lines.size()) * kLineHeight;
+  out_rgba.resize(static_cast<size_t>(out_w) * out_h * 4);
+  using Color = std::array<uint8_t, 4>;
+  const auto pixel = [&](const int x, const int y, const Color &color) {
+    const size_t offset = (static_cast<size_t>(y) * out_w + x) * 4;
+    std::copy(color.begin(), color.end(), out_rgba.begin() + offset);
+  };
 
-  // Dark translucent background pill with subtle Cycles orange accent stripe on the left.
+  constexpr Color accent = {235, 100, 23, 240};
+  constexpr Color background = {7, 8, 11, 223};
+  constexpr Color text = {240, 244, 250, 255};
   for (int y = 0; y < out_h; ++y) {
     for (int x = 0; x < out_w; ++x) {
-      const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(out_w) + static_cast<size_t>(x)) * 4;
-      if (x < 4) {
-        out_rgba[idx + 0] = 235;
-        out_rgba[idx + 1] = 122;
-        out_rgba[idx + 2] = 48;
-        out_rgba[idx + 3] = 235;
-      }
-      else {
-        out_rgba[idx + 0] = 18;
-        out_rgba[idx + 1] = 20;
-        out_rgba[idx + 2] = 24;
-        out_rgba[idx + 3] = 205;
-      }
+      pixel(x, y, x < 4 ? accent : background);
     }
   }
-  // Crisp thin horizontal progress bar along bottom reflecting sample / max_samples.
-  const float frac = (state.max_samples > 0) ?
-                         std::clamp(static_cast<float>(state.sample) / static_cast<float>(state.max_samples), 0.0f, 1.0f) :
-                         1.0f;
-  const int bar_w = std::max(4, static_cast<int>(frac * (out_w - 4)));
+
+  const int barWidth = (out_w - 4) * std::clamp(progress_percent, 0, 100) / 100;
   for (int y = out_h - 4; y < out_h; ++y) {
-    for (int x = 4; x < 4 + bar_w && x < out_w; ++x) {
-      const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(out_w) + static_cast<size_t>(x)) * 4;
-      out_rgba[idx + 0] = 235;
-      out_rgba[idx + 1] = 122;
-      out_rgba[idx + 2] = 48;
-      out_rgba[idx + 3] = 255;
+    for (int x = 4; x < 4 + barWidth; ++x) {
+      pixel(x, y, accent);
+    }
+  }
+  for (size_t row = 0; row < lines.size(); ++row) {
+    for (size_t column = 0; column < lines[row].size(); ++column) {
+      const Glyph glyph = GetGlyph(lines[row][column]);
+      const int x0 = kTextPadding + static_cast<int>(column) * kGlyphAdvance;
+      const int y0 = kTextPadding + static_cast<int>(row) * kLineHeight;
+      for (int y = 0; y < 7; ++y) {
+        for (int x = 0; x < 5; ++x) {
+          if (glyph[y] & (1 << (4 - x))) {
+            for (int dy = 0; dy < kTextScale; ++dy) {
+              for (int dx = 0; dx < kTextScale; ++dx) {
+                pixel(x0 + x * kTextScale + dx, y0 + y * kTextScale + dy, text);
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

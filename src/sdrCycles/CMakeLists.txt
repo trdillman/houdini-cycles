@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 add_library(sdrCycles SHARED
-  src/osl_compiler_cache.cpp
   src/sdr_cycles_plugin.cpp
 )
 

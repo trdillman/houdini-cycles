@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 add_library(cycles_common STATIC
+  src/osl_cache.cpp
   src/tx_cache.cpp
 )
 

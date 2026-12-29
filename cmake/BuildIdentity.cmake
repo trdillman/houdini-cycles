@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+
+function(houdini_cycles_add_build_identity)
+  set(plugins hdCycles hdCyclesDiscovery sdrCycles cycles_houdini_rop)
+  if(NOT WIN32)
+    return()
+  endif()
+  foreach(plugin IN LISTS plugins)
+    if(NOT TARGET "${plugin}")
+      return()
+    endif()
+  endforeach()
+
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  set(provenance_script "${PROJECT_SOURCE_DIR}/tools/package/package_provenance.py")
+  set(cpp_stamp "${PROJECT_BINARY_DIR}/generated/houdini_cycles_build_identity.cpp")
+  set(provenance_receipt "${PROJECT_BINARY_DIR}/package_build_provenance.json")
+
+  # The Git input check runs even when Ninja would otherwise have no work.
+  # The script preserves the source file timestamp when the identity is unchanged.
+  add_custom_target(houdini_cycles_source_identity
+    BYPRODUCTS "${cpp_stamp}"
+    COMMAND "${Python3_EXECUTABLE}" "${provenance_script}" stamp
+      --repo-root "${PROJECT_SOURCE_DIR}" --cpp "${cpp_stamp}"
+    VERBATIM
+  )
+  foreach(plugin IN LISTS plugins)
+    target_sources("${plugin}" PRIVATE "${cpp_stamp}")
+    add_dependencies("${plugin}" houdini_cycles_source_identity)
+    list(APPEND artifact_args --plugin "${plugin}" "$<TARGET_FILE:${plugin}>")
+  endforeach()
+
+  get_target_property(hydra_build_dir hdCycles BINARY_DIR)
+  list(APPEND artifact_args --discovery-dir "${hydra_build_dir}/discovery_resources")
+  set(artifact_targets ${plugins})
+  if(TARGET cycles_kernel_cuda)
+    list(APPEND artifact_targets cycles_kernel_cuda)
+    foreach(arch IN LISTS CYCLES_CUDA_BINARIES_ARCH)
+      list(APPEND artifact_args --cuda-arch "${arch}")
+    endforeach()
+  endif()
+  if(TARGET cycles_kernel_optix)
+    list(APPEND artifact_targets cycles_kernel_optix)
+    list(APPEND artifact_args --optix)
+  endif()
+  if(TARGET cycles_osl_shaders)
+    list(APPEND artifact_targets cycles_osl_shaders)
+    get_target_property(osl_sources cycles_osl_shaders SOURCES)
+    foreach(shader IN LISTS osl_sources)
+      if(shader MATCHES "\\.osl$")
+        list(APPEND artifact_args --osl-shader "${shader}")
+      endif()
+    endforeach()
+  endif()
+
+  add_custom_target(houdini_cycles_package_provenance ALL
+    BYPRODUCTS "${provenance_receipt}"
+    COMMAND "${Python3_EXECUTABLE}" "${provenance_script}" record
+      --repo-root "${PROJECT_SOURCE_DIR}" --build-dir "${PROJECT_BINARY_DIR}"
+      --config "$<CONFIG>" --project-version "${PROJECT_VERSION}"
+      --houdini-version "${Houdini_VERSION}" ${artifact_args}
+    DEPENDS ${artifact_targets}
+    VERBATIM
+  )
+endfunction()

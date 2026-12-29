@@ -20,9 +20,11 @@
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hgiGL/texture.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -61,6 +63,84 @@ bool SkipDisplayTextureDestroy()
   return value && std::strcmp(value, "1") == 0;
 }
 
+bool IsViewportHudAllowed()
+{
+#ifdef _WIN32
+  char value[8] = {};
+  const DWORD length = GetEnvironmentVariableA("HDCYCLES_HUD_ENABLED", value, sizeof(value));
+  return !length || length >= sizeof(value) || std::strcmp(value, "0") != 0;
+#else
+  const char *value = std::getenv("HDCYCLES_HUD_ENABLED");
+  return !value || std::strcmp(value, "0") != 0;
+#endif
+}
+
+GLuint CompileHudShader(const GLenum type, const char *source)
+{
+  const GLuint shader = glCreateShader(type);
+  glShaderSource(shader, 1, &source, nullptr);
+  glCompileShader(shader);
+  GLint compiled = GL_FALSE;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+  if (!compiled) {
+    char error[512] = {};
+    glGetShaderInfoLog(shader, sizeof(error), nullptr, error);
+    DisplayDriverDiag("viewport_hud_shader_failed", error);
+    glDeleteShader(shader);
+    return 0;
+  }
+  return shader;
+}
+
+GLuint CreateHudProgram()
+{
+  const char *vertex = R"GLSL(
+#version 330 core
+out vec2 uv;
+void main()
+{
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  uv = vec2(p.x, 1.0 - p.y);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL";
+  const char *fragment = R"GLSL(
+#version 330 core
+in vec2 uv;
+out vec4 color;
+uniform sampler2D hud;
+void main()
+{
+  color = texture(hud, uv);
+}
+)GLSL";
+  const GLuint vs = CompileHudShader(GL_VERTEX_SHADER, vertex);
+  const GLuint fs = CompileHudShader(GL_FRAGMENT_SHADER, fragment);
+  GLuint program = 0;
+  if (vs && fs) {
+    program = glCreateProgram();
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glLinkProgram(program);
+    GLint linked = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+      char error[512] = {};
+      glGetProgramInfoLog(program, sizeof(error), nullptr, error);
+      DisplayDriverDiag("viewport_hud_link_failed", error);
+      glDeleteProgram(program);
+      program = 0;
+    }
+  }
+  if (vs) {
+    glDeleteShader(vs);
+  }
+  if (fs) {
+    glDeleteShader(fs);
+  }
+  return program;
+}
+
 }  // namespace
 
 HdCyclesDisplayDriver::HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *hgi)
@@ -80,7 +160,8 @@ HdCyclesDisplayDriver::HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *
 HdCyclesDisplayDriver::~HdCyclesDisplayDriver()
 {
   DisplayDriverDiag("display_driver_dtor");
-  const bool hasGlResources = bool(texture_) || gl_pbo_id_ || gl_render_sync_ || gl_upload_sync_;
+  const bool hasGlResources = bool(texture_) || gl_pbo_id_ || gl_render_sync_ || gl_upload_sync_ ||
+                              hud_program_ || hud_texture_;
   const bool glContextEnabled = hasGlResources && gl_context_enable();
 
   if (texture_) {
@@ -122,6 +203,8 @@ HdCyclesDisplayDriver::~HdCyclesDisplayDriver()
   }
 
   if (glContextEnabled) {
+    glDeleteTextures(1, &hud_texture_);
+    glDeleteProgram(hud_program_);
     gl_context_disable();
   }
 
@@ -322,6 +405,7 @@ bool HdCyclesDisplayDriver::update_begin(const Params &params,
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 
     pbo_size_ = params.full_size;
+    beauty_pixels_ready_ = false;
     graphics_interop_buffer_.clear();
   }
 
@@ -347,6 +431,7 @@ void HdCyclesDisplayDriver::update_end()
   gl_upload_sync_ = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
   glFlush();
 
+  beauty_pixels_ready_ = true;
   gl_context_disable();
   update_active_ = false;
 
@@ -465,6 +550,139 @@ void HdCyclesDisplayDriver::zero()
   need_zero_ = true;
 }
 
+bool HdCyclesDisplayDriver::composite_hud(const GLuint beauty_texture,
+                                          const ViewportHudState &state,
+                                          const std::vector<std::string> &lines,
+                                          const int percent)
+{
+  if (!hud_program_) {
+    hud_program_ = CreateHudProgram();
+    if (!hud_program_) {
+      hud_program_failed_ = true;
+      return false;
+    }
+    glGenTextures(1, &hud_texture_);
+  }
+
+  // Framebuffers and vertex arrays belong to the current Houdini GL context.
+  // The program and upload texture can be reused across its shared contexts.
+  GLint previousFbo = 0;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousFbo);
+  GLuint framebuffer = 0;
+  glGenFramebuffers(1, &framebuffer);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+  glFramebufferTexture2D(
+      GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, beauty_texture, 0);
+  if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousFbo);
+    glDeleteFramebuffers(1, &framebuffer);
+    DisplayDriverDiag("viewport_hud_framebuffer_incomplete");
+    return false;
+  }
+
+  GLint previousProgram, previousVao, previousActiveTexture, previousTexture, previousSampler;
+  GLint previousViewport[4], previousPolygonMode[2];
+  GLint previousBlendEquationRgb, previousBlendEquationAlpha;
+  GLint previousBlendSrcRgb, previousBlendDstRgb, previousBlendSrcAlpha, previousBlendDstAlpha;
+  GLboolean previousColorMask[4];
+  glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
+  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVao);
+  glGetIntegerv(GL_VIEWPORT, previousViewport);
+  glGetIntegerv(GL_POLYGON_MODE, previousPolygonMode);
+  glGetIntegeri_v(GL_BLEND_EQUATION_RGB, 0, &previousBlendEquationRgb);
+  glGetIntegeri_v(GL_BLEND_EQUATION_ALPHA, 0, &previousBlendEquationAlpha);
+  glGetIntegeri_v(GL_BLEND_SRC_RGB, 0, &previousBlendSrcRgb);
+  glGetIntegeri_v(GL_BLEND_DST_RGB, 0, &previousBlendDstRgb);
+  glGetIntegeri_v(GL_BLEND_SRC_ALPHA, 0, &previousBlendSrcAlpha);
+  glGetIntegeri_v(GL_BLEND_DST_ALPHA, 0, &previousBlendDstAlpha);
+  glGetBooleani_v(GL_COLOR_WRITEMASK, 0, previousColorMask);
+  const GLboolean blendWasEnabled = glIsEnabledi(GL_BLEND, 0);
+  constexpr GLenum disabledCapabilities[] = {
+      GL_CULL_FACE, GL_DEPTH_TEST, GL_STENCIL_TEST, GL_RASTERIZER_DISCARD, GL_COLOR_LOGIC_OP};
+  GLboolean previousCapabilities[sizeof(disabledCapabilities) / sizeof(GLenum)];
+  for (size_t i = 0; i < std::size(disabledCapabilities); ++i) {
+    previousCapabilities[i] = glIsEnabled(disabledCapabilities[i]);
+    glDisable(disabledCapabilities[i]);
+  }
+  const GLboolean scissorWasEnabled = glIsEnabledi(GL_SCISSOR_TEST, 0);
+  glDisablei(GL_SCISSOR_TEST, 0);
+
+  glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
+  glActiveTexture(GL_TEXTURE0);
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+  glGetIntegeri_v(GL_SAMPLER_BINDING, 0, &previousSampler);
+  glBindTexture(GL_TEXTURE_2D, hud_texture_);
+  glBindSampler(0, 0);
+  const bool telemetryChanged = lines != hud_lines_ || percent != hud_percent_;
+  if (telemetryChanged) {
+    std::vector<uint8_t> pixels;
+    RasterizeViewportHudRgba8(lines, percent, hud_width_, hud_height_, pixels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, hud_width_, hud_height_, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    hud_lines_ = lines;
+    hud_percent_ = percent;
+  }
+
+  GLuint vao = 0;
+  glGenVertexArrays(1, &vao);
+  glBindVertexArray(vao);
+  glUseProgram(hud_program_);
+  glViewport(kViewportHudInset, pbo_size_.y - kViewportHudInset - hud_height_,
+             hud_width_, hud_height_);
+  glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+  glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glEnablei(GL_BLEND, 0);
+  glBlendEquationSeparatei(0, GL_FUNC_ADD, GL_FUNC_ADD);
+  // The HUD is straight alpha. Blending yields premultiplied beauty + HUD.
+  glBlendFuncSeparatei(0, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+
+  glBlendFuncSeparatei(
+      0, previousBlendSrcRgb, previousBlendDstRgb, previousBlendSrcAlpha, previousBlendDstAlpha);
+  glBlendEquationSeparatei(0, previousBlendEquationRgb, previousBlendEquationAlpha);
+  if (!blendWasEnabled) {
+    glDisablei(GL_BLEND, 0);
+  }
+  glColorMaski(0, previousColorMask[0], previousColorMask[1],
+               previousColorMask[2], previousColorMask[3]);
+  glPolygonMode(GL_FRONT_AND_BACK, previousPolygonMode[0]);
+  glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+  glUseProgram(previousProgram);
+  glBindVertexArray(previousVao);
+  glDeleteVertexArrays(1, &vao);
+  glBindSampler(0, previousSampler);
+  glBindTexture(GL_TEXTURE_2D, previousTexture);
+  glActiveTexture(previousActiveTexture);
+  if (scissorWasEnabled) {
+    glEnablei(GL_SCISSOR_TEST, 0);
+  }
+  for (size_t i = 0; i < std::size(disabledCapabilities); ++i) {
+    if (previousCapabilities[i]) {
+      glEnable(disabledCapabilities[i]);
+    }
+  }
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousFbo);
+  glDeleteFramebuffers(1, &framebuffer);
+
+  if (telemetryChanged || !hud_visible_) {
+    char details[512];
+    std::snprintf(details, sizeof(details),
+                  "backend=%s sample=%d target=%d percent=%d elapsed_s=%.3f memory_bytes=%llu "
+                  "tx_hits=%llu tx_misses=%llu width=%d height=%d status=%s",
+                  state.backend.c_str(), state.sample, state.max_samples, percent, state.elapsed_s,
+                  static_cast<unsigned long long>(state.memory_bytes),
+                  static_cast<unsigned long long>(state.tx_cache_hits),
+                  static_cast<unsigned long long>(state.tx_cache_misses),
+                  hud_width_, hud_height_, state.status_banner.c_str());
+    DisplayDriverDiag("viewport_hud_composited", details);
+  }
+  return true;
+}
+
 void HdCyclesDisplayDriver::draw(const Params &params)
 {
   DisplayDriverDiag("display_driver_draw_enter");
@@ -543,9 +761,35 @@ void HdCyclesDisplayDriver::draw(const Params &params)
                                                                  HgiFormatFloat32Vec4) :
                                              (hasThreeChannels ? HgiFormatFloat16Vec3 :
                                                                  HgiFormatFloat16Vec4);
-  if (!texture_ || texture_->GetDescriptor().dimensions != dimensions ||
-      texture_->GetDescriptor().format != textureFormat)
+  const bool newTextureNeeded = !texture_ || texture_->GetDescriptor().dimensions != dimensions ||
+                                texture_->GetDescriptor().format != textureFormat;
+  if (pbo_size_.x != params.size.x || pbo_size_.y != params.size.y ||
+      (isBeauty && !beauty_pixels_ready_)) {
+    DisplayDriverDiag("display_driver_draw_return_not_ready");
+    return;
+  }
+
+  ViewportHudState hudState;
+  std::vector<std::string> hudLines;
+  int hudPercent = 0;
+  const int hudWidthLimit = std::min(pbo_size_.x - 2 * kViewportHudInset, kViewportHudMaxWidth);
+  if (isBeauty && !hud_program_failed_ && _renderParam->IsViewportHudEnabled() &&
+      IsViewportHudAllowed() && hudWidthLimit >= kViewportHudMinWidth &&
+      pbo_size_.y >= 140)
   {
+    hudState = _renderParam->GetViewportHudState();
+    hudLines = FormatViewportHudLines(hudState, hudWidthLimit);
+    hudPercent = GetViewportHudPercent(hudState);
+  }
+  const bool drawHud = !hudLines.empty();
+  const bool hudChanged = drawHud != hud_visible_ ||
+                          (drawHud && (hudLines != hud_lines_ || hudPercent != hud_percent_));
+  if (isBeauty && !need_update_ && !newTextureNeeded && !hudChanged) {
+    DisplayDriverDiag("display_driver_draw_return_not_ready");
+    return;
+  }
+
+  if (newTextureNeeded) {
     if (texture_) {
       _hgi->DestroyTexture(&texture_);
     }
@@ -565,13 +809,6 @@ void HdCyclesDisplayDriver::draw(const Params &params)
     DisplayDriverDiag("display_driver_upload_failure_non_gl_texture");
     return;
   }
-  if ((isBeauty && !need_update_) || pbo_size_.x != params.size.x ||
-      pbo_size_.y != params.size.y)
-  {
-    DisplayDriverDiag("display_driver_draw_return_not_ready");
-    return;
-  }
-
   if (gl_upload_sync_) {
     glWaitSync((GLsync)gl_upload_sync_, 0, GL_TIMEOUT_IGNORED);
     glDeleteSync((GLsync)gl_upload_sync_);
@@ -605,15 +842,29 @@ void HdCyclesDisplayDriver::draw(const Params &params)
     DisplayDriverDiag("display_driver_upload_selected_aov_pixels");
   }
 
+  GLint previousTexture, previousPbo, previousAlignment, previousRowLength;
+  GLint previousSkipPixels, previousSkipRows, previousSwapBytes;
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previousPbo);
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousAlignment);
+  glGetIntegerv(GL_UNPACK_ROW_LENGTH, &previousRowLength);
+  glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &previousSkipPixels);
+  glGetIntegerv(GL_UNPACK_SKIP_ROWS, &previousSkipRows);
+  glGetIntegerv(GL_UNPACK_SWAP_BYTES, &previousSwapBytes);
   glBindTexture(GL_TEXTURE_2D, texture->GetTextureId());
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, isBeauty ? gl_pbo_id_ : 0);
   if (isBeauty) {
     // The Cycles display PBO is always RGBA16F. OpenGL performs the
     // component/type conversion directly into the Hgi texture's RGB(A)
     // 16/32-bit internal format, avoiding a GPU-to-CPU readback.
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, gl_pbo_id_);
+    uploadPixels = nullptr;
   }
 
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+  glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
   const GLenum uploadPixelFormat = isBeauty ? GL_RGBA : pixelFormat;
   const GLenum uploadPixelType = isBeauty ? GL_HALF_FLOAT : pixelType;
   glTexSubImage2D(GL_TEXTURE_2D,
@@ -625,77 +876,23 @@ void HdCyclesDisplayDriver::draw(const Params &params)
                   uploadPixelFormat,
                   uploadPixelType,
                   uploadPixels);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-
-  // Optional non-blocking corner HUD overlay (disabled when HDCYCLES_HUD_ENABLED=0 or in husk).
-  const char *hudEnv = std::getenv("HDCYCLES_HUD_ENABLED");
-  const bool hudEnvAllowed = !(hudEnv && hudEnv[0] == '0');
-  if (isBeauty && hudEnvAllowed && GlobalViewportHudStore().IsEnabled() &&
-      pbo_size_.x >= 340 && pbo_size_.y >= 100)
-  {
-    int hudW = 0;
-    int hudH = 0;
-    std::vector<uint8_t> hudRgba;
-    RasterizeViewportHudRgba8(GlobalViewportHudStore().Snapshot(), hudW, hudH, hudRgba);
-    if (hudW > 0 && hudH > 0 && hudW < pbo_size_.x - 16 && hudH < pbo_size_.y - 16) {
-      if (isFloat32) {
-        const size_t ch = hasThreeChannels ? 3 : 4;
-        std::vector<float> hudFloat(static_cast<size_t>(hudW) * static_cast<size_t>(hudH) * ch);
-        for (int i = 0; i < hudW * hudH; ++i) {
-          for (size_t c = 0; c < ch; ++c) {
-            hudFloat[static_cast<size_t>(i) * ch + c] =
-                static_cast<float>(hudRgba[static_cast<size_t>(i) * 4 + c]) / 255.0f;
-          }
-        }
-        glTexSubImage2D(GL_TEXTURE_2D,
-                        0,
-                        12,
-                        12,
-                        hudW,
-                        hudH,
-                        hasThreeChannels ? GL_RGB : GL_RGBA,
-                        GL_FLOAT,
-                        hudFloat.data());
-      }
-      else {
-        const size_t ch = hasThreeChannels ? 3 : 4;
-        std::vector<uint16_t> hudHalf(static_cast<size_t>(hudW) * static_cast<size_t>(hudH) * ch);
-        for (int i = 0; i < hudW * hudH; ++i) {
-          for (size_t c = 0; c < ch; ++c) {
-            const float v = static_cast<float>(hudRgba[static_cast<size_t>(i) * 4 + c]) / 255.0f;
-            uint32_t bits = 0;
-            std::memcpy(&bits, &v, sizeof(bits));
-            const uint32_t sign = (bits >> 16) & 0x8000u;
-            const int32_t exp = static_cast<int32_t>((bits >> 23) & 0xFFu) - 127 + 15;
-            const uint32_t mant = bits & 0x7FFFFFu;
-            if (exp <= 0) {
-              hudHalf[static_cast<size_t>(i) * ch + c] = static_cast<uint16_t>(sign);
-            }
-            else if (exp >= 31) {
-              hudHalf[static_cast<size_t>(i) * ch + c] = static_cast<uint16_t>(sign | 0x7C00u);
-            }
-            else {
-              hudHalf[static_cast<size_t>(i) * ch + c] =
-                  static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10) | (mant >> 13));
-            }
-          }
-        }
-        glTexSubImage2D(GL_TEXTURE_2D,
-                        0,
-                        12,
-                        12,
-                        hudW,
-                        hudH,
-                        hasThreeChannels ? GL_RGB : GL_RGBA,
-                        GL_HALF_FLOAT,
-                        hudHalf.data());
-      }
-    }
+  const bool wasHudVisible = hud_visible_;
+  hud_visible_ = drawHud && composite_hud(texture->GetTextureId(), hudState, hudLines, hudPercent);
+  if (wasHudVisible && !hud_visible_) {
+    DisplayDriverDiag("viewport_hud_hidden");
   }
+  glPixelStorei(GL_UNPACK_SWAP_BYTES, previousSwapBytes);
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, previousSkipRows);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, previousSkipPixels);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, previousRowLength);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previousPbo);
+  glBindTexture(GL_TEXTURE_2D, previousTexture);
 
-  glBindTexture(GL_TEXTURE_2D, 0);
-
+  if (gl_render_sync_) {
+    glDeleteSync((GLsync)gl_render_sync_);
+  }
   gl_render_sync_ = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
   glFlush();
 

@@ -3,7 +3,6 @@
 // Reuses the generated Cycles node catalog from src/hdCycles/cycles_node_catalog_generated.h.
 
 #include "cycles_node_catalog_generated.h"
-#include "sdrCycles/osl_compiler_cache.h"
 
 #include <pxr/base/tf/staticTokens.h>
 #include <pxr/usd/ndr/discoveryPlugin.h>

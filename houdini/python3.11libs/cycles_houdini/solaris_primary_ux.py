@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import uuid
 from typing import Iterable
 
 
@@ -60,7 +61,8 @@ def resolve_tx_path(source_path: Path, colorspace: str = "") -> Path:
         mtime_ns = st.st_mtime_ns
     except OSError:
         pass
-    payload = f"{source_path.as_posix()}|{size}|{mtime_ns}|{colorspace}"
+    # Invalidate entries produced with the old, unresolved OCIO "linear" alias.
+    payload = f"v2|{source_path.resolve().as_posix()}|{size}|{mtime_ns}|{colorspace}"
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
     return get_tx_cache_dir() / f"{source_path.stem}_{digest}.tx"
 
@@ -82,11 +84,11 @@ def _convert_single_tx(
     if dst.is_file() and dst.stat().st_size > 0:
         return {"source": str(src), "tx": str(dst), "status": "cached", "tool": flavor}
 
-    tmp_dst = dst.with_name(f"{dst.name}.tmp.{os.getpid()}.tx")
+    tmp_dst = dst.with_name(f"{dst.name}.tmp.{uuid.uuid4().hex}.tx")
     if flavor == "imaketx":
         cmd = [exe or "imaketx", str(src), str(tmp_dst), "-x", "64", "-y", "64", "-F", "OpenEXR", "--newer"]
         if colorspace:
-            cmd.extend(["-c", colorspace, "linear"])
+            cmd.extend(["-c", colorspace, "scene_linear"])
     else:
         cmd = [exe or "maketx", "--oiio", "--tile", "64", "64", "--compression", "zip", "--format", "exr"]
         if colorspace:
@@ -99,7 +101,9 @@ def _convert_single_tx(
         return {"source": str(src), "tx": str(dst), "status": "error", "error": "maketx_not_found"}
 
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0 or not tmp_dst.is_file():
+    # imaketx can return success and write unconverted pixels on OCIO failure.
+    transform_failed = "unable to create ocio transform" in (proc.stderr + proc.stdout).lower()
+    if proc.returncode != 0 or transform_failed or not tmp_dst.is_file() or not tmp_dst.stat().st_size:
         try:
             tmp_dst.unlink(missing_ok=True)
         except OSError:
@@ -277,6 +281,5 @@ def _ensure_cycles_render_settings_parms(node) -> None:
         default_value=0,
     )
     folder.addParmTemplate(denoiser_menu)
-    folder.addParmTemplate(hou.ToggleParmTemplate("cycles_out_of_core", "Out-of-Core Host Fallback", default_value=True))
     ptg.append(folder)
     node.setParmTemplateGroup(ptg)

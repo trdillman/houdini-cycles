@@ -52,6 +52,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <iomanip>
 #include <map>
@@ -713,10 +714,38 @@ class MultiLayerExrOutputDriver final : public OutputDriver {
   {
   }
 
-  void write_render_tile(const Tile &tile) override
+  ~MultiLayerExrOutputDriver() override
+  {
+    remove_full_buffer();
+  }
+
+  void begin_render()
   {
     wrote_successfully_ = false;
     written_paths_.clear();
+    remove_full_buffer();
+  }
+
+  void set_full_buffer_path(const string_view path)
+  {
+    full_buffer_path_ = path;
+  }
+
+  void finish_render(Session &session, const bool cancelled)
+  {
+    if (!full_buffer_path_.empty()) {
+      if (!cancelled && !session.progress.get_cancel() && !session.progress.get_error()) {
+        /* Cycles assembles its render tiles on disk. Once its render thread is idle, read
+         * the full buffer through Cycles so denoising and pass conversion happen intact. */
+        session.device_free();
+        session.process_full_buffer_from_disk(full_buffer_path_);
+      }
+      remove_full_buffer();
+    }
+  }
+
+  void write_render_tile(const Tile &tile) override
+  {
     if (!(tile.size == tile.full_size)) {
       return;
     }
@@ -803,6 +832,14 @@ class MultiLayerExrOutputDriver final : public OutputDriver {
   }
 
  private:
+  void remove_full_buffer()
+  {
+    if (!full_buffer_path_.empty()) {
+      path_remove(full_buffer_path_);
+      full_buffer_path_.clear();
+    }
+  }
+
   ImageSpec part_spec(const ResolvedAovOutput &entry, const int width, const int height) const
   {
     const AovSpec &description = *entry.description;
@@ -1026,6 +1063,7 @@ class MultiLayerExrOutputDriver final : public OutputDriver {
   bool use_denoise_ = false;
   std::map<std::string, std::string> metadata_;
   ErrorFunction error_;
+  string full_buffer_path_;
   bool wrote_successfully_ = false;
   std::vector<std::string> written_paths_;
 };
@@ -2572,6 +2610,7 @@ class NativeCyclesSceneSessionAdapter::Impl {
     session_params.background = true;
     session_params.samples = snapshot.render.samples;
     session_params.time_limit = snapshot.render.time_limit;
+    session_params.temp_dir = std::filesystem::temp_directory_path().string();
 
     SceneParams scene_params;
     scene_params.background = true;
@@ -2596,6 +2635,9 @@ class NativeCyclesSceneSessionAdapter::Impl {
           candidate_ptr->progress.set_error(message);
         });
     MultiLayerExrOutputDriver *candidate_output_driver = output_driver.get();
+    candidate->full_buffer_written_cb = [candidate_output_driver](const string_view path) {
+      candidate_output_driver->set_full_buffer_path(path);
+    };
     candidate->set_output_driver(std::move(output_driver));
     candidate->reset(session_params, buffer_params(snapshot.render));
     session_ = std::move(candidate);
@@ -2732,6 +2774,7 @@ void NativeCyclesSceneSessionAdapter::render_session()
     throw std::logic_error("Direct Cycles adapter has no Session to render");
   }
   impl_->cancel_requested_ = false;
+  impl_->output_driver_->begin_render();
   impl_->session_->start();
 }
 
@@ -2749,6 +2792,7 @@ void NativeCyclesSceneSessionAdapter::wait_for_session()
     throw std::logic_error("Direct Cycles adapter has no Session to wait for");
   }
   impl_->session_->wait();
+  impl_->output_driver_->finish_render(*impl_->session_, impl_->cancel_requested_);
   if (impl_->session_->progress.get_error()) {
     throw std::runtime_error("Direct Cycles render failed: " +
                              impl_->session_->progress.get_error_message());

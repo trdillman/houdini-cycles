@@ -12,7 +12,12 @@
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/texture.h>
 
+#include <string>
+#include <vector>
+
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+struct ViewportHudState;
 
 class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
  public:
@@ -47,6 +52,10 @@ class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
   bool gl_context_enable();
   void gl_context_disable();
   void gl_context_dispose();
+  bool composite_hud(unsigned int beauty_texture,
+                     const ViewportHudState &state,
+                     const std::vector<std::string> &lines,
+                     int percent);
 
   HdCyclesSession *const _renderParam;
   Hgi *const _hgi;
@@ -62,6 +71,7 @@ class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
   unsigned int gl_pbo_id_ = 0;
   CCL_NS::int2 pbo_size_ = CCL_NS::make_int2(0, 0);
   bool need_update_ = false;
+  bool beauty_pixels_ready_ = false;
   bool update_active_ = false;
   bool interop_active_ = false;
   std::atomic_bool need_zero_ = false;
@@ -71,6 +81,15 @@ class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
 
   void *gl_render_sync_ = nullptr;
   void *gl_upload_sync_ = nullptr;
+
+  unsigned int hud_program_ = 0;
+  unsigned int hud_texture_ = 0;
+  bool hud_program_failed_ = false;
+  bool hud_visible_ = false;
+  int hud_percent_ = -1;
+  int hud_width_ = 0;
+  int hud_height_ = 0;
+  std::vector<std::string> hud_lines_;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

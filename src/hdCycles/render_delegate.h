@@ -10,6 +10,7 @@
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hgi/hgi.h>
 
+#include <atomic>
 #include <string>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -119,8 +120,8 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   PXR_NS::Hgi *_hgi = nullptr;
   std::string _deviceId;
   std::string _displayAov = "color";
-  int _vramLimitMb = 0;
-  bool _outOfCore = true;
+  std::atomic<int> _vramLimitMb{0};
+  std::atomic<bool> _outOfCore{true};
   std::unique_ptr<HdCyclesSession> _renderParam;
 };
 

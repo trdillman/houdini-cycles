@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mtlx_translator/mtlx_cycles_compiler.h"
 
-#include <cassert>
+#include <cstdlib>
+
+// Keep graph checks active in Release builds where NDEBUG disables assert.
+#define CHECK(condition) do { \
+  if (!(condition)) { \
+    std::cerr << __FILE__ << ":" << __LINE__ << ": failed: " #condition << "\n"; \
+    return EXIT_FAILURE; \
+  } \
+} while (false)
 #include <iostream>
 
 using namespace houdini_cycles::mtlx;
@@ -30,15 +38,15 @@ int main() {
     net.surface_terminal_node = "/Mat/OpenPBR";
 
     auto res = compile_network_to_cycles(net);
-    assert(res.ok);
-    assert(res.unsupported_nodes.empty());
-    assert(res.graph.surface_node == "/Mat/OpenPBR");
-    assert(res.graph.nodes.size() == 3);
-    assert(res.graph.nodes[0].cycles_type == "principled_bsdf");
-    assert(res.graph.nodes[1].cycles_type == "image_texture");
-    assert(res.graph.nodes[2].cycles_type == "attribute");
-    assert(res.graph.links.size() == 1);
-    assert(res.graph.links[0].to_socket == "Base Color");
+    CHECK(res.ok);
+    CHECK(res.unsupported_nodes.empty());
+    CHECK(res.graph.surface_node == "/Mat/OpenPBR");
+    CHECK(res.graph.nodes.size() == 3);
+    CHECK(res.graph.nodes[0].cycles_type == "principled_bsdf");
+    CHECK(res.graph.nodes[1].cycles_type == "image_texture");
+    CHECK(res.graph.nodes[2].cycles_type == "attribute");
+    CHECK(res.graph.links.size() == 1);
+    CHECK(res.graph.links[0].to_socket == "Base Color");
   }
 
   // 2. Karma volume + unknown MaterialX node flagged for MaterialXGenOsl fallback
@@ -52,9 +60,9 @@ int main() {
     net.volume_terminal_node = "/Mat/PyroVol";
 
     auto res = compile_network_to_cycles(net);
-    assert(res.ok);
-    assert(res.graph.volume_node == "/Mat/PyroVol");
-    assert(res.unsupported_nodes.size() == 1);
+    CHECK(res.ok);
+    CHECK(res.graph.volume_node == "/Mat/PyroVol");
+    CHECK(res.unsupported_nodes.size() == 1);
   }
 
   std::cout << "mtlx_translator_tests: PASS\n";

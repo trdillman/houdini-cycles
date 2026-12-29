@@ -2,7 +2,7 @@
 """Live out-of-process OSL compilation cache & dynamic .oso parameter inspector.
 
 Compiles .osl files to .oso using the staged `oslc.exe` binary (keeping `oslcomp.dll`
-out of the houdini.exe address space), caches by SHA-256 content hash under
+out of the houdini.exe address space), caches preprocessed shader content under
 $HOUDINI_TEMP_DIR/cycles_osl_cache (or CYCLES_OSL_CACHE_DIR), and parses compiled
 .oso shader parameters via `oslinfo.exe` for dynamic VOP parameter authoring.
 """
@@ -15,19 +15,26 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from threading import Lock
 
 
 _STATS = {"hits": 0, "misses": 0, "errors": 0}
+_STATS_LOCK = Lock()
 
 
 def get_osl_cache_stats() -> dict[str, int]:
-    return dict(_STATS)
+    with _STATS_LOCK:
+        return dict(_STATS)
 
 
 def reset_osl_cache_stats() -> None:
-    _STATS["hits"] = 0
-    _STATS["misses"] = 0
-    _STATS["errors"] = 0
+    with _STATS_LOCK:
+        _STATS.update(hits=0, misses=0, errors=0)
+
+
+def _count(event: str) -> None:
+    with _STATS_LOCK:
+        _STATS[event] += 1
 
 
 def get_osl_cache_dir() -> Path:
@@ -58,56 +65,95 @@ def find_runtime_bin_dir() -> Path | None:
     return None
 
 
-def compile_osl_to_oso(osl_path: str | Path, include_dirs: list[Path] | None = None) -> tuple[Path | None, str]:
-    """Compile an .osl file to a cached .oso file out-of-process.
+def _is_cached(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
 
-    Returns (oso_path, error_message). On cache hit, oslc.exe is not invoked.
-    """
-    src = Path(osl_path).resolve()
+
+def _compiler_error(proc: subprocess.CompletedProcess[bytes]) -> str:
+    diagnostic = (proc.stderr or proc.stdout).decode(errors="replace").strip()
+    if diagnostic:
+        return diagnostic
+    return f"oslc exited {proc.returncode}" if proc.returncode else "oslc produced no output"
+
+
+def _compile_osl_to_oso(src: Path, include_dirs: list[Path]) -> tuple[Path | None, str]:
     if not src.is_file():
-        _STATS["errors"] += 1
         return None, f"OSL source not found: {src}"
-
-    content = src.read_bytes()
-    digest = hashlib.sha256(content).hexdigest()[:24]
-    cache_dir = get_osl_cache_dir()
-    oso_path = cache_dir / f"{src.stem}_{digest}.oso"
-
-    if oso_path.is_file() and oso_path.stat().st_size > 0:
-        _STATS["hits"] += 1
-        return oso_path, ""
-
     bin_dir = find_runtime_bin_dir()
     if bin_dir is None:
-        _STATS["errors"] += 1
         return None, "Staged oslc.exe not found in CYCLES_HOUDINI_ROOT/runtime_stage/bin"
-
-    _STATS["misses"] += 1
+    bin_dir = bin_dir.resolve()
     oslc = bin_dir / "oslc.exe"
-    tmp_oso = cache_dir / f"{src.stem}_{digest}.{os.getpid()}.tmp.oso"
 
     env = os.environ.copy()
-    path_parts = [str(bin_dir)]
     hfs = os.environ.get("HFS", r"C:\Program Files\Side Effects Software\Houdini 21.0.440")
-    path_parts.append(str(Path(hfs) / "bin"))
-    env["PATH"] = ";".join(path_parts + [env.get("PATH", "")])
+    env["PATH"] = os.pathsep.join([str(bin_dir), str(Path(hfs) / "bin"), env.get("PATH", "")])
 
     cmd = [str(oslc), "-q", "-O2", f"-I{src.parent}"]
     osl_dir = bin_dir.parent / "osl"
     if osl_dir.is_dir():
         cmd.append(f"-I{osl_dir}")
-    for inc in include_dirs or []:
-        cmd.append(f"-I{inc}")
-    cmd.extend(["-o", str(tmp_oso), str(src)])
+    cmd.extend(f"-I{Path(inc).resolve()}" for inc in include_dirs)
 
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30, check=False)
-    if proc.returncode != 0 or not tmp_oso.is_file():
-        tmp_oso.unlink(missing_ok=True)
-        _STATS["errors"] += 1
-        return None, (proc.stderr or proc.stdout or f"oslc exited {proc.returncode}").strip()
+    # Let oslc resolve macros, conditional and nested includes, and stdosl.h.
+    pp = subprocess.run([*cmd, "-E", str(src)], env=env, capture_output=True, timeout=30)
+    if pp.returncode != 0 or not pp.stdout:
+        return None, _compiler_error(pp)
 
-    tmp_oso.replace(oso_path)
+    key = hashlib.sha256(b"osl-cache-v2\0")
+    for arg in cmd:
+        key.update(os.fsencode(arg) + b"\0")
+    for path in (oslc, bin_dir / "oslcomp.dll"):
+        if path.is_file():
+            stat = path.stat()
+            key.update(f"{stat.st_size}:{stat.st_mtime_ns}\0".encode())
+    key.update(pp.stdout)
+
+    cache_dir = get_osl_cache_dir().resolve()
+    oso_path = cache_dir / f"{src.stem}_{key.hexdigest()[:24]}.oso"
+    if _is_cached(oso_path):
+        _count("hits")
+        return oso_path, ""
+
+    _count("misses")
+    with tempfile.TemporaryDirectory(prefix=".compile-", dir=cache_dir) as scratch:
+        source_snapshot = Path(scratch) / src.name
+        tmp_oso = Path(scratch) / "shader.oso"
+        source_snapshot.write_bytes(pp.stdout)
+        # The snapshot already includes the standard header. Compiling it also
+        # prevents a source edit during compilation from poisoning this key.
+        proc = subprocess.run(
+            [*cmd, "-DSTDOSL_H", "-o", str(tmp_oso), str(source_snapshot)],
+            env=env,
+            capture_output=True,
+            timeout=30,
+        )
+        if proc.returncode != 0 or not _is_cached(tmp_oso):
+            return None, _compiler_error(proc)
+        if not _is_cached(oso_path):
+            try:
+                tmp_oso.replace(oso_path)
+            except OSError:
+                if not _is_cached(oso_path):
+                    raise
     return oso_path, ""
+
+
+def compile_osl_to_oso(osl_path: str | Path, include_dirs: list[Path] | None = None) -> tuple[Path | None, str]:
+    """Compile an .osl file to a cached .oso file out-of-process.
+
+    Returns (oso_path, error_message). On a hit, only preprocessing is needed.
+    """
+    try:
+        result, error = _compile_osl_to_oso(Path(osl_path).resolve(), include_dirs or [])
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        result, error = None, str(exc)
+    if result is None:
+        _count("errors")
+    return result, error
 
 
 def inspect_oso_params(oso_path: str | Path) -> list[dict]:

@@ -1,0 +1,108 @@
+diff --git a/src/cmake/dependency_targets.cmake b/src/cmake/dependency_targets.cmake
+index 18071ec90c2aba813bb5214a11fc2e5cb3c47642..ffb85a6d7f32cc978559d525e36b92faf230ad44 100644
+--- a/src/cmake/dependency_targets.cmake
++++ b/src/cmake/dependency_targets.cmake
+@@ -483,7 +483,12 @@ add_library(bf::dependencies::fmt ALIAS fmt::fmt)
+ 
+ if(WITH_CYCLES_OSL)
+   add_library(bf_deps_optional_osl INTERFACE)
+-  target_link_libraries(bf_deps_optional_osl INTERFACE OSL::oslcomp OSL::oslquery OSL::oslnoise)
++  target_link_libraries(bf_deps_optional_osl INTERFACE OSL::oslquery OSL::oslnoise)
++  if(HOUDINI_CYCLES_EXTERNAL_OSLC)
++    target_compile_definitions(bf_deps_optional_osl INTERFACE HOUDINI_CYCLES_EXTERNAL_OSLC)
++  else()
++    target_link_libraries(bf_deps_optional_osl INTERFACE OSL::oslcomp)
++  endif()
+   # Link oslexec with the -force_load flag on macOS.
+   if(APPLE)
+     target_link_libraries(bf_deps_optional_osl INTERFACE -force_load OSL::oslexec)
+diff --git a/src/integrator/denoiser_gpu.cpp b/src/integrator/denoiser_gpu.cpp
+index d1cbef2aa802c4a1e44968b466a5513cb49b70ed..282dc833ff07168cdbd8b5786b9327853c5eba70 100644
+--- a/src/integrator/denoiser_gpu.cpp
++++ b/src/integrator/denoiser_gpu.cpp
+@@ -99,6 +99,7 @@ bool DenoiserGPU::denoise_buffer(const DenoiseTask &task)
+   DenoiseContext context(denoiser_device_, task);
+ 
+   if (!denoise_ensure(context)) {
++    LOG_ERROR << "GPU denoiser creation has failed.";
+     return false;
+   }
+ 
+diff --git a/src/kernel/osl/shaders/CMakeLists.txt b/src/kernel/osl/shaders/CMakeLists.txt
+index e73c5327a64a3faaa47ffa6b197da0a18e9de530..e8ba1e6af9650625633dd4b0b95c1222c55a7413 100644
+--- a/src/kernel/osl/shaders/CMakeLists.txt
++++ b/src/kernel/osl/shaders/CMakeLists.txt
+@@ -168,6 +168,19 @@ set(SRC_OSO
+ 
+ )
+ 
++# Match the provider selected for the OSL compiler and quote paths for Ninja.
++set(_osl_env "${PLATFORM_ENV_BUILD}")
++if(WIN32)
++  if(HOUDINI_CYCLES_OSLC_RUNTIME_DIRS)
++    list(JOIN HOUDINI_CYCLES_OSLC_RUNTIME_DIRS ";" _osl_path)
++    set(_osl_env "PATH=${_osl_path}")
++  else()
++    string(REPLACE "\\;" ";" _osl_env "${_osl_env}")
++  endif()
++else()
++  string(REPLACE "\"" "" _osl_env "${_osl_env}")
++endif()
++
+ # TODO, add a module to compile OSL
+ foreach(_file ${SRC_OSL})
+   set(_OSL_FILE ${CMAKE_CURRENT_SOURCE_DIR}/${_file})
+@@ -177,13 +190,14 @@ foreach(_file ${SRC_OSL})
+   add_custom_command(
+     OUTPUT ${_OSO_FILE}
+     COMMAND
+-      ${CMAKE_COMMAND} -E env ${PLATFORM_ENV_BUILD}
+-      ${OSL_COMPILER} -q -O2
+-        -I"${CMAKE_CURRENT_SOURCE_DIR}"
+-        -I"${OSL_SHADER_DIR}"
++      "${CMAKE_COMMAND}" -E env "${_osl_env}"
++      "${OSL_COMPILER}" -q -O2
++        "-I${CMAKE_CURRENT_SOURCE_DIR}"
++        "-I${OSL_SHADER_DIR}"
+         -o ${_OSO_FILE}
+         ${_OSL_FILE}
+     DEPENDS ${_OSL_FILE} ${SRC_OSL_HEADERS} ${OSL_COMPILER}
++    VERBATIM
+   )
+   list(APPEND SRC_OSO
+     ${_OSO_FILE}
+diff --git a/src/scene/osl.cpp b/src/scene/osl.cpp
+index 439075de17358ae7ea54d7dbd97d775c30d7e385..c13439947136d76f168625431a8098fb89030659 100644
+--- a/src/scene/osl.cpp
++++ b/src/scene/osl.cpp
+@@ -473,6 +473,11 @@ void OSLManager::shading_system_free()
+ 
+ bool OSLManager::osl_compile(const string &inputfile, const string &outputfile)
+ {
++#  ifdef HOUDINI_CYCLES_EXTERNAL_OSLC
++  LOG_ERROR << "Compile " << inputfile << " to " << outputfile
++            << " with the external OSL compiler before loading it.";
++  return false;
++#  else
+   vector<string> options;
+   string stdosl_path;
+   const string shader_path = path_get("shader");
+@@ -497,6 +502,7 @@ bool OSLManager::osl_compile(const string &inputfile, const string &outputfile)
+   const bool ok = compiler.compile(string_view(inputfile), options, string_view(stdosl_path));
+ 
+   return ok;
++#  endif
+ }
+ 
+ bool OSLManager::osl_query(OSL::OSLQuery &query, const string &filepath)
+@@ -549,7 +555,9 @@ const char *OSLManager::shader_load_filepath(string filepath)
+ 
+     /* Auto-compile .OSL to .OSO if needed. */
+     if (oso_modified_time == 0 || (oso_modified_time < modified_time)) {
+-      OSLManager::osl_compile(filepath, osopath);
++      if (!OSLManager::osl_compile(filepath, osopath)) {
++        return nullptr;
++      }
+       modified_time = path_modified_time(osopath);
+     }
+     else {

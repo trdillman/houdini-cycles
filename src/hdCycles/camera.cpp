@@ -21,7 +21,9 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 extern Transform convert_transform(const GfMatrix4d &matrix);
-static Transform convert_camera_transform(const GfMatrix4d &matrix, const float metersPerUnit)
+static Transform convert_camera_transform(const GfMatrix4d &matrix,
+                                          const float metersPerUnit,
+                                          const bool equisolid = false)
 {
   Transform t = convert_transform(matrix);
   // Flip Z axis
@@ -32,6 +34,12 @@ static Transform convert_camera_transform(const GfMatrix4d &matrix, const float 
   t.x.w *= metersPerUnit;
   t.y.w *= metersPerUnit;
   t.z.w *= metersPerUnit;
+  if (equisolid) {
+    // Map panorama forward (+X), right (-Y), and up (+Z) to camera space.
+    t = t * make_transform(0, -1, 0, 0,
+                           0, 0, 1, 0,
+                           1, 0, 0, 0);
+  }
   return t;
 }
 
@@ -297,9 +305,9 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:fisheye_fov"));
     _cyclesFisheyeFov = value.IsHolding<float>() ? value.UncheckedGet<float>() : 180.0f;
     value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:fisheye_lens"));
-    _cyclesFisheyeLens = value.IsHolding<float>() ? value.UncheckedGet<float>() : 10.5f;
+    _cyclesFisheyeLensMm = value.IsHolding<float>() ? value.UncheckedGet<float>() : 10.5f;
     value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:fisheye_sensor_width"));
-    _cyclesFisheyeSensorWidth = value.IsHolding<float>() ? value.UncheckedGet<float>() : 32.0f;
+    _cyclesFisheyeSensorWidthMm = value.IsHolding<float>() ? value.UncheckedGet<float>() : 32.0f;
     value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:latitude_min"));
     _cyclesLatitudeMin = value.IsHolding<float>() ? value.UncheckedGet<float>() : -90.0f;
     value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:latitude_max"));
@@ -369,6 +377,7 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
   const bool motionPassRequested = Pass::contains(scene->passes, PASS_MOTION);
   scene->integrator->set_motion_blur(shutterTime > 0.0f && !motionPassRequested);
 
+  bool equisolid = false;
   if (_cyclesCameraType == "panorama" || _cyclesCameraType == "panoramic") {
     cam->set_camera_type(CAMERA_PANORAMA);
     PanoramaType panoramaType = PANORAMA_EQUIRECTANGULAR;
@@ -377,6 +386,7 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
     }
     else if (_cyclesPanoramaType == "fisheye_equisolid") {
       panoramaType = PANORAMA_FISHEYE_EQUISOLID;
+      equisolid = true;
     }
     else if (_cyclesPanoramaType == "fisheye_lens_polynomial") {
       panoramaType = PANORAMA_FISHEYE_LENS_POLYNOMIAL;
@@ -386,8 +396,22 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
     }
     cam->set_panorama_type(panoramaType);
     cam->set_fisheye_fov(GfDegreesToRadians(std::clamp(_cyclesFisheyeFov, 1.0f, 360.0f)));
-    cam->set_fisheye_lens(std::max(0.01f, _cyclesFisheyeLens));
-    cam->set_sensorwidth(std::max(0.01f, _cyclesFisheyeSensorWidth) * GfCamera::APERTURE_UNIT * metersPerUnit);
+    cam->set_fisheye_lens(std::max(0.01f, _cyclesFisheyeLensMm));
+    const float sensorWidthMm = std::max(0.01f, _cyclesFisheyeSensorWidthMm);
+    if (equisolid) {
+      // Equisolid projects normalized raster coordinates onto a sensor in lens units.
+      cam->set_viewplane_left(0.0f);
+      cam->set_viewplane_right(1.0f);
+      cam->set_viewplane_bottom(0.0f);
+      cam->set_viewplane_top(1.0f);
+      cam->set_sensorwidth(sensorWidthMm);
+      cam->set_sensorheight(sensorWidthMm * static_cast<float>(cam->get_full_height()) /
+                            std::max(1, cam->get_full_width()));
+      cam->set_matrix(convert_camera_transform(_data.GetTransform(), metersPerUnit, equisolid));
+    }
+    else {
+      cam->set_sensorwidth(sensorWidthMm * GfCamera::APERTURE_UNIT * metersPerUnit);
+    }
     cam->set_latitude_min(GfDegreesToRadians(_cyclesLatitudeMin));
     cam->set_latitude_max(GfDegreesToRadians(_cyclesLatitudeMax));
     cam->set_longitude_min(GfDegreesToRadians(_cyclesLongitudeMin));
@@ -412,25 +436,26 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
     const float t2 = static_cast<float>(_shutterClose);
     const float t1 = 0.5f * (t0 + t2);
     motion.resize(3);
-    motion[0] = convert_camera_transform(_transformSamples.Resample(t0), metersPerUnit);
-    motion[1] = convert_camera_transform(_transformSamples.Resample(t1), metersPerUnit);
-    motion[2] = convert_camera_transform(_transformSamples.Resample(t2), metersPerUnit);
+    motion[0] = convert_camera_transform(_transformSamples.Resample(t0), metersPerUnit, equisolid);
+    motion[1] = convert_camera_transform(_transformSamples.Resample(t1), metersPerUnit, equisolid);
+    motion[2] = convert_camera_transform(_transformSamples.Resample(t2), metersPerUnit, equisolid);
   }
   else {
     motion.resize(_transformSamples.count);
     for (size_t i = 0; i < _transformSamples.count; ++i) {
-      motion[i] = convert_camera_transform(_transformSamples.values[i], metersPerUnit);
+      motion[i] = convert_camera_transform(_transformSamples.values[i], metersPerUnit, equisolid);
     }
   }
   cam->set_motion(motion);
   if (std::getenv("HDCYCLES_CAMERA_DIAG") != nullptr) {
     std::fprintf(stderr,
-                 "HDCYCLES_CAMERA_DIAG id=%s shutterOpen=%g shutterClose=%g shutterTime=%g transformSamples=%zu\n",
+                 "HDCYCLES_CAMERA_DIAG id=%s shutterOpen=%g shutterClose=%g shutterTime=%g transformSamples=%zu metersPerUnit=%g\n",
                  GetId().GetText(),
                  _shutterOpen,
                  _shutterClose,
                  shutterTime,
-                 _transformSamples.count);
+                 _transformSamples.count,
+                 metersPerUnit);
     std::fflush(stderr);
   }
 }

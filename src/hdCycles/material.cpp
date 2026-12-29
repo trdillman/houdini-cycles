@@ -14,6 +14,7 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #ifdef WITH_OSL
+#  include "cycles_houdini/osl_cache.h"
 #  include "scene/osl.h"
 #  include "session/session.h"
 #endif
@@ -53,115 +54,22 @@ std::atomic<uint64_t> g_osl_cache_hits{0};
 std::atomic<uint64_t> g_osl_cache_misses{0};
 
 #ifdef WITH_OSL
-std::string ResolveOslCacheDir()
-{
-  const char *overrideDir = std::getenv("CYCLES_OSL_CACHE_DIR");
-  if (overrideDir && overrideDir[0] != '\0') {
-    return std::string(overrideDir);
-  }
-  const char *houTmp = std::getenv("HOUDINI_TEMP_DIR");
-  if (houTmp && houTmp[0] != '\0') {
-    return std::string(houTmp) + "/cycles_osl_cache";
-  }
-  const char *sysTmp = std::getenv("TEMP");
-  if (sysTmp && sysTmp[0] != '\0') {
-    return std::string(sysTmp) + "/cycles_osl_cache";
-  }
-  return "cycles_osl_cache";
-}
-
-std::string FindStagedOslBinDir()
-{
-  const char *root = std::getenv("CYCLES_HOUDINI_ROOT");
-  if (root && root[0] != '\0') {
-    const std::filesystem::path direct = std::filesystem::path(root) / "bin";
-    if (std::filesystem::exists(direct / "oslc.exe")) {
-      return direct.string();
-    }
-    const std::filesystem::path nested = std::filesystem::path(root) / "runtime_stage" / "bin";
-    if (std::filesystem::exists(nested / "oslc.exe")) {
-      return nested.string();
-    }
-  }
-  const char *pkg = std::getenv("HOUDINI_PACKAGE_DIR");
-  if (pkg && pkg[0] != '\0') {
-    const std::filesystem::path p = std::filesystem::path(pkg) / "cycles" / "runtime_stage" / "bin";
-    if (std::filesystem::exists(p / "oslc.exe")) {
-      return p.string();
-    }
-  }
-  return {};
-}
-
 bool CompileOslFileCached(const std::string &oslPath, std::string &outOsoPath, std::string &outError)
 {
-  namespace fs = std::filesystem;
-  std::error_code ec;
-  fs::path src(oslPath);
-  if (!fs::is_regular_file(src, ec)) {
-    outError = "osl_source_not_found:" + oslPath;
-    return false;
-  }
-
-  std::ifstream in(src, std::ios::binary);
-  if (!in) {
-    outError = "osl_source_unreadable:" + oslPath;
-    return false;
-  }
-  std::ostringstream buf;
-  buf << in.rdbuf();
-  const std::string sourceBytes = buf.str();
-  const std::string hash = util_md5_string(sourceBytes);
-
-  const fs::path cacheDir(ResolveOslCacheDir());
-  fs::create_directories(cacheDir, ec);
-  const fs::path osoPath = cacheDir / (src.stem().string() + "_" + hash.substr(0, 16) + ".oso");
-  if (fs::is_regular_file(osoPath, ec) && fs::file_size(osoPath, ec) > 0) {
+  const auto result = cycles_houdini::CompileOslCached(oslPath);
+  if (result.cache_hit) {
     g_osl_cache_hits.fetch_add(1, std::memory_order_relaxed);
-    outOsoPath = osoPath.string();
-    std::fprintf(stderr, "HDCYCLES_OSL_CACHE status=hit oso=%s\n", outOsoPath.c_str());
-    std::fflush(stderr);
-    return true;
   }
-
-  const std::string binDir = FindStagedOslBinDir();
-  if (binDir.empty()) {
-    outError = "oslc_not_found";
+  if (result.attempted_compile) {
+    g_osl_cache_misses.fetch_add(1, std::memory_order_relaxed);
+  }
+  if (result.oso_path.empty()) {
+    outError = result.error;
     return false;
   }
-
-  g_osl_cache_misses.fetch_add(1, std::memory_order_relaxed);
-  const fs::path tmpOso = cacheDir / (src.stem().string() + "_" + hash.substr(0, 16) + ".tmp.oso");
-  const fs::path oslc = fs::path(binDir) / "oslc.exe";
-  const fs::path oslHeaders = fs::path(binDir).parent_path() / "osl";
-  const char *hfsEnv = std::getenv("HFS");
-  const std::string hfsBin = (hfsEnv && hfsEnv[0] != '\0') ?
-                                 (std::string(hfsEnv) + "\\bin") :
-                                 "C:\\Program Files\\Side Effects Software\\Houdini 21.0.440\\bin";
-
-  std::ostringstream cmd;
-  cmd << "cmd /C \"set \"PATH=" << binDir << ";" << hfsBin << ";%PATH%\" && \""
-      << oslc.string() << "\" -q -O2 -I\"" << src.parent_path().string() << "\"";
-  if (fs::is_directory(oslHeaders, ec)) {
-    cmd << " -I\"" << oslHeaders.string() << "\"";
-  }
-  cmd << " -o \"" << tmpOso.string() << "\" \"" << src.string() << "\"\"";
-
-  const int rc = std::system(cmd.str().c_str());
-  if (rc != 0 || !fs::is_regular_file(tmpOso, ec) || fs::file_size(tmpOso, ec) == 0) {
-    fs::remove(tmpOso, ec);
-    outError = "oslc_compile_failed_rc_" + std::to_string(rc);
-    return false;
-  }
-
-  fs::rename(tmpOso, osoPath, ec);
-  if (ec) {
-    fs::remove(tmpOso, ec);
-    outError = "osl_cache_rename_failed";
-    return false;
-  }
-  outOsoPath = osoPath.string();
-  std::fprintf(stderr, "HDCYCLES_OSL_CACHE status=miss oso=%s\n", outOsoPath.c_str());
+  outOsoPath = result.oso_path.string();
+  std::fprintf(stderr, "HDCYCLES_OSL_CACHE status=%s oso=%s\n",
+               result.cache_hit ? "hit" : "miss", outOsoPath.c_str());
   std::fflush(stderr);
   return true;
 }

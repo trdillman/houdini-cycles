@@ -7,6 +7,7 @@
 
 #include "config.h"
 #include "util/thread.h"
+#include "viewport_hud.h"
 
 #include <atomic>
 #include <cstdint>
@@ -58,6 +59,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   {
     return _displaySupported;
   }
+
+  void SetViewportHudEnabled(bool enabled);
+  bool IsViewportHudEnabled() const;
+  void SetSampleTarget(int samples);
+  ViewportHudState GetViewportHudState() const;
 
   void UpdateScene();
 
@@ -123,6 +129,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   const bool _ownCyclesSession;
   const bool _allowSceneDeviceReplacement;
+  std::atomic_bool _viewportHudEnabled{true};
+  std::atomic_int _sampleTarget;
   bool _sessionReplaced = false;
   bool _renderDriversConfigured = false;
   bool _displaySupported = false;

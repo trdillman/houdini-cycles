@@ -16,6 +16,7 @@
 #include <GA/GA_Handle.h>
 #include <GA/GA_Iterator.h>
 #include <GA/GA_Primitive.h>
+#include <GEO/GEO_Convex.h>
 #include <GEO/GEO_Curve.h>
 #include <GEO/GEO_PrimNURBCurve.h>
 #include <GEO/GEO_PrimPoly.h>
@@ -769,7 +770,7 @@ MeshSnapshot snapshot_mesh(const GU_Detail &detail,
   }
   if (vertex_uv.isValid() || point_uv.isValid()) {
     /* Cycles standard UV is corner-domain, so point uv is deliberately promoted
-     * to each emitted fan corner. */
+     * to each emitted corner. */
     mesh.uv = MeshFloat2AttributeSnapshot{MeshAttributeDomain::Corner, {}};
   }
   if (vertex_color.isValid()) {
@@ -790,9 +791,21 @@ MeshSnapshot snapshot_mesh(const GU_Detail &detail,
                   static_cast<float>(value.y()),
                   static_cast<float>(value.z())};
   };
+  const auto snapshot_position = [](const UT_Vector3 &position) {
+    if (!std::isfinite(position.x()) || !std::isfinite(position.y()) ||
+        !std::isfinite(position.z()))
+    {
+      throw std::invalid_argument("Direct Cycles mesh contains a non-finite point");
+    }
+    return Float3{static_cast<float>(position.x()),
+                  static_cast<float>(position.y()),
+                  static_cast<float>(position.z())};
+  };
   const exint primitive_count = detail.getNumPrimitives();
   exint primitive_index = 0;
   std::unordered_map<GA_Offset, int> subdivision_point_indices;
+  std::vector<Float3> polygon_points;
+  UT_Array<GEO_TriOrQuad> polygon_triangles;
 
   for (GA_Iterator it(detail.getPrimitiveRange()); !it.atEnd(); ++it, ++primitive_index) {
     if (interrupt && interrupt->opInterrupt(
@@ -820,10 +833,10 @@ MeshSnapshot snapshot_mesh(const GU_Detail &detail,
                                               primitive_material, *it, fallback_material_path, "polygon");
     const int triangle_material_index = material_slot(
         mesh.material_paths, material_indices, material_path);
+    const GA_Size corner_count = polygon->getVertexCount();
 
     if (preserve_coarse_topology) {
       const int start_corner = static_cast<int>(mesh.subdivision_face_corners.size());
-      const GA_Size corner_count = polygon->getVertexCount();
       mesh.subdivision_start_corners.push_back(start_corner);
       mesh.subdivision_num_corners.push_back(static_cast<int>(corner_count));
       mesh.subdivision_source_primitive_indices.push_back(static_cast<int>(primitive_index));
@@ -838,15 +851,7 @@ MeshSnapshot snapshot_mesh(const GU_Detail &detail,
         const auto [point, inserted] = subdivision_point_indices.emplace(
             point_offset, static_cast<int>(mesh.points.size()));
         if (inserted) {
-          const UT_Vector3 position = polygon->getPos3(polygon_corner);
-          if (!std::isfinite(position.x()) || !std::isfinite(position.y()) ||
-              !std::isfinite(position.z()))
-          {
-            throw std::invalid_argument("Direct Cycles mesh contains a non-finite point");
-          }
-          mesh.points.push_back({static_cast<float>(position.x()),
-                                 static_cast<float>(position.y()),
-                                 static_cast<float>(position.z())});
+          mesh.points.push_back(snapshot_position(polygon->getPos3(polygon_corner)));
           if (mesh.color && mesh.color->domain == MeshAttributeDomain::Vertex) {
             mesh.color->values.push_back(snapshot_float3(point_color.get(point_offset), "Cd"));
           }
@@ -867,26 +872,36 @@ MeshSnapshot snapshot_mesh(const GU_Detail &detail,
       continue;
     }
 
-    /* Fan triangulation is sufficient for the bounded ordinary convex OBJ slice. Duplicate
-     * vertices keep the snapshot independent of Houdini point-offset numbering. Houdini
-     * winds front faces clockwise and Cycles counter-clockwise, so each fan triangle is
-     * emitted reversed; otherwise the geometric normal faces inward and authored
-     * vertex normals shade as back faces. */
-    for (GA_Size corner = 1; corner + 1 < polygon->getVertexCount(); ++corner) {
-      const GA_Size polygon_corners[3] = {0, corner + 1, corner};
+    polygon_points.clear();
+    polygon_points.reserve(corner_count);
+    for (GA_Size corner = 0; corner < corner_count; ++corner) {
+      polygon_points.push_back(snapshot_position(polygon->getPos3(corner)));
+    }
+    if (corner_count == 3) {
+      polygon_triangles.setSize(1);
+      polygon_triangles(0) = GEO_TriOrQuad(0, 1, 2);
+    }
+    else {
+      /* Houdini's triangulator returns the original corner indices without modifying the SOP
+       * geometry, so new triangles can read the exact source vertex and point attributes. */
+      GEOtriangulatePoly(*polygon, polygon_triangles);
+      if (interrupt && corner_count > 256 && interrupt->opInterrupt()) {
+        throw std::runtime_error("Direct Cycles geometry extraction was cancelled");
+      }
+      if (polygon_triangles.size() == 0) {
+        throw std::invalid_argument("Direct Cycles could not triangulate a mesh polygon");
+      }
+    }
+
+    /* Houdini winds its front faces clockwise and Cycles uses counter-clockwise winding. */
+    for (const GEO_TriOrQuad &polygon_triangle : polygon_triangles) {
+      const GA_Size *corners = polygon_triangle.vertices;
+      const GA_Size polygon_corners[3] = {corners[0], corners[2], corners[1]};
       std::array<int, 3> triangle;
       for (int triangle_corner = 0; triangle_corner < 3; ++triangle_corner) {
         const GA_Size polygon_corner = polygon_corners[triangle_corner];
-        const UT_Vector3 position = polygon->getPos3(polygon_corners[triangle_corner]);
-        if (!std::isfinite(position.x()) || !std::isfinite(position.y()) ||
-            !std::isfinite(position.z()))
-        {
-          throw std::invalid_argument("Direct Cycles mesh contains a non-finite point");
-        }
         triangle[triangle_corner] = static_cast<int>(mesh.points.size());
-        mesh.points.push_back({static_cast<float>(position.x()),
-                               static_cast<float>(position.y()),
-                               static_cast<float>(position.z())});
+        mesh.points.push_back(polygon_points[polygon_corner]);
         const GA_Offset point_offset = polygon->getPointOffset(polygon_corner);
         const GA_Offset vertex_offset = polygon->getVertexOffset(polygon_corner);
         if (mesh.normals) {

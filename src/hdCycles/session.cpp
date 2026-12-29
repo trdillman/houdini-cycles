@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "session.h"
+#include "material.h"
 #include "output_driver.h"
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
 #  include "hydra/display_driver.h"
@@ -18,6 +19,7 @@
 #include "scene/shader_nodes.h"
 #include "session/session.h"
 
+#include <algorithm>
 #include <utility>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -110,7 +112,8 @@ HdCyclesSession::HdCyclesSession(Session *session_, const bool keep_nodes)
     : session(session_),
       keep_nodes(keep_nodes),
       _ownCyclesSession(false),
-      _allowSceneDeviceReplacement(false)
+      _allowSceneDeviceReplacement(false),
+      _sampleTarget(session_->params.samples)
 {
 }
 
@@ -132,7 +135,8 @@ HdCyclesSession::HdCyclesSession(const SessionParams &params,
     : session(new Session(params, MakeHdCyclesSceneParams(params))),
       keep_nodes(false),
       _ownCyclesSession(true),
-      _allowSceneDeviceReplacement(allowSceneDeviceReplacement)
+      _allowSceneDeviceReplacement(allowSceneDeviceReplacement),
+      _sampleTarget(params.samples)
 {
   Scene *const scene = session->scene.get();
 
@@ -227,8 +231,10 @@ bool HdCyclesSession::ReplaceOwnedSession(const SessionParams &params, std::stri
 
   {
     HdCyclesSession replacement(params);
+    replacement.session->scene->params.texture_limit = session->scene->params.texture_limit;
     std::swap(session, replacement.session);
   }
+  _sampleTarget.store(params.samples, std::memory_order_relaxed);
   InstallRenderDrivers();
   _sessionReplaced = true;
   reason.clear();
@@ -261,6 +267,61 @@ void HdCyclesSession::InstallRenderDrivers()
     session->set_display_driver(nullptr);
   }
 #endif
+}
+
+void HdCyclesSession::SetViewportHudEnabled(const bool enabled)
+{
+  _viewportHudEnabled.store(enabled, std::memory_order_relaxed);
+}
+
+bool HdCyclesSession::IsViewportHudEnabled() const
+{
+  return _viewportHudEnabled.load(std::memory_order_relaxed);
+}
+
+void HdCyclesSession::SetSampleTarget(const int samples)
+{
+  session->set_samples(samples);
+  _sampleTarget.store(samples, std::memory_order_relaxed);
+}
+
+ViewportHudState HdCyclesSession::GetViewportHudState() const
+{
+  // The display driver calls this under the render pass's session lifecycle lock.
+  // Cycles publishes progress through its own synchronized accessors.
+  const Progress &progress = session->progress;
+  ViewportHudState state;
+  state.backend = Device::string_from_type(session->device->info.type);
+  state.sample = progress.get_current_sample();
+  state.max_samples = _sampleTarget.load(std::memory_order_relaxed);
+  state.progress = progress.get_progress();
+  double totalTime;
+  progress.get_time(totalTime, state.elapsed_s);
+  state.elapsed_s = std::max(0.0, state.elapsed_s);
+
+  std::string status;
+  std::string detail;
+  progress.get_status(status, detail);
+  if (status == "Rendering Done" || status == "Finished") {
+    state.progress = 1.0;
+  }
+  // The sample line already reports the ordinary tracing status.
+  if (status.compare(0, 7, "Sample ") != 0 || status.find('(') != std::string::npos) {
+    state.status_banner = std::move(status);
+  }
+  if (!detail.empty() && detail.compare(0, 7, "Sample ") != 0) {
+    if (!state.status_banner.empty()) {
+      state.status_banner += " | ";
+    }
+    state.status_banner += detail;
+  }
+
+  // The session's allocator total may include GPU-mapped host memory. It is
+  // useful as a Cycles allocation count, but is not a resident VRAM reading.
+  state.memory_bytes = atomic_fetch_and_add_z(&session->stats.mem_used, 0);
+  state.tx_cache_hits = GetHdCyclesTxCacheHits();
+  state.tx_cache_misses = GetHdCyclesTxCacheMisses();
+  return state;
 }
 
 void HdCyclesSession::UpdateScene()

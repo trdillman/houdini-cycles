@@ -4,43 +4,33 @@
 #include "config.h"
 
 #include <cstdint>
-#include <mutex>
 #include <string>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 struct ViewportHudState {
-  bool enabled = true;
   std::string backend;
   int sample = 0;
   int max_samples = 0;
+  double progress = 0.0;
   double elapsed_s = 0.0;
   std::string status_banner;
-  uint64_t vram_mb = 0;
+  uint64_t memory_bytes = 0;
+  uint64_t tx_cache_hits = 0;
+  uint64_t tx_cache_misses = 0;
 };
 
-class ViewportHudStore {
- public:
-  void SetEnabled(bool enabled);
-  bool IsEnabled() const;
+inline constexpr int kViewportHudInset = 12;
+inline constexpr int kViewportHudMinWidth = 320;
+inline constexpr int kViewportHudMaxWidth = 600;
 
-  void Update(const ViewportHudState &state);
-  ViewportHudState Snapshot() const;
+int GetViewportHudPercent(const ViewportHudState &state);
+std::vector<std::string> FormatViewportHudLines(const ViewportHudState &state, int width_limit);
 
- private:
-  mutable std::mutex _mutex;
-  ViewportHudState _state;
-};
-
-ViewportHudStore &GlobalViewportHudStore();
-
-// Pure formatter returning corner status lines top-to-bottom.
-std::vector<std::string> FormatViewportHudLines(const ViewportHudState &state);
-
-// Rasterizes a lightweight alpha-blended RGBA8 corner HUD bar (top-left, 5x7 bitmap font).
-// Out buffer size is out_w * out_h * 4 bytes.
-void RasterizeViewportHudRgba8(const ViewportHudState &state,
+// Rows run top-to-bottom. Colors have straight alpha for compositing over beauty.
+void RasterizeViewportHudRgba8(const std::vector<std::string> &lines,
+                               int progress_percent,
                                int &out_w,
                                int &out_h,
                                std::vector<uint8_t> &out_rgba);

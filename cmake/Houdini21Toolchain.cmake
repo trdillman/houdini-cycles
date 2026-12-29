@@ -7,7 +7,10 @@ function(houdini_cycles_configure_hdk)
       "HOUDINI_ROOT must point to an installed Houdini HDK (e.g. C:/Program Files/Side Effects Software/Houdini 21.0.440)")
   endif()
 
-  find_package(Houdini CONFIG REQUIRED
+  if(HOUDINI_CYCLES_H21_OPTIX_PRESET)
+    set(_houdini_version_args "21.0.440" EXACT)
+  endif()
+  find_package(Houdini ${_houdini_version_args} CONFIG REQUIRED
     PATHS "${HOUDINI_ROOT}/toolkit/cmake"
     NO_DEFAULT_PATH
   )

@@ -16,7 +16,6 @@
 #include "render_buffer.h"
 #include "render_pass.h"
 #include "session.h"
-#include "viewport_hud.h"
 #include "volume.h"
 #include "scene/film.h"
 #include "scene/integrator.h"
@@ -107,6 +106,20 @@ bool GpuDiagnosticsEnabled()
 {
   const std::string value = TfGetenv("HDCYCLES_GPU_DIAGNOSTICS");
   return !value.empty() && value[0] != '0';
+}
+
+int TextureResolutionLimit(const int targetMb)
+{
+  if (targetMb == 0) {
+    return 0;
+  }
+  if (targetMb <= 512) {
+    return 64;
+  }
+  if (targetMb <= 4096) {
+    return 2048;
+  }
+  return 4096;
 }
 
 std::string GetDeviceId(const HdRenderSettingsMap &settings)
@@ -239,6 +252,8 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   SessionParams params;
   params.threads = 0;
   params.background = false;
+  // Cycles' tiled render path assembles on disk instead of writing Hydra output tiles.
+  params.use_auto_tile = false;
   params.use_resolution_divider = false;
 
   HdRenderSettingsMap::const_iterator it;
@@ -411,6 +426,15 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
 
     if (!eligible || !IsValid()) {
       return;
+    }
+
+    auto *const delegate = static_cast<HdCyclesDelegate *>(
+        sceneDelegate->GetRenderIndex().GetRenderDelegate());
+    for (const char *key : {"cycles:hud:enabled", "cycles:vram_limit_mb", "cycles:out_of_core"}) {
+      const auto setting = settings.find(key);
+      if (setting != settings.end()) {
+        delegate->SetRenderSetting(TfToken(key), setting->second);
+      }
     }
 
     if (device.empty()) {
@@ -622,7 +646,7 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
   _renderParam->session->scene->integrator->set_denoise_use_gpu(true);
 #endif
   if (settingsMap.find(HdCyclesRenderSettingsTokens->samples) == settingsMap.end()) {
-    _renderParam->session->set_samples(IprDefaultSamples());
+    _renderParam->SetSampleTarget(IprDefaultSamples());
   }
   if (GpuDiagnosticsEnabled()) {
     GpuDiagnosticsWrite(
@@ -1032,6 +1056,8 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   if (!substatus.empty()) {
     status += " | " + substatus;
   }
+  const int targetMb = _vramLimitMb.load();
+  const int textureLimit = TextureResolutionLimit(targetMb);
 
   return {{"rendererName", VtValue("Cycles")},
           {"rendererVersion", VtValue(GfVec3i(0, 0, 0))},
@@ -1043,12 +1069,12 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
           {"totalMemory", VtValue(stats.mem_used)},
           {"tx_cache_hits", VtValue(static_cast<uint64_t>(GetHdCyclesTxCacheHits()))},
           {"tx_cache_misses", VtValue(static_cast<uint64_t>(GetHdCyclesTxCacheMisses()))},
-          {"cycles:vram_limit_mb", VtValue(_vramLimitMb)},
-          {"cycles:out_of_core", VtValue(_outOfCore)},
+          {"cycles:vram_limit_mb", VtValue(targetMb)},
+          {"cycles:texture_limit", VtValue(textureLimit)},
           {"cycles:vram_policy_mode",
-           VtValue(_vramLimitMb > 0 ? "auto_tile_and_texture_limit" : "default_unbounded")},
-          {"cycles:out_of_core_upstream_note",
-           VtValue("GPUDevice host-memory headroom is protected in upstream Cycles")},
+           VtValue(textureLimit > 0 ? "texture_resolution_limit" : "native_texture_resolution")},
+          {"cycles:out_of_core_requested", VtValue(_outOfCore.load())},
+          {"cycles:host_fallback_policy", VtValue("backend_managed")},
           {"renderProgressAnnotation", VtValue(status)}};
 }
 
@@ -1182,8 +1208,9 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"), VtValue(TfToken(currentDenoiser == DENOISER_OPTIX ? "OPTIX" : "OIDN"))});
   descriptors.push_back({"Denoising Input Passes", TfToken("cycles:denoising_input_passes"), VtValue(TfToken("RGB_ALBEDO_NORMAL"))});
   descriptors.push_back({"Denoising Start Sample", TfToken("cycles:denoising_start_sample"), VtValue(scene->integrator->get_denoise_start_sample())});
-  descriptors.push_back({"VRAM Limit MB", TfToken("cycles:vram_limit_mb"), VtValue(0)});
-  descriptors.push_back({"Out of Core", TfToken("cycles:out_of_core"), VtValue(true)});
+  descriptors.push_back({"Texture Memory Target (MB)", TfToken("cycles:vram_limit_mb"), VtValue(0)});
+  descriptors.push_back({"Out-of-Core Request (Legacy)", TfToken("cycles:out_of_core"), VtValue(true)});
+  descriptors.push_back({"Viewport HUD", TfToken("cycles:hud:enabled"), VtValue(true)});
 
   return descriptors;
 }
@@ -1218,7 +1245,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   else if (key == HdCyclesRenderSettingsTokens->samples) {
     int samples = VtValue::Cast<int>(value).GetWithDefault(session->params.samples);
     samples = std::min(std::max(1, samples), IprMaxSamples());
-    session->set_samples(samples);
+    _renderParam->SetSampleTarget(samples);
     if (GpuDiagnosticsEnabled()) {
       GpuDiagnosticsWrite(
           "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=set_render_setting "
@@ -1353,7 +1380,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
     else if (keyString == "cycles:hud:enabled") {
       const bool hudOn = VtValue::Cast<bool>(value).GetWithDefault(true);
-      GlobalViewportHudStore().SetEnabled(hudOn);
+      _renderParam->SetViewportHudEnabled(hudOn);
     }
     else if (keyString == "cycles:denoiser") {
       std::string mode = VtValue::Cast<std::string>(value).GetWithDefault(std::string("OPTIX"));
@@ -1400,45 +1427,36 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       ++_settingsVersion;
     }
     else if (keyString == "cycles:vram_limit_mb") {
-      _vramLimitMb = std::max(0, VtValue::Cast<int>(value).GetWithDefault(_vramLimitMb));
-      if (_vramLimitMb > 0) {
-        // Keep use_auto_tile off in Hydra output driver mode (enabling auto-tile causes blank frames).
-        session->params.use_auto_tile = false;
-        session->params.tile_size = (_vramLimitMb <= 4096) ? 512 : 1024;
-        if (_vramLimitMb <= 512) {
-          scene->params.texture_limit = 64;
-        }
-        else if (_vramLimitMb <= 4096) {
-          scene->params.texture_limit = 2048;
-        }
-        else {
-          scene->params.texture_limit = 4096;
+      const int targetMb = std::max(0, VtValue::Cast<int>(value).GetWithDefault(_vramLimitMb.load()));
+      const int textureLimit = TextureResolutionLimit(targetMb);
+      {
+        // Cycles reads this limit when it loads an image. Already uploaded images keep their
+        // resolution until reloaded, for example when the renderer is restarted.
+        const thread_scoped_lock lock(scene->mutex);
+        if (scene->params.texture_limit != textureLimit) {
+          scene->params.texture_limit = textureLimit;
+          ++_settingsVersion;
         }
       }
-      else {
-        scene->params.texture_limit = 0;
-      }
+      _vramLimitMb.store(targetMb);
       if (GpuDiagnosticsEnabled()) {
         GpuDiagnosticsWrite(
             "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=vram_policy "
-            "vram_limit_mb=%d out_of_core=%d tile_size=%d texture_limit=%d\n",
-            _vramLimitMb,
-            _outOfCore ? 1 : 0,
-            session->params.tile_size,
-            scene->params.texture_limit);
+            "target_mb=%d texture_limit=%d auto_tile=%d host_fallback=backend_managed\n",
+            targetMb,
+            textureLimit,
+            session->params.use_auto_tile ? 1 : 0);
       }
-      ++_settingsVersion;
     }
     else if (keyString == "cycles:out_of_core") {
-      _outOfCore = VtValue::Cast<bool>(value).GetWithDefault(_outOfCore);
+      const bool requested = VtValue::Cast<bool>(value).GetWithDefault(_outOfCore.load());
+      _outOfCore.store(requested);
       if (GpuDiagnosticsEnabled()) {
         GpuDiagnosticsWrite(
-            "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=vram_policy "
-            "vram_limit_mb=%d out_of_core=%d\n",
-            _vramLimitMb,
-            _outOfCore ? 1 : 0);
+            "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=legacy_out_of_core_request "
+            "requested=%d host_fallback=backend_managed\n",
+            requested ? 1 : 0);
       }
-      ++_settingsVersion;
     }
   }
 }
@@ -1485,10 +1503,13 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     return VtValue(scene->film->get_mist_falloff());
   }
   if (key == TfToken("cycles:vram_limit_mb")) {
-    return VtValue(_vramLimitMb);
+    return VtValue(_vramLimitMb.load());
   }
   if (key == TfToken("cycles:out_of_core")) {
-    return VtValue(_outOfCore);
+    return VtValue(_outOfCore.load());
+  }
+  if (key == TfToken("cycles:hud:enabled")) {
+    return VtValue(_renderParam->IsViewportHudEnabled());
   }
 
   const std::string &keyString = key.GetString();
