@@ -37,6 +37,7 @@ template<typename Base, typename CyclesBase> class HdCyclesGeometry : public Bas
   PXR_NS::HdDirtyBits _PropagateDirtyBits(PXR_NS::HdDirtyBits bits) const override;
 
   virtual void Populate(PXR_NS::HdSceneDelegate *sceneDelegate,
+                PXR_NS::HdRenderParam *renderParam,
                         PXR_NS::HdDirtyBits dirtyBits,
                         bool &rebuild) = 0;
 

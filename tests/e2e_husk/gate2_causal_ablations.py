@@ -739,11 +739,154 @@ def check_analytic_shapes(scenes_dir: Path, out_dir: Path, env: dict[str, str]) 
     return result
 
 
+def check_deformation_motion_blur(scenes_dir: Path, out_dir: Path, env: dict[str, str]) -> dict:
+    # 14. deformation_motion_blur (stationary camera + vertex-deforming mesh, --disable-motionblur OFF vs ON)
+    pts_m = _mesh_cube_points(-1.2, 0.0, 0.0, 0.55, 0.55, 0.55)
+    pts_c = _mesh_cube_points(0.0, 0.0, 0.0, 0.55, 0.55, 0.55)
+    pts_p = _mesh_cube_points(1.2, 0.0, 0.0, 0.55, 0.55, 0.55)
+    deform_usda = f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+    startTimeCode = 0
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = -0.25
+        double shutter:close = 0.25
+        double3 xformOp:translate = (0, 0.5, 5.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "HeroMat"
+        {{
+            token outputs:surface.connect = </World/Looks/HeroMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.85, 0.2)
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }}
+        }}
+    }}
+    def Mesh "DeformCube" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points.timeSamples = {{
+            0.5: {pts_m},
+            1.0: {pts_c},
+            1.5: {pts_p},
+        }}
+        rel material:binding = </World/Looks/HeroMat>
+        uniform token subdivisionScheme = "none"
+    }}
+    def DomeLight "Sky"
+    {{
+        float inputs:intensity = 1.8
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        bool instantaneousShutter = false
+        custom int cycles:samples = 16
+    }}
+}}
+"""
+    # Render wide, narrow and closed shutters from the same authored geometry samples.
+    # The two nonzero intervals bracket the same frame and differ by exactly 4x.
+    motion_env = dict(env, HDCYCLES_MESH_MOTION_DIAGNOSTICS="1")
+    cases = {"wide": (-0.25, 0.25), "narrow": (-0.0625, 0.0625), "off": (0.0, 0.0),
+             "narrow_other_camera": (-0.0625, 0.0625)}
+    results = {}
+    outputs = {}
+    for label, (shutter_open, shutter_close) in cases.items():
+        body = deform_usda.replace("double shutter:open = -0.25", f"double shutter:open = {shutter_open}").replace(
+            "double shutter:close = 0.25", f"double shutter:close = {shutter_close}"
+        )
+        if label == "narrow_other_camera":
+            body = body.replace('    def Scope "Looks"', '''    def Camera "ZUnusedCamera"
+    {
+        double shutter:open = -0.5
+        double shutter:close = 0.5
+        double3 xformOp:translate = (0, 0.5, 5.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Looks"''')
+        scene = write_scene(scenes_dir / f"deform_mb_{label}.usda", body)
+        output = out_dir / f"deform_mb_{label}.exr"
+        log_path = out_dir / f"deform_mb_{label}.log"
+        ok, elapsed, error = render(
+            scene, output, motion_env, extra_args=["-f", "1", "-s", "/Render/rendersettings"],
+            log_path=log_path,
+        )
+        log = log_path.read_text(encoding="utf-8")
+        matches = re.findall(
+            r"HDCYCLES_MESH_MOTION prim=\S*DeformCube\s+sampled_steps=\d+ cycles_steps=3 points=\d+ "
+            r"open=(\S+) close=(\S+) max_motion_span=(\S+)", log
+        )
+        samples = [[float(value) for value in match] for match in matches]
+        expected_span = 2.4 * (shutter_close - shutter_open)
+        # Mesh sync can log provisional samples before the render pass selects the camera.
+        # The final mesh upload must match the selected shutter.
+        interval_ok = label == "off" or (bool(samples) and all(
+            math.isclose(actual, expected, rel_tol=1e-4, abs_tol=1e-5)
+            for actual, expected in zip(samples[-1], (shutter_open, shutter_close, expected_span))
+        ))
+        stats = oiio_stats(output) if ok else {}
+        rgb = stats.get("max", [])[:3]
+        results[label] = {
+            "render_ok": ok, "elapsed_ms": elapsed, "error": error,
+            "non_black": len(rgb) == 3 and max(rgb) > 0.05,
+            "expected_interval": [shutter_open, shutter_close], "expected_motion_span": expected_span,
+            "samples": samples, "interval_ok": interval_ok, "log": str(log_path),
+        }
+        outputs[label] = output
+
+    rendered = all(case["render_ok"] and case["non_black"] for case in results.values())
+    diffs = {}
+    if rendered:
+        for a, b in (("wide", "off"), ("wide", "narrow"), ("narrow", "off")):
+            diffs[f"{a}_vs_{b}"] = oiio_diff_metrics(
+                outputs[a], outputs[b], out_dir / f"deform_mb_{a}_{b}_diff.exr"
+            )
+    # Retain the original blur on/off pixel gate; additionally require distinguishable
+    # wide/narrow output and the exact uploaded motion extent, not just a nonzero diff.
+    passed = (
+        rendered and all(case["interval_ok"] for case in results.values())
+        and diffs["wide_vs_off"]["rms_reported"] and diffs["wide_vs_off"]["rms_error"] > 0.02
+        and diffs["wide_vs_narrow"]["rms_reported"] and diffs["wide_vs_narrow"]["rms_error"] > 0.005
+        and diffs["narrow_vs_off"]["rms_reported"] and diffs["narrow_vs_off"]["rms_error"] > 0.005
+    )
+    result = {"name": "deformation_motion_blur", "status": "pass" if passed else "fail",
+              "cases": results, "diffs": diffs}
+    print(f"{'PASS' if passed else 'FAIL'}: deformation_motion_blur " + json.dumps(result))
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package-dir", type=Path, default=Path(__file__).resolve().parents[2] / "dist" / "h21")
     parser.add_argument("--receipt", type=Path, default=Path(__file__).resolve().parents[2] / "receipts" / "gate_2.json")
+    parser.add_argument("--mesh-shutter-only", action="store_true", help="Run only the deformation shutter regression (use a separate receipt).")
     args = parser.parse_args()
+    if args.mesh_shutter_only and args.receipt.name == "gate_2.json":
+        parser.error("--mesh-shutter-only requires a separate --receipt")
 
     repo_root = Path(__file__).resolve().parents[2]
     out_dir = args.receipt.resolve().parent / "gate2_outputs"
@@ -754,6 +897,11 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="hc_gate2_") as td:
         env = make_env(args.package_dir, Path(td))
+        if args.mesh_shutter_only:
+            result = check_deformation_motion_blur(scenes_dir, out_dir, env)
+            args.receipt.parent.mkdir(parents=True, exist_ok=True)
+            args.receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            return 0 if result["status"] == "pass" else 1
 
         def run_ablation(name: str, scene_on: Path, scene_off: Path, min_rms: float = 1e-4, extra_args: list[str] | None = None) -> dict:
             exr_on = out_dir / f"{name}_on.exr"
@@ -1238,90 +1386,8 @@ def Scope "Render"
         subd_off_s = write_scene(scenes_dir / "subd_disp_off.usda", build_subd_scene(False))
         run_ablation("subdivision_displacement", subd_on_s, subd_off_s, min_rms=0.02, extra_args=["-s", "/Render/rendersettings"])
 
-        # 14. deformation_motion_blur (stationary camera + vertex-deforming mesh, --disable-motionblur OFF vs ON)
-        pts_m = _mesh_cube_points(-1.2, 0.0, 0.0, 0.55, 0.55, 0.55)
-        pts_c = _mesh_cube_points(0.0, 0.0, 0.0, 0.55, 0.55, 0.55)
-        pts_p = _mesh_cube_points(1.2, 0.0, 0.0, 0.55, 0.55, 0.55)
-        deform_usda = f"""#usda 1.0
-(
-    defaultPrim = "World"
-    metersPerUnit = 1
-    upAxis = "Y"
-    renderSettingsPrimPath = "/Render/rendersettings"
-    startTimeCode = 0
-    endTimeCode = 2
-    timeCodesPerSecond = 24
-)
-def Xform "World"
-{{
-    def Camera "Camera"
-    {{
-        float focalLength = 28
-        float horizontalAperture = 24
-        float verticalAperture = 13.5
-        float2 clippingRange = (0.1, 100)
-        double shutter:open = -0.25
-        double shutter:close = 0.25
-        double3 xformOp:translate = (0, 0.5, 5.5)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-    }}
-    def Scope "Looks"
-    {{
-        def Material "HeroMat"
-        {{
-            token outputs:surface.connect = </World/Looks/HeroMat/Preview.outputs:surface>
-            def Shader "Preview"
-            {{
-                uniform token info:id = "UsdPreviewSurface"
-                color3f inputs:diffuseColor = (0.95, 0.85, 0.2)
-                float inputs:roughness = 0.4
-                token outputs:surface
-            }}
-        }}
-    }}
-    def Mesh "DeformCube" (prepend apiSchemas = ["MaterialBindingAPI"])
-    {{
-        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
-        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
-        point3f[] points.timeSamples = {{
-            0.5: {pts_m},
-            1.0: {pts_c},
-            1.5: {pts_p},
-        }}
-        rel material:binding = </World/Looks/HeroMat>
-        uniform token subdivisionScheme = "none"
-    }}
-    def DomeLight "Sky"
-    {{
-        float inputs:intensity = 1.8
-    }}
-}}
-def Scope "Render"
-{{
-    def RenderSettings "rendersettings"
-    {{
-        rel camera = </World/Camera>
-        bool instantaneousShutter = false
-        custom int cycles:samples = 16
-    }}
-}}
-"""
-        def_scene = write_scene(scenes_dir / "deform_mb.usda", deform_usda)
-        def_scene_off = write_scene(
-            scenes_dir / "deform_mb_off.usda",
-            deform_usda.replace("double shutter:open = -0.25", "double shutter:open = 0.0").replace(
-                "double shutter:close = 0.25", "double shutter:close = 0.0"
-            ),
-        )
-        ok_dm_on, _, _ = render(def_scene, out_dir / "deform_mb_on.exr", env, extra_args=["-f", "1", "-s", "/Render/rendersettings"])
-        ok_dm_off, _, _ = render(def_scene_off, out_dir / "deform_mb_off.exr", env, extra_args=["-f", "1", "-s", "/Render/rendersettings"])
-        if ok_dm_on and ok_dm_off:
-            dm = oiio_diff_metrics(out_dir / "deform_mb_on.exr", out_dir / "deform_mb_off.exr", out_dir / "deform_mb_diff.exr")
-            dm_ok = dm["rms_error"] > 0.02
-            checks.append({"name": "deformation_motion_blur", "status": "pass" if dm_ok else "fail", "min_rms": 0.02, **dm})
-            print(f"{'PASS' if dm_ok else 'FAIL'}: deformation_motion_blur rms={dm['rms_error']:.6f} (min=0.02)")
-        else:
-            checks.append({"name": "deformation_motion_blur", "status": "fail", "error": "render_failed"})
+        # 14. Deformation motion blur with proportional shutter intervals.
+        checks.append(check_deformation_motion_blur(scenes_dir, out_dir, env))
 
         # 15. openpbr_karma_and_fallback (OpenPBR, kma_standard_surface, unsupported magenta fallback)
         def build_openpbr_scene(clay: bool) -> str:

@@ -580,7 +580,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   // Must happen after material ID update, so that attribute decisions can be made
   // based on it (e.g. check whether an attribute is actually needed)
   bool rebuild = false;
-  Populate(sceneDelegate, *dirtyBits, rebuild);
+  Populate(sceneDelegate, renderParam, *dirtyBits, rebuild);
 
   _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
 

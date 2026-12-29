@@ -34,6 +34,7 @@ class HdCyclesRenderPass final : public PXR_NS::HdRenderPass {
   HdCyclesSession *_renderParam;
   unsigned int _lastSettingsVersion = 0;
   uint64_t _lastSceneContentVersion = 0;
+  uint64_t _lastMeshMotionVersion = 0;
   CCL_NS::BufferParams _lastBufferParams;
   bool _hasBufferParams = false;
   bool _resetPending = false;

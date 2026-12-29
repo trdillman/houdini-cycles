@@ -44,15 +44,11 @@ void ResetMeshMotion(Mesh *mesh)
 
 void PopulateMeshMotion(Mesh *mesh,
                         HdSceneDelegate *sceneDelegate,
-                        HdRenderParam *renderParam,
                         const SdfPath &id,
-                        const VtVec3fArray &centerPoints)
+                        const VtVec3fArray &centerPoints,
+                        double shutterOpen,
+                        double shutterClose)
 {
-  double shutterOpen = 0.0;
-  double shutterClose = 0.0;
-  if (renderParam != nullptr) {
-    static_cast<const HdCyclesSession *>(renderParam)->GetShutterInterval(shutterOpen, shutterClose);
-  }
   const bool hasShutter = shutterClose > shutterOpen;
 
   HdTimeSampleArray<VtValue, kMeshMotionSteps> boxedSamples;
@@ -104,15 +100,20 @@ void PopulateMeshMotion(Mesh *mesh,
   }
 
   if (MeshMotionDiagnosticsEnabled()) {
+    float maxMotionSpan = 0.0f;
+    for (size_t i = 0; i < centerPoints.size(); ++i) {
+      maxMotionSpan = std::max(maxMotionSpan, (closePoints[i] - openPoints[i]).GetLength());
+    }
     std::fprintf(stderr,
                  "HDCYCLES_MESH_MOTION prim=%s sampled_steps=%zu cycles_steps=%u points=%zu "
-                 "open=%g close=%g\n",
+                 "open=%g close=%g max_motion_span=%g\n",
                  id.GetText(),
                  pointSamples.count,
                  kMeshMotionSteps,
                  centerPoints.size(),
                  openTime,
-                 closeTime);
+                 closeTime,
+                 maxMotionSpan);
   }
 }
 
@@ -267,14 +268,17 @@ HdDirtyBits HdCyclesMesh::_PropagateDirtyBits(HdDirtyBits bits) const
   return bits;
 }
 
-void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
+void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate,
+                            HdRenderParam *renderParam,
+                            HdDirtyBits dirtyBits,
+                            bool &rebuild)
 {
   if (HdChangeTracker::IsTopologyDirty(dirtyBits, GetId())) {
     PopulateTopology(sceneDelegate);
   }
 
   if (dirtyBits & HdChangeTracker::DirtyPoints) {
-    PopulatePoints(sceneDelegate, nullptr);
+    PopulatePoints(sceneDelegate, renderParam);
   }
 
   // Must happen after topology update, so that normals attribute size can be calculated
@@ -293,7 +297,7 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
             (_geom->subd_face_corners_is_modified());
 }
 
-void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam * /*renderParam*/)
+void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam *renderParam)
 {
   ResetMeshMotion(_geom);
 
@@ -332,7 +336,33 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam 
   }
 
   _geom->set_verts(pointsDataCycles);
-  PopulateMeshMotion(_geom, sceneDelegate, nullptr, GetId(), points);
+  auto *const renderSession = static_cast<HdCyclesSession *>(renderParam);
+  renderSession->GetShutterInterval(_sampledShutterOpen, _sampledShutterClose);
+  PopulateMeshMotion(_geom, sceneDelegate, GetId(), points, _sampledShutterOpen, _sampledShutterClose);
+  renderSession->TagMeshMotionChanged();
+}
+
+void HdCyclesMesh::RefreshMotionForShutter(HdSceneDelegate *sceneDelegate,
+                                           double shutterOpen,
+                                           double shutterClose,
+                                           Scene *scene) const
+{
+  if (!_geom || (_sampledShutterOpen == shutterOpen && _sampledShutterClose == shutterClose)) {
+    return;
+  }
+  // Mesh sync may precede the selected camera. Resample only the motion
+  // attributes, retaining the authored frame's base mesh and other primvars.
+  const auto &verts = _geom->get_verts();
+  VtVec3fArray centerPoints(verts.size());
+  for (size_t i = 0; i < verts.size(); ++i) {
+    centerPoints[i] = GfVec3f(verts[i].x, verts[i].y, verts[i].z);
+  }
+  ResetMeshMotion(_geom);
+  PopulateMeshMotion(_geom, sceneDelegate, GetId(), centerPoints, shutterOpen, shutterClose);
+  _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
+  _geom->tag_update(scene, false);
+  _sampledShutterOpen = shutterOpen;
+  _sampledShutterClose = shutterClose;
 }
 
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)

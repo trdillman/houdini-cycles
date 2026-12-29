@@ -5,6 +5,7 @@
 
 #include "render_pass.h"
 #include "camera.h"
+#include "mesh.h"
 #include "render_buffer.h"
 #include "render_delegate.h"
 #include "session.h"
@@ -239,9 +240,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     scene->camera->set_full_height(int(vp[3]));
 #endif
 
-    if (const auto *const camera = static_cast<const HdCyclesCamera *>(
-            renderPassState->GetCamera()))
-    {
+    const auto *const camera = static_cast<const HdCyclesCamera *>(renderPassState->GetCamera());
+    if (camera) {
       camera->ApplyCameraSettings(_renderParam, scene->camera);
     }
     else {
@@ -250,6 +250,24 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
                                           renderPassState->GetProjectionMatrix(),
                                           renderPassState->GetClipPlanes(),
                                           scene->camera);
+    }
+
+    // Hydra can sync mesh Rprims before camera Sprims, and unused cameras
+    // may also sync. The pass's camera is the authoritative shutter.
+    const double shutterOpen = camera ? camera->GetShutterOpen() : 0.0;
+    const double shutterClose = camera ? camera->GetShutterClose() : 0.0;
+    const bool shutterChanged = _renderParam->SetShutterInterval(shutterOpen, shutterClose);
+    const uint64_t meshMotionVersion = _renderParam->GetMeshMotionVersion();
+    if (shutterChanged || meshMotionVersion != _lastMeshMotionVersion) {
+      HdRenderIndex *const index = GetRenderIndex();
+      for (const SdfPath &id : index->GetRprimIds()) {
+        if (const auto *mesh = dynamic_cast<const HdCyclesMesh *>(index->GetRprim(id))) {
+          if (auto *delegate = index->GetSceneDelegateForRprim(id)) {
+            mesh->RefreshMotionForShutter(delegate, shutterOpen, shutterClose, scene);
+          }
+        }
+      }
+      _lastMeshMotionVersion = meshMotionVersion;
     }
 
     BufferParams buffer_params;
