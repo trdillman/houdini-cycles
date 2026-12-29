@@ -90,9 +90,9 @@ TF_REGISTRY_FUNCTION(HdSceneIndexPlugin) {
   // from the same DLL while the renderer is being instantiated.
   HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
       "Cycles",
-      [](const std::string &, const HdSceneIndexBaseRefPtr &scene,
+      [](const std::string &id, const HdSceneIndexBaseRefPtr &scene,
          const HdContainerDataSourceHandle &args) {
-        return HdCyclesSceneIndexPlugin().AppendSceneIndex(scene, args);
+        return HdCyclesSceneIndexPlugin().AppendSceneIndex(id, scene, args);
       },
       nullptr, 0, HdSceneIndexPluginRegistry::InsertionOrderAtStart);
 }
