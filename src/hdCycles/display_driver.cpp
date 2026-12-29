@@ -12,6 +12,7 @@
 #endif
 
 #include "display_driver.h"
+#include "session/session.h"
 #include "render_buffer.h"
 #include "session.h"
 #include "viewport_hud.h"
@@ -784,7 +785,12 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   const bool drawHud = !hudLines.empty();
   const bool hudChanged = drawHud != hud_visible_ ||
                           (drawHud && (hudLines != hud_lines_ || hudPercent != hud_percent_));
-  if (isBeauty && !need_update_ && !newTextureNeeded && !hudChanged) {
+  // Hydra stops polling after convergence. An intermediate GPU upload is
+  // displayable, but the final sample and HUD still need a draw.
+  const bool finished = !isBeauty || _renderParam->session->progress.get_progress() >= 1.0 ||
+                        _renderParam->session->progress.get_cancel();
+  if (isBeauty && !need_update_ && !newTextureNeeded && !hudChanged &&
+      (!finished || displayRenderBuffer->IsConverged())) {
     DisplayDriverDiag("display_driver_draw_return_not_ready");
     return;
   }
@@ -925,8 +931,8 @@ void HdCyclesDisplayDriver::draw(const Params &params)
     if (presentationBuffer != renderBuffer) {
       presentationBuffer->SetResource(VtValue(texture_));
     }
-    presentationBuffer->SetConverged(true);
-    renderBuffer->SetConverged(true);
+    presentationBuffer->SetConverged(finished);
+    renderBuffer->SetConverged(finished);
   }
   DisplayDriverDiag("display_driver_upload_success_resource_published");
   DisplayDriverDiag("display_driver_draw_return_uploaded");
