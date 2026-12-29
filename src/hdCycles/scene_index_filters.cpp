@@ -89,6 +89,16 @@ TF_REGISTRY_FUNCTION(TfType) {
 TF_REGISTRY_FUNCTION(HdSceneIndexPlugin) {
   if (std::getenv("HDCYCLES_GPU_DIAGNOSTICS")) std::fprintf(stderr, "Cycles scene_index registered\n");
   HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
+      "", [](const std::string &id, const HdSceneIndexBaseRefPtr &scene, const HdContainerDataSourceHandle &args) {
+        if (args) {
+          for (auto key : args->GetNames()) {
+            auto ds = HdSampledDataSource::Cast(args->Get(key));
+            if (ds) std::cerr << "scene_index " << id << " " << key << "=" << ds->GetValue(0) << std::endl;
+          }
+        }
+        return scene;
+      }, nullptr, 0, HdSceneIndexPluginRegistry::InsertionOrderAtStart);
+  HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
       "Cycles",
       _tokens->sceneIndexPluginName,
       nullptr,
