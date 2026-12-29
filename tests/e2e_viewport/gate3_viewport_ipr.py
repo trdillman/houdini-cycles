@@ -405,20 +405,21 @@ def step6_grab_ocio_and_finish():
         # Capture the Solaris viewport window showing the 4-patch OCIO chart.
         grab_viewport("frame_ocio_viewport")
         state["events"].append({"event": "ocio_viewport_captured"})
-        # Capture HUD OFF baseline, then enable HUD ON and force a real Cycles redraw.
+        # Capture HUD OFF baseline, then enable HUD ON and force a Cycles redraw
+        # via frame scrub (avoids switching back and forth to Karma CPU mid-sync).
         grab_viewport("frame_hud_off")
         os.environ["HDCYCLES_HUD_ENABLED"] = "1"
-        state["viewer"].setHydraRenderer("Karma CPU")
+        hou.setFrame(2)
         flush()
-        QtCore.QTimer.singleShot(1500, step6b_hud_switch_cycles)
+        QtCore.QTimer.singleShot(800, step6b_hud_switch_cycles)
     except Exception as exc:
         fail(exc)
 
 def step6b_hud_switch_cycles():
     try:
-        state["viewer"].setHydraRenderer(state["cycles_target"])
+        hou.setFrame(1)
         flush()
-        QtCore.QTimer.singleShot(5500, step7_grab_hud_on_and_finish)
+        QtCore.QTimer.singleShot(4500, step7_grab_hud_on_and_finish)
     except Exception as exc:
         fail(exc)
 

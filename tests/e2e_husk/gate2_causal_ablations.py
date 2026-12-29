@@ -1981,25 +1981,21 @@ def Xform "World"
     {{
         def Material "M"
         {{
-            token outputs:surface.connect = </World/Looks/M/P.outputs:surface>
-            def Shader "P"
+            token outputs:mtlx:surface.connect = </World/Looks/M/Surf.outputs:out>
+            token outputs:surface.connect = </World/Looks/M/Surf.outputs:out>
+            def Shader "Surf"
             {{
-                uniform token info:id = "UsdPreviewSurface"
-                color3f inputs:emissiveColor.connect = </World/Looks/M/Tex.outputs:rgb>
-                token outputs:surface
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/M/Img.outputs:out>
+                float inputs:base = 1.0
+                float inputs:specular = 0.0
+                token outputs:out
             }}
-            def Shader "Tex"
+            def Shader "Img"
             {{
-                uniform token info:id = "UsdUVTexture"
+                uniform token info:id = "ND_image_color3"
                 asset inputs:file = @{tex_posix}@
-                float2 inputs:st.connect = </World/Looks/M/UV.outputs:result>
-                color3f outputs:rgb
-            }}
-            def Shader "UV"
-            {{
-                uniform token info:id = "UsdPrimvarReader_float2"
-                string inputs:varname = "st"
-                float2 outputs:result
+                color3f outputs:out
             }}
         }}
     }}
@@ -2011,9 +2007,9 @@ def Xform "World"
         texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
         rel material:binding = </World/Looks/M>
     }}
-    def DomeLight "ZeroEnv"
+    def DomeLight "Env"
     {{
-        float inputs:intensity = 0.0
+        float inputs:intensity = 1.5
     }}
 }}
 def Scope "Render"
