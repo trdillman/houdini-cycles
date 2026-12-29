@@ -304,21 +304,25 @@ def main() -> int:
         from vram_tracker import sample_pid_tree as _sample_pid_tree
         import time as _time
         husk_cmd = [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-V", "2", "-r", "160", "90", "-s", "/Render/rendersettings", "-o", str(out_exr), str(scene_path)]
-        husk_p = subprocess.Popen(husk_cmd, env=husk_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        husk_peak_dedicated_mb = 0.0
-        _t0 = _time.perf_counter()
-        while husk_p.poll() is None:
-            s = _sample_pid_tree(husk_p.pid, "clean_husk")
-            husk_peak_dedicated_mb = max(husk_peak_dedicated_mb, float(s.get("dedicated_mb", 0.0)))
-            if _time.perf_counter() - _t0 > 120:
-                husk_p.kill()
-                break
-            _time.sleep(0.15)
-        h_out, h_err = husk_p.communicate()
-        husk_rc = husk_p.returncode
+        husk_stdout_log = prefs_root / "husk_stdout.log"
+        husk_stderr_log = prefs_root / "husk_stderr.log"
+        with husk_stdout_log.open("w", encoding="utf-8") as fh_out, husk_stderr_log.open("w", encoding="utf-8") as fh_err:
+            husk_p = subprocess.Popen(husk_cmd, env=husk_env, stdout=fh_out, stderr=fh_err, text=True)
+            husk_peak_dedicated_mb = 0.0
+            _t0 = _time.perf_counter()
+            while husk_p.poll() is None:
+                s = _sample_pid_tree(husk_p.pid, "clean_husk")
+                husk_peak_dedicated_mb = max(husk_peak_dedicated_mb, float(s.get("dedicated_mb", 0.0)))
+                if _time.perf_counter() - _t0 > 120:
+                    husk_p.kill()
+                    break
+                _time.sleep(0.15)
+            husk_rc = husk_p.wait()
+        h_out = husk_stdout_log.read_text(encoding="utf-8", errors="replace") if husk_stdout_log.is_file() else ""
+        h_err = husk_stderr_log.read_text(encoding="utf-8", errors="replace") if husk_stderr_log.is_file() else ""
         diag_text = diag_log.read_text(encoding="utf-8", errors="replace") if diag_log.is_file() else ""
         husk_log = (h_out or "") + "\n" + (h_err or "") + "\n" + diag_text
-        optix_active = ("OPTIX" in husk_log.upper()) or (husk_peak_dedicated_mb >= 200.0)
+        optix_active = ("OPTIX" in husk_log.upper()) and (husk_peak_dedicated_mb >= 200.0)
         diff_rms = 0.0
         if out_exr.is_file() and black_exr.is_file():
             dp = subprocess.run([OIIO_EXE, str(out_exr), str(black_exr), "--diff"], capture_output=True, text=True, check=False)
