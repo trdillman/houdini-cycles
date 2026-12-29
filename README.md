@@ -68,6 +68,11 @@ Download the self-contained Houdini package ZIP from [**GitHub Releases (`v0.3.1
 husk -R HdCyclesPlugin --gpu -s /Render/rendersettings path\to\scene.usd -o 'render.$F4.exr'
 ```
 
+Single-quote output paths containing `$F4` in PowerShell so `husk` can
+substitute the frame number. To test a package without loading a copy from
+your usual Houdini profile, use both a fresh `HOUDINI_USER_PREF_DIR` and
+`HOUDINI_PACKAGE_DIR` in a separate PowerShell window.
+
 ### Environment Variables
 
 - `HDCYCLES_GPU_DIAGNOSTICS=1` — print device selection, OptiX initialization, and memory telemetry (off by default).

@@ -52,6 +52,12 @@ $env:HOUDINI_PACKAGE_DIR = "Z:\pipeline\houdini\21.0.440\cycles_pkg"
 husk -R HdCyclesPlugin --gpu -s /Render/rendersettings path\to\scene.usd -o 'render.$F4.exr'
 ```
 
+For a clean-install check, also set `HOUDINI_USER_PREF_DIR` to a fresh
+directory, such as `'C:\houdini-check\prefs\houdini__HVER__'`, in the
+same PowerShell window. Houdini still scans the preference directory's
+`packages` folder when `HOUDINI_PACKAGE_DIR` is set. Close the test
+window to leave your normal profile unchanged.
+
 ### Upgrading or Uninstalling
 
 To uninstall or replace with a newer release, close Houdini and remove `cycles.json` and the `cycles\` folder from your `packages\` directory.
@@ -125,6 +131,9 @@ Write out your USD stage (via a `USD ROP` LOP) and render headlessly with `husk`
 ```powershell
 husk -R HdCyclesPlugin --gpu -s /Render/rendersettings -r 1920 1080 -p 128 -f 1 -n 24 -o 'renders\shot.$F4.exr' stage.usd
 ```
+
+Keep the single quotes around the output path in PowerShell. That leaves
+`$F4` for `husk` to expand to the four-digit frame number.
 
 Useful `husk` flags:
 - `-R HdCyclesPlugin` — select the Cycles Hydra delegate.
