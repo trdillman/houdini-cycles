@@ -814,13 +814,19 @@ def Scope "Render"
     cases = {"wide": (-0.25, 0.25), "narrow": (-0.0625, 0.0625), "off": (0.0, 0.0),
              "narrow_other_camera": (-0.0625, 0.0625),
              "forward": (0.0, 0.5), "backward": (-0.5, 0.0),
-             "forward_oracle": (-0.25, 0.25), "backward_oracle": (-0.25, 0.25)}
+             "forward_oracle": (-0.25, 0.25), "backward_oracle": (-0.25, 0.25),
+             "object_off_forward": (0.0, 0.5), "object_off_backward": (-0.5, 0.0)}
     results = {}
     outputs = {}
     for label, (shutter_open, shutter_close) in cases.items():
         body = deform_usda.replace("double shutter:open = -0.25", f"double shutter:open = {shutter_open}").replace(
             "double shutter:close = 0.25", f"double shutter:close = {shutter_close}"
         )
+        object_off = label.startswith("object_off_")
+        if object_off:
+            body = body.replace('def Mesh "DeformCube" (prepend apiSchemas = ["MaterialBindingAPI"])\n    {',
+                                'def Mesh "DeformCube" (prepend apiSchemas = ["MaterialBindingAPI"])\n    {\n        bool primvars:cycles_motion_blur = false')
+            assert "bool primvars:cycles_motion_blur = false" in body
         # A time-shifted trajectory under a centered shutter is an independent
         # pixel oracle for the same trajectory under an asymmetric shutter.
         offset = 0.6 if label == "forward_oracle" else -0.6 if label == "backward_oracle" else 0.0
@@ -849,17 +855,17 @@ def Scope "Render"
             r"open=(\S+) close=(\S+) max_motion_span=(\S+)", log
         )
         samples = [[float(value) for value in match] for match in matches]
-        centers = re.findall(r"max_motion_span=\S+ midpoint=(\S+) center_x=(\S+)", log)
-        expected_middle = 0.5 * (shutter_open + shutter_close)
+        centers = re.findall(r"HDCYCLES_MESH_BASE prim=\S*DeformCube time=(\S+) center_x=(\S+)", log)
+        expected_middle = 0.0 if object_off else 0.5 * (shutter_open + shutter_close)
         expected_center = -0.55 + offset + 2.4 * expected_middle
-        midpoint_ok = label == "off" or (bool(centers) and all(
+        midpoint_ok = bool(centers) and all(
             math.isclose(float(actual), expected, rel_tol=1e-4, abs_tol=1e-5)
-            for actual, expected in zip(centers[-1], (expected_middle, expected_center))
-        ))
+            for actual, expected in zip(centers[-1], (expected_middle, expected_center), strict=True)
+        )
         expected_span = 2.4 * (shutter_close - shutter_open)
         # Mesh sync can log provisional samples before the render pass selects the camera.
         # The final mesh upload must match the selected shutter.
-        interval_ok = label == "off" or (bool(samples) and all(
+        interval_ok = label == "off" or object_off or (bool(samples) and all(
             math.isclose(actual, expected, rel_tol=1e-4, abs_tol=1e-5)
             for actual, expected in zip(samples[-1], (shutter_open, shutter_close, expected_span))
         ))
@@ -886,12 +892,16 @@ def Scope "Render"
             diffs[label + "_oracle"] = oiio_diff_metrics(
                 outputs[label], outputs[label + "_oracle"], out_dir / f"deform_mb_{label}_oracle_diff.exr"
             )
+        for label in ("object_off_forward", "object_off_backward"):
+            diffs[label] = oiio_diff_metrics(outputs[label], outputs["off"], out_dir / f"{label}_off_diff.exr")
     # Retain the original blur on/off pixel gate; additionally require distinguishable
     # wide/narrow output and the exact uploaded motion extent, not just a nonzero diff.
     passed = (
         rendered and all(case["interval_ok"] and case["midpoint_ok"] for case in results.values())
         and all(diffs[label + "_oracle"]["rms_reported"] and
                 diffs[label + "_oracle"]["rms_error"] < 0.001 for label in ("forward", "backward"))
+        and all(diffs[label]["rms_reported"] and diffs[label]["rms_error"] < 0.001
+                for label in ("object_off_forward", "object_off_backward"))
         and diffs["wide_vs_off"]["rms_reported"] and diffs["wide_vs_off"]["rms_error"] > 0.02
         and diffs["wide_vs_narrow"]["rms_reported"] and diffs["wide_vs_narrow"]["rms_error"] > 0.005
         and diffs["narrow_vs_off"]["rms_reported"] and diffs["narrow_vs_off"]["rms_error"] > 0.005

@@ -49,6 +49,7 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   void PopulateTopology(PXR_NS::HdSceneDelegate *sceneDelegate);
 
   mutable double _sampledShutterOpen = 0.0;
+  mutable bool _sampledUseMotionBlur = true;
   mutable double _sampledShutterClose = 0.0;
   PXR_NS::HdMeshUtil _util;
   PXR_NS::HdMeshTopology _topology;
