@@ -134,6 +134,8 @@ def main() -> int:
     # Build versioned release ZIP and run isolated clean-install ZIP gate
     zip_sha256 = ""
     zip_path_str = ""
+    zip_verified = False
+    ci_data = {}
     clean_install_ok = False
     clean_receipt_path = receipts_dir / "gate_clean_install.json"
     print("=== Building versioned release ZIP ===")
@@ -149,6 +151,12 @@ def main() -> int:
         zip_info = json.loads(zip_proc.stdout.strip())
         zip_sha256 = zip_info.get("zip_sha256", "")
         zip_path_str = zip_info.get("zip_path", "")
+        zip_verified = (
+            zip_info.get("git_head") == head
+            and zip_info.get("git_dirty") is False
+            and zip_info.get("package_manifest_sha256") == package_sha256
+            and set(zip_info.get("receipts_included", [])) == {name + ".json" for name, _ in gates}
+        )
         print(f"ZIP built: {zip_path_str} ({zip_sha256})")
         print("=== Running gate_clean_install_zip ===")
         ci_proc = subprocess.run(
@@ -196,7 +204,7 @@ def main() -> int:
                  and Path(zip_path_str).is_file() and sha256_file(Path(zip_path_str)) == zip_sha256)
     gate4 = {
         "gate": "gate_4_commit_receipts",
-        "status": "pass" if (all_passed and abi_ok and not dirty and total_skipped == 0 and unchanged) else "fail",
+        "status": "pass" if (all_passed and abi_ok and not dirty and total_skipped == 0 and unchanged and zip_verified) else "fail",
         "git_head": head,
         "git_dirty": bool(dirty or final_dirty),
         "source_and_artifacts_unchanged": unchanged,
@@ -206,8 +214,9 @@ def main() -> int:
         "release_zip_path": zip_path_str,
         "release_zip_sha256": zip_sha256,
         "clean_install_verified": clean_install_ok,
+        "zip_receipts_verified": zip_verified,
         "houdini_version": "21.0.440",
-        "active_backend": "OPTIX",
+        "active_backend": "OPTIX" if ci_data.get("optix_active") else "unverified",
         "gpu": gpu,
         "skipped_count": total_skipped,
         "gates": gate_summaries,

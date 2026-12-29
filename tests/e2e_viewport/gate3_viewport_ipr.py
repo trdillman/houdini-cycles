@@ -834,7 +834,9 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
         env.pop("HDCYCLES_HUD_ENABLED", None)
         env["HDCYCLES_IPR_MAX_SAMPLES"] = "64"
         env["HDCYCLES_IPR_DEFAULT_SAMPLES"] = "64"
-        env["HDCYCLES_IPR_DISPLAY_DIAG_FILE"] = str(tmp_root / "display.log")
+        trace_path = frames_dir.resolve() / "display.log"
+        trace_path.write_text("", encoding="utf-8")
+        env["HDCYCLES_IPR_DISPLAY_DIAG_FILE"] = str(trace_path)
         env["HC_VRAM_TRACKER_DIR"] = str(Path(__file__).resolve().parent)
         t0 = time.perf_counter()
         try:
@@ -893,7 +895,8 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
         new_crashes = sorted(after_crashes - existing_crashes)
 
         passed = (
-            data.get("status") == "pass"
+            proc.returncode == 0
+            and data.get("status") == "pass"
             and not new_crashes
             and alloc_1 >= 200.0
             and reclaim_ratio >= 0.60
@@ -906,6 +909,8 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
         data.update({
             "name": "windowed_viewport_ipr",
             "source": "pdh_wddm",
+            "returncode": proc.returncode,
+            "display_trace": str(trace_path),
             "elapsed_s": elapsed_s,
             "status": "pass" if passed else "fail",
             "crash_logs_created": new_crashes,
