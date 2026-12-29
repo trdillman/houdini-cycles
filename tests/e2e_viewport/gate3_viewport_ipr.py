@@ -733,8 +733,8 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
             o_on = frames_dir / "hud_outer_on.png"
             subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", "300x80+12+12", "-o", str(c_off)], capture_output=True, check=False)
             subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", "300x80+12+12", "-o", str(c_on)], capture_output=True, check=False)
-            subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", "240x160+520+260", "-o", str(o_off)], capture_output=True, check=False)
-            subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", "240x160+520+260", "-o", str(o_on)], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", "120x80+650+180", "-o", str(o_off)], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", "120x80+650+180", "-o", str(o_on)], capture_output=True, check=False)
             hud_corner_rms = round(oiio_rms(c_off, c_on), 5)
             hud_outer_rms = round(oiio_rms(o_off, o_on), 5)
         hud_ok = f_hud_off.is_file() and f_hud_on.is_file() and hud_outer_rms < 0.005 and not new_crashes

@@ -1819,14 +1819,25 @@ def Xform "World"
             }}
         }}
     }}
-    def Cube "Box" (prepend apiSchemas = ["MaterialBindingAPI"])
+    def Mesh "Box" (prepend apiSchemas = ["MaterialBindingAPI"])
     {{
-        double size = 1.6
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = [{_mesh_cube_points(0.0, 0.0, 0.0, 0.85, 0.85, 0.85)}]
         rel material:binding = </World/Looks/M>
+    }}
+    def RectLight "Key"
+    {{
+        float inputs:intensity = 40.0
+        float inputs:width = 2.0
+        float inputs:height = 2.0
+        double3 xformOp:translate = (-1.5, 2.0, 3.0)
+        float3 xformOp:rotateXYZ = (-30, -25, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
     }}
     def DomeLight "Env"
     {{
-        float inputs:intensity = 1.8
+        float inputs:intensity = 0.8
     }}
 }}
 def Scope "Render"
@@ -1843,10 +1854,13 @@ def Scope "Render"
         ok_cp1, _, _ = render(cp_persp, out_dir / "cam_persp.exr", env, extra_args=["-s", "/Render/rendersettings"])
         ok_cp2, _, _ = render(cp_pano, out_dir / "cam_pano.exr", env, extra_args=["-s", "/Render/rendersettings"])
         if ok_cp1 and ok_cp2:
+            st_cp1 = oiio_stats(out_dir / "cam_persp.exr")
+            st_cp2 = oiio_stats(out_dir / "cam_pano.exr")
+            rgb_ok = bool(st_cp1.get("max")) and max(st_cp1["max"][:3]) > 0.05 and bool(st_cp2.get("max")) and max(st_cp2["max"][:3]) > 0.05
             d_cp = oiio_diff_metrics(out_dir / "cam_pano.exr", out_dir / "cam_persp.exr", out_dir / "cam_pano_diff.exr")
-            cp_ok = d_cp["rms_error"] > 0.05
-            checks.append({"name": "camera_panoramic_fisheye", "status": "pass" if cp_ok else "fail", "rms_error": d_cp["rms_error"], "min_rms": 0.05})
-            print(f"{'PASS' if cp_ok else 'FAIL'}: camera_panoramic_fisheye rms={d_cp['rms_error']:.6f} (min=0.05)")
+            cp_ok = rgb_ok and d_cp["rms_error"] > 0.05
+            checks.append({"name": "camera_panoramic_fisheye", "status": "pass" if cp_ok else "fail", "rms_error": d_cp["rms_error"], "min_rms": 0.05, "persp_max_rgb": st_cp1.get("max"), "pano_max_rgb": st_cp2.get("max")})
+            print(f"{'PASS' if cp_ok else 'FAIL'}: camera_panoramic_fisheye rms={d_cp['rms_error']:.6f} rgb_ok={rgb_ok} (min=0.05)")
         else:
             checks.append({"name": "camera_panoramic_fisheye", "status": "fail", "error": "render_failed"})
 
