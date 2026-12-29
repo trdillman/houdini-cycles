@@ -2222,7 +2222,7 @@ def Scope "Render"
             )
             texture_bytes = [
                 int(size.replace(",", "")) for size in re.findall(
-                    r"Buffer allocate: tex_image, ([\d,]+) bytes\.[^\r\n]* in device memory", log,
+                    r"Buffer allocate: tex_image_byte4_\d+, ([\d,]+) bytes\.[^\r\n]* in device memory", log,
                 )
             ]
             stats = oiio_stats(exr_path) if proc.returncode == 0 and exr_path.is_file() else {}
