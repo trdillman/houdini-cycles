@@ -18,14 +18,16 @@ Apache 2.0 integration of the **Blender Cycles** path tracer for **Houdini 21.0 
 
 ## Download & Install (End Users)
 
-Download the self-contained Houdini package ZIP from [**GitHub Releases (`v0.1.0`)**](https://github.com/trdillman/houdini-cycles/releases/tag/v0.1.0) — no installer or modification to Houdini's installation directory is required. For a step-by-step walkthrough with GUI screenshots, see the [**User Guide & Quick Start**](docs/USER_GUIDE.md).
+The public v0.2.0 asset is build `fdf55ce`. For a local review build, use the ZIP and matching `SHA256SUMS.txt` produced together in `dist/releases/`. Check the build ID in `receipts/gate_4.json` before installing.
+
+Download the self-contained Houdini package ZIP from [**GitHub Releases (`v0.2.0`)**](https://github.com/trdillman/houdini-cycles/releases/tag/v0.2.0) — no installer or modification to Houdini's installation directory is required. For a step-by-step walkthrough with GUI screenshots, see the [**User Guide & Quick Start**](docs/USER_GUIDE.md).
 
 1. **Verify SHA-256 and unblock the downloaded ZIP (PowerShell):**
    ```powershell
-   Get-FileHash .\cycles-for-houdini-0.1.0-h21.0-win64-optix-f5f5295.zip -Algorithm SHA256
-   Unblock-File .\cycles-for-houdini-0.1.0-h21.0-win64-optix-f5f5295.zip
+   Get-FileHash .\cycles-for-houdini-0.2.0-h21.0-win64-optix-fdf55ce.zip -Algorithm SHA256
+   Unblock-File .\cycles-for-houdini-0.2.0-h21.0-win64-optix-fdf55ce.zip
    ```
-   Expected `v0.1.0` SHA-256: `2571DD5A1178E88F6A56D41D033741844BACB0B6468D01CAF0263EFEA4479D92`
+   Published `fdf55ce` ZIP SHA-256: `BCD831442539542A53315A4C409030B1F9528980BFF927FBF3D7D820653C0372`
    *(Running `Unblock-File` removes Windows SmartScreen "Mark of the Web" warnings on unsigned DLLs.)*
 
 2. **Extract into your Houdini packages directory:**
@@ -44,7 +46,7 @@ Download the self-contained Houdini package ZIP from [**GitHub Releases (`v0.1.0
 ### Headless / Farm Rendering (`husk`)
 
 ```powershell
-husk -R HdCyclesPlugin --gpu -s /Render/rendersettings path\to\scene.usd -o render.$F4.exr
+husk -R HdCyclesPlugin --gpu -s /Render/rendersettings path\to\scene.usd -o 'render.$F4.exr'
 ```
 
 ### Environment Variables
@@ -57,7 +59,7 @@ husk -R HdCyclesPlugin --gpu -s /Render/rendersettings path\to\scene.usd -o rend
 - **Windows / Houdini `21.0.440` only** in `v0.2.0` (Linux/macOS and Houdini `22.0` deferred to `v0.3.0`).
 - **Embree disabled (`WITH_CYCLES_EMBREE=OFF`)** on Windows Houdini `21.0.440`: Cycles' precompiled `embree4.dll` imports `sycl7.dll` + legacy `tbb.dll` and crashes during Houdini 21 process teardown; CPU BVH2 is active and supports live CPU OSL.
 - **CPU OSL only:** Out-of-process `oslc.exe` + runtime `oslexec` runs on CPU (`cycles:device_type=CPU`); OptiX GPU OSL is planned for `v0.3.0`.
-- **Hydra auto-tile caveat:** `session->params.use_auto_tile` stays `false` in Hydra output-driver mode (enabling auto-tile in Cycles Hydra skips `OutputDriver` writes); `cycles:vram_limit_mb` enforces `scene->params.texture_limit`.
+- **Solaris texture memory:** `cycles:vram_limit_mb` selects a resolution cap for new Cycles image loads. Cycles manages host-memory fallback internally. Hydra disables Cycles auto-tiling to preserve `OutputDriver` writes.
 
 ## Architecture
 
@@ -71,16 +73,39 @@ husk -R HdCyclesPlugin --gpu -s /Render/rendersettings path\to\scene.usd -o rend
 
 ## Developer Build Quick Start (Windows Houdini `21.0.440`, MSVC `14.39`, CUDA `12.9`, OptiX `9.0`)
 
+Use an x64 Visual Studio 2022 developer shell initialized with `vcvars64.bat -vcvars_ver=14.39`. Install CMake 3.22 or newer, Ninja, Git, and Python 3.11 or newer. The host contract tests require only the compiler, CMake, and Ninja.
+
 ```powershell
-# 1. Fast host C++ contract tests (cycles_bridge + common_tx_cache + mtlx_translator)
-cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.39 && cmake --preset win-host-tests && cmake --build --preset win-host-tests && ctest --preset win-host-tests'
+cmake --preset win-host-tests
+cmake --build --preset win-host-tests
+ctest --preset win-host-tests
+```
 
-# 2. Full Houdini 21.0.440 dual front-end build (CUDA/OptiX)
-cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.39 && cmake --preset win-h21-optix && cmake --build --preset win-h21-optix'
+The full build uses Cycles fork revision `550a31c8c7b1028ecc880b349a1ada61b86935ad` and the checked-in `tools/build/cycles-h21.patch`. Bootstrap it with Git credentials for the [private Cycles fork](https://github.com/trdillman/cycles_houdini_renderer), or use `--repository <local-mirror>` with an authorized clone containing the revision.
 
-# 3. Stage package and run strict 5/5 release qualification (Gates 1-4 + clean-install ZIP)
+```powershell
+python tools/build/bootstrap_cycles.py
+```
+
+Point the production preset at the installed SDKs and the provisioned binaries. The two Blender library revisions refer to [`blender/lib-windows_x64`](https://projects.blender.org/blender/lib-windows_x64).
+
+| Environment variable | Directory contents |
+| --- | --- |
+| `HOUDINI_ROOT` | Houdini `21.0.440`, including `bin`, `toolkit` and `custom/houdini/dsolib`. |
+| `CUDA_PATH` | CUDA toolkit `12.9`, including `bin/nvcc.exe`. |
+| `OPTIX_ROOT_DIR` | OptiX SDK `9.0`, including `include/optix.h`. |
+| `CYCLES_PRECOMPILED_LIBRARIES_DIR` | Blender Windows libraries at `283d5458d373814824e5675d6fcd7a67d7c50cfb`, including `epoxy`, `boost` and `zlib`. |
+| `HOUDINI_CYCLES_FMT_ROOT` | `fmt` directory from `17e87e0869383bcf1dd8339502e6008b7c0c8eb0`, including `lib/cmake/fmt`. |
+| `HOUDINI_CYCLES_SHADER_DEPS_DIR` | `OpenImageIO`, `aom`, `imath`, `openexr`, `openjph` and `osl` directories from `17e87e0869383bcf1dd8339502e6008b7c0c8eb0`. |
+| `HOUDINI_CYCLES_RUNTIME_BIN_DIR` | Supporting Windows runtime DLL bundle for package staging. Supply the provisioned bundle from the Houdini build workstation or pass `--runtime-bin-source` to the staging script. |
+
+On the self-hosted Windows GPU runner, set these variables in the runner environment. `CYCLES_ENGINE_REPOSITORY` can point to a local Cycles mirror. With the engine and provider directories in place, configure, build, stage and run qualification from the repository root.
+
+```powershell
+cmake --preset win-h21-optix
+cmake --build --preset win-h21-optix
 python tools/package/stage_monorepo_package.py --build-dir build/win-h21-optix --out-dir dist/h21
-python tests/harness/run_all_gates.py
+python tests/harness/run_all_gates.py --package-dir dist/h21
 ```
 
 ## License & Attribution

@@ -67,7 +67,7 @@ houdini-cycles/
 
 ### Memory & Color Management
 
-* **Out-of-Core & `.tx` Caching:** Background OIIO `maketx` conversion into a content-hashed disk cache (`$HOUDINI_TEMP_DIR/cycles_tx_cache`). Configurable VRAM ceiling with graceful host-memory fallback for textures and BVH.
+* **Texture memory & `.tx` Caching:** Background OIIO `maketx` conversion into a content-hashed disk cache (`$HOUDINI_TEMP_DIR/cycles_tx_cache`). The Solaris texture memory target caps dimensions at image load time. Cycles GPU devices control host-memory placement for eligible allocations according to available memory and device capabilities.
 * **OCIO Parity:** Automatically read Houdini's active `OCIO` environment and display/view transform so Solaris viewport renders and `husk` EXR outputs match 1:1.
 
 ---
@@ -96,14 +96,14 @@ houdini-cycles/
 * **Shelf (`cycles.shelf`):** 4 focused actions: *Switch Viewport to Cycles*, *Drop Cycles Render Settings*, *Convert Selected to Cycles Material*, and *Open Cycles Diagnostics*.
 * **Non-Blocking IPR & HUD:**
 * Dedicated render thread with immediate `Session::cancel()` on camera movement, timeline scrub, or prim edit to keep Houdini UI responsive.
-* Non-blocking viewport HUD overlay showing: active backend (`OptiX` / `CUDA` / `HIP` / `Metal` / `CPU`), sample progress, VRAM usage, and clear status notices during first-time kernel compilation or out-of-core fallback.
+* Non-blocking viewport HUD overlay showing the active backend, sample progress, and render status. The delegate reports the texture resolution policy in render stats.
 
 ### LOP Parameter Schemas (Serialized to USD Attributes)
 
 * **`Cycles Render Settings LOP` (`cycles:*` on `RenderSettings` prim):**
 * *Sampling:* `cycles:samples`, `cycles:use_adaptive_sampling`, `cycles:adaptive_threshold`, `cycles:min_samples`, `cycles:seed`.
 * *Light Paths:* `cycles:max_bounces`, `cycles:diffuse_bounces`, `cycles:glossy_bounces`, `cycles:transmission_bounces`, `cycles:volume_bounces`, `cycles:sample_clamp_direct`, `cycles:sample_clamp_indirect`, `cycles:caustics_reflective`, `cycles:caustics_refractive`.
-* *Device & Memory:* `cycles:device_type` (`OPTIX`, `CUDA`, `HIP`, `METAL`, `CPU`), `cycles:device_mask`, `cycles:vram_limit_mb`, `cycles:out_of_core`.
+* *Device & Memory:* `cycles:device_type` (`OPTIX`, `CUDA`, `HIP`, `METAL`, `CPU`), `cycles:device_mask`, and texture resolution target `cycles:vram_limit_mb`. Solaris preserves the authored legacy `cycles:out_of_core` value for compatibility. The GPU backend owns host-memory placement.
 * *Denoising:* `cycles:use_denoising`, `cycles:denoiser` (`OPTIX`, `OIDN`), `cycles:denoising_input_passes` (`RGB`, `RGB_ALBEDO`, `RGB_ALBEDO_NORMAL`), `cycles:denoising_start_sample`.
 * *AOVs:* Standard USD `RenderVar` / `RenderProduct` wiring for Beauty, Light Path passes, Z-Depth, Normal, Position, Motion Vector, Per-Light-Group AOVs, and Cryptomatte.
 

@@ -204,7 +204,7 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
 
 
 GUI_DRIVER_SCRIPT = r'''
-import json, os, sys, time
+import json, os, re, sys, time
 from pathlib import Path
 sys.path.insert(0, os.environ["HC_VRAM_TRACKER_DIR"])
 from vram_tracker import sample_pid_tree
@@ -215,7 +215,8 @@ from PySide6 import QtCore, QtWidgets
 OUT_JSON = Path(os.environ["HC_GATE3_GUI_RESULT"])
 FRAMES_DIR = Path(os.environ["HC_GATE3_FRAMES_DIR"])
 SCENE_PATH = os.environ["HC_GATE3_SCENE"]
-OCIO_SCENE_PATH = os.environ["HC_GATE3_OCIO_SCENE"]
+HUD_SCENES = json.loads(os.environ["HC_GATE3_HUD_SCENES"])
+DISPLAY_TRACE = Path(os.environ["HDCYCLES_IPR_DISPLAY_DIAG_FILE"])
 FRAMES_DIR.mkdir(parents=True, exist_ok=True)
 
 state = {
@@ -234,7 +235,18 @@ state = {
     "ocio_display": "",
     "ocio_view": "",
     "frames": {},
+    "hud_telemetry": {},
 }
+
+def mark_display_trace() -> int:
+    return DISPLAY_TRACE.stat().st_size if DISPLAY_TRACE.is_file() else 0
+
+def read_display_trace(offset: int) -> str:
+    if not DISPLAY_TRACE.is_file():
+        return ""
+    with DISPLAY_TRACE.open("rb") as stream:
+        stream.seek(offset)
+        return stream.read().decode("utf-8", errors="replace")
 
 def snap_vram(label: str) -> float:
     s = sample_pid_tree(os.getpid(), checkpoint=label)
@@ -243,6 +255,7 @@ def snap_vram(label: str) -> float:
 
 def grab_viewport(label: str) -> str:
     path = FRAMES_DIR / f"{label}.png"
+    path.unlink(missing_ok=True)
     try:
         w = state["viewer"].qtWindow() if state["viewer"] is not None else None
         if w is not None:
@@ -367,10 +380,8 @@ def step5_capture_and_load_ocio():
         state["renderer"] = getter() if callable(getter) else state["cycles_target"]
         state["events"].append({"event": "cycles_2_ready", "dedicated_mb": state["vram_cycles_2"]})
 
-        # Switch stage to the 4-patch OCIO chart scene and aim straight-on at the chart.
-        # Disable HUD overlay during OCIO parity capture so the pill never overlaps chart patches.
-        os.environ["HDCYCLES_HUD_ENABLED"] = "0"
-        state["sublayer"].parm("filepath1").set(OCIO_SCENE_PATH)
+        # The chart's active RenderSettings disables the HUD for OCIO parity.
+        state["sublayer"].parm("filepath1").set(HUD_SCENES["off"])
         state["sublayer"].cook(force=True)
         vp = state["viewer"].curViewport()
         if vp is not None:
@@ -396,37 +407,52 @@ def step5_capture_and_load_ocio():
             state["viewer"].setHydraRenderer(state["cycles_target"])
             hou.setFrame(1)
         flush()
-        QtCore.QTimer.singleShot(6500, step6_grab_ocio_and_finish)
+        QtCore.QTimer.singleShot(5500, step5b_mark_hud_off)
     except Exception as exc:
         fail(exc)
 
-def step6_grab_ocio_and_finish():
+def step5b_mark_hud_off():
+    try:
+        state["hud_off_trace_start"] = mark_display_trace()
+        QtCore.QTimer.singleShot(1000, step6_grab_ocio_and_toggle_hud)
+    except Exception as exc:
+        fail(exc)
+
+def step6_grab_ocio_and_toggle_hud():
     try:
         # Capture the Solaris viewport window showing the 4-patch OCIO chart.
         grab_viewport("frame_ocio_viewport")
         state["events"].append({"event": "ocio_viewport_captured"})
-        # Capture HUD OFF baseline, then enable HUD ON and force a Cycles redraw
-        # via frame scrub (avoids switching back and forth to Karma CPU mid-sync).
         grab_viewport("frame_hud_off")
-        os.environ["HDCYCLES_HUD_ENABLED"] = "1"
-        hou.setFrame(2)
-        flush()
-        QtCore.QTimer.singleShot(800, step6b_hud_switch_cycles)
+        state["hud_off_composites"] = read_display_trace(state["hud_off_trace_start"]).count(
+            "event=viewport_hud_composited"
+        )
+        load_hud_scene(16)
     except Exception as exc:
         fail(exc)
 
-def step6b_hud_switch_cycles():
-    try:
-        hou.setFrame(1)
-        flush()
-        QtCore.QTimer.singleShot(4500, step7_grab_hud_on_and_finish)
-    except Exception as exc:
-        fail(exc)
+def load_hud_scene(samples: int):
+    offset = mark_display_trace()
+    state["sublayer"].parm("filepath1").set(HUD_SCENES[str(samples)])
+    state["sublayer"].cook(force=True)
+    deadline = time.monotonic() + 15.0
+    QtCore.QTimer.singleShot(800, lambda: wait_for_hud(samples, offset, deadline))
 
-def step7_grab_hud_on_and_finish():
+def wait_for_hud(samples: int, offset: int, deadline: float):
     try:
-        grab_viewport("frame_hud_on")
-        state["events"].append({"event": "hud_on_captured"})
+        snapshots = [
+            line for line in read_display_trace(offset).splitlines()
+            if "event=viewport_hud_composited " in line
+        ]
+        complete = re.compile(rf"\bsample={samples} target={samples} percent=100\b")
+        if not any(complete.search(line) for line in snapshots) and time.monotonic() < deadline:
+            QtCore.QTimer.singleShot(200, lambda: wait_for_hud(samples, offset, deadline))
+            return
+        state["hud_telemetry"][str(samples)] = snapshots
+        grab_viewport(f"frame_hud_{samples}")
+        if samples == 16:
+            load_hud_scene(32)
+            return
         state["status"] = "pass"
         finish(0)
     except Exception as exc:
@@ -436,18 +462,14 @@ hdefereval.executeDeferred(step1_init)
 '''
 
 
-def _find_ocio_chart_patches_in_png(png_path: Path) -> tuple[list[tuple[str, list[float]]], str]:
-    """Locate the 4 horizontal emissive chart patches inside a real Solaris viewport capture."""
-    w, h = oiio_image_size(png_path)
-    if w < 100 or h < 100:
-        return [], f"image_too_small:{w}x{h}"
-
-    # Sample a vertical scan of central strip to locate bright chart band (excluding UI chrome).
-    # Use Python stdlib + hoiiotool raw binary export via PPM for fast exact pixel indexing.
+def _read_png_rgb(png_path: Path) -> tuple[int, int, bytes]:
+    """Use Houdini's OIIO to read screenshots without adding a Python imaging dependency."""
     tmp_ppm = png_path.with_name(png_path.stem + "_scan.ppm")
-    subprocess.run([OIIO_EXE, str(png_path), "-o", str(tmp_ppm)], capture_output=True, check=False)
-    if not tmp_ppm.is_file():
-        return [], "ppm_export_failed"
+    tmp_ppm.unlink(missing_ok=True)
+    subprocess.run(
+        [OIIO_EXE, str(png_path), "--ch", "R,G,B", "-d", "uint8", "-o", str(tmp_ppm)],
+        capture_output=True, check=True,
+    )
     try:
         data = tmp_ppm.read_bytes()
     finally:
@@ -468,13 +490,26 @@ def _find_ocio_chart_patches_in_png(png_path: Path) -> tuple[list[tuple[str, lis
             idx += 1
         tokens.append(data[start:idx])
     if len(tokens) < 4 or tokens[0] != b"P6":
-        return [], "invalid_ppm_header"
+        raise ValueError("Invalid PPM header")
     pw, ph, maxval = int(tokens[1]), int(tokens[2]), int(tokens[3])
     pix = data[idx + 1:]
+    if maxval != 255 or len(pix) != pw * ph * 3:
+        raise ValueError("Expected an 8-bit RGB PPM matching the header")
+    return pw, ph, pix
+
+
+def _find_ocio_chart_patches_in_png(png_path: Path) -> tuple[list[tuple[str, list[float]]], str]:
+    """Locate the 4 horizontal emissive chart patches inside a real Solaris viewport capture."""
+    try:
+        pw, ph, pix = _read_png_rgb(png_path)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return [], f"image_read_failed:{error}"
+    if pw < 100 or ph < 100:
+        return [], f"image_too_small:{pw}x{ph}"
 
     def rgb_at(x: int, y: int) -> tuple[float, float, float]:
         off = (y * pw + x) * 3
-        return (pix[off] / maxval, pix[off + 1] / maxval, pix[off + 2] / maxval)
+        return (pix[off] / 255, pix[off + 1] / 255, pix[off + 2] / 255)
 
     # Scan for dominant color-patch row by finding the horizontal band where P0 (red > green+0.2)
     # and P2 (blue > red+0.2) both exist.
@@ -624,6 +659,164 @@ def run_ocio_viewport_vs_husk_check(
     }
 
 
+_HUD_GLYPHS = {
+    "A": (14, 17, 17, 31, 17, 17, 17),
+    "C": (14, 17, 16, 16, 16, 17, 14),
+    "E": (31, 16, 16, 30, 16, 16, 31),
+    "I": (31, 4, 4, 4, 4, 4, 31),
+    "L": (16, 16, 16, 16, 16, 16, 31),
+    "M": (17, 27, 21, 21, 17, 17, 17),
+    "O": (14, 17, 17, 17, 17, 17, 14),
+    "P": (30, 17, 17, 30, 16, 16, 16),
+    "S": (15, 16, 16, 14, 1, 1, 30),
+    "T": (31, 4, 4, 4, 4, 4, 4),
+    "X": (17, 17, 10, 4, 10, 17, 17),
+    "Y": (17, 17, 10, 4, 4, 4, 4),
+    "1": (4, 12, 4, 4, 4, 4, 14),
+    "2": (14, 17, 1, 2, 4, 8, 31),
+    "3": (30, 1, 1, 14, 1, 1, 30),
+    "6": (14, 16, 16, 30, 17, 17, 14),
+    "/": (1, 1, 2, 4, 8, 16, 16),
+    "|": (4, 4, 4, 4, 4, 4, 4),
+    " ": (0, 0, 0, 0, 0, 0, 0),
+}
+
+
+def _hud_capture_metrics(off_path: Path, on_path: Path, samples: int, geometry: tuple[int, int]) -> dict:
+    """Read the displayed sample digits and verify the overlay stays in the corner."""
+    try:
+        w, h, on = _read_png_rgb(on_path)
+        ow, oh, off = _read_png_rgb(off_path)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return {"error": str(error)}
+    if (w, h) != (ow, oh):
+        return {"error": "HUD captures have different dimensions"}
+
+    def accent(x: int, y: int) -> bool:
+        i = (y * w + x) * 3
+        r, g, b = on[i:i + 3]
+        return r > 130 and r - g > 24 and g - b > 12 and r - off[i] > 24
+
+    def glyph_score(x: int, y: int, scale: float, message: str) -> float:
+        correct = 0
+        for column, char in enumerate(message):
+            for gy, bits in enumerate(_HUD_GLYPHS[char]):
+                for gx in range(5):
+                    px = x + round(scale * (column * 12 + gx * 2 + 1))
+                    py = y + round(scale * (gy * 2 + 1))
+                    i = (py * w + px) * 3
+                    rgb = on[i:i + 3]
+                    ink = min(rgb) > 140 and max(rgb) - min(rgb) < 55
+                    correct += ink == bool(bits & (1 << (4 - gx)))
+        return correct / (len(message) * 35)
+
+    def rms(x0: int, y0: int, width: int, height: int) -> float:
+        squared = 0
+        for y in range(y0, y0 + height):
+            start = (y * w + x0) * 3
+            end = start + width * 3
+            squared += sum((a - b) ** 2 for a, b in zip(on[start:end], off[start:end]))
+        return round((squared / (width * height * 3)) ** 0.5 / 255, 5)
+
+    best_score = 0.0
+    expected_sample_text = f"SAMPLE {samples}/{samples}"
+    hud_w, hud_h = geometry
+    for y in range(2, min(h // 3, 180)):
+        for x in range(2, min(w // 4, 180)):
+            if (not accent(x, y) or accent(x - 1, y) or accent(x, y - 1)
+                    or not all(accent(x, y + dy) for dy in (8, 16, 24, 32))):
+                continue
+            for scale in (1.0, 0.75, 1.25, 1.5, 2.0):
+                width, height = round(scale * hud_w), round(scale * hud_h)
+                if x + width >= w or y + height >= h:
+                    continue
+                # Qt capture and the GL target can differ by a device-pixel ratio.
+                for dx, dy in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)):
+                    text_x = x + round(12 * scale) + dx
+                    title_y = y + round(12 * scale) + dy
+                    sample_y = y + round(30 * scale) + dy
+                    score = min(glyph_score(text_x, title_y, scale, "CYCLES | OPTIX"),
+                                glyph_score(text_x, sample_y, scale, expected_sample_text))
+                    best_score = max(score, best_score)
+                    if score < 0.92:
+                        continue
+                    outer_x = max(w // 2, x + width + 12)
+                    outer_y = max(h // 4, y + height)
+                    outer_width, outer_height = min(120, w - outer_x), min(80, h - outer_y)
+                    return {
+                        "observed_sample_text": expected_sample_text,
+                        "glyph_match": round(score, 5),
+                        "corner_xywh": [x, y, width, height],
+                        "corner_rms": rms(x, y, width, height),
+                        "outer_rms": rms(outer_x, outer_y, outer_width, outer_height)
+                        if outer_width > 0 and outer_height > 0 else None,
+                    }
+    return {"error": "HUD text not found in the viewport corner", "best_glyph_match": round(best_score, 5)}
+
+
+def _verify_viewport_hud(data: dict, new_crashes: list[str]) -> dict:
+    frame_paths = data.get("frames", {})
+    off = Path(frame_paths.get("frame_hud_off", ""))
+    result = {"name": "viewport_hud_overlay", "status": "fail",
+              "off_composites": data.get("hud_off_composites"),
+              "crash_logs_created": new_crashes, "captures": {}}
+    if not off.is_file():
+        result["error"] = "HUD OFF capture is missing"
+        return result
+
+    pattern = re.compile(
+        r"backend=(\S+) sample=(\d+) target=(\d+) percent=(\d+) elapsed_s=([\d.]+) "
+        r"memory_bytes=(\d+) tx_hits=(\d+) tx_misses=(\d+) width=(\d+) height=(\d+) status=(.*)"
+    )
+    passed = not new_crashes and result["off_composites"] == 0
+    for samples in (16, 32):
+        capture: dict = {}
+        result["captures"][str(samples)] = capture
+        for line in data.get("hud_telemetry", {}).get(str(samples), []):
+            match = pattern.search(line)
+            if not match:
+                continue
+            backend, sample, target, percent, elapsed, memory, hits, misses, width, height, status = match.groups()
+            if (backend == "OPTIX" and int(sample) == samples and int(target) == samples
+                    and int(percent) == 100 and float(elapsed) > 0 and int(memory) > 0):
+                capture["telemetry"] = {
+                    "backend": backend, "sample": int(sample), "target": int(target),
+                    "percent": int(percent), "elapsed_s": float(elapsed), "memory_bytes": int(memory),
+                    "process_tx_hits": int(hits), "process_tx_misses": int(misses), "status": status,
+                }
+                capture["pixels"] = _hud_capture_metrics(
+                    off, Path(frame_paths.get(f"frame_hud_{samples}", "")), samples, (int(width), int(height))
+                )
+                break
+        pixels = capture.get("pixels", {})
+        passed &= (
+            bool(capture.get("telemetry"))
+            and pixels.get("corner_rms", 0) > 0.01
+            and pixels.get("outer_rms") is not None
+            and pixels["outer_rms"] < 0.005
+        )
+    result["status"] = "pass" if passed else "fail"
+    return result
+
+
+def _make_hud_scenes(ocio_scene: Path, temp_dir: Path) -> dict[str, str]:
+    source = ocio_scene.read_text(encoding="utf-8")
+    sample_setting = "custom int cycles:samples = 8"
+    if source.count(sample_setting) != 1:
+        raise ValueError("OCIO chart fixture changed its sample setting")
+    variants = {}
+    for label, samples, enabled in (("off", 16, "false"), ("16", 16, "true"), ("32", 32, "true")):
+        path = temp_dir / f"hud_{label}.usda"
+        path.write_text(source.replace(sample_setting, "\n        ".join((
+            f"custom int cycles:samples = {samples}",
+            "custom int cycles:seed = 0",
+            "custom bool cycles:use_adaptive_sampling = false",
+            f"custom bool cycles:hud:enabled = {enabled}",
+        ))), encoding="utf-8")
+        variants[label] = str(path)
+    return variants
+
+
 def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, frames_dir: Path, timeout_s: int = 135) -> list[dict]:
     frames_dir.mkdir(parents=True, exist_ok=True)
     crash_dir = Path(os.environ.get("TEMP", "")) / "houdini_temp"
@@ -637,7 +830,11 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
         env["HC_GATE3_GUI_RESULT"] = str(result_json)
         env["HC_GATE3_FRAMES_DIR"] = str(frames_dir.resolve())
         env["HC_GATE3_SCENE"] = str(scene_path.resolve())
-        env["HC_GATE3_OCIO_SCENE"] = str(ocio_scene.resolve())
+        env["HC_GATE3_HUD_SCENES"] = json.dumps(_make_hud_scenes(ocio_scene, tmp_root))
+        env.pop("HDCYCLES_HUD_ENABLED", None)
+        env["HDCYCLES_IPR_MAX_SAMPLES"] = "64"
+        env["HDCYCLES_IPR_DEFAULT_SAMPLES"] = "64"
+        env["HDCYCLES_IPR_DISPLAY_DIAG_FILE"] = str(tmp_root / "display.log")
         env["HC_VRAM_TRACKER_DIR"] = str(Path(__file__).resolve().parent)
         t0 = time.perf_counter()
         try:
@@ -660,6 +857,7 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
                     "last_state": res_tail,
                 },
                 {"name": "ocio_viewport_vs_husk_parity", "status": "fail", "error": "gui_timed_out"},
+                {"name": "viewport_hud_overlay", "status": "fail", "error": "gui_timed_out"},
             ]
         if not result_json.is_file():
             return [
@@ -672,6 +870,7 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
                     "stderr_tail": (proc.stderr or proc.stdout).strip()[-400:],
                 },
                 {"name": "ocio_viewport_vs_husk_parity", "status": "fail", "error": "gui_no_result"},
+                {"name": "viewport_hud_overlay", "status": "fail", "error": "gui_no_result"},
             ]
         data = json.loads(result_json.read_text(encoding="utf-8"))
         f1 = Path(data.get("frames", {}).get("frame_cycles_1", ""))
@@ -730,40 +929,7 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
             data.get("ocio_display", ""),
             data.get("ocio_view", ""),
         )
-        f_hud_off = Path(data.get("frames", {}).get("frame_hud_off", ""))
-        f_hud_on = Path(data.get("frames", {}).get("frame_hud_on", ""))
-        hud_corner_rms = 0.0
-        hud_outer_rms = 0.0
-        if f_hud_off.is_file() and f_hud_on.is_file():
-            hw, hh = oiio_image_size(f_hud_on)
-            # OpenGL bottom-left (12, 12) maps to top-down PNG (12, h - 92).
-            corner_y = max(0, hh - 92) if hh > 100 else 12
-            c_off = frames_dir / "hud_corner_off.png"
-            c_on = frames_dir / "hud_corner_on.png"
-            o_off = frames_dir / "hud_outer_off.png"
-            o_on = frames_dir / "hud_outer_on.png"
-            subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", f"300x80+12+{corner_y}", "-o", str(c_off)], capture_output=True, check=False)
-            subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", f"300x80+12+{corner_y}", "-o", str(c_on)], capture_output=True, check=False)
-            subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", "120x80+650+180", "-o", str(o_off)], capture_output=True, check=False)
-            subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", "120x80+650+180", "-o", str(o_on)], capture_output=True, check=False)
-            hud_corner_rms = round(oiio_rms(c_off, c_on), 5)
-            hud_outer_rms = round(oiio_rms(o_off, o_on), 5)
-        hud_ok = (
-            f_hud_off.is_file()
-            and f_hud_on.is_file()
-            and hud_corner_rms > 0.01
-            and hud_outer_rms < 0.005
-            and not new_crashes
-        )
-        hud_check = {
-            "name": "viewport_hud_overlay",
-            "status": "pass" if hud_ok else "fail",
-            "hud_corner_rms": hud_corner_rms,
-            "min_corner_rms": 0.01,
-            "hud_outer_rms": hud_outer_rms,
-            "max_outer_rms": 0.005,
-            "crash_logs_created": new_crashes,
-        }
+        hud_check = _verify_viewport_hud(data, new_crashes)
         return [data, ocio_check, hud_check]
 
 

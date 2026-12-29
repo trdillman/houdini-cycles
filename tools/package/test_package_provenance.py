@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise staging and release provenance with isolated Git checkouts."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+import zipfile
+
+from build_release_zip import build_release
+from package_provenance import (
+    BUILD_RECEIPT,
+    DISCOVERY_FILES,
+    PACKAGE_MANIFEST,
+    PLUGINS,
+    ProvenanceError,
+    file_identity,
+    marker,
+    record_build,
+    sha256_file,
+    source_identity,
+)
+from stage_monorepo_package import stage
+
+
+class PackageProvenanceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.repo = Path(scratch.name) / "repo"
+        self.engine = self.repo / "third_party" / "cycles"
+        self.build = self.repo / "build"
+        self.package = self.repo / "dist" / "h21"
+        self.receipts = self.repo / "receipts"
+        self.release = self.repo / "dist" / "releases"
+        self.provider = Path(scratch.name) / "provider"
+        self.runtime = Path(scratch.name) / "runtime"
+        self.provider.mkdir()
+        self.runtime.mkdir()
+        self.receipts.mkdir(parents=True)
+        (self.runtime / "runtime.dll").write_bytes(b"test runtime")
+
+        (self.repo / ".gitignore").write_text("/build/\n/dist/\n/receipts/\n/third_party/cycles/\n__pycache__/\n", encoding="utf-8")
+        (self.repo / "render.cpp").write_bytes(b"outer source")
+        houdini = self.repo / "houdini"
+        (houdini / "packages").mkdir(parents=True)
+        (houdini / "packages" / "cycles.json").write_text("{}\n", encoding="utf-8")
+        python = houdini / "python3.11libs"
+        (python / "__pycache__").mkdir(parents=True)
+        (python / "__pycache__" / "module.pyc").write_bytes(b"cache")
+        (python / "module.py").write_bytes(b"test Python module")
+        for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
+            (self.repo / name).write_text(name, encoding="utf-8")
+        self.init_git(self.repo)
+        self.engine.mkdir(parents=True)
+        (self.engine / "kernel.cpp").write_bytes(b"original engine")
+        self.init_git(self.engine)
+        (self.engine / "kernel.cpp").write_bytes(b"engine logging patch")
+
+        self.build.mkdir()
+        (self.build / "CMakeCache.txt").write_text(
+            f"HOUDINI_CYCLES_SHADER_DEPS_DIR:PATH={self.provider.as_posix()}\n"
+            f"HOUDINI_CYCLES_RUNTIME_BIN_DIR:PATH={self.runtime.as_posix()}\n",
+            encoding="utf-8",
+        )
+        self.record()
+
+    @staticmethod
+    def git(path: Path, *args: str) -> None:
+        subprocess.run(["git", "-C", str(path), *args], capture_output=True, check=True)
+
+    @classmethod
+    def init_git(cls, path: Path) -> None:
+        cls.git(path, "init", "-q")
+        cls.git(path, "add", ".")
+        cls.commit(path, "fixture")
+
+    @classmethod
+    def commit(cls, path: Path, message: str) -> None:
+        cls.git(path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", message, "--allow-empty")
+
+    def record(self) -> None:
+        stamp = marker(source_identity(self.repo)) + b"\0"
+        plugins = []
+        for name in PLUGINS:
+            path = self.build / f"{name}.dll"
+            path.write_bytes(name.encode("ascii") + stamp)
+            plugins.append((name, str(path)))
+        discovery = self.build / "discovery_resources"
+        for name in DISCOVERY_FILES:
+            path = discovery / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name, encoding="utf-8")
+        record_build(argparse.Namespace(
+            repo_root=self.repo,
+            build_dir=self.build,
+            plugin=plugins,
+            discovery_dir=discovery,
+            config="Release",
+            project_version="0.2.0",
+            houdini_version="21.0.440",
+            cuda_arch=[],
+            optix=False,
+            osl_shader=[],
+        ))
+
+    def stage(self) -> dict:
+        return stage(self.repo, self.build, self.package)
+
+    def bundle(self) -> dict:
+        return build_release(argparse.Namespace(
+            repo_root=self.repo,
+            package_dir=self.package,
+            receipts_dir=self.receipts,
+            out_dir=self.release,
+            version="0.2.0",
+            houdini_version="h21.0",
+            platform="win64-optix",
+        ))
+
+    def test_zip_attests_build_payload_and_matching_receipts(self) -> None:
+        staged = self.stage()
+        self.assertTrue(staged["build"]["engine"]["git_dirty"])
+        self.assertFalse(staged["build"]["source"]["git_dirty"])
+        manifest_sha = sha256_file(self.package / PACKAGE_MANIFEST)
+        matching = {"git_head": staged["build"]["source"]["git_head"], "package_manifest_sha256": manifest_sha.lower()}
+        (self.receipts / "gate_1.json").write_text(json.dumps(matching), encoding="utf-8")
+        (self.receipts / "gate_2.json").write_text(json.dumps({**matching, "package_manifest_sha256": "stale"}), encoding="utf-8")
+        (self.receipts / "gate_clean_install.json").write_text(json.dumps(matching), encoding="utf-8")
+
+        result = self.bundle()
+        self.assertEqual(result["receipts_included"], ["gate_1.json"])
+        self.assertEqual(result["package_manifest_sha256"], manifest_sha)
+        with zipfile.ZipFile(result["zip_path"]) as archive:
+            manifest = json.loads(archive.read("release_manifest.json"))
+            self.assertEqual(manifest["build"], staged["build"])
+            self.assertEqual(set(manifest_entry["path"] for manifest_entry in manifest["files"]), set(archive.namelist()) - {"SHA256SUMS.txt", "release_manifest.json"})
+            self.assertTrue(any(name.endswith("shaders/shaderDefs.usda") for name in archive.namelist()))
+            self.assertFalse(any(name.endswith(".pyc") for name in archive.namelist()))
+
+    def test_new_head_or_engine_change_invalidates_build_and_zip(self) -> None:
+        self.stage()
+        self.commit(self.repo, "new HEAD, same files")
+        with self.assertRaisesRegex(ProvenanceError, "Build source Git identity differs"):
+            self.stage()
+        with self.assertRaisesRegex(ProvenanceError, "Build source Git identity differs"):
+            self.bundle()
+
+        self.record()
+        self.stage()
+        (self.engine / "kernel.cpp").write_bytes(b"different dirty engine patch")
+        with self.assertRaisesRegex(ProvenanceError, "Build engine Git identity differs"):
+            self.stage()
+        with self.assertRaisesRegex(ProvenanceError, "Build engine Git identity differs"):
+            self.bundle()
+
+    def test_modified_build_artifact_cannot_replace_staged_package(self) -> None:
+        self.stage()
+        manifest = sha256_file(self.package / PACKAGE_MANIFEST)
+        with (self.build / "hdCycles.dll").open("ab") as stream:
+            stream.write(b"changed after build")
+        with self.assertRaisesRegex(ProvenanceError, "Artifact hash or size mismatch"):
+            self.stage()
+        self.assertEqual(sha256_file(self.package / PACKAGE_MANIFEST), manifest)
+        (self.build / BUILD_RECEIPT).unlink()
+        with self.assertRaisesRegex(ProvenanceError, "Cannot read provenance"):
+            self.stage()
+
+    def test_zip_rejects_extra_or_modified_payload(self) -> None:
+        manifest = self.stage()
+        extra = self.package / "cycles" / "added.txt"
+        extra.write_text("extra", encoding="utf-8")
+        with self.assertRaisesRegex(ProvenanceError, "Staged payload file set differs"):
+            self.bundle()
+        extra.unlink()
+
+        relative = PLUGINS["hdCycles"]
+        binary = self.package / relative
+        with binary.open("ab") as stream:
+            stream.write(b"changed after staging")
+        with self.assertRaisesRegex(ProvenanceError, "Artifact hash or size mismatch"):
+            self.bundle()
+        manifest["files"][relative] = file_identity(binary)
+        (self.package / PACKAGE_MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ProvenanceError, "Staged artifact does not match its build receipt"):
+            self.bundle()
+        self.assertFalse(self.release.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

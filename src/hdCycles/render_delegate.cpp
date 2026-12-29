@@ -436,6 +436,15 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
         delegate->SetRenderSetting(TfToken(key), setting->second);
       }
     }
+    if (delegate->IsDisplaySupported()) {
+      // Husk already resolves sampling overrides before calling SetRenderSetting.
+      for (const char *key : {"cycles:samples", "cycles:seed", "cycles:use_adaptive_sampling"}) {
+        const auto setting = settings.find(key);
+        if (setting != settings.end()) {
+          delegate->SetRenderSetting(TfToken(key), setting->second);
+        }
+      }
+    }
 
     if (device.empty()) {
       return;

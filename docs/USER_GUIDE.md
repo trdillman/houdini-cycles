@@ -1,14 +1,14 @@
-# Cycles for Houdini — User Guide & Quick Start (`v0.1.0`)
+# Cycles for Houdini — User Guide & Quick Start (`v0.2.0`)
 
 **Cycles for Houdini** integrates the open-source **Blender Cycles** path tracer directly into **Houdini 21.0 Solaris (USD Hydra 2)** and `husk`, delivering interactive NVIDIA OptiX GPU viewport rendering, MaterialX/Karma compatibility, production AOVs, Cryptomatte, and headless farm rendering.
 
-> **Version & Platform:** `v0.1.0` supports **Windows 10/11 (x64)**, **Houdini `21.0.440`**, and **NVIDIA RTX GPUs** (CUDA `12.9` / OptiX `9.0`).
+> **Version & Platform:** `v0.2.0` supports **Windows 10/11 (x64)**, **Houdini `21.0.440`**, and **NVIDIA RTX GPUs** (CUDA `12.9` / OptiX `9.0`).
 
 ---
 
 ## 1. System Requirements
 
-| Requirement | Supported (`v0.1.0`) |
+| Requirement | Supported (`v0.2.0`) |
 | --- | --- |
 | Operating System | Windows 10 or Windows 11 (64-bit) |
 | Houdini Build | SideFX Houdini `21.0.440` |
@@ -25,15 +25,15 @@ Cycles for Houdini ships as a **self-contained Houdini package ZIP** — no inst
 
 ### Option A — Single User Install
 
-1. **Download** `cycles-for-houdini-0.1.0-h21.0-win64-optix-f5f5295.zip` from [GitHub Releases (`v0.1.0`)](https://github.com/trdillman/houdini-cycles/releases/tag/v0.1.0).
+1. **Download** `cycles-for-houdini-0.2.0-h21.0-win64-optix-fdf55ce.zip` from [GitHub Releases (`v0.2.0`)](https://github.com/trdillman/houdini-cycles/releases/tag/v0.2.0).
 2. **Verify the SHA-256 hash and unblock the ZIP** in PowerShell (removes Windows SmartScreen warnings on unsigned DLLs):
    ```powershell
-   Get-FileHash .\cycles-for-houdini-0.1.0-h21.0-win64-optix-f5f5295.zip -Algorithm SHA256
-   Unblock-File .\cycles-for-houdini-0.1.0-h21.0-win64-optix-f5f5295.zip
+   Get-FileHash .\cycles-for-houdini-0.2.0-h21.0-win64-optix-fdf55ce.zip -Algorithm SHA256
+   Unblock-File .\cycles-for-houdini-0.2.0-h21.0-win64-optix-fdf55ce.zip
    ```
-   Expected `v0.1.0` SHA-256:
+   Published `fdf55ce` ZIP SHA-256:
    ```text
-   2571DD5A1178E88F6A56D41D033741844BACB0B6468D01CAF0263EFEA4479D92
+   BCD831442539542A53315A4C409030B1F9528980BFF927FBF3D7D820653C0372
    ```
 3. **Extract into your Houdini packages directory** so `cycles.json` and `cycles\` sit directly inside `packages\`:
    ```text
@@ -49,7 +49,7 @@ Extract the ZIP to a shared network or farm directory and set `HOUDINI_PACKAGE_D
 
 ```powershell
 $env:HOUDINI_PACKAGE_DIR = "Z:\pipeline\houdini\21.0.440\cycles_pkg"
-husk -R HdCyclesPlugin --gpu -s /Render/rendersettings path\to\scene.usd -o render.$F4.exr
+husk -R HdCyclesPlugin --gpu -s /Render/rendersettings path\to\scene.usd -o 'render.$F4.exr'
 ```
 
 ### Upgrading or Uninstalling
@@ -79,12 +79,14 @@ To uninstall or replace with a newer release, close Houdini and remove `cycles.j
 3. Configure quality and performance across the four tabs:
    - **Sampling:** Samples, Adaptive Sampling, Adaptive Threshold, Min Samples, Seed.
    - **Light Paths:** Max/Diffuse/Glossy/Transmission/Volume bounces, direct/indirect clamping, caustics.
-   - **Device & Memory:** Device Type (`OPTIX`, `CUDA`, `HIP`, `METAL`, `CPU`), Device Mask, VRAM Limit (MB), Out-of-Core Host Fallback.
-   - **Denoising:** Use Denoising, Denoiser (`OPTIX` in `v0.1.0`), Input Passes (`RGB`, `RGB + Albedo`, `RGB + Albedo + Normal`), Start Sample.
+   - **Device & Memory:** Device Type (`OPTIX`, `CUDA`, `HIP`, `METAL`, `CPU`), Device Mask, and Texture Memory Target (MB).
+   - **Denoising:** Use Denoising, Denoiser (`OPTIX` or `OIDN`), Input Passes (`RGB`, `RGB + Albedo`, `RGB + Albedo + Normal`), Start Sample.
 
 ![Cycles Render Settings LOP showing Sampling, Light Paths, Device & Memory, and Denoising tabs](images/02_cycles_render_settings_lop.png)
 
 *All controls serialize directly to `cycles:*` USD attributes on `/Render/rendersettings` so `husk` farm renders match the viewport.*
+
+**Texture Memory Target** sets the longest-side resolution cap for Cycles image loads. Use `0` for native resolution, `1–512` MB for a 64-pixel cap, `513–4096` MB for a 2048-pixel cap, or a higher value for a 4096-pixel cap. Restart the renderer after a change to reload textures it already has in memory. This target controls texture resolution only. The GPU backend manages its own host-memory fallback.
 
 ---
 
@@ -121,7 +123,7 @@ Drop a **Cycles Render Geometry Settings** LOP (`cycles::geomsettings::1.0`), se
 Write out your USD stage (via a `USD ROP` LOP) and render headlessly with `husk`:
 
 ```powershell
-husk -R HdCyclesPlugin --gpu -s /Render/rendersettings -r 1920 1080 -p 128 -f 1 -n 24 -o renders\shot.$F4.exr stage.usd
+husk -R HdCyclesPlugin --gpu -s /Render/rendersettings -r 1920 1080 -p 128 -f 1 -n 24 -o 'renders\shot.$F4.exr' stage.usd
 ```
 
 Useful `husk` flags:
@@ -153,7 +155,7 @@ Authors custom `cycles:*` USD attributes on the target `UsdRender.Settings` prim
 | --- | --- |
 | **Sampling** | `cycles:samples`, `cycles:use_adaptive_sampling`, `cycles:adaptive_threshold`, `cycles:min_samples`, `cycles:seed` |
 | **Light Paths** | `cycles:max_bounces`, `cycles:diffuse_bounces`, `cycles:glossy_bounces`, `cycles:transmission_bounces`, `cycles:volume_bounces`, `cycles:sample_clamp_direct`, `cycles:sample_clamp_indirect`, `cycles:caustics_reflective`, `cycles:caustics_refractive` |
-| **Device & Memory** | `cycles:device_type`, `cycles:device_mask`, `cycles:vram_limit_mb`, `cycles:out_of_core` |
+| **Device & Memory** | `cycles:device_type`, `cycles:device_mask`, `cycles:vram_limit_mb`. The legacy `cycles:out_of_core` attribute is retained for compatibility. |
 | **Denoising** | `cycles:use_denoising`, `cycles:denoiser`, `cycles:denoising_input_passes`, `cycles:denoising_start_sample` |
 
 ### `Cycles Render Geometry Settings LOP` (`cycles::geomsettings::1.0`)
@@ -187,11 +189,11 @@ Authors per-object `cycles:object:*` (and matching `primvars:cycles:object:*`) a
 
 ## 6. Classic `/out` HDK Bridge (Optional)
 
-In addition to the primary Solaris / Hydra 2 workflow, `v0.1.0` co-loads the optional classic Direct HDK ROP (`cycles::rop::1.0` / `cycles::rop::2.0`) for legacy `/obj` + `/mat` + `/out` setups. New projects should prefer **Solaris / USD Hydra 2** for full feature parity and farm rendering.
+In addition to the primary Solaris / Hydra 2 workflow, `v0.2.0` co-loads the optional classic Direct HDK ROP (`cycles::rop::1.0` / `cycles::rop::2.0`) for legacy `/obj` + `/mat` + `/out` setups. New projects should prefer **Solaris / USD Hydra 2** for full feature parity and farm rendering.
 
 ---
 
-## 7. Troubleshooting & Known Limitations (`v0.1.0`)
+## 7. Troubleshooting & Known Limitations (`v0.2.0`)
 
 ### Troubleshooting
 
@@ -200,10 +202,10 @@ In addition to the primary Solaris / Hydra 2 workflow, `v0.1.0` co-loads the opt
 - **Cycles does not appear in Solaris:** Confirm `cycles.json` and `cycles\` sit directly inside `%USERPROFILE%\Documents\houdini21.0\packages\` and that you are running **Houdini `21.0.440`**.
 - **Windows SmartScreen / blocked DLL warnings:** Run `Unblock-File` on the downloaded `.zip` **before** extracting.
 
-### Known Limitations (`v0.1.0`)
+### Known Limitations (`v0.2.0`)
 
 - **Windows / NVIDIA OptiX only:** Linux (CUDA/OptiX, HIP), macOS (Metal), and Houdini `22.0` builds are planned for future releases.
-- **OSL, OIDN, and Embree disabled:** `WITH_CYCLES_OSL`, `WITH_CYCLES_OPENIMAGEDENOISE`, and `WITH_CYCLES_EMBREE` are off in `v0.1.0` to maintain Houdini `21.0` ABI isolation. **NVIDIA OptiX AI Denoising** is enabled and verified.
+- **CPU shading and denoising.** CPU OSL uses the packaged compiler and BVH2. OIDN uses Houdini’s bundled runtime. Embree and OptiX OSL are disabled.
 
 ---
 

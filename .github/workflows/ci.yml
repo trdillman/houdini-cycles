@@ -35,48 +35,39 @@ jobs:
       - name: Run CTest
         run: ctest --test-dir build/host-tests -C Release --output-on-failure
 
-  houdini-gpu-matrix:
-    name: Houdini ${{ matrix.houdini_version }} (${{ matrix.platform }})
+  houdini-windows-gpu:
+    name: Houdini 21.0.440 (Windows CUDA and OptiX)
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'release'
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        houdini_version: ["21.0", "22.0"]
-        include:
-          - platform: windows-cuda-optix
-            runner: [self-hosted, windows, gpu, cuda-optix]
-            preset: win-h21-optix
-          - platform: linux-cuda-optix
-            runner: [self-hosted, linux, gpu, cuda-optix]
-            preset: linux-h21-optix
-          - platform: linux-hip
-            runner: [self-hosted, linux, gpu, hip]
-            preset: linux-h21-hip
-          - platform: macos-metal
-            runner: [self-hosted, macos, gpu, metal]
-            preset: macos-h21-metal
+    runs-on: [self-hosted, windows, gpu, cuda-optix]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure & Build
+      - name: Bootstrap Pinned Cycles Engine
         run: |
-          cmake --preset ${{ matrix.preset }}
-          cmake --build --preset ${{ matrix.preset }}
+          if ($env:CYCLES_ENGINE_REPOSITORY) {
+            python tools/build/bootstrap_cycles.py --repository "$env:CYCLES_ENGINE_REPOSITORY"
+          } else {
+            python tools/build/bootstrap_cycles.py
+          }
+          exit $LASTEXITCODE
 
-      - name: Stage Houdini Package
-        run: python tools/package/stage_monorepo_package.py --build-dir build/${{ matrix.preset }} --out-dir dist/h${{ matrix.houdini_version }}
+      - name: Configure, Build and Stage
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_ROOT=%%I"
+          if not defined VS_ROOT exit /b 1
+          call "%VS_ROOT%\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.39 || exit /b 1
+          cmake --preset win-h21-optix || exit /b 1
+          cmake --build --preset win-h21-optix || exit /b 1
+          python tools/package/stage_monorepo_package.py --build-dir build/win-h21-optix --out-dir dist/h21 || exit /b 1
 
-      - name: Run Strict Release Gates (1-4)
-        run: python tests/harness/run_all_gates.py --package-dir dist/h${{ matrix.houdini_version }}
-
-      - name: Build Versioned Release ZIP
-        run: python tools/package/build_release_zip.py --package-dir dist/h${{ matrix.houdini_version }}
+      - name: Run Strict Release Gates and Build ZIP
+        run: python tests/harness/run_all_gates.py --package-dir dist/h21
 
       - name: Upload Release Artifacts & Gate Receipts
         uses: actions/upload-artifact@v4
         with:
-          name: cycles-for-houdini-${{ matrix.houdini_version }}-${{ matrix.platform }}
+          name: cycles-for-houdini-21.0.440-windows-cuda-optix
           path: |
             dist/releases/*.zip
             receipts/gate_*.json

@@ -88,6 +88,11 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE)
     endif()
   endif()
   add_subdirectory(third_party/cycles)
+  if(TARGET cycles_node_catalog)
+    # The Houdini catalog is tracked in src/hdCycles/resources. The standalone
+    # generator is an explicit target and retains its own source identity check.
+    set_property(TARGET cycles_node_catalog PROPERTY EXCLUDE_FROM_ALL TRUE)
+  endif()
 endif()
 
 # Shared C++ core

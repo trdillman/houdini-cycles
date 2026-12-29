@@ -12,10 +12,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import uuid
 
 
 def sha256_file(path: Path) -> str:
@@ -27,9 +29,25 @@ def sha256_file(path: Path) -> str:
 
 
 def git_info(repo_root: Path) -> tuple[str, str]:
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo_root, capture_output=True, text=True, check=False).stdout.strip()
-    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=repo_root, capture_output=True, text=True, check=False).stdout.strip()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_root, text=True).strip()
+    dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=repo_root, text=True).strip()
     return head, dirty
+
+
+def check_receipt(name: str, data: dict, head: str) -> bool:
+    if data.get("status") != "pass" or data.get("git_head", head) != head:
+        return False
+    if name == "gate_abi_audit":
+        return data.get("scanned_binary_count", 0) > 0 and data.get("forbidden_collisions") == []
+    checks = data.get("checks", [])
+    names = {c.get("name") for c in checks}
+    minimum, required = {
+        "gate_1": (12, {"classic_tiled_concave_reopen", "tx_srgb_pixel"}),
+        "gate_2": (24, {"camera_fisheye_equisolid_stage_scale", "vram_texture_budget"}),
+        "gate_3": (4, {"viewport_hud_overlay", "windowed_viewport_ipr"}),
+    }[name]
+    return (len(checks) >= minimum and required <= names and len(names) == len(checks) and all(names)
+            and data.get("skipped_count") == 0 and all(c.get("status") == "pass" for c in checks))
 
 
 def gpu_info() -> dict:
@@ -58,6 +76,8 @@ def main() -> int:
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--skip-gui", action="store_true")
     args = parser.parse_args()
+    args.package_dir = args.package_dir.resolve()
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
     repo_root = Path(__file__).resolve().parents[2]
     receipts_dir = repo_root / "receipts"
@@ -69,6 +89,13 @@ def main() -> int:
         return 1
 
     manifest_path = args.package_dir / "cycles" / "package_manifest.json"
+    # Never reuse a passing receipt left behind by a failed or interrupted subprocess.
+    archive = receipts_dir / "previous" / uuid.uuid4().hex
+    archive.mkdir(parents=True)
+    for filename in ("gate_abi_audit", "gate_1", "gate_2", "gate_3", "gate_clean_install", "gate_4"):
+        previous = receipts_dir / (filename + ".json")
+        if previous.exists():
+            previous.replace(archive / previous.name)
     package_sha256 = sha256_file(manifest_path) if manifest_path.is_file() else ""
     gpu = gpu_info()
 
@@ -90,7 +117,10 @@ def main() -> int:
         data = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else {}
         skipped = int(data.get("skipped_count", 0))
         total_skipped += skipped
-        passed = proc.returncode == 0 and data.get("status") == "pass" and skipped == 0
+        passed = proc.returncode == 0 and check_receipt(name, data, head) and skipped == 0
+        if passed:
+            data.update(git_head=head, package_manifest_sha256=package_sha256)
+            receipt_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         if not passed:
             all_passed = False
         gate_summaries.append({
@@ -160,11 +190,16 @@ def main() -> int:
         abi_receipt_path.is_file()
         and json.loads(abi_receipt_path.read_text(encoding="utf-8")).get("status") == "pass"
     )
+    final_head, final_dirty = git_info(repo_root)
+    unchanged = (final_head == head and not final_dirty and manifest_path.is_file()
+                 and sha256_file(manifest_path) == package_sha256 and bool(zip_path_str)
+                 and Path(zip_path_str).is_file() and sha256_file(Path(zip_path_str)) == zip_sha256)
     gate4 = {
         "gate": "gate_4_commit_receipts",
-        "status": "pass" if (all_passed and abi_ok and not dirty and total_skipped == 0 and bool(package_sha256) and bool(zip_sha256)) else "fail",
+        "status": "pass" if (all_passed and abi_ok and not dirty and total_skipped == 0 and unchanged) else "fail",
         "git_head": head,
-        "git_dirty": bool(dirty),
+        "git_dirty": bool(dirty or final_dirty),
+        "source_and_artifacts_unchanged": unchanged,
         "abi_audit_passed": abi_ok,
         "abi_audit_receipt": str(abi_receipt_path),
         "package_manifest_sha256": package_sha256,

@@ -119,7 +119,8 @@ needed = wintypes.DWORD(0)
 psapi.EnumProcessModules(proc, hmods, ctypes.sizeof(hmods), ctypes.byref(needed))
 count = min(needed.value // ctypes.sizeof(wintypes.HMODULE), 4096)
 
-targets = {"hdcycles.dll", "hdcyclesdiscovery.dll", "sdrcycles.dll", "epoxy-0.dll"}
+targets = {"hdcycles.dll", "hdcyclesdiscovery.dll", "sdrcycles.dll", "epoxy-0.dll",
+           "oslexec.dll", "openimagedenoise.dll", "embree4.dll", "oslcomp.dll"}
 resolved = {}
 buf = ctypes.create_unicode_buffer(1024)
 for i in range(count):
@@ -281,15 +282,19 @@ def main() -> int:
                 probe_data = json.loads(line[len("PROBE_JSON:"):])
 
         resolved_dlls = probe_data.get("resolved_dlls", {})
-        extract_norm = os.path.normcase(os.path.realpath(extract_dir))
-        required_dlls = ["hdcycles.dll", "hdcyclesdiscovery.dll", "sdrcycles.dll", "epoxy-0.dll"]
+        required_dlls = ["hdcycles.dll", "hdcyclesdiscovery.dll", "sdrcycles.dll", "epoxy-0.dll",
+                         "oslexec.dll", "openimagedenoise.dll"]
         dll_checks = {}
-        all_dlls_isolated = True
+        # The Windows build uses BVH2. OSL compilation belongs in the child only.
+        forbidden = sorted({"embree4.dll", "oslcomp.dll"}.intersection(resolved_dlls))
+        all_dlls_isolated = not forbidden
         for name in required_dlls:
             path = resolved_dlls.get(name, "")
-            inside = bool(path) and os.path.normcase(os.path.realpath(path)).startswith(extract_norm)
-            dll_checks[name] = {"path": path, "inside_extract_dir": inside}
-            if not inside:
+            inside = bool(path) and Path(path).resolve().is_relative_to(extract_dir.resolve())
+            valid = (bool(path) and Path(path).resolve().parent == Path(HYTHON_EXE).resolve().parent
+                     if name == "openimagedenoise.dll" else inside)
+            dll_checks[name] = {"path": path, "inside_extract_dir": inside, "valid_origin": valid}
+            if not valid:
                 all_dlls_isolated = False
 
         # 3. Standalone husk render in scrubbed env
@@ -325,7 +330,7 @@ def main() -> int:
         h_err = husk_stderr_log.read_text(encoding="utf-8", errors="replace") if husk_stderr_log.is_file() else ""
         diag_text = diag_log.read_text(encoding="utf-8", errors="replace") if diag_log.is_file() else ""
         husk_log = (h_out or "") + "\n" + (h_err or "") + "\n" + diag_text
-        optix_active = ("OPTIX" in husk_log.upper()) and (husk_peak_dedicated_mb >= 200.0)
+        optix_active = ("active_session_device type=OPTIX" in husk_log) and (husk_peak_dedicated_mb >= 200.0)
         diff_rms = 0.0
         if out_exr.is_file() and black_exr.is_file():
             dp = subprocess.run([OIIO_EXE, str(out_exr), str(black_exr), "--diff"], capture_output=True, text=True, check=False)
@@ -367,6 +372,7 @@ def main() -> int:
             "hython_stderr": (hp.stderr or "")[-400:] if hp.returncode != 0 else "",
             "loaded_plugins": probe_data.get("loaded_plugins", []),
             "resolved_dlls": dll_checks,
+            "forbidden_loaded_dlls": forbidden,
             "all_dlls_isolated": all_dlls_isolated,
             "oslc_isolated_path": str(oslc_exe),
             "oslc_isolated_ok": oslc_ok,

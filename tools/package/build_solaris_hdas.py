@@ -206,8 +206,20 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
         )
     )
     f_dev.addParmTemplate(hou.StringParmTemplate("cycles_device_mask", "Device Mask", 1, default_value=("0",)))
-    f_dev.addParmTemplate(hou.IntParmTemplate("cycles_vram_limit_mb", "VRAM Limit (MB)", 1, default_value=(0,), min=0, max=131072))
-    f_dev.addParmTemplate(hou.ToggleParmTemplate("cycles_out_of_core", "Out-of-Core Host Fallback", default_value=True))
+    texture_target = hou.IntParmTemplate(
+        "cycles_vram_limit_mb", "Texture Memory Target (MB)", 1,
+        default_value=(0,), min=0, max=131072,
+    )
+    texture_target.setHelp(
+        "Choose a resolution cap for new Cycles image loads. 0 keeps native resolution. "
+        "Targets of 1–512, 513–4096, and above 4096 MB cap the longest side at 64, 2048, "
+        "and 4096 pixels respectively. Restart the renderer to reload existing textures. "
+        "The GPU device manages host-memory fallback."
+    )
+    f_dev.addParmTemplate(texture_target)
+    legacy_ooc = hou.ToggleParmTemplate("cycles_out_of_core", "Out-of-Core Request (Legacy)", default_value=True)
+    legacy_ooc.hide(True)
+    f_dev.addParmTemplate(legacy_ooc)
     ptg.append(f_dev)
 
     # Denoising folder

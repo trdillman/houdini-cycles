@@ -20,6 +20,36 @@ from pathlib import Path
 import sys
 
 
+def check_tx_pixel() -> tuple[bool, str]:
+    import re
+    import struct
+    import subprocess
+    import tempfile
+    import zlib
+    import hou
+    from cycles_houdini.solaris_primary_ux import export_tx_cache
+
+    def chunk(kind, payload):
+        return (struct.pack(">I", len(payload)) + kind + payload
+                + struct.pack(">I", zlib.crc32(kind + payload)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "gray.png"
+        header = struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0)
+        data = (bytes([0]) + bytes([128]) * (64 * 3)) * 64
+        src.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                        + chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
+        bin_dir = Path(hou.getenv("HFS")) / "bin"
+        result, = export_tx_cache([src], "sRGB", str(bin_dir / "imaketx.exe"))
+        if result["status"] != "ok":
+            return False, str(result)
+        stats = subprocess.check_output([str(bin_dir / "hoiiotool.exe"), "--stats", result["tx"]], text=True)
+        match = re.search(r"Stats Avg:\s+(\S+)\s+(\S+)\s+(\S+)", stats)
+        values = list(map(float, match.groups())) if match else []
+        expected = ((128 / 255 + 0.055) / 1.055) ** 2.4
+        return len(values) == 3 and all(abs(v - expected) < 0.001 for v in values), str(values)
+
+
 def run_inner() -> dict:
     import hou  # type: ignore
     from pxr import UsdGeom  # type: ignore
@@ -73,6 +103,9 @@ def run_inner() -> dict:
     rs.parm("cycles_device_type").set("OPTIX")
     rs.parm("cycles_denoiser").set("OPTIX")
     rs.parm("cycles_vram_limit_mb").set(12000)
+    legacy_ooc = rs.parm("cycles_out_of_core")
+    if legacy_ooc is not None:
+        legacy_ooc.set(0)
 
     gs.parm("cycles_is_shadow_catcher").set(1)
     gs.parm("cycles_is_holdout").set(0)
@@ -118,6 +151,7 @@ def run_inner() -> dict:
         "cycles:use_denoising": True,
         "cycles:denoiser": "OPTIX",
         "cycles:vram_limit_mb": 12000,
+        "cycles:out_of_core": False,
     }
     rs_missing = []
     rs_mismatch = []
@@ -129,7 +163,16 @@ def run_inner() -> dict:
             val = attr.Get()
             if str(val) != str(expected):
                 rs_mismatch.append(f"{attr_name}={val!r} (expected {expected!r})")
-    record("rendersettings_usd_attrs", rs_prim.IsValid() and not rs_missing and not rs_mismatch, f"missing={rs_missing} mismatch={rs_mismatch}")
+    texture_target = rs.parmTemplateGroup().find("cycles_vram_limit_mb")
+    texture_target_label = texture_target.label() if texture_target else None
+    legacy_hidden = legacy_ooc is not None and legacy_ooc.parmTemplate().isHidden()
+    record(
+        "rendersettings_usd_attrs",
+        rs_prim.IsValid() and not rs_missing and not rs_mismatch
+        and texture_target_label == "Texture Memory Target (MB)" and legacy_hidden,
+        f"missing={rs_missing} mismatch={rs_mismatch} "
+        f"texture_target_label={texture_target_label!r} legacy_out_of_core_hidden={legacy_hidden}",
+    )
 
     geom_prim = usd_stage.GetPrimAtPath("/World/SphereA")
     expected_gs = {
@@ -228,6 +271,7 @@ def run_inner() -> dict:
     hud_ok = hud_attr is not None and hud_attr.IsValid() and bool(hud_attr.Get()) is True and "hud_enabled" in hud_toggle
     record("hud_setting_usd_attr", hud_ok, f"attr={hud_attr.Get() if hud_attr and hud_attr.IsValid() else None} toggle={hud_toggle}")
 
+    record("tx_srgb_pixel", *check_tx_pixel())
     failed = [c for c in checks if c["status"] != "pass"]
     return {
         "gate": "gate_1_ui_plumbing",
@@ -263,6 +307,7 @@ def main() -> int:
         env = os.environ.copy()
         env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
         env["HOUDINI_PACKAGE_DIR"] = str(args.package_dir.resolve())
+        env["HOUDINI_TEMP_DIR"] = str(tmp_root)
         env["CYCLES_DEVICE"] = "OPTIX"
         env.pop("PXR_PLUGINPATH_NAME", None)
         proc = subprocess.run(
@@ -276,7 +321,28 @@ def main() -> int:
         print(proc.stdout)
         if proc.stderr.strip():
             print("STDERR:", proc.stderr.strip()[:1200])
-        return proc.returncode
+        if proc.returncode:
+            return proc.returncode
+
+        # Exercise the classic output driver in its own process, including HIP reload.
+        classic = Path(__file__).resolve().parents[1] / "classic" / "final_tiled_concave.py"
+        witness = tmp_root / "classic.json"
+        render = subprocess.run(
+            [args.hython, str(classic), "--package-dir", str(args.package_dir.resolve()),
+             "--out-dir", str(args.receipt.resolve().parent), "--receipt", str(witness)],
+            env=env, capture_output=True, text=True, timeout=480, check=False,
+        )
+        result = json.loads(args.receipt.read_text(encoding="utf-8"))
+        detail = json.loads(witness.read_text(encoding="utf-8")) if witness.is_file() else {}
+        ok = render.returncode == 0 and len(detail.get("renders", [])) == 2
+        if not ok:
+            result["status"] = "fail"
+            detail["error"] = (render.stdout + render.stderr)[-2400:]
+        result["checks"].append({"name": "classic_tiled_concave_reopen",
+                                 "status": "pass" if ok else "fail", "detail": detail})
+        args.receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(result["checks"][-1]))
+        return 0 if ok else 1
 
 
 if __name__ == "__main__":

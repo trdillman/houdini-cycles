@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -42,7 +43,7 @@ def make_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
     return env
 
 
-def render(scene: Path, out_exr: Path, env: dict[str, str], res=(160, 90), extra_args: list[str] | None = None, use_gpu: bool = True) -> tuple[bool, float, str]:
+def render(scene: Path, out_exr: Path, env: dict[str, str], res=(160, 90), extra_args: list[str] | None = None, use_gpu: bool = True, *, log_path: Path | None = None) -> tuple[bool, float, str]:
     out_exr.parent.mkdir(parents=True, exist_ok=True)
     if out_exr.exists():
         out_exr.unlink()
@@ -56,6 +57,8 @@ def render(scene: Path, out_exr: Path, env: dict[str, str], res=(160, 90), extra
     t0 = time.perf_counter()
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, check=False)
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    if log_path:
+        log_path.write_text(proc.stdout + "\n" + proc.stderr, encoding="utf-8")
     if proc.returncode != 0 or not out_exr.is_file():
         return False, elapsed_ms, (proc.stderr or proc.stdout).strip()[-400:]
     return True, elapsed_ms, ""
@@ -89,7 +92,7 @@ def oiio_stats(exr_path: Path, cut: str | None = None) -> dict:
 
 
 def oiio_diff_metrics(img_a: Path, img_b: Path, diff_out: Path | None = None) -> dict:
-    cmd = [OIIO_EXE, str(img_a), str(img_b), "--diff"]
+    cmd = [OIIO_EXE, "-v", str(img_a), str(img_b), "--diff"]
     if diff_out:
         diff_out.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run([OIIO_EXE, str(img_a), str(img_b), "--sub", "--abs", "-o", str(diff_out)], capture_output=True, check=False)
@@ -102,6 +105,7 @@ def oiio_diff_metrics(img_a: Path, img_b: Path, diff_out: Path | None = None) ->
         "mean_error": float(m_mean.group(1)) if m_mean else 0.0,
         "max_error": float(m_max.group(1)) if m_max else 0.0,
         "rms_error": float(m_rms.group(1)) if m_rms else 0.0,
+        "rms_reported": m_rms is not None,
         "diff_exr": str(diff_out) if diff_out and diff_out.is_file() else "",
     }
 
@@ -541,6 +545,167 @@ def Scope "Render"
 """
 
 
+def check_equisolid_stage_scale(scenes_dir: Path, out_dir: Path, env: dict[str, str]) -> dict:
+    width, height = 160, 90
+    lens_mm, sensor_width_mm, fov = 9, 36, 145
+    camera_z = 3
+    markers = (
+        ("Center", 0.0, 0.0, (0.8, 0.05, 0.05)),
+        ("Right", 2.4, 0.0, (0.05, 0.8, 0.05)),
+        ("Upper", 0.0, 2.1, (0.05, 0.05, 0.8)),
+    )
+    background = (0.18, 0.18, 0.18)
+
+    # For a direction theta off axis, equisolid radius is 2 * lens * sin(theta / 2).
+    probes = {}
+    for name, x, y, rgb in markers:
+        radial_distance = math.hypot(x, y)
+        theta = math.atan2(radial_distance, 4)
+        radius_pixels = 2 * lens_mm * math.sin(theta / 2) * width / sensor_width_mm
+        px, py = width / 2, height / 2
+        if radial_distance:
+            px += radius_pixels * x / radial_distance
+            py -= radius_pixels * y / radial_distance
+        probes[name] = (f"5x5+{int(px) - 2}+{int(py) - 2}", rgb)
+    # These two probes straddle the left field stop at x ~= 33.
+    probes["InsideField"] = ("5x5+37+43", background)
+    probes["OutsideField"] = ("5x5+24+43", (0.0, 0.0, 0.0))
+
+    camera_env = {**env, "HDCYCLES_CAMERA_DIAG": "1"}
+    results = {}
+    exrs = {}
+    for label, meters_per_unit in (("meters", 1.0), ("centimeters", 0.01)):
+        units_per_meter = 1.0 / meters_per_unit
+        materials = []
+        meshes = []
+        cards = [(name, x, y, rgb, 0.45, 4) for name, x, y, rgb in markers]
+        cards.append(("Backdrop", 0.0, 0.0, background, 30, 8))
+        for name, x, y, rgb, half_width, distance in cards:
+            materials.append(f"""
+        def Material "{name}"
+        {{
+            token outputs:surface.connect = </World/Looks/{name}/Surface.outputs:surface>
+            def Shader "Surface"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = {rgb}
+                token outputs:surface
+            }}
+        }}""")
+            corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            points = [(units_per_meter * (x + dx * half_width),
+                       units_per_meter * (y + dy * half_width),
+                       units_per_meter * (camera_z - distance)) for dx, dy in corners]
+            meshes.append(f"""
+    def Mesh "{name}" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = {points}
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/{name}>
+    }}""")
+        scene = write_scene(scenes_dir / f"cam_equisolid_{label}.usda", f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = {meters_per_unit}
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float2 clippingRange = ({0.1 * units_per_meter}, {100 * units_per_meter})
+        double3 xformOp:translate = (0, 0, {camera_z * units_per_meter})
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom token cycles:camera:type = "panoramic"
+        custom token cycles:camera:panorama_type = "fisheye_equisolid"
+        custom float cycles:camera:fisheye_fov = {fov}
+        custom float cycles:camera:fisheye_lens = {lens_mm}
+        custom float cycles:camera:fisheye_sensor_width = {sensor_width_mm}
+    }}
+    def Scope "Looks"
+    {{
+{''.join(materials)}
+    }}
+{''.join(meshes)}
+    def DomeLight "ZeroEnv"
+    {{
+        float inputs:intensity = 0
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 16
+        custom int cycles:seed = 13
+        custom bool cycles:use_adaptive_sampling = false
+        custom bool cycles:use_denoising = false
+    }}
+}}
+""")
+        exr = exrs[label] = out_dir / f"{scene.stem}.exr"
+        log_path = out_dir / f"{scene.stem}.log"
+        ok, elapsed, error = render(
+            scene, exr, camera_env, (width, height),
+            extra_args=["-s", "/Render/rendersettings"], log_path=log_path,
+        )
+        active_units = sorted({
+            float(value) for value in re.findall(
+                r"HDCYCLES_CAMERA_DIAG [^\n]* metersPerUnit=([0-9.eE+-]+)",
+                log_path.read_text(encoding="utf-8"),
+            )
+        })
+        stats = oiio_stats(exr) if ok else {}
+        finite = stats.get("finite") == width * height * len(stats.get("mean", []))
+        patches = {}
+        for name, (cut, expected) in probes.items():
+            patch_stats = oiio_stats(exr, cut=cut) if ok else {}
+            measured = patch_stats.get("mean", [])[:3]
+            patches[name] = {
+                "cut": cut,
+                "rgb": measured,
+                "expected_rgb": expected,
+                "pass": patch_stats.get("raw_rc") == 0 and len(measured) == 3 and all(
+                    abs(got - want) <= 0.04 for got, want in zip(measured, expected)
+                ),
+            }
+        results[label] = {
+            "pass": ok and finite and active_units == [meters_per_unit]
+            and all(patch["pass"] for patch in patches.values()),
+            "rendered": ok,
+            "elapsed_ms": elapsed,
+            "error": error,
+            "finite": finite,
+            "authored_meters_per_unit": meters_per_unit,
+            "active_meters_per_unit": active_units,
+            "patches": patches,
+            "scene": str(scene),
+            "exr": str(exr),
+            "log": str(log_path),
+        }
+
+    max_rms = 0.01
+    diff = {}
+    if all(result["rendered"] for result in results.values()):
+        diff = oiio_diff_metrics(
+            exrs["meters"], exrs["centimeters"], out_dir / "cam_equisolid_scale_diff.exr",
+        )
+    passed = (all(result["pass"] for result in results.values())
+              and diff.get("rms_reported") and diff["rms_error"] <= max_rms)
+    return {
+        "name": "camera_fisheye_equisolid_stage_scale",
+        "status": "pass" if passed else "fail",
+        "max_rms": max_rms,
+        "stage_scales": results,
+        **diff,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package-dir", type=Path, default=Path(__file__).resolve().parents[2] / "dist" / "h21")
@@ -548,8 +713,8 @@ def main() -> int:
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
-    scenes_dir = repo_root / "tests" / "usd_scenes" / "gate2_ablations"
-    out_dir = repo_root / "receipts" / "gate2_outputs"
+    out_dir = args.receipt.resolve().parent / "gate2_outputs"
+    scenes_dir = out_dir / "generated_scenes"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     checks: list[dict] = []
@@ -1864,6 +2029,10 @@ def Scope "Render"
         else:
             checks.append({"name": "camera_panoramic_fisheye", "status": "fail", "error": "render_failed"})
 
+        equisolid = check_equisolid_stage_scale(scenes_dir, out_dir, env)
+        checks.append(equisolid)
+        print(f"{equisolid['status'].upper()}: {equisolid['name']} rms={equisolid.get('rms_error')}")
+
         # 22. camera_rolling_shutter (moving vertical bar with rolling_shutter_type=top vs none)
         def build_rolling_scene(rs_type: str, rs_dur: float) -> str:
             return f"""#usda 1.0
@@ -1940,9 +2109,9 @@ def Scope "Render"
         else:
             checks.append({"name": "camera_rolling_shutter", "status": "fail", "error": "render_failed"})
 
-        # 23. vram_out_of_core_spill (causal ON vs OFF texture_limit downsampling ablation)
+        # 23. vram_texture_budget: vary the texture target and observe the native GPU allocation.
         import struct as _struct, zlib as _zlib
-        ooc_tex = out_dir / "ooc_hi_freq_512.png"
+        budget_tex = out_dir / "vram_checker_512.png"
         def _write_checker_png(path: Path, size: int = 512, cell: int = 4) -> None:
             raw = bytearray()
             for y in range(size):
@@ -1955,10 +2124,10 @@ def Scope "Render"
                 return _struct.pack(">I", len(data)) + tag + data + _struct.pack(">I", _zlib.crc32(tag + data) & 0xFFFFFFFF)
             ihdr = _struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
             path.write_bytes(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", _zlib.compress(bytes(raw), 6)) + _chunk(b"IEND", b""))
-        _write_checker_png(ooc_tex, 512, 4)
+        _write_checker_png(budget_tex, 512, 4)
 
-        def build_ooc_scene(ooc_on: bool, limit_mb: int) -> str:
-            tex_posix = ooc_tex.as_posix()
+        def build_texture_budget_scene(target_mb: int) -> str:
+            tex_posix = budget_tex.resolve().as_posix()
             return f"""#usda 1.0
 (
     defaultPrim = "World"
@@ -2018,43 +2187,79 @@ def Scope "Render"
     {{
         rel camera = </World/Camera>
         custom int cycles:samples = 8
-        custom bool cycles:out_of_core = {"true" if ooc_on else "false"}
-        custom int cycles:vram_limit_mb = {limit_mb}
+        custom int cycles:seed = 0
+        custom bool cycles:out_of_core = true
+        custom int cycles:vram_limit_mb = {target_mb}
     }}
 }}
 """
-        ooc_off_s = write_scene(scenes_dir / "vram_ooc_off.usda", build_ooc_scene(False, 0))
-        ooc_on_s = write_scene(scenes_dir / "vram_ooc_on.usda", build_ooc_scene(True, 256))
-        ooc_off_exr = out_dir / "vram_ooc_off.exr"
-        ooc_on_exr = out_dir / "vram_ooc_on.exr"
-        ooc_env = env.copy()
-        ooc_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
-        p_ooc_off = subprocess.run(
-            [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "256", "144", "-s", "/Render/rendersettings", "-o", str(ooc_off_exr), str(ooc_off_s)],
-            env=ooc_env, capture_output=True, text=True, timeout=120, check=False,
+        budget_env = env.copy()
+        budget_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
+        budget_env["CYCLES_LOGGING"] = "1"
+        budget_env["CYCLES_LOGGING_LEVEL"] = "debug"
+        budget_env.pop("CYCLES_TX_CACHE_DIR", None)
+        budget_env.pop("CYCLES_TX_CACHE_ENABLE", None)
+
+        def run_texture_budget(label: str, target_mb: int, texture_limit: int) -> tuple[Path, dict]:
+            stem = f"vram_texture_budget_{label}"
+            scene_path = write_scene(scenes_dir / f"{stem}.usda", build_texture_budget_scene(target_mb))
+            exr_path = out_dir / f"{stem}.exr"
+            exr_path.unlink(missing_ok=True)
+            proc = subprocess.run(
+                [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "256", "144",
+                 "-s", "/Render/rendersettings", "-o", str(exr_path), str(scene_path)],
+                env=budget_env, capture_output=True, text=True, timeout=120, check=False,
+            )
+            log = proc.stdout + "\n" + proc.stderr
+            log_path = out_dir / f"{stem}.log"
+            log_path.write_text(log, encoding="utf-8")
+            policy = (
+                f"event=vram_policy target_mb={target_mb} texture_limit={texture_limit} "
+                "auto_tile=0 host_fallback=backend_managed"
+            )
+            scales = re.findall(
+                r"Scaling image .*?vram_checker_512\S* by a factor of ([\d.]+)\.", log,
+            )
+            texture_bytes = [
+                int(size.replace(",", "")) for size in re.findall(
+                    r"Buffer allocate: tex_image, ([\d,]+) bytes\.[^\r\n]* in device memory", log,
+                )
+            ]
+            stats = oiio_stats(exr_path) if proc.returncode == 0 and exr_path.is_file() else {}
+            max_rgb = stats.get("max", [])[:3]
+            return exr_path, {
+                "returncode": proc.returncode,
+                "non_black": len(max_rgb) == 3 and max(max_rgb) > 0.05,
+                "max_rgb": max_rgb,
+                "policy_logged": policy in log,
+                "checker_scale_factors": [float(scale) for scale in scales],
+                "max_gpu_texture_payload_bytes": max(texture_bytes, default=0),
+                "log": str(log_path),
+            }
+
+        off_exr, budget_off = run_texture_budget("native", 0, 0)
+        on_exr, budget_on = run_texture_budget("limited", 256, 64)
+        has_beauties = budget_off["non_black"] and budget_on["non_black"]
+        diff = oiio_diff_metrics(on_exr, off_exr, out_dir / "vram_texture_budget_diff.exr") if has_beauties else {"rms_error": 0.0}
+        payload_on = budget_on["max_gpu_texture_payload_bytes"]
+        payload_off = budget_off["max_gpu_texture_payload_bytes"]
+        budget_ok = (
+            has_beauties and budget_on["policy_logged"] and budget_off["policy_logged"]
+            and 0.125 in budget_on["checker_scale_factors"] and not budget_off["checker_scale_factors"]
+            and payload_on > 0 and payload_on * 64 == payload_off
+            and diff["rms_error"] > 0.005
         )
-        p_ooc_on = subprocess.run(
-            [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "256", "144", "-s", "/Render/rendersettings", "-o", str(ooc_on_exr), str(ooc_on_s)],
-            env=ooc_env, capture_output=True, text=True, timeout=120, check=False,
-        )
-        st_ooc = oiio_stats(ooc_on_exr) if (p_ooc_on.returncode == 0 and ooc_on_exr.is_file()) else {}
-        ooc_log = (p_ooc_on.stdout or "") + "\n" + (p_ooc_on.stderr or "")
-        ooc_non_black = bool(st_ooc.get("max")) and max(st_ooc["max"][:3]) > 0.05
-        ooc_policy = ("texture_limit=64" in ooc_log.lower()) or ("vram_limit_mb=256" in ooc_log.lower())
-        d_ooc = oiio_diff_metrics(ooc_on_exr, ooc_off_exr, out_dir / "vram_ooc_diff.exr") if (p_ooc_off.returncode == 0 and p_ooc_on.returncode == 0 and ooc_off_exr.is_file() and ooc_on_exr.is_file()) else {"rms_error": 0.0}
-        ooc_ok = (p_ooc_off.returncode == 0 and p_ooc_on.returncode == 0 and ooc_non_black and ooc_policy and d_ooc["rms_error"] > 0.005)
         checks.append({
-            "name": "vram_out_of_core_spill",
-            "status": "pass" if ooc_ok else "fail",
-            "returncode_off": p_ooc_off.returncode,
-            "returncode_on": p_ooc_on.returncode,
-            "non_black": ooc_non_black,
-            "policy_logged": ooc_policy,
-            "rms_on_vs_off": d_ooc["rms_error"],
+            "name": "vram_texture_budget",
+            "status": "pass" if budget_ok else "fail",
+            "native": budget_off,
+            "limited": budget_on,
+            "rms_limited_vs_native": diff["rms_error"],
             "min_rms": 0.005,
-            "max_rgb": st_ooc.get("max"),
         })
-        print(f"{'PASS' if ooc_ok else 'FAIL'}: vram_out_of_core_spill rc={p_ooc_on.returncode} non_black={ooc_non_black} policy={ooc_policy} rms={d_ooc['rms_error']:.6f} (min=0.005)")
+        print(f"{'PASS' if budget_ok else 'FAIL'}: vram_texture_budget "
+              f"non_black={has_beauties} bytes={payload_on}/{payload_off} "
+              f"rms={diff['rms_error']:.6f} (min=0.005)")
 
     failed = [c for c in checks if c["status"] != "pass"]
     report = {

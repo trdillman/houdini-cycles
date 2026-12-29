@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Build a hash-manifested versioned release ZIP from a staged Houdini package."""
+"""Build a versioned release ZIP from a verified staged Houdini package."""
 
 from __future__ import annotations
 
@@ -9,71 +9,57 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 import zipfile
 
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest().upper()
-
-
-def git_value(repo_root: Path, *args: str) -> str:
-    proc = subprocess.run(
-        ["git", "-C", str(repo_root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return proc.stdout.strip() if proc.returncode == 0 else "unknown"
+from package_provenance import (
+    PACKAGE_MANIFEST,
+    ProvenanceError,
+    require_current_sources,
+    sha256_file,
+    sha256_stream,
+    verify_staged_package,
+    write_if_changed,
+)
 
 
-def main() -> int:
-    repo_root = Path(__file__).resolve().parents[2]
-    parser = argparse.ArgumentParser(description="Build versioned release ZIP for Cycles for Houdini")
-    parser.add_argument("--package-dir", type=Path, default=repo_root / "dist" / "h21")
-    parser.add_argument("--receipts-dir", type=Path, default=repo_root / "receipts")
-    parser.add_argument("--out-dir", type=Path, default=repo_root / "dist" / "releases")
-    parser.add_argument("--version", default="0.2.0")
-    parser.add_argument("--houdini-version", default="h21.0")
-    parser.add_argument("--platform", default="win64-optix")
-    args = parser.parse_args()
+def matching_receipts(directory: Path, git_head: str, package_sha256: str) -> dict[str, bytes]:
+    receipts = {}
+    for name in ("gate_abi_audit.json", "gate_1.json", "gate_2.json", "gate_3.json"):
+        path = directory / name
+        if not path.is_file():
+            continue
+        contents = path.read_bytes()
+        try:
+            receipt = json.loads(contents)
+        except ValueError:
+            continue
+        if (
+            isinstance(receipt, dict)
+            and receipt.get("git_head") == git_head
+            and str(receipt.get("package_manifest_sha256", "")).upper() == package_sha256
+        ):
+            receipts[name] = contents
+    return receipts
 
-    package_dir = args.package_dir.resolve()
-    if not (package_dir / "cycles.json").is_file() or not (package_dir / "cycles").is_dir():
-        print(f"ERROR: staged package incomplete at {package_dir}", file=sys.stderr)
-        return 1
 
-    git_head = git_value(repo_root, "rev-parse", "HEAD")
-    short_sha = git_value(repo_root, "rev-parse", "--short", "HEAD")
-    git_dirty = bool(git_value(repo_root, "status", "--porcelain"))
+def build_release(args: argparse.Namespace) -> dict:
+    package, paths, package_bytes = verify_staged_package(args.repo_root, args.package_dir)
+    build = package["build"]
+    source = build["source"]
+    git_head = source["git_head"]
+    short_sha = git_head[:12]
+    package_sha256 = hashlib.sha256(package_bytes).hexdigest().upper()
+    receipts = matching_receipts(args.receipts_dir, git_head, package_sha256)
 
-    files: list[tuple[Path, str]] = []
-    files.append((package_dir / "cycles.json", "cycles.json"))
-    for p in sorted((package_dir / "cycles").rglob("*")):
-        if p.is_file():
-            rel = p.relative_to(package_dir).as_posix()
-            files.append((p, rel))
-
-    receipts_included: list[str] = []
-    if args.receipts_dir.is_dir():
-        for name in ("gate_abi_audit.json", "gate_1.json", "gate_2.json", "gate_3.json", "gate_clean_install.json", "gate_4.json"):
-            rp = args.receipts_dir / name
-            if rp.is_file():
-                files.append((rp, f"receipts/{name}"))
-                receipts_included.append(name)
-
-    entries: list[dict] = []
-    sha_lines: list[str] = []
-    for src, arcname in files:
-        digest = sha256_file(src)
-        entries.append({"path": arcname, "size_bytes": src.stat().st_size, "sha256": digest})
-        sha_lines.append(f"{digest}  {arcname}")
-
+    entries = [{"path": relative, **package["files"][relative]} for relative in paths if relative != PACKAGE_MANIFEST]
+    entries.append({"path": PACKAGE_MANIFEST, "size_bytes": len(package_bytes), "sha256": package_sha256})
+    entries.extend({
+        "path": f"receipts/{name}",
+        "size_bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest().upper(),
+    } for name, data in receipts.items())
     manifest = {
         "name": "cycles-for-houdini",
         "version": args.version,
@@ -81,52 +67,81 @@ def main() -> int:
         "platform": args.platform,
         "git_head": git_head,
         "git_short_sha": short_sha,
-        "git_dirty": git_dirty,
+        "git_dirty": source["git_dirty"],
+        "build": build,
+        "package_manifest_sha256": package_sha256,
         "built_at_utc": datetime.now(timezone.utc).isoformat(),
-        "receipts_included": receipts_included,
+        "receipts_included": list(receipts),
         "file_count": len(entries),
         "files": entries,
     }
     manifest_bytes = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
-    sums_bytes = ("\n".join(sha_lines) + "\n").encode("utf-8")
+    sums_bytes = "".join(f"{entry['sha256']}  {entry['path']}\n" for entry in entries).encode("utf-8")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     zip_name = f"cycles-for-houdini-{args.version}-{args.houdini_version}-{args.platform}-{short_sha}.zip"
     zip_path = args.out_dir / zip_name
-    if zip_path.exists():
-        zip_path.unlink()
+    with NamedTemporaryFile(dir=args.out_dir, suffix=".tmp", delete=False) as stream:
+        pending = Path(stream.name)
+    try:
+        with zipfile.ZipFile(pending, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            for relative, path in paths.items():
+                if relative != PACKAGE_MANIFEST:
+                    archive.write(path, relative)
+            archive.writestr(PACKAGE_MANIFEST, package_bytes)
+            for name, data in receipts.items():
+                archive.writestr(f"receipts/{name}", data)
+            archive.writestr("release_manifest.json", manifest_bytes)
+            archive.writestr("SHA256SUMS.txt", sums_bytes)
 
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for src, arcname in files:
-            zf.write(src, arcname)
-        zf.writestr("release_manifest.json", manifest_bytes)
-        zf.writestr("SHA256SUMS.txt", sums_bytes)
+        with zipfile.ZipFile(pending) as archive:
+            if archive.read("release_manifest.json") != manifest_bytes or archive.read("SHA256SUMS.txt") != sums_bytes:
+                raise ProvenanceError("Release ZIP metadata differs from the verified manifest")
+            for entry in entries:
+                with archive.open(entry["path"]) as member:
+                    if sha256_stream(member) != entry["sha256"]:
+                        raise ProvenanceError(f"Release ZIP hash mismatch for {entry['path']}")
+        require_current_sources(args.repo_root, build)
+        zip_sha = sha256_file(pending)
+        pending.replace(zip_path)
+    finally:
+        pending.unlink(missing_ok=True)
 
-    # Verify archive integrity by re-reading and comparing SHA-256 of every listed entry.
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        bad = zf.testzip()
-        if bad is not None:
-            print(f"ERROR: corrupt entry in zip: {bad}", file=sys.stderr)
-            return 1
-        for entry in entries:
-            h = hashlib.sha256(zf.read(entry["path"])).hexdigest().upper()
-            if h != entry["sha256"]:
-                print(f"ERROR: hash mismatch for {entry['path']}", file=sys.stderr)
-                return 1
-
-    zip_sha = sha256_file(zip_path)
-    (args.out_dir / "release_manifest.json").write_bytes(manifest_bytes)
-    (args.out_dir / "SHA256SUMS.txt").write_text(f"{zip_sha}  {zip_name}\n", encoding="utf-8")
-    summary = {
+    write_if_changed(args.out_dir / "release_manifest.json", manifest_bytes)
+    write_if_changed(args.out_dir / "SHA256SUMS.txt", f"{zip_sha}  {zip_name}\n".encode("utf-8"))
+    return {
         "status": "pass",
         "zip_path": str(zip_path.resolve()),
         "zip_size_bytes": zip_path.stat().st_size,
         "zip_sha256": zip_sha,
         "file_count": len(entries),
-        "receipts_included": receipts_included,
+        "receipts_included": list(receipts),
         "git_head": git_head,
-        "git_dirty": git_dirty,
+        "git_dirty": source["git_dirty"],
+        "engine_git_head": build["engine"]["git_head"],
+        "engine_git_dirty": build["engine"]["git_dirty"],
+        "package_manifest_sha256": package_sha256,
     }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--package-dir", type=Path)
+    parser.add_argument("--receipts-dir", type=Path)
+    parser.add_argument("--out-dir", type=Path)
+    parser.add_argument("--version", default="0.2.0")
+    parser.add_argument("--houdini-version", default="h21.0")
+    parser.add_argument("--platform", default="win64-optix")
+    args = parser.parse_args()
+    args.package_dir = args.package_dir or args.repo_root / "dist" / "h21"
+    args.receipts_dir = args.receipts_dir or args.repo_root / "receipts"
+    args.out_dir = args.out_dir or args.repo_root / "dist" / "releases"
+    try:
+        summary = build_release(args)
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(summary, indent=2))
     return 0
 
