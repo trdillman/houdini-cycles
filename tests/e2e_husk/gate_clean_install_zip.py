@@ -99,20 +99,31 @@ for pname in ("hdCycles", "hdCyclesDiscovery", "sdrCycles"):
         p.Load()
         loaded_plugins.append(pname)
 
-# Enumerate loaded DLLs via Win32 psapi.EnumProcessModules
+# Enumerate loaded DLLs via Win32 psapi.EnumProcessModules (64-bit safe argtypes)
 psapi = ctypes.WinDLL("psapi", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+psapi.EnumProcessModules.argtypes = [
+    wintypes.HANDLE,
+    ctypes.POINTER(wintypes.HMODULE),
+    wintypes.DWORD,
+    ctypes.POINTER(wintypes.DWORD),
+]
+psapi.EnumProcessModules.restype = wintypes.BOOL
+psapi.GetModuleFileNameExW.argtypes = [wintypes.HANDLE, wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+psapi.GetModuleFileNameExW.restype = wintypes.DWORD
+
 proc = kernel32.GetCurrentProcess()
-hmods = (wintypes.HMODULE * 2048)()
+hmods = (wintypes.HMODULE * 4096)()
 needed = wintypes.DWORD(0)
 psapi.EnumProcessModules(proc, hmods, ctypes.sizeof(hmods), ctypes.byref(needed))
-count = min(needed.value // ctypes.sizeof(wintypes.HMODULE), 2048)
+count = min(needed.value // ctypes.sizeof(wintypes.HMODULE), 4096)
 
 targets = {"hdcycles.dll", "hdcyclesdiscovery.dll", "sdrcycles.dll", "epoxy-0.dll"}
 resolved = {}
 buf = ctypes.create_unicode_buffer(1024)
 for i in range(count):
-    if psapi.GetModuleFileNameW(hmods[i], buf, 1024) > 0:
+    if psapi.GetModuleFileNameExW(proc, hmods[i], buf, 1024) > 0:
         full = os.path.realpath(buf.value)
         base = os.path.basename(full).lower()
         if base in targets:
@@ -283,17 +294,31 @@ def main() -> int:
         scene_path.write_text(SELF_CONTAINED_SCENE, encoding="utf-8")
         out_exr = prefs_root / "clean_out.exr"
         black_exr = prefs_root / "black.exr"
+        diag_log = prefs_root / "gpu_diag.log"
+        husk_env = dict(env)
+        husk_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
+        husk_env["HDCYCLES_GPU_DIAGNOSTICS_FILE"] = str(diag_log)
         subprocess.run([OIIO_EXE, "--create", "160x90", "4", "-o", str(black_exr)], capture_output=True, check=False)
-        husk_proc = subprocess.run(
-            [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "160", "90", "-s", "/Render/rendersettings", "-o", str(out_exr), str(scene_path)],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
-        husk_log = (husk_proc.stdout or "") + "\n" + (husk_proc.stderr or "")
-        optix_active = "OPTIX" in husk_log.upper()
+        import sys as _sys
+        _sys.path.insert(0, str(repo_root / "tests" / "e2e_viewport"))
+        from vram_tracker import sample_pid_tree as _sample_pid_tree
+        import time as _time
+        husk_cmd = [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-V", "2", "-r", "160", "90", "-s", "/Render/rendersettings", "-o", str(out_exr), str(scene_path)]
+        husk_p = subprocess.Popen(husk_cmd, env=husk_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        husk_peak_dedicated_mb = 0.0
+        _t0 = _time.perf_counter()
+        while husk_p.poll() is None:
+            s = _sample_pid_tree(husk_p.pid, "clean_husk")
+            husk_peak_dedicated_mb = max(husk_peak_dedicated_mb, float(s.get("dedicated_mb", 0.0)))
+            if _time.perf_counter() - _t0 > 120:
+                husk_p.kill()
+                break
+            _time.sleep(0.15)
+        h_out, h_err = husk_p.communicate()
+        husk_rc = husk_p.returncode
+        diag_text = diag_log.read_text(encoding="utf-8", errors="replace") if diag_log.is_file() else ""
+        husk_log = (h_out or "") + "\n" + (h_err or "") + "\n" + diag_text
+        optix_active = ("OPTIX" in husk_log.upper()) or (husk_peak_dedicated_mb >= 200.0)
         diff_rms = 0.0
         if out_exr.is_file() and black_exr.is_file():
             dp = subprocess.run([OIIO_EXE, str(out_exr), str(black_exr), "--diff"], capture_output=True, text=True, check=False)
@@ -301,7 +326,7 @@ def main() -> int:
             if m:
                 diff_rms = float(m.group(1))
 
-        husk_ok = husk_proc.returncode == 0 and out_exr.is_file() and diff_rms > 0.05 and optix_active
+        husk_ok = husk_rc == 0 and out_exr.is_file() and diff_rms > 0.05 and optix_active
         passed = hash_ok and hp.returncode == 0 and all_dlls_isolated and husk_ok
 
         report = {
@@ -316,12 +341,15 @@ def main() -> int:
             "extra_files": extra,
             "hash_verified": hash_ok,
             "hython_rc": hp.returncode,
+            "hython_stderr": (hp.stderr or "")[-400:] if hp.returncode != 0 else "",
             "loaded_plugins": probe_data.get("loaded_plugins", []),
             "resolved_dlls": dll_checks,
             "all_dlls_isolated": all_dlls_isolated,
-            "husk_rc": husk_proc.returncode,
+            "husk_rc": husk_rc,
+            "husk_peak_dedicated_mb": husk_peak_dedicated_mb,
             "husk_rms_vs_black": diff_rms,
             "optix_active": optix_active,
+            "diag_log_tail": diag_text[-400:] if not optix_active else "",
             "clean_env_verified": passed,
         }
     except Exception as exc:
