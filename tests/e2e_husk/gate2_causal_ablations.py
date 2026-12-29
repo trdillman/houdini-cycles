@@ -1940,35 +1940,125 @@ def Scope "Render"
         else:
             checks.append({"name": "camera_rolling_shutter", "status": "fail", "error": "render_failed"})
 
-        # 23. vram_out_of_core_spill (tight cycles:vram_limit_mb + cycles:out_of_core=true)
-        ooc_scene = write_scene(
-            scenes_dir / "vram_ooc.usda",
-            build_cam_proj_scene(False).replace(
-                "custom int cycles:samples = 8",
-                "custom int cycles:samples = 8\n        custom bool cycles:out_of_core = true\n        custom int cycles:vram_limit_mb = 256",
-            ),
-        )
-        ooc_exr = out_dir / "vram_ooc.exr"
+        # 23. vram_out_of_core_spill (causal ON vs OFF texture_limit downsampling ablation)
+        import struct as _struct, zlib as _zlib
+        ooc_tex = out_dir / "ooc_hi_freq_512.png"
+        def _write_checker_png(path: Path, size: int = 512, cell: int = 4) -> None:
+            raw = bytearray()
+            for y in range(size):
+                raw.append(0)
+                cy = (y // cell) & 1
+                for x in range(size):
+                    v = 255 if (((x // cell) & 1) ^ cy) else 0
+                    raw.extend((v, 255 - v, v, 255))
+            def _chunk(tag: bytes, data: bytes) -> bytes:
+                return _struct.pack(">I", len(data)) + tag + data + _struct.pack(">I", _zlib.crc32(tag + data) & 0xFFFFFFFF)
+            ihdr = _struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+            path.write_bytes(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", _zlib.compress(bytes(raw), 6)) + _chunk(b"IEND", b""))
+        _write_checker_png(ooc_tex, 512, 4)
+
+        def build_ooc_scene(ooc_on: bool, limit_mb: int) -> str:
+            tex_posix = ooc_tex.as_posix()
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 2.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "M"
+        {{
+            token outputs:surface.connect = </World/Looks/M/P.outputs:surface>
+            def Shader "P"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:emissiveColor.connect = </World/Looks/M/Tex.outputs:rgb>
+                token outputs:surface
+            }}
+            def Shader "Tex"
+            {{
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @{tex_posix}@
+                float2 inputs:st.connect = </World/Looks/M/UV.outputs:result>
+                color3f outputs:rgb
+            }}
+            def Shader "UV"
+            {{
+                uniform token info:id = "UsdPrimvarReader_float2"
+                string inputs:varname = "st"
+                float2 outputs:result
+            }}
+        }}
+    }}
+    def Mesh "Quad" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.6, -0.9, 0), (1.6, -0.9, 0), (1.6, 0.9, 0), (-1.6, 0.9, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        rel material:binding = </World/Looks/M>
+    }}
+    def DomeLight "ZeroEnv"
+    {{
+        float inputs:intensity = 0.0
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+        custom bool cycles:out_of_core = {"true" if ooc_on else "false"}
+        custom int cycles:vram_limit_mb = {limit_mb}
+    }}
+}}
+"""
+        ooc_off_s = write_scene(scenes_dir / "vram_ooc_off.usda", build_ooc_scene(False, 0))
+        ooc_on_s = write_scene(scenes_dir / "vram_ooc_on.usda", build_ooc_scene(True, 256))
+        ooc_off_exr = out_dir / "vram_ooc_off.exr"
+        ooc_on_exr = out_dir / "vram_ooc_on.exr"
         ooc_env = env.copy()
         ooc_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
-        p_ooc = subprocess.run(
-            [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "256", "144", "-s", "/Render/rendersettings", "-o", str(ooc_exr), str(ooc_scene)],
+        p_ooc_off = subprocess.run(
+            [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "256", "144", "-s", "/Render/rendersettings", "-o", str(ooc_off_exr), str(ooc_off_s)],
             env=ooc_env, capture_output=True, text=True, timeout=120, check=False,
         )
-        st_ooc = oiio_stats(ooc_exr) if (p_ooc.returncode == 0 and ooc_exr.is_file()) else {}
-        ooc_log = (p_ooc.stdout or "") + "\n" + (p_ooc.stderr or "")
-        ooc_non_black = bool(st_ooc.get("max")) and max(st_ooc["max"]) > 0.05
-        ooc_policy = ("vram_limit" in ooc_log.lower()) or ("out_of_core" in ooc_log.lower()) or ("auto_tile" in ooc_log.lower()) or ("texture_limit" in ooc_log.lower())
-        ooc_ok = p_ooc.returncode == 0 and ooc_non_black and ooc_policy
+        p_ooc_on = subprocess.run(
+            [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "256", "144", "-s", "/Render/rendersettings", "-o", str(ooc_on_exr), str(ooc_on_s)],
+            env=ooc_env, capture_output=True, text=True, timeout=120, check=False,
+        )
+        st_ooc = oiio_stats(ooc_on_exr) if (p_ooc_on.returncode == 0 and ooc_on_exr.is_file()) else {}
+        ooc_log = (p_ooc_on.stdout or "") + "\n" + (p_ooc_on.stderr or "")
+        ooc_non_black = bool(st_ooc.get("max")) and max(st_ooc["max"][:3]) > 0.05
+        ooc_policy = ("texture_limit=64" in ooc_log.lower()) or ("vram_limit_mb=256" in ooc_log.lower())
+        d_ooc = oiio_diff_metrics(ooc_on_exr, ooc_off_exr, out_dir / "vram_ooc_diff.exr") if (p_ooc_off.returncode == 0 and p_ooc_on.returncode == 0 and ooc_off_exr.is_file() and ooc_on_exr.is_file()) else {"rms_error": 0.0}
+        ooc_ok = (p_ooc_off.returncode == 0 and p_ooc_on.returncode == 0 and ooc_non_black and ooc_policy and d_ooc["rms_error"] > 0.005)
         checks.append({
             "name": "vram_out_of_core_spill",
             "status": "pass" if ooc_ok else "fail",
-            "returncode": p_ooc.returncode,
+            "returncode_off": p_ooc_off.returncode,
+            "returncode_on": p_ooc_on.returncode,
             "non_black": ooc_non_black,
             "policy_logged": ooc_policy,
+            "rms_on_vs_off": d_ooc["rms_error"],
+            "min_rms": 0.005,
             "max_rgb": st_ooc.get("max"),
         })
-        print(f"{'PASS' if ooc_ok else 'FAIL'}: vram_out_of_core_spill rc={p_ooc.returncode} non_black={ooc_non_black} policy={ooc_policy}")
+        print(f"{'PASS' if ooc_ok else 'FAIL'}: vram_out_of_core_spill rc={p_ooc_on.returncode} non_black={ooc_non_black} policy={ooc_policy} rms={d_ooc['rms_error']:.6f} (min=0.005)")
 
     failed = [c for c in checks if c["status"] != "pass"]
     report = {

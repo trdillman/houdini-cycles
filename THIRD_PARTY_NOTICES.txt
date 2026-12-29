@@ -1,5 +1,5 @@
 THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
-Cycles for Houdini (v0.1.0, Windows x64, Houdini 21.0.440, CUDA 12.9 / OptiX 9.0)
+Cycles for Houdini (v0.2.0, Windows x64, Houdini 21.0.440, CUDA 12.9 / OptiX 9.0)
 
 This package bundles or links against the following third-party components.
 Their respective licenses and attributions are summarized below:

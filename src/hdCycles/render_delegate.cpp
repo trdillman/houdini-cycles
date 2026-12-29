@@ -1405,7 +1405,15 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
         // Keep use_auto_tile off in Hydra output driver mode (enabling auto-tile causes blank frames).
         session->params.use_auto_tile = false;
         session->params.tile_size = (_vramLimitMb <= 4096) ? 512 : 1024;
-        scene->params.texture_limit = (_vramLimitMb <= 4096) ? 2048 : 4096;
+        if (_vramLimitMb <= 512) {
+          scene->params.texture_limit = 64;
+        }
+        else if (_vramLimitMb <= 4096) {
+          scene->params.texture_limit = 2048;
+        }
+        else {
+          scene->params.texture_limit = 4096;
+        }
       }
       else {
         scene->params.texture_limit = 0;

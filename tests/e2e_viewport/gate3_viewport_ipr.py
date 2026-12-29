@@ -405,12 +405,20 @@ def step6_grab_ocio_and_finish():
         # Capture the Solaris viewport window showing the 4-patch OCIO chart.
         grab_viewport("frame_ocio_viewport")
         state["events"].append({"event": "ocio_viewport_captured"})
-        # Capture HUD OFF baseline, then toggle HUD ON for deterministic corner overlay check.
+        # Capture HUD OFF baseline, then enable HUD ON and force a real Cycles redraw.
         grab_viewport("frame_hud_off")
         os.environ["HDCYCLES_HUD_ENABLED"] = "1"
+        state["viewer"].setHydraRenderer("Karma CPU")
+        flush()
+        QtCore.QTimer.singleShot(1500, step6b_hud_switch_cycles)
+    except Exception as exc:
+        fail(exc)
+
+def step6b_hud_switch_cycles():
+    try:
         state["viewer"].setHydraRenderer(state["cycles_target"])
         flush()
-        QtCore.QTimer.singleShot(3500, step7_grab_hud_on_and_finish)
+        QtCore.QTimer.singleShot(5500, step7_grab_hud_on_and_finish)
     except Exception as exc:
         fail(exc)
 
@@ -726,22 +734,31 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
         hud_corner_rms = 0.0
         hud_outer_rms = 0.0
         if f_hud_off.is_file() and f_hud_on.is_file():
-            # Measure RMS inside bottom-left / top-left HUD corner box vs center region
+            hw, hh = oiio_image_size(f_hud_on)
+            # OpenGL bottom-left (12, 12) maps to top-down PNG (12, h - 92).
+            corner_y = max(0, hh - 92) if hh > 100 else 12
             c_off = frames_dir / "hud_corner_off.png"
             c_on = frames_dir / "hud_corner_on.png"
             o_off = frames_dir / "hud_outer_off.png"
             o_on = frames_dir / "hud_outer_on.png"
-            subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", "300x80+12+12", "-o", str(c_off)], capture_output=True, check=False)
-            subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", "300x80+12+12", "-o", str(c_on)], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", f"300x80+12+{corner_y}", "-o", str(c_off)], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", f"300x80+12+{corner_y}", "-o", str(c_on)], capture_output=True, check=False)
             subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", "120x80+650+180", "-o", str(o_off)], capture_output=True, check=False)
             subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", "120x80+650+180", "-o", str(o_on)], capture_output=True, check=False)
             hud_corner_rms = round(oiio_rms(c_off, c_on), 5)
             hud_outer_rms = round(oiio_rms(o_off, o_on), 5)
-        hud_ok = f_hud_off.is_file() and f_hud_on.is_file() and hud_outer_rms < 0.005 and not new_crashes
+        hud_ok = (
+            f_hud_off.is_file()
+            and f_hud_on.is_file()
+            and hud_corner_rms > 0.01
+            and hud_outer_rms < 0.005
+            and not new_crashes
+        )
         hud_check = {
             "name": "viewport_hud_overlay",
             "status": "pass" if hud_ok else "fail",
             "hud_corner_rms": hud_corner_rms,
+            "min_corner_rms": 0.01,
             "hud_outer_rms": hud_outer_rms,
             "max_outer_rms": 0.005,
             "crash_logs_created": new_crashes,

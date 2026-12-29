@@ -38,7 +38,7 @@ def main() -> int:
     parser.add_argument("--package-dir", type=Path, default=repo_root / "dist" / "h21")
     parser.add_argument("--receipts-dir", type=Path, default=repo_root / "receipts")
     parser.add_argument("--out-dir", type=Path, default=repo_root / "dist" / "releases")
-    parser.add_argument("--version", default="0.1.0")
+    parser.add_argument("--version", default="0.2.0")
     parser.add_argument("--houdini-version", default="h21.0")
     parser.add_argument("--platform", default="win64-optix")
     args = parser.parse_args()
@@ -61,7 +61,7 @@ def main() -> int:
 
     receipts_included: list[str] = []
     if args.receipts_dir.is_dir():
-        for name in ("gate_1.json", "gate_2.json", "gate_3.json", "gate_4.json"):
+        for name in ("gate_abi_audit.json", "gate_1.json", "gate_2.json", "gate_3.json", "gate_clean_install.json", "gate_4.json"):
             rp = args.receipts_dir / name
             if rp.is_file():
                 files.append((rp, f"receipts/{name}"))
@@ -115,6 +115,8 @@ def main() -> int:
                 return 1
 
     zip_sha = sha256_file(zip_path)
+    (args.out_dir / "release_manifest.json").write_bytes(manifest_bytes)
+    (args.out_dir / "SHA256SUMS.txt").write_text(f"{zip_sha}  {zip_name}\n", encoding="utf-8")
     summary = {
         "status": "pass",
         "zip_path": str(zip_path.resolve()),
