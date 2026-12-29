@@ -1,3 +1,4 @@
+#include <iostream>
 // SPDX-License-Identifier: Apache-2.0
 #include "scene_index_filters.h"
 
