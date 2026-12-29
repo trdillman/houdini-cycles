@@ -31,11 +31,12 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   PXR_NS::HdDirtyBits _PropagateDirtyBits(PXR_NS::HdDirtyBits bits) const override;
 
   void Populate(PXR_NS::HdSceneDelegate *sceneDelegate,
+                PXR_NS::HdRenderParam *renderParam,
                 PXR_NS::HdDirtyBits dirtyBits,
                 bool &rebuild) override;
 
   void PopulatePoints(PXR_NS::HdSceneDelegate *sceneDelegate,
-                      PXR_NS::HdRenderParam *renderParam = nullptr);
+                      PXR_NS::HdRenderParam *renderParam);
   void PopulateNormals(PXR_NS::HdSceneDelegate *sceneDelegate);
 
   void PopulatePrimvars(PXR_NS::HdSceneDelegate *sceneDelegate);

@@ -26,6 +26,7 @@ class HdCyclesVolume final : public HdCyclesGeometry<PXR_NS::HdVolume, CCL_NS::V
 
  private:
   void Populate(PXR_NS::HdSceneDelegate *sceneDelegate,
+                PXR_NS::HdRenderParam *renderParam,
                 PXR_NS::HdDirtyBits dirtyBits,
                 bool &rebuild) override;
 };

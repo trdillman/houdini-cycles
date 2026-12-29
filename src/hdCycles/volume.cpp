@@ -58,7 +58,10 @@ HdDirtyBits HdCyclesVolume::GetInitialDirtyBitsMask() const
   return bits;
 }
 
-void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
+void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate,
+                            HdRenderParam * /*renderParam*/,
+                            HdDirtyBits dirtyBits,
+                            bool &rebuild)
 {
   Scene *const scene = (Scene *)_geom->get_owner();
 

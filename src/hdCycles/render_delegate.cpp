@@ -27,6 +27,7 @@
 #include <pxr/imaging/hd/extComputation.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/renderSettings.h>
+#include <pxr/base/gf/vec2d.h>
 #include <pxr/imaging/hd/utils.h>
 #include <pxr/imaging/hgi/tokens.h>
 
@@ -425,6 +426,15 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
           static_cast<unsigned long long>(cyclesSession->GetSceneContentVersion()),
           device.c_str(),
           deviceId.c_str());
+    }
+
+    const VtValue &shutter = GetShutterInterval();
+    const bool hasShutter = eligible && IsValid() && shutter.IsHolding<GfVec2d>();
+    const GfVec2d interval = hasShutter ? shutter.UncheckedGet<GfVec2d>() : GfVec2d(0.0);
+    if (cyclesSession->SetRenderSettingsShutterInterval(
+            GetId(), hasShutter, interval[0], interval[1])) {
+      sceneDelegate->GetRenderIndex().GetChangeTracker().MarkAllRprimsDirty(
+          HdChangeTracker::DirtyPoints);
     }
 
     if (!eligible || !IsValid()) {

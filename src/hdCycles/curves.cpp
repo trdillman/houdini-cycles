@@ -148,7 +148,10 @@ HdDirtyBits HdCyclesCurves::_PropagateDirtyBits(HdDirtyBits bits) const
   return bits;
 }
 
-void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
+void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate,
+                            HdRenderParam * /*renderParam*/,
+                            HdDirtyBits dirtyBits,
+                            bool &rebuild)
 {
   if (HdChangeTracker::IsTopologyDirty(dirtyBits, GetId())) {
     PopulateTopology(sceneDelegate);

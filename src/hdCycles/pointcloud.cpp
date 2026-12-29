@@ -148,7 +148,10 @@ HdDirtyBits HdCyclesPoints::_PropagateDirtyBits(HdDirtyBits bits) const
   return bits;
 }
 
-void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
+void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate,
+                            HdRenderParam * /*renderParam*/,
+                            HdDirtyBits dirtyBits,
+                            bool &rebuild)
 {
   if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
     const size_t numPoints = _geom->num_points();

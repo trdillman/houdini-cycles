@@ -117,9 +117,7 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     if (!value.IsEmpty()) {
       _shutterClose = value.Get<double>();
     }
-    if (renderParam != nullptr) {
-      static_cast<HdCyclesSession *>(renderParam)->SetShutterInterval(_shutterOpen, _shutterClose);
-    }
+
   }
 
 #if PXR_VERSION >= 2102
@@ -330,8 +328,11 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     if (!value.IsEmpty()) {
       _shutterClose = value.Get<double>();
     }
-    if (renderParam != nullptr) {
-      static_cast<HdCyclesSession *>(renderParam)->SetShutterInterval(_shutterOpen, _shutterClose);
+    if (renderParam != nullptr &&
+        static_cast<HdCyclesSession *>(renderParam)->SetShutterInterval(_shutterOpen, _shutterClose)) {
+      // Camera-only edits must refresh mesh samples even when authored points are unchanged.
+      sceneDelegate->GetRenderIndex().GetChangeTracker().MarkAllRprimsDirty(
+          HdChangeTracker::DirtyPoints);
     }
 
     /*

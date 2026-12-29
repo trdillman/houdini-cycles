@@ -98,6 +98,46 @@ SceneLock::SceneLock(const HdRenderParam *renderParam)
 
 SceneLock::~SceneLock() = default;
 
+bool HdCyclesSession::SetShutterInterval(double shutterOpen, double shutterClose)
+{
+  const CCL_NS::thread_scoped_lock lock(_shutterMutex);
+  const bool changed = _renderSettingsShutterId.IsEmpty() &&
+                       (_shutterOpen != shutterOpen || _shutterClose != shutterClose);
+  _shutterOpen = shutterOpen;
+  _shutterClose = shutterClose;
+  return changed;
+}
+
+bool HdCyclesSession::SetRenderSettingsShutterInterval(const SdfPath &id,
+                                                      bool eligible,
+                                                      double shutterOpen,
+                                                      double shutterClose)
+{
+  const CCL_NS::thread_scoped_lock lock(_shutterMutex);
+  const bool hadSettings = !_renderSettingsShutterId.IsEmpty();
+  const double oldOpen = hadSettings ? _renderSettingsShutterOpen : _shutterOpen;
+  const double oldClose = hadSettings ? _renderSettingsShutterClose : _shutterClose;
+  if (eligible) {
+    _renderSettingsShutterId = id;
+    _renderSettingsShutterOpen = shutterOpen;
+    _renderSettingsShutterClose = shutterClose;
+  }
+  else if (_renderSettingsShutterId == id) {
+    _renderSettingsShutterId = SdfPath();
+  }
+  const bool hasSettings = !_renderSettingsShutterId.IsEmpty();
+  return oldOpen != (hasSettings ? _renderSettingsShutterOpen : _shutterOpen) ||
+         oldClose != (hasSettings ? _renderSettingsShutterClose : _shutterClose);
+}
+
+void HdCyclesSession::GetShutterInterval(double &shutterOpen, double &shutterClose) const
+{
+  const CCL_NS::thread_scoped_lock lock(_shutterMutex);
+  const bool hasSettings = !_renderSettingsShutterId.IsEmpty();
+  shutterOpen = hasSettings ? _renderSettingsShutterOpen : _shutterOpen;
+  shutterClose = hasSettings ? _renderSettingsShutterClose : _shutterClose;
+}
+
 SessionLifecycleLock::SessionLifecycleLock(const HdRenderParam *renderParam)
     : session(nullptr),
       renderSession(static_cast<const HdCyclesSession *>(renderParam)),

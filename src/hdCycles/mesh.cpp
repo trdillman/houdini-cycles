@@ -104,15 +104,20 @@ void PopulateMeshMotion(Mesh *mesh,
   }
 
   if (MeshMotionDiagnosticsEnabled()) {
+    float maxMotionSpan = 0.0f;
+    for (size_t i = 0; i < centerPoints.size(); ++i) {
+      maxMotionSpan = std::max(maxMotionSpan, (closePoints[i] - openPoints[i]).GetLength());
+    }
     std::fprintf(stderr,
                  "HDCYCLES_MESH_MOTION prim=%s sampled_steps=%zu cycles_steps=%u points=%zu "
-                 "open=%g close=%g\n",
+                 "open=%g close=%g max_motion_span=%g\n",
                  id.GetText(),
                  pointSamples.count,
                  kMeshMotionSteps,
                  centerPoints.size(),
                  openTime,
-                 closeTime);
+                 closeTime,
+                 maxMotionSpan);
   }
 }
 
@@ -267,14 +272,17 @@ HdDirtyBits HdCyclesMesh::_PropagateDirtyBits(HdDirtyBits bits) const
   return bits;
 }
 
-void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
+void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate,
+                            HdRenderParam *renderParam,
+                            HdDirtyBits dirtyBits,
+                            bool &rebuild)
 {
   if (HdChangeTracker::IsTopologyDirty(dirtyBits, GetId())) {
     PopulateTopology(sceneDelegate);
   }
 
   if (dirtyBits & HdChangeTracker::DirtyPoints) {
-    PopulatePoints(sceneDelegate, nullptr);
+    PopulatePoints(sceneDelegate, renderParam);
   }
 
   // Must happen after topology update, so that normals attribute size can be calculated
@@ -293,7 +301,7 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
             (_geom->subd_face_corners_is_modified());
 }
 
-void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam * /*renderParam*/)
+void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam *renderParam)
 {
   ResetMeshMotion(_geom);
 
@@ -332,7 +340,7 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam 
   }
 
   _geom->set_verts(pointsDataCycles);
-  PopulateMeshMotion(_geom, sceneDelegate, nullptr, GetId(), points);
+  PopulateMeshMotion(_geom, sceneDelegate, renderParam, GetId(), points);
 }
 
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
