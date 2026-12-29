@@ -778,7 +778,7 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   const int hudWidthLimit = std::min(pbo_size_.x - 2 * kViewportHudInset, kViewportHudMaxWidth);
   if (isBeauty && !hud_program_failed_ && _renderParam->IsViewportHudEnabled() &&
       IsViewportHudAllowed() && hudWidthLimit >= kViewportHudMinWidth &&
-      pbo_size_.y >= 180  // Leave space for the Solaris View menu.)
+      pbo_size_.y >= 180)  // Leave space for the Solaris View menu.
   {
     hudState = _renderParam->GetViewportHudState();
     hudLines = FormatViewportHudLines(hudState, hudWidthLimit);
