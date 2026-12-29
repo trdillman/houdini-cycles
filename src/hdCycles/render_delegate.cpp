@@ -875,6 +875,7 @@ HdRprim *HdCyclesDelegate::CreateRprim(const TfToken &typeId,
             VolumeDiagnosticsOpenVDBState());
   }
 
+  GpuDiagnosticsWrite("Cycles scene_index name=%s prim=%s type=%s\n", GetRendererDisplayName().c_str(), rprimId.GetText(), typeId.GetText());
   if (typeId == HdPrimTypeTokens->mesh) {
     return new HdCyclesMesh(rprimId
 #if PXR_VERSION < 2102

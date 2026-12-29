@@ -69,6 +69,7 @@ void HdCyclesSceneIndexFilter::_PrimsDirtied(
 HdSceneIndexBaseRefPtr HdCyclesSceneIndexPlugin::_AppendSceneIndex(
     const HdSceneIndexBaseRefPtr &inputScene,
     const HdContainerDataSourceHandle &inputArgs) {
+  if (std::getenv("HDCYCLES_GPU_DIAGNOSTICS")) std::fprintf(stderr, "Cycles scene_index appended\n");
   // Cycles consumes mesh Rprims. Ask Hydra to tessellate USD analytic
   // shapes, preserving prim paths, bindings and change notifications.
   const auto mesh = HdRetainedTypedSampledDataSource<TfToken>::New(
@@ -86,6 +87,7 @@ TF_REGISTRY_FUNCTION(TfType) {
 }
 
 TF_REGISTRY_FUNCTION(HdSceneIndexPlugin) {
+  if (std::getenv("HDCYCLES_GPU_DIAGNOSTICS")) std::fprintf(stderr, "Cycles scene_index registered\n");
   HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
       "Cycles",
       _tokens->sceneIndexPluginName,

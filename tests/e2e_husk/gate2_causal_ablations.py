@@ -706,6 +706,39 @@ def Scope "Render"
     }
 
 
+def check_analytic_shapes(scenes_dir: Path, out_dir: Path, env: dict[str, str]) -> dict:
+    # Reuse the orthographic chart camera and four emissive materials. Replace
+    # every mesh so a missing implicit-surface filter cannot pass on the floor.
+    chart = Path(__file__).resolve().parents[1] / "usd_scenes/gate2_ablations/ocio_chart.usda"
+    source = chart.read_text(encoding="utf-8")
+    body = source[:source.index('    def Mesh "Q0"')]
+    shapes = ("Sphere", "Cube", "Capsule", "Cylinder")
+    for index, shape in enumerate(shapes):
+        size = "double size = 0.6" if shape == "Cube" else "double radius = 0.3"
+        body += f'''    def {shape} "Shape{index}" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        {size}
+        double3 xformOp:translate = ({-1.35 + index * 0.9}, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/P{index}>
+    }}
+'''
+    body += source[source.index('    def DomeLight "ZeroEnv"'):]
+    scene = write_scene(scenes_dir / "analytic_shapes.usda", body)
+    exr = out_dir / "analytic_shapes.exr"
+    ok, _, log = render(scene, exr, env)
+    result = {"name": "analytic_shapes", "status": "fail"}
+    if not ok:
+        return dict(result, error=log[-500:])
+    colors = [oiio_stats(exr, f"8x8+{x}+41")["mean"][:3] for x in (22, 58, 94, 130)]
+    result["rgb"] = dict(zip(shapes, colors))
+    if all(len(c) == 3 and max(c) > 0.1 for c in colors) and all(
+        c[i] > 2 * max(c[:i] + c[i + 1:]) for i, c in enumerate(colors[:3])
+    ) and max(colors[3]) - min(colors[3]) < 0.03:
+        result["status"] = "pass"
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package-dir", type=Path, default=Path(__file__).resolve().parents[2] / "dist" / "h21")
@@ -2028,6 +2061,10 @@ def Scope "Render"
             print(f"{'PASS' if cp_ok else 'FAIL'}: camera_panoramic_fisheye rms={d_cp['rms_error']:.6f} rgb_ok={rgb_ok} (min=0.05)")
         else:
             checks.append({"name": "camera_panoramic_fisheye", "status": "fail", "error": "render_failed"})
+
+        shapes = check_analytic_shapes(scenes_dir, out_dir, env)
+        checks.append(shapes)
+        print(f"{shapes['status'].upper()}: analytic_shapes {shapes.get('rgb')}")
 
         equisolid = check_equisolid_stage_scale(scenes_dir, out_dir, env)
         checks.append(equisolid)
