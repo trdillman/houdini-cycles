@@ -25,4 +25,5 @@ __pycache__/
 *.exr
 *.png
 !tests/usd_scenes/**/*.png
+!docs/images/*.png
 houdini/otls/backup/

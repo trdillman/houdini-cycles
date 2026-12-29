@@ -2,6 +2,10 @@
 
 Apache 2.0 integration of the **Blender Cycles** path tracer for **Houdini 21.0 Solaris (USD Hydra 2)** and `husk`, built on a shared C++ `cycles_bridge` core with an optional preserved classic Direct HDK front-end.
 
+**[User Guide & Quick Start (with GUI Screenshots)](docs/USER_GUIDE.md)** | **[GitHub Releases (`v0.1.0`)](https://github.com/trdillman/houdini-cycles/releases/tag/v0.1.0)** | **[Technical Specification](docs/TECHNICAL_SPEC.md)**
+
+![Cycles for Houdini rendering live in Houdini 21.0 Solaris](docs/images/01_solaris_viewport_cycles.png)
+
 ## Supported Matrix (`v0.1.0`)
 
 | Platform | Houdini Build | GPU Backend | Status |
@@ -14,7 +18,7 @@ Apache 2.0 integration of the **Blender Cycles** path tracer for **Houdini 21.0 
 
 ## Download & Install (End Users)
 
-Download the self-contained Houdini package ZIP from [**GitHub Releases (`v0.1.0`)**](https://github.com/trdillman/houdini-cycles/releases/tag/v0.1.0) — no installer or modification to Houdini's installation directory is required.
+Download the self-contained Houdini package ZIP from [**GitHub Releases (`v0.1.0`)**](https://github.com/trdillman/houdini-cycles/releases/tag/v0.1.0) — no installer or modification to Houdini's installation directory is required. For a step-by-step walkthrough with GUI screenshots, see the [**User Guide & Quick Start**](docs/USER_GUIDE.md).
 
 1. **Verify SHA-256 and unblock the downloaded ZIP (PowerShell):**
    ```powershell
