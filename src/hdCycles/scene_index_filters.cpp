@@ -6,6 +6,7 @@
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/sceneIndexPluginRegistry.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hdsi/implicitSurfaceSceneIndex.h>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -68,7 +69,16 @@ void HdCyclesSceneIndexFilter::_PrimsDirtied(
 HdSceneIndexBaseRefPtr HdCyclesSceneIndexPlugin::_AppendSceneIndex(
     const HdSceneIndexBaseRefPtr &inputScene,
     const HdContainerDataSourceHandle &inputArgs) {
-  return HdCyclesSceneIndexFilter::New(inputScene, inputArgs);
+  // Cycles consumes mesh Rprims. Ask Hydra to tessellate USD analytic
+  // shapes, preserving prim paths, bindings and change notifications.
+  const auto mesh = HdRetainedTypedSampledDataSource<TfToken>::New(
+      HdsiImplicitSurfaceSceneIndexTokens->toMesh);
+  const auto modes = HdRetainedContainerDataSource::New(
+      HdPrimTypeTokens->capsule, mesh, HdPrimTypeTokens->cone, mesh,
+      HdPrimTypeTokens->cube, mesh, HdPrimTypeTokens->cylinder, mesh,
+      HdPrimTypeTokens->plane, mesh, HdPrimTypeTokens->sphere, mesh);
+  return HdCyclesSceneIndexFilter::New(
+      HdsiImplicitSurfaceSceneIndex::New(inputScene, modes), inputArgs);
 }
 
 TF_REGISTRY_FUNCTION(TfType) {

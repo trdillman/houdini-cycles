@@ -68,7 +68,6 @@ set(SRC_HD_CYCLES
   render_buffer.cpp
   render_delegate.cpp
   render_pass.cpp
-  scene_index_filters.cpp
   session.cpp
   viewport_hud.cpp
   volume.cpp
@@ -270,6 +269,7 @@ if(HOUDINI_CYCLES_BUILD_HYDRA)
   set(SRC_HD_CYCLES_PLUGIN
     plugin.h
     plugin.cpp
+    scene_index_filters.cpp
   )
   set(HdCyclesPluginName hdCycles)
   add_library(${HdCyclesPluginName} SHARED ${SRC_HD_CYCLES_PLUGIN})
