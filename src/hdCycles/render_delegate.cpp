@@ -1402,8 +1402,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     else if (keyString == "cycles:vram_limit_mb") {
       _vramLimitMb = std::max(0, VtValue::Cast<int>(value).GetWithDefault(_vramLimitMb));
       if (_vramLimitMb > 0) {
-        session->params.use_auto_tile = true;
-        session->params.tile_size = (_vramLimitMb <= 4096) ? 512 : 1024;
+        if (session->params.background) {
+          session->params.use_auto_tile = true;
+          session->params.tile_size = (_vramLimitMb <= 4096) ? 512 : 1024;
+        }
         scene->params.texture_limit = (_vramLimitMb <= 4096) ? 2048 : 4096;
       }
       else {

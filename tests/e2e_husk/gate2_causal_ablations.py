@@ -1871,7 +1871,11 @@ def Xform "World"
         float2 clippingRange = (0.1, 100)
         double shutter:open = -0.25
         double shutter:close = 0.25
-        double3 xformOp:translate = (0, 0, 5.0)
+        double3 xformOp:translate.timeSamples = {{
+            0: (-1.4, 0, 5.0),
+            1: (0.0, 0, 5.0),
+            2: (1.4, 0, 5.0),
+        }}
         uniform token[] xformOpOrder = ["xformOp:translate"]
         custom token cycles:camera:rolling_shutter_type = "{rs_type}"
         custom float cycles:camera:rolling_shutter_duration = {rs_dur}
@@ -1894,12 +1898,6 @@ def Xform "World"
         int[] faceVertexCounts = [4]
         int[] faceVertexIndices = [0, 1, 2, 3]
         point3f[] points = [(-0.25, -1.6, 0), (0.25, -1.6, 0), (0.25, 1.6, 0), (-0.25, 1.6, 0)]
-        double3 xformOp:translate.timeSamples = {{
-            0: (-1.4, 0, 0),
-            1: (0.0, 0, 0),
-            2: (1.4, 0, 0),
-        }}
-        uniform token[] xformOpOrder = ["xformOp:translate"]
         rel material:binding = </World/Looks/M>
     }}
     def DomeLight "ZeroEnv"

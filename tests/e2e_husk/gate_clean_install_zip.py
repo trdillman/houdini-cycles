@@ -339,7 +339,7 @@ def main() -> int:
         oslc_exe = extract_dir / "cycles" / "runtime_stage" / "bin" / "oslc.exe"
         oslc_ok = False
         if oslc_exe.is_file():
-            oslc_env = clean_env.copy()
+            oslc_env = dict(env)
             oslc_env["PATH"] = ";".join([
                 str(oslc_exe.parent),
                 str(Path(HUSK_EXE).parent),

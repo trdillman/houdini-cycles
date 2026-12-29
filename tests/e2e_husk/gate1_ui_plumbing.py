@@ -187,6 +187,7 @@ def run_inner() -> dict:
         record("osl_vop_dynamic_params", osl_ok, f"oso={oso_path} params={sorted(pnames)} err={osl_err}")
 
     # 6. Cycles Camera Settings LOP USD attributes & disable-when rules
+    stage = hou.node("/stage") or hou.node("/").createNode("lopnet", "stage")
     cam_node = stage.createNode("cycles::camerasettings::1.0", "cycles_cam")
     cam_node.parm("primpattern").set("/cameras/cam1")
     cam_node.parm("cycles_camera_type").set("perspective")
