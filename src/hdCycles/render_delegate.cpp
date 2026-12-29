@@ -377,7 +377,20 @@ std::string GetNamespacedSettingString(const VtDictionary &settings, const char 
 
 class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
  public:
-  explicit HdCyclesRenderSettingsProbe(const SdfPath &id) : HdRenderSettings(id) {}
+  HdCyclesRenderSettingsProbe(const SdfPath &id, std::atomic<size_t> &count)
+      : HdRenderSettings(id), _count(count)
+  {
+    if (!id.IsEmpty()) ++_count;
+  }
+
+  ~HdCyclesRenderSettingsProbe() override
+  {
+    if (!GetId().IsEmpty()) --_count;
+  }
+
+ private:
+  std::atomic<size_t> &_count;
+
 
  protected:
   void _Sync(HdSceneDelegate *sceneDelegate,
@@ -388,34 +401,24 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
     const std::string device = GetNamespacedSettingString(settings, "cycles:device");
     const std::string deviceId = GetNamespacedSettingString(settings, "cycles:device_id");
     auto *cyclesSession = static_cast<HdCyclesSession *>(renderParam);
-    SdfPath activeRenderSettingsPath;
-    const bool sceneIndexActive =
-        HdUtils::HasActiveRenderSettingsPrim(
-            sceneDelegate->GetRenderIndex().GetTerminalSceneIndex(), &activeRenderSettingsPath) &&
-        activeRenderSettingsPath == GetId();
-    const bool active = IsActive() || sceneIndexActive;
-    const SdfPathVector renderSettingsPrimIds =
-        sceneDelegate->GetRenderIndex().GetBprimSubtree(
-            HdPrimTypeTokens->renderSettings, SdfPath::AbsoluteRootPath());
-    const bool soleRenderSettingsPrim =
-        renderSettingsPrimIds.size() == 1 && renderSettingsPrimIds.front() == GetId();
+    // Solaris may mutate the scene index during parallel Bprim sync. Never
+    // traverse it here. Use Hydra's synced active flag and delegate-local count.
+    const bool active = IsActive();
+    const size_t count = _count.load();
     const bool solePrimFallback =
-        soleRenderSettingsPrim && !GetId().IsEmpty() && IsValid() && !device.empty() && !active;
+        count == 1 && !GetId().IsEmpty() && IsValid() && !active;
     const bool eligible = active || solePrimFallback;
     if (GpuDiagnosticsEnabled()) {
       GpuDiagnosticsWrite(
           "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=render_settings_sync id=%s eligible=%s "
           "active=%s sole_prim_fallback=%s render_settings_prim_count=%zu "
-          "legacy_active=%s scene_index_active=%s active_path=%s valid=%s settings=%zu "
+          "valid=%s settings=%zu "
           "dirty=%u scene_content=%llu device=%s device_id=%s\n",
           GetId().GetText(),
           eligible ? "true" : "false",
           active ? "true" : "false",
           solePrimFallback ? "true" : "false",
-          renderSettingsPrimIds.size(),
-          IsActive() ? "true" : "false",
-          sceneIndexActive ? "true" : "false",
-          activeRenderSettingsPath.GetText(),
+          count,
           IsValid() ? "true" : "false",
           settings.size(),
           static_cast<unsigned int>(*dirtyBits),
@@ -996,7 +999,7 @@ HdBprim *HdCyclesDelegate::CreateBprim(const TfToken &typeId, const SdfPath &bpr
     return new HdCyclesRenderBuffer(bprimId, IsDisplaySupported() ? _hgi : nullptr);
   }
   if (typeId == HdPrimTypeTokens->renderSettings) {
-    return new HdCyclesRenderSettingsProbe(bprimId);
+    return new HdCyclesRenderSettingsProbe(bprimId, _settingsCount);
   }
 #ifdef WITH_OPENVDB
   if (typeId == _tokens->openvdbAsset) {
