@@ -811,16 +811,24 @@ def Scope "Render"
     # Render wide, narrow and closed shutters from the same authored geometry samples.
     # The two nonzero intervals bracket the same frame and differ by exactly 4x.
     motion_env = dict(env, HDCYCLES_MESH_MOTION_DIAGNOSTICS="1")
-    cases = {"wide": (-0.25, 0.25), "narrow": (-0.0625, 0.0625), "off": (0.0, 0.0)}
+    cases = {"wide": (-0.25, 0.25), "narrow": (-0.0625, 0.0625), "off": (0.0, 0.0),
+             "narrow_other_camera": (-0.0625, 0.0625)}
     results = {}
     outputs = {}
     for label, (shutter_open, shutter_close) in cases.items():
-        scene = write_scene(
-            scenes_dir / f"deform_mb_{label}.usda",
-            deform_usda.replace("double shutter:open = -0.25", f"double shutter:open = {shutter_open}").replace(
-                "double shutter:close = 0.25", f"double shutter:close = {shutter_close}"
-            ),
+        body = deform_usda.replace("double shutter:open = -0.25", f"double shutter:open = {shutter_open}").replace(
+            "double shutter:close = 0.25", f"double shutter:close = {shutter_close}"
         )
+        if label == "narrow_other_camera":
+            body = body.replace('    def Scope "Looks"', '''    def Camera "ZUnusedCamera"
+    {
+        double shutter:open = -0.5
+        double shutter:close = 0.5
+        double3 xformOp:translate = (0, 0.5, 5.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Looks"''')
+        scene = write_scene(scenes_dir / f"deform_mb_{label}.usda", body)
         output = out_dir / f"deform_mb_{label}.exr"
         log_path = out_dir / f"deform_mb_{label}.log"
         ok, elapsed, error = render(
@@ -834,11 +842,11 @@ def Scope "Render"
         )
         samples = [[float(value) for value in match] for match in matches]
         expected_span = 2.4 * (shutter_close - shutter_open)
+        # Mesh sync can log provisional samples before the render pass selects the camera.
+        # The final mesh upload must match the selected shutter.
         interval_ok = label == "off" or (bool(samples) and all(
-            math.isclose(a, shutter_open, abs_tol=1e-5)
-            and math.isclose(b, shutter_close, abs_tol=1e-5)
-            and math.isclose(span, expected_span, rel_tol=1e-4, abs_tol=1e-5)
-            for a, b, span in samples
+            math.isclose(actual, expected, rel_tol=1e-4, abs_tol=1e-5)
+            for actual, expected in zip(samples[-1], (shutter_open, shutter_close, expected_span))
         ))
         stats = oiio_stats(output) if ok else {}
         rgb = stats.get("max", [])[:3]

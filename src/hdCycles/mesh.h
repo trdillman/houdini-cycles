@@ -27,6 +27,11 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
 
   void Finalize(PXR_NS::HdRenderParam *renderParam) override;
 
+  // Called after camera selection, while the Cycles scene is locked.
+  void RefreshMotionForShutter(PXR_NS::HdSceneDelegate *sceneDelegate,
+                               double shutterOpen, double shutterClose,
+                               CCL_NS::Scene *scene) const;
+
  private:
   PXR_NS::HdDirtyBits _PropagateDirtyBits(PXR_NS::HdDirtyBits bits) const override;
 
@@ -43,6 +48,8 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
 
   void PopulateTopology(PXR_NS::HdSceneDelegate *sceneDelegate);
 
+  mutable double _sampledShutterOpen = 0.0;
+  mutable double _sampledShutterClose = 0.0;
   PXR_NS::HdMeshUtil _util;
   PXR_NS::HdMeshTopology _topology;
   PXR_NS::VtIntArray _primitiveParams;

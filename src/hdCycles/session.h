@@ -81,14 +81,26 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _stageMetersPerUnit = stageMetersPerUnit;
   }
 
-  // Render settings supply the active render's shutter where Hydra exposes it.
-  // Camera sync is the fallback for clients without a render settings prim.
-  bool SetShutterInterval(double shutterOpen, double shutterClose);
-  bool SetRenderSettingsShutterInterval(const PXR_NS::SdfPath &id,
-                                        bool eligible,
-                                        double shutterOpen,
-                                        double shutterClose);
-  void GetShutterInterval(double &shutterOpen, double &shutterClose) const;
+  // Only the executing render pass selects the active camera. Sprim sync
+  // order is unrelated to camera selection and can race mesh sampling.
+  bool SetShutterInterval(double shutterOpen, double shutterClose)
+  {
+    const CCL_NS::thread_scoped_lock lock(_shutterMutex);
+    const bool changed = _shutterOpen != shutterOpen || _shutterClose != shutterClose;
+    _shutterOpen = shutterOpen;
+    _shutterClose = shutterClose;
+    return changed;
+  }
+
+  void GetShutterInterval(double &shutterOpen, double &shutterClose) const
+  {
+    const CCL_NS::thread_scoped_lock lock(_shutterMutex);
+    shutterOpen = _shutterOpen;
+    shutterClose = _shutterClose;
+  }
+
+  void TagMeshMotionChanged() { ++_meshMotionVersion; }
+  uint64_t GetMeshMotionVersion() const { return _meshMotionVersion.load(); }
 
   CCL_NS::thread_scoped_lock LockDisplayAovBinding() const
   {
@@ -135,11 +147,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   mutable CCL_NS::thread_mutex _sessionMutex;
   double _stageMetersPerUnit = 0.01;
   mutable CCL_NS::thread_mutex _shutterMutex;
+  std::atomic<uint64_t> _meshMotionVersion{0};
   double _shutterOpen = 0.0;
   double _shutterClose = 0.0;
-  PXR_NS::SdfPath _renderSettingsShutterId;
-  double _renderSettingsShutterOpen = 0.0;
-  double _renderSettingsShutterClose = 0.0;
   std::atomic<uint64_t> _sceneContentVersion{0};
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   mutable CCL_NS::thread_mutex _displayAovBindingMutex;
