@@ -48,6 +48,7 @@ set(SRC_HD_CYCLES_HEADERS
   session.h
   usd_texture_colorspace.h
   volume.h
+  viewport_hud.h
 )
 
 set(SRC_HD_CYCLES
@@ -69,6 +70,7 @@ set(SRC_HD_CYCLES
   render_pass.cpp
   scene_index_filters.cpp
   session.cpp
+  viewport_hud.cpp
   volume.cpp
 )
 

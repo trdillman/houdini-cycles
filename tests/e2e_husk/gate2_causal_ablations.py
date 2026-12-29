@@ -1780,6 +1780,184 @@ def Scope "Render"
         })
         print(f"{'PASS' if osl_ok else 'FAIL'}: osl_live_shader oso={oso_count} miss={miss_r1} hit={hit_r2} rms={d_osl['rms_error']:.4f} freq_rms={d_freq['rms_error']:.4f} mag={mag} warn={warn_brk}")
 
+        # 21. camera_panoramic_fisheye (perspective vs panoramic fisheye_equidistant)
+        def build_cam_proj_scene(is_pano: bool) -> str:
+            cam_attrs = (
+                'custom token cycles:camera:type = "panoramic"\n        custom token cycles:camera:panorama_type = "fisheye_equidistant"\n        custom float cycles:camera:fisheye_fov = 220.0'
+                if is_pano
+                else 'custom token cycles:camera:type = "perspective"'
+            )
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 3.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        {cam_attrs}
+    }}
+    def Scope "Looks"
+    {{
+        def Material "M"
+        {{
+            token outputs:surface.connect = </World/Looks/M/P.outputs:surface>
+            def Shader "P"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.85, 0.3, 0.15)
+                token outputs:surface
+            }}
+        }}
+    }}
+    def Cube "Box" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        double size = 1.6
+        rel material:binding = </World/Looks/M>
+    }}
+    def DomeLight "Env"
+    {{
+        float inputs:intensity = 1.8
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+    }}
+}}
+"""
+        cp_persp = write_scene(scenes_dir / "cam_persp.usda", build_cam_proj_scene(False))
+        cp_pano = write_scene(scenes_dir / "cam_pano.usda", build_cam_proj_scene(True))
+        ok_cp1, _, _ = render(cp_persp, out_dir / "cam_persp.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        ok_cp2, _, _ = render(cp_pano, out_dir / "cam_pano.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        if ok_cp1 and ok_cp2:
+            d_cp = oiio_diff_metrics(out_dir / "cam_pano.exr", out_dir / "cam_persp.exr", out_dir / "cam_pano_diff.exr")
+            cp_ok = d_cp["rms_error"] > 0.05
+            checks.append({"name": "camera_panoramic_fisheye", "status": "pass" if cp_ok else "fail", "rms_error": d_cp["rms_error"], "min_rms": 0.05})
+            print(f"{'PASS' if cp_ok else 'FAIL'}: camera_panoramic_fisheye rms={d_cp['rms_error']:.6f} (min=0.05)")
+        else:
+            checks.append({"name": "camera_panoramic_fisheye", "status": "fail", "error": "render_failed"})
+
+        # 22. camera_rolling_shutter (moving vertical bar with rolling_shutter_type=top vs none)
+        def build_rolling_scene(rs_type: str, rs_dur: float) -> str:
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    startTimeCode = 0
+    endTimeCode = 2
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = -0.25
+        double shutter:close = 0.25
+        double3 xformOp:translate = (0, 0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom token cycles:camera:rolling_shutter_type = "{rs_type}"
+        custom float cycles:camera:rolling_shutter_duration = {rs_dur}
+    }}
+    def Scope "Looks"
+    {{
+        def Material "M"
+        {{
+            token outputs:surface.connect = </World/Looks/M/P.outputs:surface>
+            def Shader "P"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:emissiveColor = (1.0, 1.0, 1.0)
+                token outputs:surface
+            }}
+        }}
+    }}
+    def Mesh "Bar" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.25, -1.6, 0), (0.25, -1.6, 0), (0.25, 1.6, 0), (-0.25, 1.6, 0)]
+        double3 xformOp:translate.timeSamples = {{
+            0: (-1.4, 0, 0),
+            1: (0.0, 0, 0),
+            2: (1.4, 0, 0),
+        }}
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/M>
+    }}
+    def DomeLight "ZeroEnv"
+    {{
+        float inputs:intensity = 0.0
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 16
+    }}
+}}
+"""
+        rs_off = write_scene(scenes_dir / "cam_rs_off.usda", build_rolling_scene("none", 0.0))
+        rs_on = write_scene(scenes_dir / "cam_rs_on.usda", build_rolling_scene("top", 0.8))
+        ok_rs1, _, _ = render(rs_off, out_dir / "cam_rs_off.exr", env, extra_args=["-s", "/Render/rendersettings", "-f", "1"])
+        ok_rs2, _, _ = render(rs_on, out_dir / "cam_rs_on.exr", env, extra_args=["-s", "/Render/rendersettings", "-f", "1"])
+        if ok_rs1 and ok_rs2:
+            d_rs = oiio_diff_metrics(out_dir / "cam_rs_on.exr", out_dir / "cam_rs_off.exr", out_dir / "cam_rs_diff.exr")
+            rs_ok = d_rs["rms_error"] > 0.02
+            checks.append({"name": "camera_rolling_shutter", "status": "pass" if rs_ok else "fail", "rms_error": d_rs["rms_error"], "min_rms": 0.02})
+            print(f"{'PASS' if rs_ok else 'FAIL'}: camera_rolling_shutter rms={d_rs['rms_error']:.6f} (min=0.02)")
+        else:
+            checks.append({"name": "camera_rolling_shutter", "status": "fail", "error": "render_failed"})
+
+        # 23. vram_out_of_core_spill (tight cycles:vram_limit_mb + cycles:out_of_core=true)
+        ooc_scene = write_scene(
+            scenes_dir / "vram_ooc.usda",
+            build_cam_proj_scene(False).replace(
+                "custom int cycles:samples = 8",
+                "custom int cycles:samples = 8\n        custom bool cycles:out_of_core = true\n        custom int cycles:vram_limit_mb = 256",
+            ),
+        )
+        ooc_exr = out_dir / "vram_ooc.exr"
+        ooc_env = env.copy()
+        ooc_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
+        p_ooc = subprocess.run(
+            [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "256", "144", "-s", "/Render/rendersettings", "-o", str(ooc_exr), str(ooc_scene)],
+            env=ooc_env, capture_output=True, text=True, timeout=120, check=False,
+        )
+        st_ooc = oiio_stats(ooc_exr) if (p_ooc.returncode == 0 and ooc_exr.is_file()) else {}
+        ooc_log = (p_ooc.stdout or "") + "\n" + (p_ooc.stderr or "")
+        ooc_non_black = bool(st_ooc.get("max")) and max(st_ooc["max"]) > 0.05
+        ooc_policy = ("vram_limit" in ooc_log.lower()) or ("out_of_core" in ooc_log.lower()) or ("auto_tile" in ooc_log.lower()) or ("texture_limit" in ooc_log.lower())
+        ooc_ok = p_ooc.returncode == 0 and ooc_non_black and ooc_policy
+        checks.append({
+            "name": "vram_out_of_core_spill",
+            "status": "pass" if ooc_ok else "fail",
+            "returncode": p_ooc.returncode,
+            "non_black": ooc_non_black,
+            "policy_logged": ooc_policy,
+            "max_rgb": st_ooc.get("max"),
+        })
+        print(f"{'PASS' if ooc_ok else 'FAIL'}: vram_out_of_core_spill rc={p_ooc.returncode} non_black={ooc_non_black} policy={ooc_policy}")
+
     failed = [c for c in checks if c["status"] != "pass"]
     report = {
         "gate": "gate_2_causal_ablations",

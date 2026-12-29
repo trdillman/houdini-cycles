@@ -334,7 +334,21 @@ def main() -> int:
                 diff_rms = float(m.group(1))
 
         husk_ok = husk_rc == 0 and out_exr.is_file() and diff_rms > 0.05 and optix_active
-        passed = hash_ok and notices_verified and hp.returncode == 0 and all_dlls_isolated and husk_ok
+
+        # Verify out-of-process oslc.exe executes strictly from extract_dir
+        oslc_exe = extract_dir / "cycles" / "runtime_stage" / "bin" / "oslc.exe"
+        oslc_ok = False
+        if oslc_exe.is_file():
+            oslc_env = clean_env.copy()
+            oslc_env["PATH"] = ";".join([
+                str(oslc_exe.parent),
+                str(Path(HUSK_EXE).parent),
+                oslc_env.get("PATH", ""),
+            ])
+            op = subprocess.run([str(oslc_exe), "--help"], env=oslc_env, capture_output=True, text=True, timeout=15, check=False)
+            oslc_ok = (op.returncode == 0 or "usage:" in ((op.stdout or "") + (op.stderr or "")).lower())
+
+        passed = hash_ok and notices_verified and hp.returncode == 0 and all_dlls_isolated and husk_ok and oslc_ok
 
         report = {
             "gate": "gate_clean_install_zip",
@@ -354,6 +368,8 @@ def main() -> int:
             "loaded_plugins": probe_data.get("loaded_plugins", []),
             "resolved_dlls": dll_checks,
             "all_dlls_isolated": all_dlls_isolated,
+            "oslc_isolated_path": str(oslc_exe),
+            "oslc_isolated_ok": oslc_ok,
             "husk_rc": husk_rc,
             "husk_peak_dedicated_mb": husk_peak_dedicated_mb,
             "husk_rms_vs_black": diff_rms,

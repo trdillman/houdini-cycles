@@ -5,6 +5,7 @@
     <memberTool name="cycles_drop_rendersettings"/>
     <memberTool name="cycles_convert_material"/>
     <memberTool name="cycles_open_diagnostics"/>
+    <memberTool name="cycles_toggle_hud"/>
   </toolshelf>
 
   <tool name="cycles_switch_viewport" label="Switch Viewport to Cycles" icon="LOP_rendersettings">
@@ -36,6 +37,14 @@ solaris_primary_ux.convert_selected_to_cycles_material()
     <script scriptType="python"><![CDATA[
 from cycles_houdini import solaris_primary_ux
 solaris_primary_ux.open_cycles_diagnostics()
+]]></script>
+  </tool>
+
+  <tool name="cycles_toggle_hud" label="Toggle Cycles HUD" icon="BUTTONS_info">
+    <helpText><![CDATA[Toggle the non-blocking Cycles viewport HUD overlay (cycles:hud:enabled).]]></helpText>
+    <script scriptType="python"><![CDATA[
+from cycles_houdini import solaris_primary_ux
+solaris_primary_ux.toggle_cycles_hud()
 ]]></script>
   </tool>
 </shelfDocument>

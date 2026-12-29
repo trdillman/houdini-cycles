@@ -155,11 +155,18 @@ def main() -> int:
     if not clean_install_ok:
         all_passed = False
 
+    abi_receipt_path = receipts_dir / "gate_abi_audit.json"
+    abi_ok = (
+        abi_receipt_path.is_file()
+        and json.loads(abi_receipt_path.read_text(encoding="utf-8")).get("status") == "pass"
+    )
     gate4 = {
         "gate": "gate_4_commit_receipts",
-        "status": "pass" if (all_passed and not dirty and total_skipped == 0 and bool(package_sha256) and bool(zip_sha256)) else "fail",
+        "status": "pass" if (all_passed and abi_ok and not dirty and total_skipped == 0 and bool(package_sha256) and bool(zip_sha256)) else "fail",
         "git_head": head,
         "git_dirty": bool(dirty),
+        "abi_audit_passed": abi_ok,
+        "abi_audit_receipt": str(abi_receipt_path),
         "package_manifest_sha256": package_sha256,
         "release_zip_path": zip_path_str,
         "release_zip_sha256": zip_sha256,

@@ -296,6 +296,22 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     _cyclesPanoramaType = camera_param_string(value, "equirectangular");
     value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:fisheye_fov"));
     _cyclesFisheyeFov = value.IsHolding<float>() ? value.UncheckedGet<float>() : 180.0f;
+    value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:fisheye_lens"));
+    _cyclesFisheyeLens = value.IsHolding<float>() ? value.UncheckedGet<float>() : 10.5f;
+    value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:fisheye_sensor_width"));
+    _cyclesFisheyeSensorWidth = value.IsHolding<float>() ? value.UncheckedGet<float>() : 32.0f;
+    value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:latitude_min"));
+    _cyclesLatitudeMin = value.IsHolding<float>() ? value.UncheckedGet<float>() : -90.0f;
+    value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:latitude_max"));
+    _cyclesLatitudeMax = value.IsHolding<float>() ? value.UncheckedGet<float>() : 90.0f;
+    value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:longitude_min"));
+    _cyclesLongitudeMin = value.IsHolding<float>() ? value.UncheckedGet<float>() : -180.0f;
+    value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:longitude_max"));
+    _cyclesLongitudeMax = value.IsHolding<float>() ? value.UncheckedGet<float>() : 180.0f;
+    value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:rolling_shutter_type"));
+    _cyclesRollingShutterType = camera_param_string(value, "none");
+    value = sceneDelegate->GetCameraParamValue(id, TfToken("cycles:camera:rolling_shutter_duration"));
+    _cyclesRollingShutterDuration = value.IsHolding<float>() ? value.UncheckedGet<float>() : 0.0f;
 
     value = sceneDelegate->GetCameraParamValue(id, HdCameraTokens->shutterOpen);
     if (!value.IsEmpty()) {
@@ -353,7 +369,7 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
   const bool motionPassRequested = Pass::contains(scene->passes, PASS_MOTION);
   scene->integrator->set_motion_blur(shutterTime > 0.0f && !motionPassRequested);
 
-  if (_cyclesCameraType == "panorama") {
+  if (_cyclesCameraType == "panorama" || _cyclesCameraType == "panoramic") {
     cam->set_camera_type(CAMERA_PANORAMA);
     PanoramaType panoramaType = PANORAMA_EQUIRECTANGULAR;
     if (_cyclesPanoramaType == "fisheye_equidistant") {
@@ -362,8 +378,32 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
     else if (_cyclesPanoramaType == "fisheye_equisolid") {
       panoramaType = PANORAMA_FISHEYE_EQUISOLID;
     }
+    else if (_cyclesPanoramaType == "fisheye_lens_polynomial") {
+      panoramaType = PANORAMA_FISHEYE_LENS_POLYNOMIAL;
+    }
+    else if (_cyclesPanoramaType == "mirrorball") {
+      panoramaType = PANORAMA_MIRRORBALL;
+    }
     cam->set_panorama_type(panoramaType);
     cam->set_fisheye_fov(GfDegreesToRadians(std::clamp(_cyclesFisheyeFov, 1.0f, 360.0f)));
+    cam->set_fisheye_lens(std::max(0.01f, _cyclesFisheyeLens));
+    cam->set_sensorwidth(std::max(0.01f, _cyclesFisheyeSensorWidth) * GfCamera::APERTURE_UNIT * metersPerUnit);
+    cam->set_latitude_min(GfDegreesToRadians(_cyclesLatitudeMin));
+    cam->set_latitude_max(GfDegreesToRadians(_cyclesLatitudeMax));
+    cam->set_longitude_min(GfDegreesToRadians(_cyclesLongitudeMin));
+    cam->set_longitude_max(GfDegreesToRadians(_cyclesLongitudeMax));
+  }
+  else if (_cyclesCameraType == "orthographic") {
+    cam->set_camera_type(CAMERA_ORTHOGRAPHIC);
+  }
+
+  if (_cyclesRollingShutterType == "top" && _cyclesRollingShutterDuration > 0.0f) {
+    cam->set_rolling_shutter_type(Camera::ROLLING_SHUTTER_TOP);
+    cam->set_rolling_shutter_duration(std::clamp(_cyclesRollingShutterDuration, 0.0f, 1.0f));
+  }
+  else {
+    cam->set_rolling_shutter_type(Camera::ROLLING_SHUTTER_NONE);
+    cam->set_rolling_shutter_duration(0.0f);
   }
 
   array<Transform> motion;

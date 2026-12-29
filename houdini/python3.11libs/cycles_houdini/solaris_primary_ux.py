@@ -213,6 +213,24 @@ def convert_selected_to_cycles_material() -> dict:
     return {"material": node.path(), "selection_count": len(hou.selectedNodes())}
 
 
+def toggle_cycles_hud() -> dict:
+    """Toggle cycles:hud:enabled on the active Cycles Render Settings LOP (and env flag)."""
+    import hou  # type: ignore
+
+    cur = os.environ.get("HDCYCLES_HUD_ENABLED", "1") != "0"
+    nxt = not cur
+    os.environ["HDCYCLES_HUD_ENABLED"] = "1" if nxt else "0"
+    updated_nodes = []
+    stage = hou.node("/stage")
+    if stage is not None:
+        for child in stage.children():
+            p = child.parm("cycles_hud_enabled")
+            if p is not None:
+                p.set(1 if nxt else 0)
+                updated_nodes.append(child.path())
+    return {"hud_enabled": nxt, "updated_nodes": updated_nodes}
+
+
 def open_cycles_diagnostics() -> dict:
     """Collect active Cycles backend, package root, and GPU VRAM diagnostics."""
     import hou  # type: ignore

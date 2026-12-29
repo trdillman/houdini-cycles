@@ -58,6 +58,41 @@ _set("cycles:use_denoising", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles
 _set("cycles:denoiser", Sdf.ValueTypeNames.Token, str(node.parm("cycles_denoiser").evalAsString()))
 _set("cycles:denoising_input_passes", Sdf.ValueTypeNames.Token, str(node.parm("cycles_denoising_input_passes").evalAsString()))
 _set("cycles:denoising_start_sample", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_denoising_start_sample")))
+
+# HUD
+_set("cycles:hud:enabled", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles_hud_enabled")))
+'''
+
+
+CAMERASETTINGS_PY = r'''
+node = hou.pwd().parent()
+stage = hou.pwd().editableStage()
+from pxr import Sdf
+import fnmatch
+
+pattern = node.evalParm("primpattern").strip() or "/cameras/*"
+targets = []
+for prim in stage.Traverse():
+    path_str = str(prim.GetPath())
+    if path_str == pattern or fnmatch.fnmatch(path_str, pattern):
+        targets.append(prim)
+
+def _set(prim, name, type_name, value):
+    attr = prim.CreateAttribute(name, type_name, custom=True)
+    attr.Set(value)
+
+for prim in targets:
+    _set(prim, "cycles:camera:type", Sdf.ValueTypeNames.Token, str(node.parm("cycles_camera_type").evalAsString()))
+    _set(prim, "cycles:camera:panorama_type", Sdf.ValueTypeNames.Token, str(node.parm("cycles_panorama_type").evalAsString()))
+    _set(prim, "cycles:camera:fisheye_fov", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_fisheye_fov")))
+    _set(prim, "cycles:camera:fisheye_lens", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_fisheye_lens")))
+    _set(prim, "cycles:camera:fisheye_sensor_width", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_fisheye_sensor_width")))
+    _set(prim, "cycles:camera:latitude_min", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_latitude_min")))
+    _set(prim, "cycles:camera:latitude_max", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_latitude_max")))
+    _set(prim, "cycles:camera:longitude_min", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_longitude_min")))
+    _set(prim, "cycles:camera:longitude_max", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_longitude_max")))
+    _set(prim, "cycles:camera:rolling_shutter_type", Sdf.ValueTypeNames.Token, str(node.parm("cycles_rolling_shutter_type").evalAsString()))
+    _set(prim, "cycles:camera:rolling_shutter_duration", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_rolling_shutter_duration")))
 '''
 
 
@@ -201,6 +236,11 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
     f_dn.addParmTemplate(t_ss)
     ptg.append(f_dn)
 
+    # HUD folder
+    f_hud = hou.FolderParmTemplate("hud_tab", "Viewport HUD", folder_type=hou.folderType.Tabs)
+    f_hud.addParmTemplate(hou.ToggleParmTemplate("cycles_hud_enabled", "Enable Viewport HUD", default_value=True))
+    ptg.append(f_hud)
+
     # Note: set ptg onto subnet BEFORE createDigitalAsset? updateFromNode copies it.
     subnet.setParmTemplateGroup(ptg)
     _save_hda(
@@ -278,12 +318,81 @@ def build_materialbuilder_hda(otls_dir: Path) -> None:
     )
 
 
+def build_camerasettings_hda(otls_dir: Path) -> None:
+    stage = hou.node("/stage") or hou.node("/").createNode("lopnet", "stage")
+    subnet = stage.createNode("subnet", "build_cycles_cs")
+    py = subnet.createNode("pythonscript", "author_cycles_cam_attrs")
+    py.setInput(0, subnet.indirectInputs()[0])
+    py.parm("python").set(CAMERASETTINGS_PY)
+    out = subnet.node("output0") or subnet.createNode("output", "OUT")
+    out.setInput(0, py)
+
+    ptg = hou.ParmTemplateGroup()
+    ptg.append(hou.StringParmTemplate("primpattern", "Cameras", 1, default_value=("/cameras/*",)))
+    f_cam = hou.FolderParmTemplate("cycles_camera_tab", "Cycles Camera", folder_type=hou.folderType.Tabs)
+    f_cam.addParmTemplate(
+        hou.MenuParmTemplate(
+            "cycles_camera_type",
+            "Camera Type",
+            menu_items=("perspective", "orthographic", "panoramic"),
+            menu_labels=("Perspective", "Orthographic", "Panoramic"),
+            default_value=0,
+        )
+    )
+    t_pt = hou.MenuParmTemplate(
+        "cycles_panorama_type",
+        "Panorama Type",
+        menu_items=("equirectangular", "fisheye_equidistant", "fisheye_equisolid", "fisheye_lens_polynomial", "mirrorball"),
+        menu_labels=("Equirectangular", "Fisheye Equidistant", "Fisheye Equisolid", "Fisheye Lens Polynomial", "Mirrorball"),
+        default_value=0,
+    )
+    t_pt.setConditional(hou.parmCondType.DisableWhen, "{ cycles_camera_type != panoramic }")
+    f_cam.addParmTemplate(t_pt)
+    for pname, plabel, dval, mn, mx in (
+        ("cycles_fisheye_fov", "Fisheye FOV", 180.0, 1.0, 360.0),
+        ("cycles_fisheye_lens", "Fisheye Lens (mm)", 10.5, 0.1, 100.0),
+        ("cycles_fisheye_sensor_width", "Fisheye Sensor Width (mm)", 32.0, 1.0, 100.0),
+        ("cycles_latitude_min", "Latitude Min", -90.0, -90.0, 90.0),
+        ("cycles_latitude_max", "Latitude Max", 90.0, -90.0, 90.0),
+        ("cycles_longitude_min", "Longitude Min", -180.0, -180.0, 180.0),
+        ("cycles_longitude_max", "Longitude Max", 180.0, -180.0, 180.0),
+    ):
+        tp = hou.FloatParmTemplate(pname, plabel, 1, default_value=(dval,), min=mn, max=mx)
+        tp.setConditional(hou.parmCondType.DisableWhen, "{ cycles_camera_type != panoramic }")
+        f_cam.addParmTemplate(tp)
+    f_cam.addParmTemplate(
+        hou.MenuParmTemplate(
+            "cycles_rolling_shutter_type",
+            "Rolling Shutter",
+            menu_items=("none", "top"),
+            menu_labels=("None", "Top"),
+            default_value=0,
+        )
+    )
+    t_rsd = hou.FloatParmTemplate("cycles_rolling_shutter_duration", "Rolling Shutter Duration", 1, default_value=(0.0,), min=0.0, max=1.0)
+    t_rsd.setConditional(hou.parmCondType.DisableWhen, "{ cycles_rolling_shutter_type == none }")
+    f_cam.addParmTemplate(t_rsd)
+    ptg.append(f_cam)
+
+    subnet.setParmTemplateGroup(ptg)
+    _save_hda(
+        subnet,
+        "cycles::camerasettings::1.0",
+        "Cycles Camera Settings",
+        otls_dir / "lop_cycles_camerasettings.hda",
+        ptg,
+        max_inputs=1,
+        min_inputs=0,
+    )
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]
     otls_dir = repo_root / "houdini" / "otls"
     hou.hipFile.clear(suppress_save_prompt=True)
     build_rendersettings_hda(otls_dir)
     build_geomsettings_hda(otls_dir)
+    build_camerasettings_hda(otls_dir)
     build_materialbuilder_hda(otls_dir)
     return 0
 

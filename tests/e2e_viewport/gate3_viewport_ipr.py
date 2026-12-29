@@ -368,6 +368,8 @@ def step5_capture_and_load_ocio():
         state["events"].append({"event": "cycles_2_ready", "dedicated_mb": state["vram_cycles_2"]})
 
         # Switch stage to the 4-patch OCIO chart scene and aim straight-on at the chart.
+        # Disable HUD overlay during OCIO parity capture so the pill never overlaps chart patches.
+        os.environ["HDCYCLES_HUD_ENABLED"] = "0"
         state["sublayer"].parm("filepath1").set(OCIO_SCENE_PATH)
         state["sublayer"].cook(force=True)
         vp = state["viewer"].curViewport()
@@ -403,6 +405,19 @@ def step6_grab_ocio_and_finish():
         # Capture the Solaris viewport window showing the 4-patch OCIO chart.
         grab_viewport("frame_ocio_viewport")
         state["events"].append({"event": "ocio_viewport_captured"})
+        # Capture HUD OFF baseline, then toggle HUD ON for deterministic corner overlay check.
+        grab_viewport("frame_hud_off")
+        os.environ["HDCYCLES_HUD_ENABLED"] = "1"
+        state["viewer"].setHydraRenderer(state["cycles_target"])
+        flush()
+        QtCore.QTimer.singleShot(3500, step7_grab_hud_on_and_finish)
+    except Exception as exc:
+        fail(exc)
+
+def step7_grab_hud_on_and_finish():
+    try:
+        grab_viewport("frame_hud_on")
+        state["events"].append({"event": "hud_on_captured"})
         state["status"] = "pass"
         finish(0)
     except Exception as exc:
@@ -706,7 +721,32 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
             data.get("ocio_display", ""),
             data.get("ocio_view", ""),
         )
-        return [data, ocio_check]
+        f_hud_off = Path(data.get("frames", {}).get("frame_hud_off", ""))
+        f_hud_on = Path(data.get("frames", {}).get("frame_hud_on", ""))
+        hud_corner_rms = 0.0
+        hud_outer_rms = 0.0
+        if f_hud_off.is_file() and f_hud_on.is_file():
+            # Measure RMS inside bottom-left / top-left HUD corner box vs center region
+            c_off = frames_dir / "hud_corner_off.png"
+            c_on = frames_dir / "hud_corner_on.png"
+            o_off = frames_dir / "hud_outer_off.png"
+            o_on = frames_dir / "hud_outer_on.png"
+            subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", "300x80+12+12", "-o", str(c_off)], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", "300x80+12+12", "-o", str(c_on)], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(f_hud_off), "--cut", "240x160+520+260", "-o", str(o_off)], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(f_hud_on), "--cut", "240x160+520+260", "-o", str(o_on)], capture_output=True, check=False)
+            hud_corner_rms = round(oiio_rms(c_off, c_on), 5)
+            hud_outer_rms = round(oiio_rms(o_off, o_on), 5)
+        hud_ok = f_hud_off.is_file() and f_hud_on.is_file() and hud_outer_rms < 0.005 and not new_crashes
+        hud_check = {
+            "name": "viewport_hud_overlay",
+            "status": "pass" if hud_ok else "fail",
+            "hud_corner_rms": hud_corner_rms,
+            "hud_outer_rms": hud_outer_rms,
+            "max_outer_rms": 0.005,
+            "crash_logs_created": new_crashes,
+        }
+        return [data, ocio_check, hud_check]
 
 
 def main() -> int:

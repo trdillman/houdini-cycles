@@ -16,6 +16,7 @@
 #include "render_buffer.h"
 #include "render_pass.h"
 #include "session.h"
+#include "viewport_hud.h"
 #include "volume.h"
 #include "scene/film.h"
 #include "scene/integrator.h"
@@ -1349,6 +1350,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
     else if (keyString == "cycles:denoising_start_sample") {
       setIntegratorInt("denoise_start_sample");
+    }
+    else if (keyString == "cycles:hud:enabled") {
+      const bool hudOn = VtValue::Cast<bool>(value).GetWithDefault(true);
+      GlobalViewportHudStore().SetEnabled(hudOn);
     }
     else if (keyString == "cycles:denoiser") {
       std::string mode = VtValue::Cast<std::string>(value).GetWithDefault(std::string("OPTIX"));

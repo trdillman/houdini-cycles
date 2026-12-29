@@ -14,6 +14,7 @@
 #include "display_driver.h"
 #include "render_buffer.h"
 #include "session.h"
+#include "viewport_hud.h"
 
 #include <epoxy/gl.h>
 #include <pxr/imaging/hd/tokens.h>
@@ -625,8 +626,54 @@ void HdCyclesDisplayDriver::draw(const Params &params)
                   uploadPixelType,
                   uploadPixels);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-  glBindTexture(GL_TEXTURE_2D, 0);
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+
+  // Optional non-blocking corner HUD overlay (disabled when HDCYCLES_HUD_ENABLED=0 or in husk).
+  const char *hudEnv = std::getenv("HDCYCLES_HUD_ENABLED");
+  const bool hudEnvAllowed = !(hudEnv && hudEnv[0] == '0');
+  if (isBeauty && hudEnvAllowed && GlobalViewportHudStore().IsEnabled() &&
+      pbo_size_.x >= 340 && pbo_size_.y >= 100)
+  {
+    int hudW = 0;
+    int hudH = 0;
+    std::vector<uint8_t> hudRgba;
+    RasterizeViewportHudRgba8(GlobalViewportHudStore().Snapshot(), hudW, hudH, hudRgba);
+    if (hudW > 0 && hudH > 0 && hudW < pbo_size_.x - 16 && hudH < pbo_size_.y - 16 &&
+        !isFloat32 && !hasThreeChannels)
+    {
+      // Upload compact RGBA8 pill directly via temporary float16 conversion into the RGBA16F texture.
+      std::vector<uint16_t> hudHalf(static_cast<size_t>(hudW) * static_cast<size_t>(hudH) * 4);
+      for (size_t i = 0; i < hudHalf.size(); ++i) {
+        const float v = static_cast<float>(hudRgba[i]) / 255.0f;
+        // Convert [0, 1] float to IEEE 754 binary16 cleanly without extra headers.
+        uint32_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(bits));
+        const uint32_t sign = (bits >> 16) & 0x8000u;
+        const int32_t exp = static_cast<int32_t>((bits >> 23) & 0xFFu) - 127 + 15;
+        const uint32_t mant = bits & 0x7FFFFFu;
+        if (exp <= 0) {
+          hudHalf[i] = static_cast<uint16_t>(sign);
+        }
+        else if (exp >= 31) {
+          hudHalf[i] = static_cast<uint16_t>(sign | 0x7C00u);
+        }
+        else {
+          hudHalf[i] = static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10) | (mant >> 13));
+        }
+      }
+      glTexSubImage2D(GL_TEXTURE_2D,
+                      0,
+                      12,
+                      12,
+                      hudW,
+                      hudH,
+                      GL_RGBA,
+                      GL_HALF_FLOAT,
+                      hudHalf.data());
+    }
+  }
+
+  glBindTexture(GL_TEXTURE_2D, 0);
 
   gl_render_sync_ = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
   glFlush();

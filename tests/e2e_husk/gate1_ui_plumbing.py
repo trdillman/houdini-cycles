@@ -186,6 +186,43 @@ def run_inner() -> dict:
         osl_ok = oso_path is not None and oso_path.is_file() and "Frequency" in pnames and "ColorA" in pnames
         record("osl_vop_dynamic_params", osl_ok, f"oso={oso_path} params={sorted(pnames)} err={osl_err}")
 
+    # 6. Cycles Camera Settings LOP USD attributes & disable-when rules
+    cam_node = stage.createNode("cycles::camerasettings::1.0", "cycles_cam")
+    cam_node.parm("primpattern").set("/cameras/cam1")
+    cam_node.parm("cycles_camera_type").set("perspective")
+    fov_disabled_when_persp = cam_node.parm("cycles_fisheye_fov").isDisabled()
+    cam_node.parm("cycles_camera_type").set("panoramic")
+    cam_node.parm("cycles_panorama_type").set("fisheye_equidistant")
+    cam_node.parm("cycles_fisheye_fov").set(210.0)
+    cam_node.parm("cycles_rolling_shutter_type").set("top")
+    cam_node.parm("cycles_rolling_shutter_duration").set(0.6)
+    fov_enabled_when_pano = not cam_node.parm("cycles_fisheye_fov").isDisabled()
+    # Attach a camera upstream and cook stage to inspect authored USD attributes
+    cam_lop = stage.createNode("camera", "cam1")
+    cam_lop.parm("primpath").set("/cameras/cam1")
+    cam_node.setInput(0, cam_lop)
+    cam_stage = cam_node.stage()
+    cam_prim = cam_stage.GetPrimAtPath("/cameras/cam1")
+    expected_cam = {
+        "cycles:camera:type": "panoramic",
+        "cycles:camera:panorama_type": "fisheye_equidistant",
+        "cycles:camera:fisheye_fov": 210.0,
+        "cycles:camera:rolling_shutter_type": "top",
+    }
+    cam_bad = []
+    for k, exp in expected_cam.items():
+        a = cam_prim.GetAttribute(k) if cam_prim.IsValid() else None
+        if not a or not a.IsValid() or str(a.Get()) != str(exp):
+            cam_bad.append(f"{k}={a.Get() if a and a.IsValid() else None!r}")
+    cam_ok = fov_disabled_when_persp and fov_enabled_when_pano and cam_prim.IsValid() and not cam_bad
+    record("camerasettings_usd_attrs", cam_ok, f"off_dis={fov_disabled_when_persp} on_en={fov_enabled_when_pano} bad={cam_bad}")
+
+    # 7. Viewport HUD USD attribute & shelf toggle callback
+    hud_attr = rs_prim.GetAttribute("cycles:hud:enabled") if rs_prim.IsValid() else None
+    hud_toggle = solaris_primary_ux.toggle_cycles_hud()
+    hud_ok = hud_attr is not None and hud_attr.IsValid() and bool(hud_attr.Get()) is True and "hud_enabled" in hud_toggle
+    record("hud_setting_usd_attr", hud_ok, f"attr={hud_attr.Get() if hud_attr and hud_attr.IsValid() else None} toggle={hud_toggle}")
+
     failed = [c for c in checks if c["status"] != "pass"]
     return {
         "gate": "gate_1_ui_plumbing",

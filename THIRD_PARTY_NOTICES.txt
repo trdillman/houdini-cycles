@@ -69,3 +69,15 @@ Their respective licenses and attributions are summarized below:
 
 17. NVIDIA CUDA Toolkit 12.9 & OptiX SDK 9.0 (GPU kernels compiled from upstream Cycles)
     License: NVIDIA CUDA / OptiX End User License Agreements
+
+18. Intel OpenImageDenoise 2.2.2 (linked against Houdini 21.0.440 bundled C API: OpenImageDenoise.dll / CPU + CUDA)
+    License: Apache License, Version 2.0
+    Source: https://github.com/RenderKit/oidn
+
+19. OpenShadingLanguage (oslexec.dll, oslquery.dll, oslnoise.dll, oslcomp.dll, oslc.exe, oslinfo.exe)
+    License: BSD-3-Clause
+    Source: https://github.com/AcademySoftwareFoundation/OpenShadingLanguage
+
+20. LLVM (JIT compiler runtime statically linked inside oslexec / oslcomp)
+    License: Apache License, Version 2.0 with LLVM Exception
+    Source: https://github.com/llvm/llvm-project
