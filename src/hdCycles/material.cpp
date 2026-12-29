@@ -13,6 +13,10 @@
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#ifdef WITH_OSL
+#  include "scene/osl.h"
+#  include "session/session.h"
+#endif
 #include "util/md5.h"
 
 #ifdef HDCYCLES_WITH_HOUDINI_FS_TEXTURES
@@ -45,6 +49,123 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 namespace {
 std::atomic<uint64_t> g_tx_cache_hits{0};
 std::atomic<uint64_t> g_tx_cache_misses{0};
+std::atomic<uint64_t> g_osl_cache_hits{0};
+std::atomic<uint64_t> g_osl_cache_misses{0};
+
+#ifdef WITH_OSL
+std::string ResolveOslCacheDir()
+{
+  const char *overrideDir = std::getenv("CYCLES_OSL_CACHE_DIR");
+  if (overrideDir && overrideDir[0] != '\0') {
+    return std::string(overrideDir);
+  }
+  const char *houTmp = std::getenv("HOUDINI_TEMP_DIR");
+  if (houTmp && houTmp[0] != '\0') {
+    return std::string(houTmp) + "/cycles_osl_cache";
+  }
+  const char *sysTmp = std::getenv("TEMP");
+  if (sysTmp && sysTmp[0] != '\0') {
+    return std::string(sysTmp) + "/cycles_osl_cache";
+  }
+  return "cycles_osl_cache";
+}
+
+std::string FindStagedOslBinDir()
+{
+  const char *root = std::getenv("CYCLES_HOUDINI_ROOT");
+  if (root && root[0] != '\0') {
+    const std::filesystem::path direct = std::filesystem::path(root) / "bin";
+    if (std::filesystem::exists(direct / "oslc.exe")) {
+      return direct.string();
+    }
+    const std::filesystem::path nested = std::filesystem::path(root) / "runtime_stage" / "bin";
+    if (std::filesystem::exists(nested / "oslc.exe")) {
+      return nested.string();
+    }
+  }
+  const char *pkg = std::getenv("HOUDINI_PACKAGE_DIR");
+  if (pkg && pkg[0] != '\0') {
+    const std::filesystem::path p = std::filesystem::path(pkg) / "cycles" / "runtime_stage" / "bin";
+    if (std::filesystem::exists(p / "oslc.exe")) {
+      return p.string();
+    }
+  }
+  return {};
+}
+
+bool CompileOslFileCached(const std::string &oslPath, std::string &outOsoPath, std::string &outError)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  fs::path src(oslPath);
+  if (!fs::is_regular_file(src, ec)) {
+    outError = "osl_source_not_found:" + oslPath;
+    return false;
+  }
+
+  std::ifstream in(src, std::ios::binary);
+  if (!in) {
+    outError = "osl_source_unreadable:" + oslPath;
+    return false;
+  }
+  std::ostringstream buf;
+  buf << in.rdbuf();
+  const std::string sourceBytes = buf.str();
+  const std::string hash = util_md5_string(sourceBytes);
+
+  const fs::path cacheDir(ResolveOslCacheDir());
+  fs::create_directories(cacheDir, ec);
+  const fs::path osoPath = cacheDir / (src.stem().string() + "_" + hash.substr(0, 16) + ".oso");
+  if (fs::is_regular_file(osoPath, ec) && fs::file_size(osoPath, ec) > 0) {
+    g_osl_cache_hits.fetch_add(1, std::memory_order_relaxed);
+    outOsoPath = osoPath.string();
+    std::fprintf(stderr, "HDCYCLES_OSL_CACHE status=hit oso=%s\n", outOsoPath.c_str());
+    std::fflush(stderr);
+    return true;
+  }
+
+  const std::string binDir = FindStagedOslBinDir();
+  if (binDir.empty()) {
+    outError = "oslc_not_found";
+    return false;
+  }
+
+  g_osl_cache_misses.fetch_add(1, std::memory_order_relaxed);
+  const fs::path tmpOso = cacheDir / (src.stem().string() + "_" + hash.substr(0, 16) + ".tmp.oso");
+  const fs::path oslc = fs::path(binDir) / "oslc.exe";
+  const fs::path oslHeaders = fs::path(binDir).parent_path() / "osl";
+  const char *hfsEnv = std::getenv("HFS");
+  const std::string hfsBin = (hfsEnv && hfsEnv[0] != '\0') ?
+                                 (std::string(hfsEnv) + "\\bin") :
+                                 "C:\\Program Files\\Side Effects Software\\Houdini 21.0.440\\bin";
+
+  std::ostringstream cmd;
+  cmd << "cmd /C \"set \"PATH=" << binDir << ";" << hfsBin << ";%PATH%\" && \""
+      << oslc.string() << "\" -q -O2 -I\"" << src.parent_path().string() << "\"";
+  if (fs::is_directory(oslHeaders, ec)) {
+    cmd << " -I\"" << oslHeaders.string() << "\"";
+  }
+  cmd << " -o \"" << tmpOso.string() << "\" \"" << src.string() << "\"\"";
+
+  const int rc = std::system(cmd.str().c_str());
+  if (rc != 0 || !fs::is_regular_file(tmpOso, ec) || fs::file_size(tmpOso, ec) == 0) {
+    fs::remove(tmpOso, ec);
+    outError = "oslc_compile_failed_rc_" + std::to_string(rc);
+    return false;
+  }
+
+  fs::rename(tmpOso, osoPath, ec);
+  if (ec) {
+    fs::remove(tmpOso, ec);
+    outError = "osl_cache_rename_failed";
+    return false;
+  }
+  outOsoPath = osoPath.string();
+  std::fprintf(stderr, "HDCYCLES_OSL_CACHE status=miss oso=%s\n", outOsoPath.c_str());
+  std::fflush(stderr);
+  return true;
+}
+#endif
 }  // namespace
 
 uint64_t GetHdCyclesTxCacheHits()
@@ -55,6 +176,16 @@ uint64_t GetHdCyclesTxCacheHits()
 uint64_t GetHdCyclesTxCacheMisses()
 {
   return g_tx_cache_misses.load(std::memory_order_relaxed);
+}
+
+uint64_t GetHdCyclesOslCacheHits()
+{
+  return g_osl_cache_hits.load(std::memory_order_relaxed);
+}
+
+uint64_t GetHdCyclesOslCacheMisses()
+{
+  return g_osl_cache_misses.load(std::memory_order_relaxed);
 }
 
 // clang-format off
@@ -1032,6 +1163,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
   Initialize(renderParam);
 
   const SceneLock lock(renderParam);
+  _scene = static_cast<HdCyclesSession *>(renderParam)->session->scene.get();
 
   const bool dirtyParams = (*dirtyBits & DirtyBits::DirtyParams);
   const bool dirtyResource = (*dirtyBits & DirtyBits::DirtyResource);
@@ -1912,6 +2044,66 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
         nodeDesc.node = graph->create_node<DisplacementNode>();
         _nodes.emplace(nodePath, nodeDesc);
       }
+#ifdef WITH_OSL
+      else if (nodeTypeId == "CyclesOSLShader" || nodeTypeId == "osl_script" ||
+               nodeTypeId == "cycles:osl")
+      {
+        std::string oslFile;
+        for (const char *pname : {"filepath", "file", "osl_file", "cycles:osl:filepath"}) {
+          const auto pit = nodeEntry.second.parameters.find(TfToken(pname));
+          if (pit != nodeEntry.second.parameters.end()) {
+            if (pit->second.IsHolding<SdfAssetPath>()) {
+              const SdfAssetPath &ap = pit->second.UncheckedGet<SdfAssetPath>();
+              oslFile = ap.GetResolvedPath().empty() ? ap.GetAssetPath() : ap.GetResolvedPath();
+              break;
+            }
+            if (pit->second.IsHolding<std::string>()) {
+              oslFile = pit->second.UncheckedGet<std::string>();
+              break;
+            }
+          }
+        }
+        std::string osoPath;
+        std::string oslErr;
+        OSLNode *oslNode = nullptr;
+        if (!oslFile.empty() && _scene != nullptr && CompileOslFileCached(oslFile, osoPath, oslErr)) {
+          oslNode = OSLShaderManager::osl_node(graph.get(), _scene, osoPath);
+        }
+        if (oslNode != nullptr) {
+          nodeDesc.node = oslNode;
+          _nodes.emplace(nodePath, nodeDesc);
+          std::fprintf(stderr,
+                       "HDCYCLES_OSL_NODE event=loaded material=%s node=%s oso=%s\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       osoPath.c_str());
+          std::fflush(stderr);
+        }
+        else {
+          std::fprintf(stderr,
+                       "HDCYCLES_OSL_FALLBACK material=%s node=%s file=%s reason=%s\n",
+                       GetId().GetText(),
+                       nodePath.GetText(),
+                       oslFile.c_str(),
+                       oslErr.empty() ? "osl_node_create_failed" : oslErr.c_str());
+          std::fflush(stderr);
+          TF_WARN("HDCYCLES_OSL_FALLBACK material=%s node=%s file=%s reason=%s",
+                  GetId().GetText(),
+                  nodePath.GetText(),
+                  oslFile.c_str(),
+                  oslErr.empty() ? "osl_node_create_failed" : oslErr.c_str());
+          PrincipledBsdfNode *fallbackNode = graph->create_node<PrincipledBsdfNode>();
+          fallbackNode->set_base_color(make_float3(0.0f, 0.0f, 0.0f));
+          fallbackNode->set_specular_ior_level(0.0f);
+          fallbackNode->set_emission_color(make_float3(1.0f, 0.0f, 1.0f));
+          fallbackNode->set_emission_strength(1.0f);
+          fallbackNode->set_roughness(1.0f);
+          nodeDesc.node = fallbackNode;
+          nodeDesc.mapping = sUsdToCyles->findUsd(CyclesMaterialTokens->NDStandardSurfaceSurfaceShader);
+          _nodes.emplace(nodePath, nodeDesc);
+        }
+      }
+#endif
       // If it's a native Cycles' node-type, just do the lookup now.
       else if (const NodeType *nodeType = NodeType::find(cyclesType)) {
         nodeDesc.node = graph->create_node(nodeType);
@@ -2224,6 +2416,19 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
     }
     else {
       output = outputName ? node->output(outputName) : nullptr;
+#ifdef WITH_OSL
+      if (!output && dynamic_cast<OSLNode *>(node) != nullptr && !node->outputs.empty()) {
+        for (ShaderOutput *candidate : node->outputs) {
+          if (outputName && candidate->socket_type.name.string() == outputName) {
+            output = candidate;
+            break;
+          }
+        }
+        if (!output) {
+          output = node->outputs[0];
+        }
+      }
+#endif
     }
     if (!output) {
       if (VolumeDiagnosticsEnabled()) {

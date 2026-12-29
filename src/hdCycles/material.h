@@ -64,6 +64,7 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   bool PopulateShaderGraph(const PXR_NS::HdMaterialNetwork2 &network);
 
   CCL_NS::Shader *_shader = nullptr;
+  CCL_NS::Scene *_scene = nullptr;
   std::unordered_map<PXR_NS::SdfPath, NodeDesc, PXR_NS::SdfPath::Hash> _nodes;
 };
 

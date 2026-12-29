@@ -114,9 +114,22 @@ HdCyclesSession::HdCyclesSession(Session *session_, const bool keep_nodes)
 {
 }
 
+static SceneParams MakeHdCyclesSceneParams(const SessionParams &params)
+{
+  SceneParams sceneParams;
+#ifdef WITH_OSL
+  const char *useOslEnv = std::getenv("CYCLES_USE_OSL");
+  const bool wantOsl = (useOslEnv && useOslEnv[0] == '1') || params.device.type == DEVICE_CPU;
+  if (wantOsl) {
+    sceneParams.shadingsystem = SHADINGSYSTEM_OSL;
+  }
+#endif
+  return sceneParams;
+}
+
 HdCyclesSession::HdCyclesSession(const SessionParams &params,
                                  const bool allowSceneDeviceReplacement)
-    : session(new Session(params, SceneParams())),
+    : session(new Session(params, MakeHdCyclesSceneParams(params))),
       keep_nodes(false),
       _ownCyclesSession(true),
       _allowSceneDeviceReplacement(allowSceneDeviceReplacement)

@@ -13,7 +13,7 @@ function(cycles_houdini_validate_build_policy)
       "shutdown. The qualified direct single-GPU path uses BVH2. Do not "
       "re-enable Embree without a separately qualified non-SYCL dependency.")
   endif()
-  if(Houdini_VERSION VERSION_GREATER_EQUAL "21" AND WITH_CYCLES_OPENIMAGEDENOISE)
+  if(Houdini_VERSION VERSION_GREATER_EQUAL "21" AND WITH_CYCLES_OPENIMAGEDENOISE AND NOT HOUDINI_CYCLES_ALLOW_OIDN_ABI)
     message(FATAL_ERROR
       "Houdini 21 direct builds require WITH_CYCLES_OPENIMAGEDENOISE=OFF because Houdini's "
       "ONNX Runtime ABI conflicts with this Cycles OIDN dependency. OptiX denoising remains available.")

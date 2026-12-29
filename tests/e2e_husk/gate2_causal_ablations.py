@@ -1528,6 +1528,258 @@ def Scope "Render"
         else:
             checks.append({"name": "cpu_bvh_parity", "status": "fail", "error": f"{err_cpu} {err_gpu}".strip()})
 
+        # 19. oidn_denoising (4-spp noisy Cornell-style scene with Houdini 21 bundled OIDN 2.2.2)
+        def build_oidn_scene(use_denoise: bool) -> str:
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 26
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 1.0, 4.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "WallRed"
+        {{
+            token outputs:surface.connect = </World/Looks/WallRed/P.outputs:surface>
+            def Shader "P"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.75, 0.12, 0.1)
+                float inputs:roughness = 0.85
+                token outputs:surface
+            }}
+        }}
+        def Material "WallWhite"
+        {{
+            token outputs:surface.connect = </World/Looks/WallWhite/P.outputs:surface>
+            def Shader "P"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.72, 0.72, 0.72)
+                float inputs:roughness = 0.8
+                token outputs:surface
+            }}
+        }}
+        def Material "GlossyBall"
+        {{
+            token outputs:surface.connect = </World/Looks/GlossyBall/P.outputs:surface>
+            def Shader "P"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.2, 0.45, 0.85)
+                float inputs:roughness = 0.18
+                token outputs:surface
+            }}
+        }}
+    }}
+    def Mesh "Floor" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3, 0, -3), (3, 0, -3), (3, 0, 3), (-3, 0, 3)]
+        rel material:binding = </World/Looks/WallWhite>
+    }}
+    def Mesh "LeftWall" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-2.2, 0, -3), (-2.2, 0, 3), (-2.2, 3.2, 3), (-2.2, 3.2, -3)]
+        rel material:binding = </World/Looks/WallRed>
+    }}
+    def Sphere "Ball" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        double radius = 0.75
+        double3 xformOp:translate = (0, 0.75, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/GlossyBall>
+    }}
+    def RectLight "AreaKey"
+    {{
+        float inputs:intensity = 180
+        float inputs:width = 0.5
+        float inputs:height = 0.5
+        double3 xformOp:translate = (1.2, 2.4, 0.6)
+        float3 xformOp:rotateXYZ = (-65, 25, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 4
+        custom int cycles:max_bounces = 6
+        custom bool cycles:use_denoising = {"true" if use_denoise else "false"}
+        custom token cycles:denoiser = "OIDN"
+    }}
+}}
+"""
+        oidn_off_s = write_scene(scenes_dir / "oidn_off.usda", build_oidn_scene(False))
+        oidn_on_s = write_scene(scenes_dir / "oidn_on.usda", build_oidn_scene(True))
+        ok_oo, _, err_oo = render(oidn_off_s, out_dir / "oidn_off.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        ok_on, _, err_on = render(oidn_on_s, out_dir / "oidn_on.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        if ok_oo and ok_on:
+            d_oidn = oiio_diff_metrics(out_dir / "oidn_on.exr", out_dir / "oidn_off.exr", out_dir / "oidn_diff.exr")
+            st_off = oiio_stats(out_dir / "oidn_off.exr")
+            st_on = oiio_stats(out_dir / "oidn_on.exr")
+            sd_off = st_off.get("stddev", [0.0, 0.0, 0.0])[:3]
+            sd_on = st_on.get("stddev", [0.0, 0.0, 0.0])[:3]
+            sd_dropped = len(sd_off) == 3 and len(sd_on) == 3 and all(sd_on[i] < sd_off[i] for i in range(3))
+            oidn_ok = d_oidn["rms_error"] > 0.01 and sd_dropped
+            checks.append({
+                "name": "oidn_denoising",
+                "status": "pass" if oidn_ok else "fail",
+                "rms_error": d_oidn["rms_error"],
+                "min_rms": 0.01,
+                "stddev_raw_rgb": sd_off,
+                "stddev_denoised_rgb": sd_on,
+            })
+            print(f"{'PASS' if oidn_ok else 'FAIL'}: oidn_denoising rms={d_oidn['rms_error']:.6f} stddev_raw={sd_off} stddev_dn={sd_on}")
+        else:
+            checks.append({"name": "oidn_denoising", "status": "fail", "error": f"{err_oo} {err_on}".strip()})
+
+        # 20. osl_live_shader (CPU OSL out-of-process compile cache miss/hit + param ablation + broken magenta fallback)
+        osl_work = out_dir / "osl_live"
+        osl_work.mkdir(parents=True, exist_ok=True)
+        osl_cache_dir = osl_work / "cache"
+        osl_cache_dir.mkdir(parents=True, exist_ok=True)
+        for old in osl_cache_dir.glob("*"):
+            old.unlink()
+        good_osl = osl_work / "stripe_emit.osl"
+        good_osl.write_text(
+            'shader stripe_emit(float Freq = 6.0, output closure color CL = emission() * color(0, 1, 0))\n'
+            '{\n'
+            '    float s = sin(P[0] * Freq) > 0.0 ? 1.0 : 0.0;\n'
+            '    CL = emission() * mix(color(0.05, 0.2, 0.9), color(0.95, 0.75, 0.05), s);\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        broken_osl = osl_work / "broken_syntax.osl"
+        broken_osl.write_text("shader broken( { INVALID SYNTAX !!!\n", encoding="utf-8")
+
+        def build_osl_scene(osl_file: Path | None, freq_val: float = 6.0) -> str:
+            if osl_file is None:
+                mat_body = """token outputs:surface.connect = </World/Looks/M/P.outputs:surface>
+            def Shader "P"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.3, 0.3, 0.3)
+                token outputs:surface
+            }"""
+            else:
+                p_str = osl_file.as_posix()
+                mat_body = f"""token outputs:surface.connect = </World/Looks/M/O.outputs:CL>
+            def Shader "O" {{
+                uniform token info:id = "CyclesOSLShader"
+                string inputs:filepath = "{p_str}"
+                float inputs:Freq = {freq_val}
+                token outputs:CL
+            }}"""
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 3.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "M"
+        {{
+            {mat_body}
+        }}
+    }}
+    def Mesh "Quad" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.8, -1.0, 0), (1.8, -1.0, 0), (1.8, 1.0, 0), (-1.8, 1.0, 0)]
+        rel material:binding = </World/Looks/M>
+    }}
+    def DomeLight "ZeroEnv"
+    {{
+        float inputs:intensity = 0.0
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 4
+        custom token cycles:device_type = "CPU"
+    }}
+}}
+"""
+        osl_env = env.copy()
+        osl_env["CYCLES_DEVICE"] = "CPU"
+        osl_env["CYCLES_USE_OSL"] = "1"
+        osl_env["CYCLES_OSL_CACHE_DIR"] = str(osl_cache_dir)
+
+        s_off = write_scene(scenes_dir / "osl_off.usda", build_osl_scene(None))
+        s_on = write_scene(scenes_dir / "osl_on.usda", build_osl_scene(good_osl, 6.0))
+        s_f2 = write_scene(scenes_dir / "osl_freq12.usda", build_osl_scene(good_osl, 12.0))
+        s_brk = write_scene(scenes_dir / "osl_broken.usda", build_osl_scene(broken_osl, 6.0))
+
+        def _render_with_log(sc: Path, exr: Path) -> tuple[bool, str]:
+            if exr.exists():
+                exr.unlink()
+            cmd = [HUSK_EXE, "-R", "HdCyclesPlugin", "-r", "160", "90", "-s", "/Render/rendersettings", "-o", str(exr), str(sc)]
+            p = subprocess.run(cmd, env=osl_env, capture_output=True, text=True, timeout=120, check=False)
+            return (p.returncode == 0 and exr.is_file()), (p.stdout or "") + "\n" + (p.stderr or "")
+
+        ok_base, _ = _render_with_log(s_off, osl_work / "osl_off.exr")
+        ok_r1, log_r1 = _render_with_log(s_on, osl_work / "osl_r1.exr")
+        ok_r2, log_r2 = _render_with_log(s_on, osl_work / "osl_r2.exr")
+        ok_f2, _ = _render_with_log(s_f2, osl_work / "osl_freq12.exr")
+        ok_brk, log_brk = _render_with_log(s_brk, osl_work / "osl_broken.exr")
+        oso_count = len(list(osl_cache_dir.glob("*.oso")))
+        miss_r1 = "HDCYCLES_OSL_CACHE status=miss" in log_r1
+        hit_r2 = "HDCYCLES_OSL_CACHE status=hit" in log_r2 and "status=miss" not in log_r2
+        warn_brk = "HDCYCLES_OSL_FALLBACK" in log_brk
+        st_brk = oiio_stats(osl_work / "osl_broken.exr", cut="20x20+70+35") if ok_brk else {}
+        mag = st_brk.get("mean", [0.0, 0.0, 0.0])[:3]
+        mag_ok = len(mag) == 3 and mag[0] > 0.5 and mag[1] < 0.05 and mag[2] > 0.5
+        d_osl = oiio_diff_metrics(osl_work / "osl_r1.exr", osl_work / "osl_off.exr") if (ok_r1 and ok_base) else {"rms_error": 0.0}
+        d_freq = oiio_diff_metrics(osl_work / "osl_r1.exr", osl_work / "osl_freq12.exr") if (ok_r1 and ok_f2) else {"rms_error": 0.0}
+        osl_ok = ok_base and ok_r1 and ok_r2 and ok_f2 and ok_brk and oso_count >= 1 and miss_r1 and hit_r2 and warn_brk and mag_ok and d_osl["rms_error"] > 0.05 and d_freq["rms_error"] > 0.05
+        checks.append({
+            "name": "osl_live_shader",
+            "status": "pass" if osl_ok else "fail",
+            "oso_cached_files": oso_count,
+            "run1_cache_miss": miss_r1,
+            "run2_cache_hit": hit_r2,
+            "rms_vs_clay": d_osl["rms_error"],
+            "rms_freq_ablation": d_freq["rms_error"],
+            "broken_fallback_warn": warn_brk,
+            "broken_fallback_rgb": mag,
+        })
+        print(f"{'PASS' if osl_ok else 'FAIL'}: osl_live_shader oso={oso_count} miss={miss_r1} hit={hit_r2} rms={d_osl['rms_error']:.4f} freq_rms={d_freq['rms_error']:.4f} mag={mag} warn={warn_brk}")
+
     failed = [c for c in checks if c["status"] != "pass"]
     report = {
         "gate": "gate_2_causal_ablations",

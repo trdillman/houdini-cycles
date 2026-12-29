@@ -197,6 +197,38 @@ def stage(
         shutil.copy2(epoxy_dll, bin_dir / epoxy_dll.name)
         staged_deps.append(epoxy_dll.name)
 
+    # Stage OSL runtime DLLs and out-of-process compiler tools (oslc.exe / oslinfo.exe).
+    # houdini.exe never loads oslcomp.dll in-process; it is only used when spawning oslc.exe.
+    osl_bin = deps_provider / "osl" / "bin"
+    staged_osl_bins = []
+    for osl_name in ("oslexec.dll", "oslquery.dll", "oslnoise.dll", "oslcomp.dll", "oslc.exe", "oslinfo.exe"):
+        src_osl = osl_bin / osl_name
+        if src_osl.is_file():
+            shutil.copy2(src_osl, bin_dir / osl_name)
+            staged_osl_bins.append(osl_name)
+
+    # Stage compiled Cycles standard OSL shaders (.oso) and shader headers into osl/ & hdCycles/resources/shader/.
+    osl_src_shaders = repo_root / "third_party" / "cycles" / "src" / "kernel" / "osl" / "shaders"
+    osl_built_shaders = build_dir / "third_party" / "cycles" / "src" / "kernel" / "osl" / "shaders"
+    osl_std_shaders = deps_provider / "osl" / "share" / "OSL" / "shaders"
+    hd_res_shader = hd_res / "shader"
+    stage_shader = stage_root / "shader"
+    hd_res_shader.mkdir(parents=True, exist_ok=True)
+    stage_shader.mkdir(parents=True, exist_ok=True)
+    staged_oso = 0
+    if osl_built_shaders.is_dir():
+        for oso in sorted(osl_built_shaders.glob("*.oso")):
+            shutil.copy2(oso, osl_dir / oso.name)
+            shutil.copy2(oso, hd_res_shader / oso.name)
+            shutil.copy2(oso, stage_shader / oso.name)
+            staged_oso += 1
+    for hdr_dir in (osl_std_shaders, osl_src_shaders):
+        if hdr_dir.is_dir():
+            for hdr in sorted(hdr_dir.glob("*.h")):
+                shutil.copy2(hdr, osl_dir / hdr.name)
+                shutil.copy2(hdr, hd_res_shader / hdr.name)
+                shutil.copy2(hdr, stage_shader / hdr.name)
+
     # 6. Copy package descriptor cycles.json and Apache 2.0 / third-party notices
     # (keep package_manifest.json inside cycles/ so Houdini does not parse it as a package JSON).
     shutil.copy2(repo_root / "houdini" / "packages" / "cycles.json", out_dir / "cycles.json")

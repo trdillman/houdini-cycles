@@ -167,6 +167,25 @@ def run_inner() -> dict:
     diag = solaris_primary_ux.open_cycles_diagnostics()
     record("shelf_diagnostics_callback", bool(diag.get("houdini_version")), str(diag))
 
+    # 5. Live out-of-process OSL compile & dynamic .oso parameter inspection
+    import tempfile
+    from cycles_houdini import osl_cache
+    osl_cache.reset_osl_cache_stats()
+    with tempfile.TemporaryDirectory(prefix="hc_g1_osl_") as otd:
+        osl_file = Path(otd) / "test_stripe.osl"
+        osl_file.write_text(
+            'shader test_stripe(float Frequency = 4.0, color ColorA = color(1, 0, 0), output color Result = 0)\n'
+            '{\n'
+            '    Result = ColorA * (sin(u * Frequency) * 0.5 + 0.5);\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        oso_path, osl_err = osl_cache.compile_osl_to_oso(osl_file)
+        params = osl_cache.inspect_oso_params(oso_path) if oso_path else []
+        pnames = {p["name"] for p in params}
+        osl_ok = oso_path is not None and oso_path.is_file() and "Frequency" in pnames and "ColorA" in pnames
+        record("osl_vop_dynamic_params", osl_ok, f"oso={oso_path} params={sorted(pnames)} err={osl_err}")
+
     failed = [c for c in checks if c["status"] != "pass"]
     return {
         "gate": "gate_1_ui_plumbing",
