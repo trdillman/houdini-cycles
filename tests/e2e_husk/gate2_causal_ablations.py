@@ -812,13 +812,21 @@ def Scope "Render"
     # The two nonzero intervals bracket the same frame and differ by exactly 4x.
     motion_env = dict(env, HDCYCLES_MESH_MOTION_DIAGNOSTICS="1")
     cases = {"wide": (-0.25, 0.25), "narrow": (-0.0625, 0.0625), "off": (0.0, 0.0),
-             "narrow_other_camera": (-0.0625, 0.0625)}
+             "narrow_other_camera": (-0.0625, 0.0625),
+             "forward": (0.0, 0.5), "backward": (-0.5, 0.0),
+             "forward_oracle": (-0.25, 0.25), "backward_oracle": (-0.25, 0.25)}
     results = {}
     outputs = {}
     for label, (shutter_open, shutter_close) in cases.items():
         body = deform_usda.replace("double shutter:open = -0.25", f"double shutter:open = {shutter_open}").replace(
             "double shutter:close = 0.25", f"double shutter:close = {shutter_close}"
         )
+        # A time-shifted trajectory under a centered shutter is an independent
+        # pixel oracle for the same trajectory under an asymmetric shutter.
+        offset = 0.6 if label == "forward_oracle" else -0.6 if label == "backward_oracle" else 0.0
+        if offset:
+            for old, x in ((pts_m, -1.2), (pts_c, 0.0), (pts_p, 1.2)):
+                body = body.replace(old, _mesh_cube_points(x + offset, 0.0, 0.0, 0.55, 0.55, 0.55))
         if label == "narrow_other_camera":
             body = body.replace('    def Scope "Looks"', '''    def Camera "ZUnusedCamera"
     {
@@ -841,6 +849,13 @@ def Scope "Render"
             r"open=(\S+) close=(\S+) max_motion_span=(\S+)", log
         )
         samples = [[float(value) for value in match] for match in matches]
+        centers = re.findall(r"max_motion_span=\S+ midpoint=(\S+) center_x=(\S+)", log)
+        expected_middle = 0.5 * (shutter_open + shutter_close)
+        expected_center = -0.55 + offset + 2.4 * expected_middle
+        midpoint_ok = label == "off" or (bool(centers) and all(
+            math.isclose(float(actual), expected, rel_tol=1e-4, abs_tol=1e-5)
+            for actual, expected in zip(centers[-1], (expected_middle, expected_center))
+        ))
         expected_span = 2.4 * (shutter_close - shutter_open)
         # Mesh sync can log provisional samples before the render pass selects the camera.
         # The final mesh upload must match the selected shutter.
@@ -855,6 +870,8 @@ def Scope "Render"
             "non_black": len(rgb) == 3 and max(rgb) > 0.05,
             "expected_interval": [shutter_open, shutter_close], "expected_motion_span": expected_span,
             "samples": samples, "interval_ok": interval_ok, "log": str(log_path),
+            "midpoint_ok": midpoint_ok, "midpoint_samples": centers,
+            "expected_middle": expected_middle, "expected_center_x": expected_center,
         }
         outputs[label] = output
 
@@ -865,10 +882,16 @@ def Scope "Render"
             diffs[f"{a}_vs_{b}"] = oiio_diff_metrics(
                 outputs[a], outputs[b], out_dir / f"deform_mb_{a}_{b}_diff.exr"
             )
+        for label in ("forward", "backward"):
+            diffs[label + "_oracle"] = oiio_diff_metrics(
+                outputs[label], outputs[label + "_oracle"], out_dir / f"deform_mb_{label}_oracle_diff.exr"
+            )
     # Retain the original blur on/off pixel gate; additionally require distinguishable
     # wide/narrow output and the exact uploaded motion extent, not just a nonzero diff.
     passed = (
-        rendered and all(case["interval_ok"] for case in results.values())
+        rendered and all(case["interval_ok"] and case["midpoint_ok"] for case in results.values())
+        and all(diffs[label + "_oracle"]["rms_reported"] and
+                diffs[label + "_oracle"]["rms_error"] < 0.001 for label in ("forward", "backward"))
         and diffs["wide_vs_off"]["rms_reported"] and diffs["wide_vs_off"]["rms_error"] > 0.02
         and diffs["wide_vs_narrow"]["rms_reported"] and diffs["wide_vs_narrow"]["rms_error"] > 0.005
         and diffs["narrow_vs_off"]["rms_reported"] and diffs["narrow_vs_off"]["rms_error"] > 0.005

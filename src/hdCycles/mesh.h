@@ -52,6 +52,7 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   mutable double _sampledShutterClose = 0.0;
   PXR_NS::HdMeshUtil _util;
   PXR_NS::HdMeshTopology _topology;
+  PXR_NS::VtVec3fArray _framePoints;
   PXR_NS::VtIntArray _primitiveParams;
 };
 

@@ -49,6 +49,14 @@ void PopulateMeshMotion(Mesh *mesh,
                         double shutterOpen,
                         double shutterClose)
 {
+  // Cycles stores the implicit middle motion step in verts. Restore the authored
+  // frame first so closing the shutter cannot retain a previous midpoint.
+  array<float3> frameVerts;
+  frameVerts.reserve(centerPoints.size());
+  for (const GfVec3f &point : centerPoints) {
+    frameVerts.push_back_reserved(make_float3(point[0], point[1], point[2]));
+  }
+  mesh->set_verts(frameVerts);
   const bool hasShutter = shutterClose > shutterOpen;
 
   HdTimeSampleArray<VtValue, kMeshMotionSteps> boxedSamples;
@@ -75,14 +83,24 @@ void PopulateMeshMotion(Mesh *mesh,
   const float closeTime = hasShutter ? static_cast<float>(shutterClose) :
                                        pointSamples.times[pointSamples.count - 1];
   const VtVec3fArray openPoints = pointSamples.Resample(openTime);
+  const float middleTime = 0.5f * (openTime + closeTime);
+  const VtVec3fArray middlePoints = pointSamples.Resample(middleTime);
   const VtVec3fArray closePoints = pointSamples.Resample(closeTime);
 
-  if (openPoints.size() != centerPoints.size() || closePoints.size() != centerPoints.size()) {
+  if (openPoints.size() != centerPoints.size() || middlePoints.size() != centerPoints.size() ||
+      closePoints.size() != centerPoints.size()) {
     TF_WARN("Ignoring points motion with changing point count for %s", id.GetText());
     return;
   }
 
-  if (!PointsDiffer(openPoints, centerPoints) && !PointsDiffer(closePoints, centerPoints)) {
+  array<float3> middleVerts;
+  middleVerts.reserve(middlePoints.size());
+  for (const GfVec3f &point : middlePoints) {
+    middleVerts.push_back_reserved(make_float3(point[0], point[1], point[2]));
+  }
+  mesh->set_verts(middleVerts);
+
+  if (!PointsDiffer(openPoints, middlePoints) && !PointsDiffer(closePoints, middlePoints)) {
     return;
   }
 
@@ -106,14 +124,16 @@ void PopulateMeshMotion(Mesh *mesh,
     }
     std::fprintf(stderr,
                  "HDCYCLES_MESH_MOTION prim=%s sampled_steps=%zu cycles_steps=%u points=%zu "
-                 "open=%g close=%g max_motion_span=%g\n",
+                 "open=%g close=%g max_motion_span=%g midpoint=%g center_x=%g\n",
                  id.GetText(),
                  pointSamples.count,
                  kMeshMotionSteps,
                  centerPoints.size(),
                  openTime,
                  closeTime,
-                 maxMotionSpan);
+                 maxMotionSpan,
+                 middleTime,
+                 middlePoints.empty() ? 0.0f : middlePoints[0][0]);
   }
 }
 
@@ -326,6 +346,7 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam 
   }
 
   const auto &points = value.UncheckedGet<VtVec3fArray>();
+  _framePoints = points;
 
   TF_VERIFY(points.size() >= static_cast<size_t>(_topology.GetNumPoints()));
 
@@ -351,14 +372,9 @@ void HdCyclesMesh::RefreshMotionForShutter(HdSceneDelegate *sceneDelegate,
     return;
   }
   // Mesh sync may precede the selected camera. Resample only the motion
-  // attributes, retaining the authored frame's base mesh and other primvars.
-  const auto &verts = _geom->get_verts();
-  VtVec3fArray centerPoints(verts.size());
-  for (size_t i = 0; i < verts.size(); ++i) {
-    centerPoints[i] = GfVec3f(verts[i].x, verts[i].y, verts[i].z);
-  }
+  // steps, retaining the authored frame independently of the previous midpoint.
   ResetMeshMotion(_geom);
-  PopulateMeshMotion(_geom, sceneDelegate, GetId(), centerPoints, shutterOpen, shutterClose);
+  PopulateMeshMotion(_geom, sceneDelegate, GetId(), _framePoints, shutterOpen, shutterClose);
   _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
   _geom->tag_update(scene, false);
   _sampledShutterOpen = shutterOpen;
