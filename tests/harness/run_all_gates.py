@@ -100,12 +100,69 @@ def main() -> int:
             "receipt": str(receipt_path),
         })
 
+    # Build versioned release ZIP and run isolated clean-install ZIP gate
+    zip_sha256 = ""
+    zip_path_str = ""
+    clean_install_ok = False
+    clean_receipt_path = receipts_dir / "gate_clean_install.json"
+    print("=== Building versioned release ZIP ===")
+    zip_proc = subprocess.run(
+        [sys.executable, str(repo_root / "tools" / "package" / "build_release_zip.py"),
+         "--package-dir", str(args.package_dir), "--receipts-dir", str(receipts_dir)],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if zip_proc.returncode == 0 and zip_proc.stdout.strip():
+        zip_info = json.loads(zip_proc.stdout.strip())
+        zip_sha256 = zip_info.get("zip_sha256", "")
+        zip_path_str = zip_info.get("zip_path", "")
+        print(f"ZIP built: {zip_path_str} ({zip_sha256})")
+        print("=== Running gate_clean_install_zip ===")
+        ci_proc = subprocess.run(
+            [sys.executable, str(repo_root / "tests" / "e2e_husk" / "gate_clean_install_zip.py"),
+             "--zip-path", zip_path_str, "--receipt", str(clean_receipt_path)],
+            cwd=repo_root,
+            check=False,
+        )
+        ci_data = json.loads(clean_receipt_path.read_text(encoding="utf-8")) if clean_receipt_path.is_file() else {}
+        clean_install_ok = (
+            ci_proc.returncode == 0
+            and ci_data.get("status") == "pass"
+            and ci_data.get("clean_env_verified") is True
+            and ci_data.get("zip_sha256") == zip_sha256
+            and ci_data.get("git_head") == head
+        )
+        gate_summaries.append({
+            "gate": "gate_clean_install_zip",
+            "status": "pass" if clean_install_ok else "fail",
+            "returncode": ci_proc.returncode,
+            "skipped_count": 0,
+            "receipt": str(clean_receipt_path),
+        })
+    else:
+        print("FAIL: build_release_zip.py failed:\n" + (zip_proc.stderr or zip_proc.stdout), file=sys.stderr)
+        gate_summaries.append({
+            "gate": "gate_clean_install_zip",
+            "status": "fail",
+            "returncode": zip_proc.returncode,
+            "skipped_count": 0,
+            "error": "build_release_zip_failed",
+        })
+
+    if not clean_install_ok:
+        all_passed = False
+
     gate4 = {
         "gate": "gate_4_commit_receipts",
-        "status": "pass" if (all_passed and not dirty and total_skipped == 0 and bool(package_sha256)) else "fail",
+        "status": "pass" if (all_passed and not dirty and total_skipped == 0 and bool(package_sha256) and bool(zip_sha256)) else "fail",
         "git_head": head,
         "git_dirty": bool(dirty),
         "package_manifest_sha256": package_sha256,
+        "release_zip_path": zip_path_str,
+        "release_zip_sha256": zip_sha256,
+        "clean_install_verified": clean_install_ok,
         "houdini_version": "21.0.440",
         "active_backend": "OPTIX",
         "gpu": gpu,

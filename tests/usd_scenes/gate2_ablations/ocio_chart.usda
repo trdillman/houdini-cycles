@@ -1,0 +1,110 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 40
+        float verticalAperture = 22.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Looks"
+    {
+        def Material "P0"
+        {
+            token outputs:surface.connect = </World/Looks/P0/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (0.8, 0.1, 0.1)
+                token outputs:surface
+            }
+        }
+        def Material "P1"
+        {
+            token outputs:surface.connect = </World/Looks/P1/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (0.1, 0.7, 0.15)
+                token outputs:surface
+            }
+        }
+        def Material "P2"
+        {
+            token outputs:surface.connect = </World/Looks/P2/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (0.1, 0.25, 0.85)
+                token outputs:surface
+            }
+        }
+        def Material "P3"
+        {
+            token outputs:surface.connect = </World/Looks/P3/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (0.45, 0.45, 0.45)
+                token outputs:surface
+            }
+        }
+    }
+    def Mesh "Q0" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.8, -0.9, 0), (-0.9, -0.9, 0), (-0.9, 0.9, 0), (-1.8, 0.9, 0)]
+        rel material:binding = </World/Looks/P0>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "Q1" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.9, -0.9, 0), (0.0, -0.9, 0), (0.0, 0.9, 0), (-0.9, 0.9, 0)]
+        rel material:binding = </World/Looks/P1>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "Q2" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.0, -0.9, 0), (0.9, -0.9, 0), (0.9, 0.9, 0), (0.0, 0.9, 0)]
+        rel material:binding = </World/Looks/P2>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "Q3" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.9, -0.9, 0), (1.8, -0.9, 0), (1.8, 0.9, 0), (0.9, 0.9, 0)]
+        rel material:binding = </World/Looks/P3>
+        uniform token subdivisionScheme = "none"
+    }
+    def DomeLight "ZeroEnv"
+    {
+        float inputs:intensity = 0.0
+    }
+}
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+    }
+}

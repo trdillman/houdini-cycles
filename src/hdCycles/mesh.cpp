@@ -44,19 +44,40 @@ void ResetMeshMotion(Mesh *mesh)
 
 void PopulateMeshMotion(Mesh *mesh,
                         HdSceneDelegate *sceneDelegate,
+                        HdRenderParam *renderParam,
                         const SdfPath &id,
                         const VtVec3fArray &centerPoints)
 {
+  double shutterOpen = 0.0;
+  double shutterClose = 0.0;
+  if (renderParam != nullptr) {
+    static_cast<const HdCyclesSession *>(renderParam)->GetShutterInterval(shutterOpen, shutterClose);
+  }
+  const bool hasShutter = shutterClose > shutterOpen;
+
   HdTimeSampleArray<VtValue, kMeshMotionSteps> boxedSamples;
-  sceneDelegate->SamplePrimvar(id, HdTokens->points, &boxedSamples);
+  if (hasShutter) {
+    sceneDelegate->SamplePrimvar(id,
+                                 HdTokens->points,
+                                 static_cast<float>(shutterOpen),
+                                 static_cast<float>(shutterClose),
+                                 &boxedSamples);
+  }
+  else {
+    sceneDelegate->SamplePrimvar(id, HdTokens->points, &boxedSamples);
+    if (boxedSamples.count < 2) {
+      sceneDelegate->SamplePrimvar(id, HdTokens->points, -0.25f, 0.25f, &boxedSamples);
+    }
+  }
 
   HdTimeSampleArray<VtVec3fArray, kMeshMotionSteps> pointSamples;
   if (!pointSamples.UnboxFrom(boxedSamples) || pointSamples.count < 2) {
     return;
   }
 
-  const float openTime = pointSamples.times[0];
-  const float closeTime = pointSamples.times[pointSamples.count - 1];
+  const float openTime = hasShutter ? static_cast<float>(shutterOpen) : pointSamples.times[0];
+  const float closeTime = hasShutter ? static_cast<float>(shutterClose) :
+                                       pointSamples.times[pointSamples.count - 1];
   const VtVec3fArray openPoints = pointSamples.Resample(openTime);
   const VtVec3fArray closePoints = pointSamples.Resample(closeTime);
 
@@ -253,7 +274,7 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
   }
 
   if (dirtyBits & HdChangeTracker::DirtyPoints) {
-    PopulatePoints(sceneDelegate);
+    PopulatePoints(sceneDelegate, nullptr);
   }
 
   // Must happen after topology update, so that normals attribute size can be calculated
@@ -272,7 +293,7 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
             (_geom->subd_face_corners_is_modified());
 }
 
-void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
+void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam * /*renderParam*/)
 {
   ResetMeshMotion(_geom);
 
@@ -311,7 +332,7 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
   }
 
   _geom->set_verts(pointsDataCycles);
-  PopulateMeshMotion(_geom, sceneDelegate, GetId(), points);
+  PopulateMeshMotion(_geom, sceneDelegate, nullptr, GetId(), points);
 }
 
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)

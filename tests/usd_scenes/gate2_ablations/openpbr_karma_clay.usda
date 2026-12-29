@@ -1,0 +1,88 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0.0, 6.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Looks"
+    {
+        def Material "OpenPbrMat"
+        {
+            token outputs:surface.connect = </World/Looks/OpenPbrMat/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                token outputs:surface
+            }
+        }
+        def Material "KarmaMat"
+        {
+            token outputs:surface.connect = </World/Looks/KarmaMat/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                token outputs:surface
+            }
+        }
+        def Material "DummyMat"
+        {
+            token outputs:surface.connect = </World/Looks/DummyMat/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                token outputs:surface
+            }
+        }
+    }
+    def Mesh "C1" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = [(-2.650, -0.550, 0.550), (-1.550, -0.550, 0.550), (-1.550, 0.550, 0.550), (-2.650, 0.550, 0.550), (-2.650, -0.550, -0.550), (-1.550, -0.550, -0.550), (-1.550, 0.550, -0.550), (-2.650, 0.550, -0.550)]
+        rel material:binding = </World/Looks/OpenPbrMat>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "C2" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = [(-0.550, -0.550, 0.550), (0.550, -0.550, 0.550), (0.550, 0.550, 0.550), (-0.550, 0.550, 0.550), (-0.550, -0.550, -0.550), (0.550, -0.550, -0.550), (0.550, 0.550, -0.550), (-0.550, 0.550, -0.550)]
+        rel material:binding = </World/Looks/KarmaMat>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "C3" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = [(1.550, -0.550, 0.550), (2.650, -0.550, 0.550), (2.650, 0.550, 0.550), (1.550, 0.550, 0.550), (1.550, -0.550, -0.550), (2.650, -0.550, -0.550), (2.650, 0.550, -0.550), (1.550, 0.550, -0.550)]
+        rel material:binding = </World/Looks/DummyMat>
+        uniform token subdivisionScheme = "none"
+    }
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 1.6
+    }
+}
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+    }
+}

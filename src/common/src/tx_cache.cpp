@@ -85,6 +85,13 @@ bool IsImaketxTool(const std::filesystem::path &exe)
 
 std::filesystem::path GetTxCacheDir()
 {
+  const std::string override_dir = GetEnvString("CYCLES_TX_CACHE_DIR");
+  if (!override_dir.empty()) {
+    std::filesystem::path cache_dir(override_dir);
+    std::error_code ec;
+    std::filesystem::create_directories(cache_dir, ec);
+    return cache_dir;
+  }
   std::string base = GetEnvString("HOUDINI_TEMP_DIR");
   if (base.empty()) {
     base = GetEnvString("TEMP");

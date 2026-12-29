@@ -34,7 +34,8 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
                 PXR_NS::HdDirtyBits dirtyBits,
                 bool &rebuild) override;
 
-  void PopulatePoints(PXR_NS::HdSceneDelegate *sceneDelegate);
+  void PopulatePoints(PXR_NS::HdSceneDelegate *sceneDelegate,
+                      PXR_NS::HdRenderParam *renderParam = nullptr);
   void PopulateNormals(PXR_NS::HdSceneDelegate *sceneDelegate);
 
   void PopulatePrimvars(PXR_NS::HdSceneDelegate *sceneDelegate);

@@ -75,6 +75,18 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _stageMetersPerUnit = stageMetersPerUnit;
   }
 
+  void SetShutterInterval(const double shutterOpen, const double shutterClose)
+  {
+    _shutterOpen = shutterOpen;
+    _shutterClose = shutterClose;
+  }
+
+  void GetShutterInterval(double &shutterOpen, double &shutterClose) const
+  {
+    shutterOpen = _shutterOpen;
+    shutterClose = _shutterClose;
+  }
+
   CCL_NS::thread_scoped_lock LockDisplayAovBinding() const
   {
     return CCL_NS::thread_scoped_lock(_displayAovBindingMutex);
@@ -117,6 +129,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   PXR_NS::Hgi *_hgi = nullptr;
   mutable CCL_NS::thread_mutex _sessionMutex;
   double _stageMetersPerUnit = 0.01;
+  double _shutterOpen = 0.0;
+  double _shutterClose = 0.0;
   std::atomic<uint64_t> _sceneContentVersion{0};
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   mutable CCL_NS::thread_mutex _displayAovBindingMutex;

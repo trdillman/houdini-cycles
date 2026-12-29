@@ -1,0 +1,63 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+    startTimeCode = 0
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+)
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = 0.0
+        double shutter:close = 0.0
+        double3 xformOp:translate = (0, 0.5, 5.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Looks"
+    {
+        def Material "HeroMat"
+        {
+            token outputs:surface.connect = </World/Looks/HeroMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.85, 0.2)
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }
+        }
+    }
+    def Mesh "DeformCube" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points.timeSamples = {
+            0.5: [(-1.750, -0.550, 0.550), (-0.650, -0.550, 0.550), (-0.650, 0.550, 0.550), (-1.750, 0.550, 0.550), (-1.750, -0.550, -0.550), (-0.650, -0.550, -0.550), (-0.650, 0.550, -0.550), (-1.750, 0.550, -0.550)],
+            1.0: [(-0.550, -0.550, 0.550), (0.550, -0.550, 0.550), (0.550, 0.550, 0.550), (-0.550, 0.550, 0.550), (-0.550, -0.550, -0.550), (0.550, -0.550, -0.550), (0.550, 0.550, -0.550), (-0.550, 0.550, -0.550)],
+            1.5: [(0.650, -0.550, 0.550), (1.750, -0.550, 0.550), (1.750, 0.550, 0.550), (0.650, 0.550, 0.550), (0.650, -0.550, -0.550), (1.750, -0.550, -0.550), (1.750, 0.550, -0.550), (0.650, 0.550, -0.550)],
+        }
+        rel material:binding = </World/Looks/HeroMat>
+        uniform token subdivisionScheme = "none"
+    }
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 1.8
+    }
+}
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        bool instantaneousShutter = false
+        custom int cycles:samples = 16
+    }
+}

@@ -1040,8 +1040,14 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
           {"peakMemory", VtValue(stats.mem_peak)},
           {"totalClockTime", VtValue(totalTime)},
           {"totalMemory", VtValue(stats.mem_used)},
+          {"tx_cache_hits", VtValue(static_cast<uint64_t>(GetHdCyclesTxCacheHits()))},
+          {"tx_cache_misses", VtValue(static_cast<uint64_t>(GetHdCyclesTxCacheMisses()))},
           {"cycles:vram_limit_mb", VtValue(_vramLimitMb)},
           {"cycles:out_of_core", VtValue(_outOfCore)},
+          {"cycles:vram_policy_mode",
+           VtValue(_vramLimitMb > 0 ? "auto_tile_and_texture_limit" : "default_unbounded")},
+          {"cycles:out_of_core_upstream_note",
+           VtValue("GPUDevice host-memory headroom is protected in upstream Cycles")},
           {"renderProgressAnnotation", VtValue(status)}};
 }
 
@@ -1390,12 +1396,22 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
     else if (keyString == "cycles:vram_limit_mb") {
       _vramLimitMb = std::max(0, VtValue::Cast<int>(value).GetWithDefault(_vramLimitMb));
+      if (_vramLimitMb > 0) {
+        session->params.use_auto_tile = true;
+        session->params.tile_size = (_vramLimitMb <= 4096) ? 512 : 1024;
+        scene->params.texture_limit = (_vramLimitMb <= 4096) ? 2048 : 4096;
+      }
+      else {
+        scene->params.texture_limit = 0;
+      }
       if (GpuDiagnosticsEnabled()) {
         GpuDiagnosticsWrite(
             "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=vram_policy "
-            "vram_limit_mb=%d out_of_core=%d\n",
+            "vram_limit_mb=%d out_of_core=%d tile_size=%d texture_limit=%d\n",
             _vramLimitMb,
-            _outOfCore ? 1 : 0);
+            _outOfCore ? 1 : 0,
+            session->params.tile_size,
+            scene->params.texture_limit);
       }
       ++_settingsVersion;
     }

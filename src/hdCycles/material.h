@@ -9,9 +9,13 @@
 
 #include <pxr/imaging/hd/material.h>
 
+#include <cstdint>
 #include <string>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+uint64_t GetHdCyclesTxCacheHits();
+uint64_t GetHdCyclesTxCacheMisses();
 
 class HdCyclesMaterial final : public PXR_NS::HdMaterial {
  public:

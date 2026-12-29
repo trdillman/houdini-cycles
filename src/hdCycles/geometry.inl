@@ -383,14 +383,38 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       InitializeInstance(static_cast<int>(i));
     }
 
+    const auto customPrimvars = instancer ? instancer->ComputeInstanceCustomPrimvars(id) :
+                                            std::unordered_map<TfToken, VtValue, TfToken::HashFunctor>{};
     for (size_t i = 0; i < storageSize; ++i) {
       assert(_instances[i]->attributes.size() >= 1 &&
              _instances[i]->attributes.front().name() ==
                  HdAovTokens->instanceId.GetString());
       const float instanceId =
           instancer && _instanceCount > 0 ? static_cast<float>(i) : -1.0f;
+      _instances[i]->attributes.resize(1);
       _instances[i]->attributes.front() =
           ParamValue(HdAovTokens->instanceId.GetString(), instanceId);
+      for (const auto &kv : customPrimvars) {
+        if (kv.second.IsHolding<VtFloatArray>()) {
+          const auto &arr = kv.second.UncheckedGet<VtFloatArray>();
+          if (i < arr.size()) {
+            _instances[i]->attributes.emplace_back(kv.first.GetString(), arr[i]);
+          }
+        }
+        else if (kv.second.IsHolding<VtIntArray>()) {
+          const auto &arr = kv.second.UncheckedGet<VtIntArray>();
+          if (i < arr.size()) {
+            _instances[i]->attributes.emplace_back(kv.first.GetString(), static_cast<float>(arr[i]));
+          }
+        }
+        else if (kv.second.IsHolding<VtVec3fArray>()) {
+          const auto &arr = kv.second.UncheckedGet<VtVec3fArray>();
+          if (i < arr.size()) {
+            const float3 c = make_float3(arr[i][0], arr[i][1], arr[i][2]);
+            _instances[i]->attributes.emplace_back(kv.first.GetString(), TypeColor, 1, &c);
+          }
+        }
+      }
     }
 
     // Update transforms of all instances

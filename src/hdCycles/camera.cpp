@@ -109,6 +109,9 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     if (!value.IsEmpty()) {
       _shutterClose = value.Get<double>();
     }
+    if (renderParam != nullptr) {
+      static_cast<HdCyclesSession *>(renderParam)->SetShutterInterval(_shutterOpen, _shutterClose);
+    }
   }
 
 #if PXR_VERSION >= 2102
@@ -302,6 +305,9 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     value = sceneDelegate->GetCameraParamValue(id, HdCameraTokens->shutterClose);
     if (!value.IsEmpty()) {
       _shutterClose = value.Get<double>();
+    }
+    if (renderParam != nullptr) {
+      static_cast<HdCyclesSession *>(renderParam)->SetShutterInterval(_shutterOpen, _shutterClose);
     }
 
     /*

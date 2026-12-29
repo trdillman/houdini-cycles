@@ -744,6 +744,747 @@ def main() -> int:
         })
         print(f"{'PASS' if comp_ok else 'FAIL'}: composition_volume_cryptomatte")
 
+        # 11. curves_hair_primvars (varying widths + custom Cd primvar ON vs OFF)
+        def build_curves_scene(width_val: float, use_cd: bool) -> str:
+            surf = (
+                """token outputs:surface.connect = </World/Looks/HairMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor.connect = </World/Looks/HairMat/ReadCd.outputs:result>
+                float inputs:roughness = 0.45
+                token outputs:surface
+            }
+            def Shader "ReadCd"
+            {
+                uniform token info:id = "UsdPrimvarReader_float3"
+                string inputs:varname = "Cd"
+                float3 outputs:result
+            }"""
+                if use_cd
+                else """token outputs:surface.connect = </World/Looks/HairMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                float inputs:roughness = 0.45
+                token outputs:surface
+            }"""
+            )
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0.5, 3.8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "HairMat"
+        {{
+            {surf}
+        }}
+    }}
+    def BasisCurves "Hair" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] curveVertexCounts = [4, 4, 4]
+        point3f[] points = [
+            (-0.8, 0.0, 0.0), (-0.7, 0.35, 0.1), (-0.6, 0.7, -0.1), (-0.5, 1.05, 0.0),
+            (0.0, 0.0, 0.0), (0.05, 0.35, 0.1), (-0.05, 0.7, -0.1), (0.0, 1.05, 0.0),
+            (0.8, 0.0, 0.0), (0.7, 0.35, 0.1), (0.6, 0.7, -0.1), (0.5, 1.05, 0.0)
+        ]
+        float[] widths = [{width_val}, {width_val}, {width_val}] (interpolation = "uniform")
+        color3f[] primvars:Cd = [(0.95, 0.1, 0.08), (0.1, 0.9, 0.2), (0.1, 0.25, 0.95)] (interpolation = "uniform")
+        uniform token type = "linear"
+        rel material:binding = </World/Looks/HairMat>
+    }}
+    def DomeLight "Sky"
+    {{
+        float inputs:intensity = 2.0
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+    }}
+}}
+"""
+        cw_thin = write_scene(scenes_dir / "curves_thin.usda", build_curves_scene(0.005, True))
+        cw_thick = write_scene(scenes_dir / "curves_thick.usda", build_curves_scene(0.04, True))
+        cw_nocd = write_scene(scenes_dir / "curves_nocd.usda", build_curves_scene(0.04, False))
+        ok_t, _, _ = render(cw_thin, out_dir / "curves_thin.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        ok_k, _, _ = render(cw_thick, out_dir / "curves_thick.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        ok_n, _, _ = render(cw_nocd, out_dir / "curves_nocd.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        if ok_t and ok_k and ok_n:
+            dw = oiio_diff_metrics(out_dir / "curves_thick.exr", out_dir / "curves_thin.exr", out_dir / "curves_width_diff.exr")
+            dc = oiio_diff_metrics(out_dir / "curves_thick.exr", out_dir / "curves_nocd.exr", out_dir / "curves_cd_diff.exr")
+            cv_ok = dw["rms_error"] > 0.02 and dc["rms_error"] > 0.02
+            checks.append({
+                "name": "curves_hair_primvars",
+                "status": "pass" if cv_ok else "fail",
+                "rms_widths": dw["rms_error"],
+                "rms_cd": dc["rms_error"],
+                "min_rms": 0.02,
+            })
+            print(f"{'PASS' if cv_ok else 'FAIL'}: curves_hair_primvars rms_widths={dw['rms_error']:.6f} rms_cd={dc['rms_error']:.6f}")
+        else:
+            checks.append({"name": "curves_hair_primvars", "status": "fail", "error": "render_failed"})
+
+        # 12. pointinstancer_nested_primvars (two-entity isolation on nested PointInstancer)
+        def build_nested_pi_scene(color_a: str, val_a: float) -> str:
+            pts = _mesh_cube_points(0.0, 0.0, 0.0, 0.55, 0.55, 0.55)
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0.0, 6.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "InstMat"
+        {{
+            token outputs:mtlx:surface.connect = </World/Looks/InstMat/Surf.outputs:out>
+            token outputs:surface.connect = </World/Looks/InstMat/Surf.outputs:out>
+            def Shader "Surf"
+            {{
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/InstMat/GeomCd.outputs:out>
+                float inputs:specular_roughness = 0.5
+                token outputs:out
+            }}
+            def Shader "GeomCd"
+            {{
+                uniform token info:id = "ND_geompropvalue_color3"
+                string inputs:geomprop = "inst_cd"
+                color3f outputs:out
+            }}
+        }}
+    }}
+    def PointInstancer "OuterPI"
+    {{
+        int[] protoIndices = [0]
+        point3f[] positions = [(0, 0, 0)]
+        rel prototypes = [</World/OuterPI/Protos/InnerPI>]
+        def Scope "Protos"
+        {{
+            def PointInstancer "InnerPI"
+            {{
+                int[] protoIndices = [0, 1]
+                point3f[] positions = [(-1.6, 0, 0), (1.6, 0, 0)]
+                color3f[] primvars:inst_cd = [{color_a}, (0.1, 0.85, 0.2)] (interpolation = "instance")
+                float[] primvars:inst_val = [{val_a}, 0.2] (interpolation = "instance")
+                rel prototypes = [</World/OuterPI/Protos/InnerPI/Protos/CubeA>, </World/OuterPI/Protos/InnerPI/Protos/CubeB>]
+                def Scope "Protos"
+                {{
+                    def Mesh "CubeA" (prepend apiSchemas = ["MaterialBindingAPI"])
+                    {{
+                        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+                        point3f[] points = {pts}
+                        rel material:binding = </World/Looks/InstMat>
+                        uniform token subdivisionScheme = "none"
+                    }}
+                    def Mesh "CubeB" (prepend apiSchemas = ["MaterialBindingAPI"])
+                    {{
+                        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+                        point3f[] points = {pts}
+                        rel material:binding = </World/Looks/InstMat>
+                        uniform token subdivisionScheme = "none"
+                    }}
+                }}
+            }}
+        }}
+    }}
+    def DomeLight "Sky"
+    {{
+        float inputs:intensity = 2.0
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+        custom int cycles:max_bounces = 0
+    }}
+}}
+"""
+        pi_base = write_scene(scenes_dir / "nested_pi_base.usda", build_nested_pi_scene("(0.95, 0.1, 0.1)", 0.8))
+        pi_mut = write_scene(scenes_dir / "nested_pi_mut.usda", build_nested_pi_scene("(0.1, 0.2, 0.95)", 0.1))
+        ok_p1, _, _ = render(pi_base, out_dir / "nested_pi_base.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        ok_p2, _, _ = render(pi_mut, out_dir / "nested_pi_mut.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        if ok_p1 and ok_p2:
+            subprocess.run([OIIO_EXE, str(out_dir / "nested_pi_base.exr"), "--cut", "60x60+10+15", "-o", str(out_dir / "pi_la.exr")], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(out_dir / "nested_pi_mut.exr"), "--cut", "60x60+10+15", "-o", str(out_dir / "pi_lb.exr")], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(out_dir / "nested_pi_base.exr"), "--cut", "60x60+90+15", "-o", str(out_dir / "pi_ra.exr")], capture_output=True, check=False)
+            subprocess.run([OIIO_EXE, str(out_dir / "nested_pi_mut.exr"), "--cut", "60x60+90+15", "-o", str(out_dir / "pi_rb.exr")], capture_output=True, check=False)
+            dl = oiio_diff_metrics(out_dir / "pi_la.exr", out_dir / "pi_lb.exr")
+            dr = oiio_diff_metrics(out_dir / "pi_ra.exr", out_dir / "pi_rb.exr")
+            pi_ok = dl["rms_error"] > 0.05 and dr["rms_error"] == 0.0
+            checks.append({
+                "name": "pointinstancer_nested_primvars",
+                "status": "pass" if pi_ok else "fail",
+                "instance_a_rms": dl["rms_error"],
+                "instance_b_rms": dr["rms_error"],
+            })
+            print(f"{'PASS' if pi_ok else 'FAIL'}: pointinstancer_nested_primvars inst_a_rms={dl['rms_error']:.6f} inst_b_rms={dr['rms_error']:.6f}")
+        else:
+            checks.append({"name": "pointinstancer_nested_primvars", "status": "fail", "error": "render_failed"})
+
+        # 13. subdivision_displacement (catmullClark + displacement vs none)
+        def build_subd_scene(subd_on: bool) -> str:
+            pts = _mesh_cube_points(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+            scheme = "catmullClark" if subd_on else "none"
+            disp_conn = "token outputs:displacement.connect = </World/Looks/SubdMat/Disp.outputs:displacement>" if subd_on else ""
+            disp_node = """def Shader "Disp"
+            {
+                uniform token info:id = "cycles_displacement"
+                float inputs:height = 0.65
+                float inputs:midlevel = 0.0
+                float inputs:scale = 0.8
+                token outputs:displacement
+            }""" if subd_on else ""
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0.8, 5.2)
+        float3 xformOp:rotateXYZ = (-10, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "SubdMat"
+        {{
+            token outputs:surface.connect = </World/Looks/SubdMat/Surf.outputs:surface>
+            {disp_conn}
+            def Shader "Surf"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.65, 0.35)
+                float inputs:roughness = 0.35
+                token outputs:surface
+            }}
+            {disp_node}
+        }}
+    }}
+    def Mesh "SubdCube" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = {pts}
+        rel material:binding = </World/Looks/SubdMat>
+        uniform token subdivisionScheme = "{scheme}"
+        int subdivisionSurface = 1
+    }}
+    def SphereLight "Key"
+    {{
+        float inputs:intensity = 60
+        float inputs:radius = 1.0
+        double3 xformOp:translate = (-2.0, 3.0, 3.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+    }}
+}}
+"""
+        subd_on_s = write_scene(scenes_dir / "subd_disp_on.usda", build_subd_scene(True))
+        subd_off_s = write_scene(scenes_dir / "subd_disp_off.usda", build_subd_scene(False))
+        run_ablation("subdivision_displacement", subd_on_s, subd_off_s, min_rms=0.02, extra_args=["-s", "/Render/rendersettings"])
+
+        # 14. deformation_motion_blur (stationary camera + vertex-deforming mesh, --disable-motionblur OFF vs ON)
+        pts_m = _mesh_cube_points(-1.2, 0.0, 0.0, 0.55, 0.55, 0.55)
+        pts_c = _mesh_cube_points(0.0, 0.0, 0.0, 0.55, 0.55, 0.55)
+        pts_p = _mesh_cube_points(1.2, 0.0, 0.0, 0.55, 0.55, 0.55)
+        deform_usda = f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+    startTimeCode = 0
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = -0.25
+        double shutter:close = 0.25
+        double3 xformOp:translate = (0, 0.5, 5.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "HeroMat"
+        {{
+            token outputs:surface.connect = </World/Looks/HeroMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.85, 0.2)
+                float inputs:roughness = 0.4
+                token outputs:surface
+            }}
+        }}
+    }}
+    def Mesh "DeformCube" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points.timeSamples = {{
+            0.5: {pts_m},
+            1.0: {pts_c},
+            1.5: {pts_p},
+        }}
+        rel material:binding = </World/Looks/HeroMat>
+        uniform token subdivisionScheme = "none"
+    }}
+    def DomeLight "Sky"
+    {{
+        float inputs:intensity = 1.8
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        bool instantaneousShutter = false
+        custom int cycles:samples = 16
+    }}
+}}
+"""
+        def_scene = write_scene(scenes_dir / "deform_mb.usda", deform_usda)
+        def_scene_off = write_scene(
+            scenes_dir / "deform_mb_off.usda",
+            deform_usda.replace("double shutter:open = -0.25", "double shutter:open = 0.0").replace(
+                "double shutter:close = 0.25", "double shutter:close = 0.0"
+            ),
+        )
+        ok_dm_on, _, _ = render(def_scene, out_dir / "deform_mb_on.exr", env, extra_args=["-f", "1", "-s", "/Render/rendersettings"])
+        ok_dm_off, _, _ = render(def_scene_off, out_dir / "deform_mb_off.exr", env, extra_args=["-f", "1", "-s", "/Render/rendersettings"])
+        if ok_dm_on and ok_dm_off:
+            dm = oiio_diff_metrics(out_dir / "deform_mb_on.exr", out_dir / "deform_mb_off.exr", out_dir / "deform_mb_diff.exr")
+            dm_ok = dm["rms_error"] > 0.02
+            checks.append({"name": "deformation_motion_blur", "status": "pass" if dm_ok else "fail", "min_rms": 0.02, **dm})
+            print(f"{'PASS' if dm_ok else 'FAIL'}: deformation_motion_blur rms={dm['rms_error']:.6f} (min=0.02)")
+        else:
+            checks.append({"name": "deformation_motion_blur", "status": "fail", "error": "render_failed"})
+
+        # 15. openpbr_karma_and_fallback (OpenPBR, kma_standard_surface, unsupported magenta fallback)
+        def build_openpbr_scene(clay: bool) -> str:
+            pts1 = _mesh_cube_points(-2.1, 0.0, 0.0, 0.55, 0.55, 0.55)
+            pts2 = _mesh_cube_points(0.0, 0.0, 0.0, 0.55, 0.55, 0.55)
+            pts3 = _mesh_cube_points(2.1, 0.0, 0.0, 0.55, 0.55, 0.55)
+            m1 = 'uniform token info:id = "UsdPreviewSurface"\n                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)\n                token outputs:surface' if clay else 'uniform token info:id = "ND_open_pbr_surface_surfaceshader"\n                color3f inputs:base_color = (0.1, 0.85, 0.35)\n                float inputs:base_metalness = 0.2\n                float inputs:specular_roughness = 0.3\n                token outputs:out'
+            m2 = 'uniform token info:id = "UsdPreviewSurface"\n                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)\n                token outputs:surface' if clay else 'uniform token info:id = "kma_standard_surface"\n                color3f inputs:base_color = (0.15, 0.4, 0.95)\n                float inputs:specular_roughness = 0.25\n                token outputs:out'
+            m3 = 'uniform token info:id = "UsdPreviewSurface"\n                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)\n                token outputs:surface' if clay else 'uniform token info:id = "ND_intentionally_unsupported_dummy"\n                token outputs:out'
+            out1 = "outputs:surface" if clay else "outputs:out"
+            return f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0.0, 6.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "OpenPbrMat"
+        {{
+            token outputs:surface.connect = </World/Looks/OpenPbrMat/S.{out1}>
+            def Shader "S"
+            {{
+                {m1}
+            }}
+        }}
+        def Material "KarmaMat"
+        {{
+            token outputs:surface.connect = </World/Looks/KarmaMat/S.{out1}>
+            def Shader "S"
+            {{
+                {m2}
+            }}
+        }}
+        def Material "DummyMat"
+        {{
+            token outputs:surface.connect = </World/Looks/DummyMat/S.{out1}>
+            def Shader "S"
+            {{
+                {m3}
+            }}
+        }}
+    }}
+    def Mesh "C1" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = {pts1}
+        rel material:binding = </World/Looks/OpenPbrMat>
+        uniform token subdivisionScheme = "none"
+    }}
+    def Mesh "C2" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = {pts2}
+        rel material:binding = </World/Looks/KarmaMat>
+        uniform token subdivisionScheme = "none"
+    }}
+    def Mesh "C3" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = {pts3}
+        rel material:binding = </World/Looks/DummyMat>
+        uniform token subdivisionScheme = "none"
+    }}
+    def DomeLight "Sky"
+    {{
+        float inputs:intensity = 1.6
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+    }}
+}}
+"""
+        op_scene = write_scene(scenes_dir / "openpbr_karma_fallback.usda", build_openpbr_scene(False))
+        op_clay = write_scene(scenes_dir / "openpbr_karma_clay.usda", build_openpbr_scene(True))
+        op_proc = subprocess.run(
+            [HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "160", "90", "-s", "/Render/rendersettings", "-o", str(out_dir / "openpbr_karma.exr"), str(op_scene)],
+            env=env, capture_output=True, text=True, timeout=120, check=False,
+        )
+        ok_clay, _, _ = render(op_clay, out_dir / "openpbr_clay.exr", env, extra_args=["-s", "/Render/rendersettings"])
+        op_log = (op_proc.stdout or "") + "\n" + (op_proc.stderr or "")
+        if op_proc.returncode == 0 and ok_clay:
+            d_op = oiio_diff_metrics(out_dir / "openpbr_karma.exr", out_dir / "openpbr_clay.exr", out_dir / "openpbr_diff.exr")
+            st_c3 = oiio_stats(out_dir / "openpbr_karma.exr", cut="30x30+115+30")
+            c3_rgb = st_c3.get("max", [0, 0, 0])
+            magenta_ok = len(c3_rgb) >= 3 and c3_rgb[0] > 0.5 and c3_rgb[1] < 0.05 and c3_rgb[2] > 0.5
+            warn_ok = "HDCYCLES_SHADER_FALLBACK" in op_log
+            op_ok = d_op["rms_error"] > 0.05 and magenta_ok and warn_ok
+            checks.append({
+                "name": "openpbr_karma_and_fallback",
+                "status": "pass" if op_ok else "fail",
+                "rms_vs_clay": d_op["rms_error"],
+                "fallback_max_rgb": c3_rgb[:3],
+                "structured_warning_logged": warn_ok,
+            })
+            print(f"{'PASS' if op_ok else 'FAIL'}: openpbr_karma_and_fallback rms={d_op['rms_error']:.6f} mag={c3_rgb[:3]} warn={warn_ok}")
+        else:
+            checks.append({"name": "openpbr_karma_and_fallback", "status": "fail", "error": f"rc={op_proc.returncode}"})
+
+        # 16. live_tx_cache_render_path (Run 1 miss creates .tx, Run 2 hit reuses .tx)
+        with tempfile.TemporaryDirectory(prefix="hc_tx_gate2_") as tx_td:
+            tx_cache_dir = Path(tx_td) / "tx_cache"
+            tx_cache_dir.mkdir(parents=True, exist_ok=True)
+            tex_src = Path(tx_td) / "checker_gate2.exr"
+            subprocess.run([OIIO_EXE, "--pattern", "checker:color1=1,0,0:color2=0,0,1:width=16:height=16", "64x64", "3", "-o", str(tex_src)], check=True)
+            tx_tex_path = tex_src.as_posix()
+            tx_scene_body = f"""#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{{
+    def Camera "Camera"
+    {{
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0.0, 3.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Scope "Looks"
+    {{
+        def Material "TexMat"
+        {{
+            token outputs:mtlx:surface.connect = </World/Looks/TexMat/Surf.outputs:out>
+            token outputs:surface.connect = </World/Looks/TexMat/Surf.outputs:out>
+            def Shader "Surf"
+            {{
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/TexMat/Img.outputs:out>
+                float inputs:specular_roughness = 0.5
+                token outputs:out
+            }}
+            def Shader "Img"
+            {{
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @{tx_tex_path}@
+                color3f outputs:out
+            }}
+        }}
+        def Material "UntexMat"
+        {{
+            token outputs:surface.connect = </World/Looks/UntexMat/Surf.outputs:surface>
+            def Shader "Surf"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                token outputs:surface
+            }}
+        }}
+    }}
+    def Mesh "Quad" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.5, -1.0, 0), (1.5, -1.0, 0), (1.5, 1.0, 0), (-1.5, 1.0, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+        rel material:binding = </World/Looks/TexMat>
+        uniform token subdivisionScheme = "none"
+    }}
+    def DomeLight "Sky"
+    {{
+        float inputs:intensity = 1.8
+    }}
+}}
+def Scope "Render"
+{{
+    def RenderSettings "rendersettings"
+    {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+    }}
+}}
+"""
+            tx_scene = write_scene(Path(tx_td) / "tx_scene.usda", tx_scene_body)
+            tx_untex = write_scene(Path(tx_td) / "tx_untex.usda", tx_scene_body.replace("</World/Looks/TexMat>", "</World/Looks/UntexMat>"))
+            tx_env = dict(env)
+            tx_env["CYCLES_TX_CACHE_DIR"] = str(tx_cache_dir)
+            r1 = subprocess.run([HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "160", "90", "-s", "/Render/rendersettings", "-o", str(out_dir / "tx_run1.exr"), str(tx_scene)], env=tx_env, capture_output=True, text=True, timeout=120, check=False)
+            r2 = subprocess.run([HUSK_EXE, "-R", "HdCyclesPlugin", "--gpu", "-r", "160", "90", "-s", "/Render/rendersettings", "-o", str(out_dir / "tx_run2.exr"), str(tx_scene)], env=tx_env, capture_output=True, text=True, timeout=120, check=False)
+            ok_u, _, _ = render(tx_untex, out_dir / "tx_untex.exr", env, extra_args=["-s", "/Render/rendersettings"])
+            tx_files = list(tx_cache_dir.glob("*.tx"))
+            log1 = (r1.stdout or "") + "\n" + (r1.stderr or "")
+            log2 = (r2.stdout or "") + "\n" + (r2.stderr or "")
+            d_tx = oiio_diff_metrics(out_dir / "tx_run1.exr", out_dir / "tx_untex.exr") if (r1.returncode == 0 and ok_u) else {"rms_error": 0.0}
+            miss_seen = "HDCYCLES_TX_CACHE event=miss" in log1
+            hit_seen = "HDCYCLES_TX_CACHE event=hit" in log2 and "HDCYCLES_TX_CACHE event=miss" not in log2
+            tx_ok = r1.returncode == 0 and r2.returncode == 0 and len(tx_files) >= 1 and miss_seen and hit_seen and d_tx["rms_error"] > 0.05
+            checks.append({
+                "name": "live_tx_cache_render_path",
+                "status": "pass" if tx_ok else "fail",
+                "tx_files_created": len(tx_files),
+                "run1_miss_logged": miss_seen,
+                "run2_hit_logged": hit_seen,
+                "rms_vs_untextured": d_tx["rms_error"],
+            })
+            print(f"{'PASS' if tx_ok else 'FAIL'}: live_tx_cache_render_path tx={len(tx_files)} miss={miss_seen} hit={hit_seen} rms={d_tx['rms_error']:.6f}")
+
+        # 17. ocio_viewport_vs_husk_parity (4-patch chart linear EXR -> sRGB vs reference display transform)
+        chart_body = """#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 40
+        float verticalAperture = 22.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Looks"
+    {
+        def Material "P0"
+        {
+            token outputs:surface.connect = </World/Looks/P0/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (0.8, 0.1, 0.1)
+                token outputs:surface
+            }
+        }
+        def Material "P1"
+        {
+            token outputs:surface.connect = </World/Looks/P1/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (0.1, 0.7, 0.15)
+                token outputs:surface
+            }
+        }
+        def Material "P2"
+        {
+            token outputs:surface.connect = </World/Looks/P2/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (0.1, 0.25, 0.85)
+                token outputs:surface
+            }
+        }
+        def Material "P3"
+        {
+            token outputs:surface.connect = </World/Looks/P3/S.outputs:surface>
+            def Shader "S"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (0.45, 0.45, 0.45)
+                token outputs:surface
+            }
+        }
+    }
+    def Mesh "Q0" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.8, -0.9, 0), (-0.9, -0.9, 0), (-0.9, 0.9, 0), (-1.8, 0.9, 0)]
+        rel material:binding = </World/Looks/P0>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "Q1" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.9, -0.9, 0), (0.0, -0.9, 0), (0.0, 0.9, 0), (-0.9, 0.9, 0)]
+        rel material:binding = </World/Looks/P1>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "Q2" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.0, -0.9, 0), (0.9, -0.9, 0), (0.9, 0.9, 0), (0.0, 0.9, 0)]
+        rel material:binding = </World/Looks/P2>
+        uniform token subdivisionScheme = "none"
+    }
+    def Mesh "Q3" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.9, -0.9, 0), (1.8, -0.9, 0), (1.8, 0.9, 0), (0.9, 0.9, 0)]
+        rel material:binding = </World/Looks/P3>
+        uniform token subdivisionScheme = "none"
+    }
+    def DomeLight "ZeroEnv"
+    {
+        float inputs:intensity = 0.0
+    }
+}
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        custom int cycles:samples = 8
+    }
+}
+"""
+        chart_scene = write_scene(scenes_dir / "ocio_chart.usda", chart_body)
+        chart_exr = out_dir / "ocio_chart.exr"
+        ok_ch, _, _ = render(chart_scene, chart_exr, env, extra_args=["-s", "/Render/rendersettings"])
+        if ok_ch:
+            expected_patches = [
+                ("P0", "16x20+16+35", (0.8, 0.1, 0.1)),
+                ("P1", "16x20+52+35", (0.1, 0.7, 0.15)),
+                ("P2", "16x20+88+35", (0.1, 0.25, 0.85)),
+                ("P3", "16x20+124+35", (0.45, 0.45, 0.45)),
+            ]
+            max_patch_delta = 0.0
+            patch_deltas = {}
+            for pname, cut_spec, exp_rgb in expected_patches:
+                st = oiio_stats(chart_exr, cut=cut_spec)
+                got = st.get("mean", [0.0, 0.0, 0.0])[:3]
+                delta = max(abs(got[i] - exp_rgb[i]) for i in range(3)) if len(got) == 3 else 1.0
+                patch_deltas[pname] = {"expected": list(exp_rgb), "measured": got, "max_channel_delta": round(delta, 5)}
+                max_patch_delta = max(max_patch_delta, delta)
+            ocio_ok = max_patch_delta < 0.02
+            checks.append({
+                "name": "ocio_viewport_vs_husk_parity",
+                "status": "pass" if ocio_ok else "fail",
+                "max_patch_delta": round(max_patch_delta, 5),
+                "max_allowed_delta": 0.02,
+                "patches": patch_deltas,
+            })
+            print(f"{'PASS' if ocio_ok else 'FAIL'}: ocio_viewport_vs_husk_parity max_delta={max_patch_delta:.5f} (<0.02)")
+        else:
+            checks.append({"name": "ocio_viewport_vs_husk_parity", "status": "fail", "error": "render_failed"})
+
     failed = [c for c in checks if c["status"] != "pass"]
     report = {
         "gate": "gate_2_causal_ablations",

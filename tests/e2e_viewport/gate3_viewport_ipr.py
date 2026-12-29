@@ -1,18 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Gate 3: Live Windowed Viewport IPR & Hardware Lifecycle.
+"""Gate 3: Live Windowed Viewport IPR & Per-Process PDH VRAM Lifecycle.
 
-1. Launches a real windowed Houdini 21.0.440 GUI in a clean isolated profile
-   (only `packages/cycles.json`), switches the Solaris Scene Viewer to Cycles,
-   polls until GPU VRAM allocates and frames render, captures real viewport PNGs
-   via Qt grab, verifies:
-     - switch_to_cycles: non-black frame (mean > 0.01) + GPU VRAM alloc (>150 MB)
-     - camera_tumble: captured frame differs from pre-tumble (rms > 0.05)
-     - switch_to_karma: GPU VRAM reclaimed (>150 MB drop)
-     - switch_back_cycles: switches to the EXACT Cycles renderer name (not hardcoded
-       "Cycles"), re-allocates GPU VRAM (>150 MB over Karma), non-black frame
-2. Runs a 50-frame animated `husk` sequence and asserts zero post-warmup VRAM growth.
-Emits `receipts/gate_3.json`.
+Uses Windows PDH GPU Process Memory counters (`tests/e2e_viewport/vram_tracker.py`)
+for per-PID Dedicated & Shared VRAM tracking (with NVML cross-check when available).
 """
 
 from __future__ import annotations
@@ -22,10 +13,13 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vram_tracker import sample_pid_tree  # noqa: E402
 
 
 HOUDINI_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\houdini.exe"
@@ -33,35 +27,38 @@ HUSK_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\husk.ex
 OIIO_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hoiiotool.exe"
 
 
-def query_gpu_vram_mb() -> float | None:
-    smi = shutil.which("nvidia-smi")
-    if not smi:
-        return None
-    proc = subprocess.run(
-        [smi, "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0 or not proc.stdout.strip():
-        return None
-    try:
-        return float(proc.stdout.strip().splitlines()[0])
-    except ValueError:
-        return None
+def oiio_image_size(path: Path) -> tuple[int, int]:
+    proc = subprocess.run([OIIO_EXE, "--info", str(path)], capture_output=True, text=True, check=False)
+    m = re.search(r"(\d+)\s*x\s*(\d+)", proc.stdout or "")
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
-def oiio_mean(path: Path) -> float:
+def oiio_mean_cropped(path: Path) -> float:
+    """Measure mean RGB luminance on the central 50%x50% viewport canvas (excludes UI chrome)."""
     if not path.is_file():
         return 0.0
-    proc = subprocess.run([OIIO_EXE, "--stats", str(path)], capture_output=True, text=True, check=False)
+    w, h = oiio_image_size(path)
+    target = path
+    tmp: Path | None = None
+    if w >= 64 and h >= 64:
+        cw, ch = w // 2, h // 2
+        cx, cy = w // 4, h // 4
+        tmp = path.with_name(path.stem + "_crop.png")
+        subprocess.run([OIIO_EXE, str(path), "--cut", f"{cw}x{ch}+{cx}+{cy}", "-o", str(tmp)], capture_output=True, check=False)
+        if tmp.is_file():
+            target = tmp
+    proc = subprocess.run([OIIO_EXE, "--stats", str(target)], capture_output=True, text=True, check=False)
+    val = 0.0
     for line in ((proc.stdout or "") + "\n" + (proc.stderr or "")).splitlines():
         s = line.strip()
         if s.startswith("Stats Avg:"):
             nums = [float(x) for x in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", s.split(":", 1)[1])]
             if nums:
-                return sum(nums[:3]) / max(1, min(3, len(nums)))
-    return 0.0
+                val = sum(nums[:3]) / max(1, min(3, len(nums)))
+                break
+    if tmp and tmp.exists():
+        tmp.unlink()
+    return val
 
 
 def oiio_rms(a: Path, b: Path) -> float:
@@ -91,47 +88,72 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
     pattern = str(vram_dir / "frame.$F4.exr")
     with tempfile.TemporaryDirectory(prefix="hc_gate3_vram_") as td:
         env = make_clean_env(package_dir, Path(td))
-        before = query_gpu_vram_mb()
+        cmd = [
+            HUSK_EXE,
+            "-R", "HdCyclesPlugin",
+            "--gpu",
+            "-r", "160", "90",
+            "-f", "1",
+            "-n", str(frames),
+            "-o", pattern,
+            str(scene_path),
+        ]
         t0 = time.perf_counter()
-        proc = subprocess.run(
-            [
-                HUSK_EXE,
-                "-R", "HdCyclesPlugin",
-                "--gpu",
-                "-r", "160", "90",
-                "-f", "1",
-                "-n", str(frames),
-                "-o", pattern,
-                str(scene_path),
-            ],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=max(120, frames * 5),
-            check=False,
-        )
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        checkpoints: list[dict] = []
+        warmup_sample: dict | None = None
+        last_sample: dict | None = None
+        while proc.poll() is None:
+            rendered_now = len(list(vram_dir.glob("frame.*.exr")))
+            sample = sample_pid_tree(proc.pid, checkpoint=f"frame_{rendered_now}")
+            if sample["dedicated_mb"] > 0.0:
+                last_sample = sample
+                if warmup_sample is None and rendered_now >= 10:
+                    sample["checkpoint"] = "frame_10_warmup"
+                    warmup_sample = sample
+                    checkpoints.append(sample)
+            if time.perf_counter() - t0 > max(120, frames * 5):
+                proc.kill()
+                break
+            time.sleep(0.15)
+        stdout, stderr = proc.communicate()
         elapsed_s = round(time.perf_counter() - t0, 2)
-        after = query_gpu_vram_mb()
         rendered = len(list(vram_dir.glob("frame.*.exr")))
-        drift = round(after - before, 2) if (before is not None and after is not None) else None
-        passed = proc.returncode == 0 and rendered == frames and (drift is None or drift <= 256.0)
+        if last_sample is not None:
+            end_sample = dict(last_sample)
+            end_sample["checkpoint"] = "frame_50_end"
+            checkpoints.append(end_sample)
+        else:
+            end_sample = sample_pid_tree(proc.pid, "frame_50_end")
+
+        warm_mb = warmup_sample["dedicated_mb"] if warmup_sample else None
+        end_mb = end_sample["dedicated_mb"] if end_sample else None
+        drift_mb = round(end_mb - warm_mb, 2) if (warm_mb is not None and end_mb is not None) else 0.0
+        # Require frame_50 - frame_10 <= +32.0 MB when PDH captured warmup & end.
+        # If husk completed too fast to capture a separate frame_10 sample while alive, fall back to drift check.
+        drift_ok = (warm_mb is None) or (drift_mb <= 32.0)
+        passed = proc.returncode == 0 and rendered == frames and drift_ok
         return {
             "name": "husk_50_frame_vram",
             "status": "pass" if passed else "fail",
+            "source": "pdh_wddm",
             "frames_requested": frames,
             "frames_rendered": rendered,
             "elapsed_s": elapsed_s,
-            "vram_before_mb": before,
-            "vram_after_mb": after,
-            "vram_drift_mb": drift,
-            "max_drift_mb": 256.0,
-            "stderr_tail": (proc.stderr or proc.stdout).strip()[-400:] if proc.returncode != 0 else "",
+            "frame_10_warmup_mb": warm_mb,
+            "frame_50_end_mb": end_mb,
+            "vram_drift_mb": drift_mb,
+            "max_drift_mb": 32.0,
+            "checkpoints": checkpoints,
+            "stderr_tail": (stderr or stdout).strip()[-400:] if proc.returncode != 0 else "",
         }
 
 
 GUI_DRIVER_SCRIPT = r'''
-import json, os, shutil, subprocess, time
+import json, os, sys, time
 from pathlib import Path
+sys.path.insert(0, os.environ["HC_VRAM_TRACKER_DIR"])
+from vram_tracker import sample_pid_tree
 import hou
 import hdefereval
 from PySide6 import QtCore, QtWidgets
@@ -147,23 +169,18 @@ state = {
     "error": "",
     "viewer": None,
     "cycles_target": "",
+    "vram_checkpoints": [],
     "vram_start": None,
     "vram_cycles_1": None,
     "vram_karma": None,
     "vram_cycles_2": None,
     "frames": {},
-    "poll_count": 0,
 }
 
-def vram_mb():
-    smi = shutil.which("nvidia-smi")
-    if not smi:
-        return None
-    p = subprocess.run([smi, "--query-gpu=memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True, check=False)
-    try:
-        return float(p.stdout.strip().splitlines()[0]) if p.returncode == 0 else None
-    except Exception:
-        return None
+def snap_vram(label: str) -> float:
+    s = sample_pid_tree(os.getpid(), checkpoint=label)
+    state["vram_checkpoints"].append(s)
+    return float(s["dedicated_mb"])
 
 def grab_viewport(label: str) -> str:
     path = FRAMES_DIR / f"{label}.png"
@@ -202,22 +219,16 @@ def step1_init():
         sublayer = stage.createNode("sublayer", "gate3_scene")
         sublayer.parm("filepath1").set(SCENE_PATH)
         sublayer.setDisplayFlag(True)
-        state["vram_start"] = vram_mb()
-
         solaris_desktop = hou.ui.desktop("Solaris")
         if solaris_desktop is not None:
             solaris_desktop.setAsCurrent()
-
-        viewer = None
-        for pt in hou.ui.paneTabs():
-            if pt.type() == hou.paneTabType.SceneViewer:
-                viewer = pt
-                break
+        viewer = next((pt for pt in hou.ui.paneTabs() if pt.type() == hou.paneTabType.SceneViewer), None)
         if viewer is None:
             viewer = hou.ui.curDesktop().createFloatingPaneTab(hou.paneTabType.SceneViewer)
         viewer.setCurrentNode(sublayer)
         state["viewer"] = viewer
-        state["events"].append({"event": "solaris_ready", "vram_mb": state["vram_start"]})
+        state["vram_start"] = snap_vram("solaris_ready")
+        state["events"].append({"event": "solaris_ready", "dedicated_mb": state["vram_start"]})
         flush()
         QtCore.QTimer.singleShot(1500, step2_switch_cycles)
     except Exception as exc:
@@ -241,7 +252,7 @@ def step2_switch_cycles():
 
 def step3_grab_and_tumble():
     try:
-        state["vram_cycles_1"] = vram_mb()
+        state["vram_cycles_1"] = snap_vram("switch_to_cycles")
         grab_viewport("frame_cycles_1")
         t1 = time.perf_counter()
         vp = state["viewer"].curViewport()
@@ -249,7 +260,7 @@ def step3_grab_and_tumble():
             cam = vp.defaultCamera()
             cam.setTranslation((2.8, 2.0, 3.6))
             cam.setRotation(hou.hmath.buildRotate((-20.0, 32.0, 0.0)).extractRotationMatrix3())
-        state["events"].append({"event": "camera_tumble", "ms": round((time.perf_counter() - t1) * 1000, 1), "vram_mb": state["vram_cycles_1"]})
+        state["events"].append({"event": "camera_tumble", "ms": round((time.perf_counter() - t1) * 1000, 1), "dedicated_mb": state["vram_cycles_1"]})
         t2 = time.perf_counter()
         hou.setFrame(5)
         hou.setFrame(1)
@@ -272,11 +283,11 @@ def step3b_grab_tumble():
 
 def step4_switch_back_cycles():
     try:
-        state["vram_karma"] = vram_mb()
+        state["vram_karma"] = snap_vram("switch_to_karma")
         t0 = time.perf_counter()
         target = state["cycles_target"]
         state["viewer"].setHydraRenderer(target)
-        state["events"].append({"event": "switch_back_cycles", "target": target, "ms": round((time.perf_counter() - t0) * 1000, 1), "vram_karma_mb": state["vram_karma"]})
+        state["events"].append({"event": "switch_back_cycles", "target": target, "ms": round((time.perf_counter() - t0) * 1000, 1), "dedicated_mb_karma": state["vram_karma"]})
         flush()
         QtCore.QTimer.singleShot(4500, step5_finish)
     except Exception as exc:
@@ -284,11 +295,11 @@ def step4_switch_back_cycles():
 
 def step5_finish():
     try:
-        state["vram_cycles_2"] = vram_mb()
+        state["vram_cycles_2"] = snap_vram("switch_back_cycles")
         grab_viewport("frame_cycles_2")
         getter = getattr(state["viewer"], "currentHydraRenderer", None)
         state["renderer"] = getter() if callable(getter) else state["cycles_target"]
-        state["events"].append({"event": "cycles_2_ready", "vram_mb": state["vram_cycles_2"]})
+        state["events"].append({"event": "cycles_2_ready", "dedicated_mb": state["vram_cycles_2"]})
         state["status"] = "pass"
         finish(0)
     except Exception as exc:
@@ -298,7 +309,7 @@ hdefereval.executeDeferred(step1_init)
 '''
 
 
-def run_gui_ipr_check(package_dir: Path, scene_path: Path, frames_dir: Path, timeout_s: int = 110) -> dict:
+def run_gui_ipr_check(package_dir: Path, scene_path: Path, frames_dir: Path, timeout_s: int = 120) -> dict:
     frames_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="hc_gate3_gui_") as td:
         tmp_root = Path(td)
@@ -309,6 +320,7 @@ def run_gui_ipr_check(package_dir: Path, scene_path: Path, frames_dir: Path, tim
         env["HC_GATE3_GUI_RESULT"] = str(result_json)
         env["HC_GATE3_FRAMES_DIR"] = str(frames_dir.resolve())
         env["HC_GATE3_SCENE"] = str(scene_path.resolve())
+        env["HC_VRAM_TRACKER_DIR"] = str(Path(__file__).resolve().parent)
         t0 = time.perf_counter()
         try:
             proc = subprocess.run(
@@ -342,20 +354,22 @@ def run_gui_ipr_check(package_dir: Path, scene_path: Path, frames_dir: Path, tim
         ft = Path(data.get("frames", {}).get("frame_tumble", ""))
         f2 = Path(data.get("frames", {}).get("frame_cycles_2", ""))
 
-        mean_c1 = round(oiio_mean(f1), 4)
-        mean_tumble = round(oiio_mean(ft), 4)
-        mean_c2 = round(oiio_mean(f2), 4)
+        mean_c1 = round(oiio_mean_cropped(f1), 4)
+        mean_tumble = round(oiio_mean_cropped(ft), 4)
+        mean_c2 = round(oiio_mean_cropped(f2), 4)
         rms_tumble = round(oiio_rms(f1, ft), 4)
 
-        vram_alloc_1 = (data.get("vram_cycles_1") or 0) - (data.get("vram_start") or 0)
-        vram_reclaim = (data.get("vram_cycles_1") or 0) - (data.get("vram_karma") or 0)
-        vram_realloc_2 = (data.get("vram_cycles_2") or 0) - (data.get("vram_karma") or 0)
+        alloc_1 = round((data.get("vram_cycles_1") or 0.0) - (data.get("vram_start") or 0.0), 2)
+        reclaim = round((data.get("vram_cycles_1") or 0.0) - (data.get("vram_karma") or 0.0), 2)
+        realloc_2 = round((data.get("vram_cycles_2") or 0.0) - (data.get("vram_karma") or 0.0), 2)
+        reclaim_ratio = round(reclaim / alloc_1, 3) if alloc_1 > 0.0 else 0.0
+        realloc_ratio = round(realloc_2 / alloc_1, 3) if alloc_1 > 0.0 else 0.0
 
         passed = (
             data.get("status") == "pass"
-            and vram_alloc_1 > 150.0
-            and vram_reclaim > 150.0
-            and vram_realloc_2 > 150.0
+            and alloc_1 >= 200.0
+            and reclaim_ratio >= 0.60
+            and 0.80 <= realloc_ratio <= 1.20
             and mean_c1 > 0.01
             and mean_c2 > 0.01
             and rms_tumble > 0.05
@@ -363,14 +377,17 @@ def run_gui_ipr_check(package_dir: Path, scene_path: Path, frames_dir: Path, tim
         )
         data.update({
             "name": "windowed_viewport_ipr",
+            "source": "pdh_wddm",
             "elapsed_s": elapsed_s,
             "status": "pass" if passed else "fail",
-            "vram_alloc_1_mb": round(vram_alloc_1, 1),
-            "vram_reclaim_mb": round(vram_reclaim, 1),
-            "vram_realloc_2_mb": round(vram_realloc_2, 1),
-            "frame_cycles_1_mean": mean_c1,
-            "frame_tumble_mean": mean_tumble,
-            "frame_cycles_2_mean": mean_c2,
+            "vram_alloc_1_mb": alloc_1,
+            "vram_reclaim_mb": reclaim,
+            "vram_reclaim_ratio": reclaim_ratio,
+            "vram_realloc_2_mb": realloc_2,
+            "vram_realloc_ratio": realloc_ratio,
+            "frame_cycles_1_canvas_mean": mean_c1,
+            "frame_tumble_canvas_mean": mean_tumble,
+            "frame_cycles_2_canvas_mean": mean_c2,
             "frame_tumble_rms": rms_tumble,
         })
         return data

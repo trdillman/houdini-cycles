@@ -15,6 +15,7 @@
 #include <pxr/imaging/hd/timeSampleArray.h>
 
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -42,6 +43,8 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   PXR_NS::VtMatrix4dArray ComputeInstanceTransforms(const PXR_NS::SdfPath &prototypeId);
   PXR_NS::VtVec3fArray ComputeInstanceColors(const PXR_NS::SdfPath &prototypeId);
   std::vector<std::string> ComputeInstanceAssetNames(const PXR_NS::SdfPath &prototypeId);
+  std::unordered_map<PXR_NS::TfToken, PXR_NS::VtValue, PXR_NS::TfToken::HashFunctor>
+  ComputeInstanceCustomPrimvars(const PXR_NS::SdfPath &prototypeId);
   bool SampleInstanceTransforms(const PXR_NS::SdfPath &prototypeId,
                                 TransformSamples *samples);
 
@@ -61,6 +64,8 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   PXR_NS::VtVec3fArray _scale;
   PXR_NS::VtVec3fArray _displayColor;
   std::vector<std::string> _cryptomatteAssetNames;
+  std::unordered_map<PXR_NS::TfToken, PXR_NS::VtValue, PXR_NS::TfToken::HashFunctor>
+      _customPrimvars;
   PXR_NS::VtMatrix4dArray _instanceTransform;
 };
 

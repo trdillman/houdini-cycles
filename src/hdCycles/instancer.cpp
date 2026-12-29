@@ -262,6 +262,11 @@ void HdCyclesInstancer::SyncPrimvars()
     else if (desc.name == HdInstancerTokens->instanceTransforms) {
       _instanceTransform = value.Get<VtMatrix4dArray>();
     }
+    else if (value.IsHolding<VtFloatArray>() || value.IsHolding<VtIntArray>() ||
+             value.IsHolding<VtVec3fArray>())
+    {
+      _customPrimvars[desc.name] = value;
+    }
 #endif
   }
 
@@ -352,6 +357,101 @@ VtVec3fArray HdCyclesInstancer::ComputeInstanceColors(const SdfPath &prototypeId
     }
   }
   return colors;
+}
+
+std::unordered_map<TfToken, VtValue, TfToken::HashFunctor>
+HdCyclesInstancer::ComputeInstanceCustomPrimvars(const SdfPath &prototypeId)
+{
+  std::unordered_map<TfToken, VtValue, TfToken::HashFunctor> result;
+  const VtIntArray instanceIndices = GetDelegate()->GetInstanceIndices(GetId(), prototypeId);
+  auto *const parent = static_cast<HdCyclesInstancer *>(
+      GetDelegate()->GetRenderIndex().GetInstancer(GetParentId()));
+
+  if (parent) {
+    const auto parentPrimvars = parent->ComputeInstanceCustomPrimvars(GetId());
+    for (const auto &kv : parentPrimvars) {
+      if (kv.second.IsHolding<VtFloatArray>()) {
+        const auto &src = kv.second.UncheckedGet<VtFloatArray>();
+        VtFloatArray dst;
+        dst.reserve(src.size() * instanceIndices.size());
+        for (const float v : src) {
+          for (size_t j = 0; j < instanceIndices.size(); ++j) dst.push_back(v);
+        }
+        result[kv.first] = VtValue(dst);
+      }
+      else if (kv.second.IsHolding<VtIntArray>()) {
+        const auto &src = kv.second.UncheckedGet<VtIntArray>();
+        VtIntArray dst;
+        dst.reserve(src.size() * instanceIndices.size());
+        for (const int v : src) {
+          for (size_t j = 0; j < instanceIndices.size(); ++j) dst.push_back(v);
+        }
+        result[kv.first] = VtValue(dst);
+      }
+      else if (kv.second.IsHolding<VtVec3fArray>()) {
+        const auto &src = kv.second.UncheckedGet<VtVec3fArray>();
+        VtVec3fArray dst;
+        dst.reserve(src.size() * instanceIndices.size());
+        for (const GfVec3f &v : src) {
+          for (size_t j = 0; j < instanceIndices.size(); ++j) dst.push_back(v);
+        }
+        result[kv.first] = VtValue(dst);
+      }
+    }
+  }
+
+  const size_t parentCount = parent ? parent->ComputeInstanceTransforms(GetId()).size() : 1;
+  for (const auto &kv : _customPrimvars) {
+    if (kv.second.IsHolding<VtFloatArray>()) {
+      const auto &src = kv.second.UncheckedGet<VtFloatArray>();
+      VtFloatArray local;
+      local.reserve(instanceIndices.size());
+      bool ok = true;
+      for (const int idx : instanceIndices) {
+        if (idx < 0 || static_cast<size_t>(idx) >= src.size()) { ok = false; break; }
+        local.push_back(src[idx]);
+      }
+      if (!ok) continue;
+      VtFloatArray dst;
+      dst.reserve(parentCount * local.size());
+      for (size_t p = 0; p < parentCount; ++p)
+        for (const float v : local) dst.push_back(v);
+      result[kv.first] = VtValue(dst);
+    }
+    else if (kv.second.IsHolding<VtIntArray>()) {
+      const auto &src = kv.second.UncheckedGet<VtIntArray>();
+      VtIntArray local;
+      local.reserve(instanceIndices.size());
+      bool ok = true;
+      for (const int idx : instanceIndices) {
+        if (idx < 0 || static_cast<size_t>(idx) >= src.size()) { ok = false; break; }
+        local.push_back(src[idx]);
+      }
+      if (!ok) continue;
+      VtIntArray dst;
+      dst.reserve(parentCount * local.size());
+      for (size_t p = 0; p < parentCount; ++p)
+        for (const int v : local) dst.push_back(v);
+      result[kv.first] = VtValue(dst);
+    }
+    else if (kv.second.IsHolding<VtVec3fArray>()) {
+      const auto &src = kv.second.UncheckedGet<VtVec3fArray>();
+      VtVec3fArray local;
+      local.reserve(instanceIndices.size());
+      bool ok = true;
+      for (const int idx : instanceIndices) {
+        if (idx < 0 || static_cast<size_t>(idx) >= src.size()) { ok = false; break; }
+        local.push_back(src[idx]);
+      }
+      if (!ok) continue;
+      VtVec3fArray dst;
+      dst.reserve(parentCount * local.size());
+      for (size_t p = 0; p < parentCount; ++p)
+        for (const GfVec3f &v : local) dst.push_back(v);
+      result[kv.first] = VtValue(dst);
+    }
+  }
+  return result;
 }
 
 std::vector<std::string> HdCyclesInstancer::ComputeInstanceAssetNames(

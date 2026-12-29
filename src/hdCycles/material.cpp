@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "material.h"
+#include "cycles_houdini/tx_cache.h"
 #include "material_catalog_util.h"
 #include "node_util.h"
 #include "session.h"
@@ -25,6 +26,7 @@
 #include <pxr/usd/sdf/assetPath.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +42,21 @@
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
+namespace {
+std::atomic<uint64_t> g_tx_cache_hits{0};
+std::atomic<uint64_t> g_tx_cache_misses{0};
+}  // namespace
+
+uint64_t GetHdCyclesTxCacheHits()
+{
+  return g_tx_cache_hits.load(std::memory_order_relaxed);
+}
+
+uint64_t GetHdCyclesTxCacheMisses()
+{
+  return g_tx_cache_misses.load(std::memory_order_relaxed);
+}
+
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     ((cyclesSurface, "cycles:surface"))
@@ -50,6 +67,13 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (UsdPreviewSurface)
     (UsdUVTexture)
     ((NDStandardSurfaceSurfaceShader, "ND_standard_surface_surfaceshader"))
+    ((NDOpenPbrSurfaceShader, "ND_open_pbr_surface_surfaceshader"))
+    ((KmaPrincipledBsdf, "kma_principled_bsdf"))
+    ((KmaStandardSurface, "kma_standard_surface"))
+    ((NDGeomPropValueColor3, "ND_geompropvalue_color3"))
+    ((NDGeomPropValueFloat, "ND_geompropvalue_float"))
+    ((NDGeomPropValueInteger, "ND_geompropvalue_integer"))
+    ((KmaGeomPropValue, "kma_geompropvalue"))
     ((NDImageColor3, "ND_image_color3"))
     (UsdPrimvarReader_float)
     (UsdPrimvarReader_float2)
@@ -894,6 +918,27 @@ class UsdToCycles {
           {TfToken("metalness"), ustring("metallic")},
           {CyclesMaterialTokens->out, ustring("BSDF")},
       }};
+  const UsdToCyclesMapping MaterialXOpenPbrSurface = {
+      "principled_bsdf",
+      {
+          {TfToken("base_color"), ustring("base_color")},
+          {TfToken("base_metalness"), ustring("metallic")},
+          {TfToken("specular_roughness"), ustring("roughness")},
+          {TfToken("emission_color"), ustring("emission_color")},
+          {CyclesMaterialTokens->out, ustring("BSDF")},
+      }};
+  const UsdToCyclesMapping GeomPropColor3 = {
+      "attribute",
+      {
+          {TfToken("geomprop"), ustring("attribute")},
+          {CyclesMaterialTokens->out, ustring("color")},
+      }};
+  const UsdToCyclesMapping GeomPropScalar = {
+      "attribute",
+      {
+          {TfToken("geomprop"), ustring("attribute")},
+          {CyclesMaterialTokens->out, ustring("fac")},
+      }};
   const UsdToCyclesMapping MaterialXImageColor3 = {
       "image_texture",
       {
@@ -912,8 +957,23 @@ class UsdToCycles {
     if (usdNodeType == CyclesMaterialTokens->UsdUVTexture) {
       return &UsdUVTexture;
     }
-    if (usdNodeType == CyclesMaterialTokens->NDStandardSurfaceSurfaceShader) {
+    if (usdNodeType == CyclesMaterialTokens->NDStandardSurfaceSurfaceShader ||
+        usdNodeType == CyclesMaterialTokens->KmaPrincipledBsdf ||
+        usdNodeType == CyclesMaterialTokens->KmaStandardSurface)
+    {
       return &MaterialXStandardSurface;
+    }
+    if (usdNodeType == CyclesMaterialTokens->NDOpenPbrSurfaceShader) {
+      return &MaterialXOpenPbrSurface;
+    }
+    if (usdNodeType == CyclesMaterialTokens->NDGeomPropValueColor3) {
+      return &GeomPropColor3;
+    }
+    if (usdNodeType == CyclesMaterialTokens->NDGeomPropValueFloat ||
+        usdNodeType == CyclesMaterialTokens->NDGeomPropValueInteger ||
+        usdNodeType == CyclesMaterialTokens->KmaGeomPropValue)
+    {
+      return &GeomPropScalar;
     }
     if (usdNodeType == CyclesMaterialTokens->NDImageColor3) {
       return &MaterialXImageColor3;
@@ -1426,6 +1486,39 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
         cyclesFilename = materializedFilename;
         nodeDesc.node->set(*input, ustring(cyclesFilename));
       }
+      if ((std::getenv("CYCLES_TX_CACHE_DIR") != nullptr ||
+           std::getenv("CYCLES_TX_CACHE_ENABLE") != nullptr) &&
+          cyclesFilename.find("<UDIM>") == std::string::npos)
+      {
+        const cycles_houdini::TxCacheResult txRes =
+            cycles_houdini::EnsureTxCached(cyclesFilename, "", true);
+        if (txRes.used_tx) {
+          if (txRes.cache_hit) {
+            g_tx_cache_hits.fetch_add(1, std::memory_order_relaxed);
+          }
+          else {
+            g_tx_cache_misses.fetch_add(1, std::memory_order_relaxed);
+          }
+          const std::string txPath = txRes.resolved_path.string();
+          std::fprintf(stderr,
+                       "HDCYCLES_TX_CACHE event=%s src=%s tx=%s hits=%llu misses=%llu\n",
+                       txRes.cache_hit ? "hit" : "miss",
+                       cyclesFilename.c_str(),
+                       txPath.c_str(),
+                       static_cast<unsigned long long>(GetHdCyclesTxCacheHits()),
+                       static_cast<unsigned long long>(GetHdCyclesTxCacheMisses()));
+          std::fflush(stderr);
+          cyclesFilename = txPath;
+          nodeDesc.node->set(*input, ustring(cyclesFilename));
+        }
+        else if (!txRes.error.empty()) {
+          std::fprintf(stderr,
+                       "HDCYCLES_TX_CACHE event=fallback src=%s error=%s\n",
+                       cyclesFilename.c_str(),
+                       txRes.error.c_str());
+          std::fflush(stderr);
+        }
+      }
       SetImageTextureUdimTiles(nodeDesc.node, cyclesFilename, GetId(), nodePath);
       LogTextureFilenameDiagnostic(GetId(),
                                    nodePath,
@@ -1906,7 +1999,25 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
         if (nodeDesc.strict_native) {
           return reject_graph("missing_native_node_type");
         }
-        continue;
+        std::fprintf(stderr,
+                     "HDCYCLES_SHADER_FALLBACK material=%s node=%s nodeTypeId=%s reason=unsupported_shader_node\n",
+                     GetId().GetText(),
+                     nodePath.GetText(),
+                     nodeTypeId.c_str());
+        std::fflush(stderr);
+        TF_WARN("HDCYCLES_SHADER_FALLBACK material=%s node=%s nodeTypeId=%s reason=unsupported_shader_node",
+                GetId().GetText(),
+                nodePath.GetText(),
+                nodeTypeId.c_str());
+        PrincipledBsdfNode *fallbackNode = graph->create_node<PrincipledBsdfNode>();
+        fallbackNode->set_base_color(make_float3(0.0f, 0.0f, 0.0f));
+        fallbackNode->set_specular_ior_level(0.0f);
+        fallbackNode->set_emission_color(make_float3(1.0f, 0.0f, 1.0f));
+        fallbackNode->set_emission_strength(1.0f);
+        fallbackNode->set_roughness(1.0f);
+        nodeDesc.node = fallbackNode;
+        nodeDesc.mapping = sUsdToCyles->findUsd(CyclesMaterialTokens->NDStandardSurfaceSurfaceShader);
+        _nodes.emplace(nodePath, nodeDesc);
       }
       if (nodeDesc.node && nodeDesc.strict_native && NativeNodeDiagnosticsEnabled())
       {
