@@ -894,10 +894,57 @@ def Scope "Render"
             )
         for label in ("object_off_forward", "object_off_backward"):
             diffs[label] = oiio_diff_metrics(outputs[label], outputs["off"], out_dir / f"{label}_off_diff.exr")
+    # A closed shutter still needs deformation samples for a requested motion AOV.
+    # Use vertex animation only (no object transform), with a static causal control.
+    motion_aov = {}
+    motion_aov_outputs = {}
+    for label in ("animated", "static"):
+        body = deform_usda.replace("double shutter:open = -0.25", "double shutter:open = 0").replace(
+            "double shutter:close = 0.25", "double shutter:close = 0")
+        if label == "static":
+            body = body.replace(pts_m, pts_c).replace(pts_p, pts_c)
+        body = body.replace('rel camera = </World/Camera>',
+                            'rel camera = </World/Camera>\n        rel products = </MotionProduct>')
+        body += '''
+def RenderProduct "MotionProduct"
+{
+    token productType = "raster"
+    token productName = "motion.exr"
+    rel orderedVars = </MotionVar>
+}
+def RenderVar "MotionVar"
+{
+    token dataType = "float4"
+    string driver:parameters:aov:name = "motion"
+    string sourceName = "motion"
+    token sourceType = "raw"
+}
+'''
+        scene = write_scene(scenes_dir / f"closed_motion_{label}.usda", body)
+        output = out_dir / f"closed_motion_{label}.exr"
+        log_path = out_dir / f"closed_motion_{label}.log"
+        ok, elapsed, error = render(scene, output, motion_env,
+                                    extra_args=["-f", "1", "-s", "/Render/rendersettings"],
+                                    log_path=log_path)
+        stats = oiio_stats(output) if ok else {}
+        values = stats.get("min", []) + stats.get("max", [])
+        amplitude = max(map(abs, values), default=0.0)
+        motion_aov[label] = dict(render_ok=ok, elapsed_ms=elapsed, error=error,
+                                 amplitude=amplitude, stats=stats, log=str(log_path))
+        motion_aov_outputs[label] = output
+    motion_aov_diff = (oiio_diff_metrics(motion_aov_outputs["animated"],
+                                        motion_aov_outputs["static"],
+                                        out_dir / "closed_motion_animated_static_diff.exr")
+                       if all(case["render_ok"] for case in motion_aov.values()) else {})
+    # Camera-vector components need not be zero. Vertex motion must differ from
+    # that identical-camera static baseline, not merely yield a nonzero AOV.
+    motion_aov_ok = (motion_aov_diff.get("rms_reported", False) and
+                     motion_aov_diff["rms_error"] > 0.01)
     # Retain the original blur on/off pixel gate; additionally require distinguishable
     # wide/narrow output and the exact uploaded motion extent, not just a nonzero diff.
     passed = (
-        rendered and all(case["interval_ok"] and case["midpoint_ok"] for case in results.values())
+        rendered and motion_aov_ok
+        and all(case["interval_ok"] and case["midpoint_ok"] for case in results.values())
         and all(diffs[label + "_oracle"]["rms_reported"] and
                 diffs[label + "_oracle"]["rms_error"] < 0.001 for label in ("forward", "backward"))
         and all(diffs[label]["rms_reported"] and diffs[label]["rms_error"] < 0.001
@@ -907,7 +954,8 @@ def Scope "Render"
         and diffs["narrow_vs_off"]["rms_reported"] and diffs["narrow_vs_off"]["rms_error"] > 0.005
     )
     result = {"name": "deformation_motion_blur", "status": "pass" if passed else "fail",
-              "cases": results, "diffs": diffs}
+              "cases": results, "diffs": diffs, "closed_motion_aov": motion_aov,
+              "closed_motion_aov_diff": motion_aov_diff}
     print(f"{'PASS' if passed else 'FAIL'}: deformation_motion_blur " + json.dumps(result))
     return result
 

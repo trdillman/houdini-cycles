@@ -63,7 +63,7 @@ void PopulateMeshMotion(Mesh *mesh,
                  id.GetText(), centerPoints.empty() ? 0.0f : centerPoints[0][0]);
   }
   const bool hasShutter = shutterClose > shutterOpen;
-  if (!useMotionBlur || !hasShutter) {
+  if (!useMotionBlur) {
     return;
   }
 
@@ -91,8 +91,10 @@ void PopulateMeshMotion(Mesh *mesh,
   const float closeTime = hasShutter ? static_cast<float>(shutterClose) :
                                        pointSamples.times[pointSamples.count - 1];
   const VtVec3fArray openPoints = pointSamples.Resample(openTime);
-  const float middleTime = 0.5f * (openTime + closeTime);
-  const VtVec3fArray middlePoints = pointSamples.Resample(middleTime);
+  // With a closed shutter the beauty remains at the authored frame, but motion
+  // AOVs still consume the endpoint deformation samples independently of blur.
+  const float middleTime = hasShutter ? 0.5f * (openTime + closeTime) : 0.0f;
+  const VtVec3fArray middlePoints = hasShutter ? pointSamples.Resample(middleTime) : centerPoints;
   const VtVec3fArray closePoints = pointSamples.Resample(closeTime);
 
   if (openPoints.size() != centerPoints.size() || middlePoints.size() != centerPoints.size() ||
