@@ -81,7 +81,7 @@ float PopulateMeshMotion(Mesh *mesh, const VtIntArray &split,
   const auto expand = [&](const VtVec3fArray &v) { return split.empty() ? v : Gather(v, split); };
   const auto frame = expand(centerPoints);
   array<float3> frameVerts;
-  frameVerts.reserve(centerPoints.size());
+  frameVerts.reserve(frame.size());
   for (const GfVec3f &point : frame) {
     frameVerts.push_back_reserved(make_float3(point[0], point[1], point[2]));
   }
