@@ -20,6 +20,8 @@ bool starts_with(const std::string &s, const char *prefix) {
   return s.rfind(prefix, 0) == 0;
 }
 
+}  // namespace
+
 std::string map_node_type(const std::string &src_type, bool *supported) {
   const std::string lower = to_lower(src_type);
   *supported = true;
@@ -168,6 +170,8 @@ std::string map_input_socket(const std::string &cycles_type, const std::string &
   }
   return src_param;
 }
+
+namespace {
 
 std::string map_output_socket(const std::string &cycles_type, const std::string &src_output) {
   const std::string lower = to_lower(src_output);

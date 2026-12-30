@@ -1,16 +1,66 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "cycles_bridge/interactive_policy.h"
 #include "cycles_bridge/aov_cryptomatte_registry.h"
 #include "cycles_bridge/device_session_manager.h"
 #include "cycles_bridge/tx_cache_manager.h"
 #include "cycles_bridge/volume_bridge.h"
 
+#ifdef NDEBUG
+#  undef NDEBUG
+#endif
 #include <cassert>
 #include <filesystem>
 #include <iostream>
+#include <array>
+#include <optional>
 
 using namespace houdini_cycles::bridge;
 
+static void TestInteractiveTransitions()
+{
+  struct Camera {
+    float aperture = 0;
+    int width = 0, height = 0;
+    void set_aperturesize(float value) { aperture = value; }
+    void set_full_width(int value) { width = value; }
+    void set_full_height(int value) { height = value; }
+  } camera;
+  set_lens_aperture(camera, 50, 2);
+  assert(camera.aperture == 12.5f);
+  set_lens_aperture(camera, 50, 0);
+  assert(camera.aperture == 0);
+
+  struct Window {
+    std::array<int, 2> size;
+    auto GetSize() const { return size; }
+  };
+  struct Framing { Window displayWindow, dataWindow; };
+  Framing film{{{1920, 1080}}, {{1920, 1080}}};
+  set_projection_extent(camera, film);
+  film.dataWindow = Window{{380, 640}};
+  set_projection_extent(camera, film);
+  assert(camera.width == 1920 && camera.height == 1080);
+
+  struct Binding { int *renderBuffer; int aovName; };
+  int clears = 0;
+  for (Binding binding : {Binding{&clears, 1}, Binding{nullptr, 0}, Binding{&clears, 1},
+                          Binding{&clears, 2}, Binding{nullptr, 0}}) {
+    clear_inspection_resource(binding, 1, [](int *counter) { ++*counter; });
+  }
+  assert(clears == 1);
+
+  struct Lens { std::string source_path; int mm; };
+  struct Snapshot { double frame; std::optional<Lens> camera; };
+  Snapshot active{1, Lens{"/obj/cam", 35}}, next{2, Lens{"/obj/cam", 85}};
+  retain_viewer_camera(next, active);
+  assert(next.camera->mm == 85);
+  active.camera->source_path = "/obj/__cycles_scene_viewer_camera__";
+  retain_viewer_camera(next, active);
+  assert(next.camera->mm == 35);
+}
+
 int main() {
+  TestInteractiveTransitions();
   // 1. Device policy: strict GPU attribution (no silent CPU fallback)
   {
     DeviceRequest req;

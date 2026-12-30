@@ -12,6 +12,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <sstream>
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -48,25 +49,35 @@ class SdrCyclesDiscoveryPlugin final : public NdrDiscoveryPlugin {
 
     // 2. Discover .osl files from CYCLES_OSL_PATH (compiled on demand into $HOUDINI_TEMP_DIR)
     if (const char *osl_env = std::getenv("CYCLES_OSL_PATH")) {
-      std::filesystem::path dir(osl_env);
-      if (std::filesystem::exists(dir) && std::filesystem::is_directory(dir)) {
-        for (const auto &entry : std::filesystem::directory_iterator(dir)) {
-          if (entry.is_regular_file() && entry.path().extension() == ".osl") {
-            const std::string stem = entry.path().stem().string();
-            results.emplace_back(
-                NdrIdentifier("cycles_osl_" + stem),
-                NdrVersion(1, 0),
-                stem,
-                TfToken("cycles_osl"),
-                _tokens->oslDiscoveryType,
-                _tokens->oslDiscoveryType,
-                entry.path().string(),
-                entry.path().string());
+      std::istringstream paths(osl_env);
+#ifdef _WIN32
+      constexpr char separator = ';';
+#else
+      constexpr char separator = ':';
+#endif
+      std::string item;
+      while (std::getline(paths, item, separator)) {
+        if (item.empty()) continue;
+        const std::filesystem::path dir(item);
+        std::error_code ec;
+        if (std::filesystem::is_directory(dir, ec)) {
+          for (const auto &entry : std::filesystem::directory_iterator(dir)) {
+            if (entry.is_regular_file() && entry.path().extension() == ".osl") {
+              const std::string stem = entry.path().stem().string();
+              results.emplace_back(
+                  NdrIdentifier("cycles_osl_" + stem),
+                  NdrVersion(1, 0),
+                  stem,
+                  TfToken("cycles_osl"),
+                  _tokens->oslDiscoveryType,
+                  _tokens->oslDiscoveryType,
+                  entry.path().string(),
+                  entry.path().string());
+            }
           }
         }
       }
     }
-
     return results;
   }
 

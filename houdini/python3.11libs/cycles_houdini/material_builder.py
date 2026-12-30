@@ -30,7 +30,7 @@ DEFAULT_BINDING_PATH = "/World/geo"
 
 
 def package_hda_path() -> Path:
-    return Path(__file__).resolve().parents[3] / "otls" / HDA_FILE_NAME
+    return Path(__file__).resolve().parents[2] / "otls" / HDA_FILE_NAME
 
 
 def _authoring_script() -> str:

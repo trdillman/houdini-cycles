@@ -93,7 +93,7 @@ def Xform "World"
         uniform token subdivisionScheme = "none"
     }
 
-    def Volume "VariableDensityVolume"
+    def Volume "VariableDensityVolume" (prepend apiSchemas = ["MaterialBindingAPI"])
     {
         float3[] extent = [(-1.15, -0.82, -0.72), (1.15, 0.82, 0.72)]
         rel field:density = </World/VariableDensityVolume/density>

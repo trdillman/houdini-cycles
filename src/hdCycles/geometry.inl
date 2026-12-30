@@ -335,10 +335,37 @@ std::string HdCyclesGeometry<Base, CyclesBase>::ComputeSharedPrototypeKey(
   }
 
   uint64_t sig = 14695981039346656037ULL;
+  // A prototype path is only a hint. Sharing must also preserve authored attributes.
+  for (int i = 0; i < HdInterpolationCount; ++i) {
+    const auto interpolation = static_cast<HdInterpolation>(i);
+    if (!sceneDelegate->GetExtComputationPrimvarDescriptors(id, interpolation).empty()) {
+      return {};
+    }
+    for (const auto &desc : sceneDelegate->GetPrimvarDescriptors(id, interpolation)) {
+      if (desc.name == HdTokens->points) {
+        continue;
+      }
+      const VtValue value = sceneDelegate->Get(id, desc.name);
+      if (!value.CanHash()) {
+        return {};
+      }
+      MixHash(sig, i);
+      MixHash(sig, desc.name.Hash());
+      MixHash(sig, desc.role.Hash());
+      MixHash(sig, value.GetHash());
+    }
+  }
   bool hasPoints = false;
   if constexpr (std::is_same_v<Base, HdMesh>) {
     const HdMeshTopology topo = sceneDelegate->GetMeshTopology(id);
     MixHash(sig, static_cast<uint64_t>(topo.ComputeHash()));
+    if (!topo.GetGeomSubsets().empty()) {
+      return {};
+    }
+    const auto style = sceneDelegate->GetDisplayStyle(id);
+    MixHash(sig, style.refineLevel);
+    MixHash(sig, style.flatShadingEnabled);
+    MixHash(sig, sceneDelegate->GetSubdivTags(id).ComputeHash());
     MixHash(sig, static_cast<uint64_t>(topo.GetScheme().Hash()));
     MixHash(sig, static_cast<uint64_t>(topo.GetOrientation().Hash()));
     MixHash(sig, HashPoints(sceneDelegate, id, hasPoints));
@@ -438,6 +465,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   const bool keyAffectingDirty = !_geom || materialDirty ||
                                  (*dirtyBits & (HdChangeTracker::DirtyTopology |
                                                 HdChangeTracker::DirtyPoints |
+                                                HdChangeTracker::DirtyWidths |
+                                                HdChangeTracker::DirtyNormals |
+                                                HdChangeTracker::DirtyDisplayStyle |
+                                                HdChangeTracker::DirtySubdivTags |
                                                 HdChangeTracker::DirtyPrimvar)) != 0;
 
   auto initNewGeomLocked = [&]() {
@@ -753,6 +784,12 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       transforms.push_back(GfMatrix4d(1.0));
     }
 
+    if (instanceColors.empty()) {
+      const auto color = sceneDelegate->Get(id, HdTokens->displayColor);
+      if (color.IsHolding<VtVec3fArray>() && color.GetArraySize() == 1) {
+        instanceColors = VtVec3fArray(transforms.size(), color.UncheckedGet<VtVec3fArray>()[0]);
+      }
+    }
     const bool colorsAligned = !instanceColors.empty() &&
                                instanceColors.size() == transforms.size();
     if (!instanceColors.empty() && !colorsAligned) {

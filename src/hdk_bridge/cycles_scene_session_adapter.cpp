@@ -2323,7 +2323,7 @@ uint64_t non_camera_fingerprint(const HoudiniSceneSnapshot &snapshot)
       add(character);
     }
   };
-  add(snapshot.frame);
+  // Frame time is already reflected in the extracted, evaluated scene data.
   add(snapshot.geometry.size());
   for (const GeometrySnapshot &geometry : snapshot.geometry) {
     add_string(geometry.source_path); add(geometry.family); add_string(geometry.material_slot);

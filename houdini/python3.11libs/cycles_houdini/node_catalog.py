@@ -123,12 +123,18 @@ class NodeCatalog:
         return tuple(node for node in self.nodes if node.authorability == "excluded")
 
 
+def _discovery_resources() -> Path:
+    root = Path(__file__).resolve().parents[3]
+    staged = root / "hdCycles" / "hdCyclesDiscovery" / "resources"
+    return staged if staged.is_dir() else root / "src" / "hdCycles" / "resources"
+
+
 def package_catalog_path() -> Path:
-    return Path(__file__).resolve().parents[3] / "config" / "cycles_node_catalog.json"
+    return _discovery_resources() / "cycles_node_catalog.json"
 
 
 def package_ui_annotations_path() -> Path:
-    return Path(__file__).resolve().parents[3] / "config" / "cycles_node_ui_annotations.json"
+    return _discovery_resources() / "cycles_node_ui_annotations.json"
 
 
 def encode_authoring_name(runtime_name: str) -> str:

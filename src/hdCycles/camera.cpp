@@ -3,6 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include "cycles_bridge/interactive_policy.h"
 #include "camera.h"
 #include "session.h"
 #include "volume.h"
@@ -494,9 +495,9 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
   cam->set_viewplane_bottom(viewplane.GetMin()[1]);
   cam->set_viewplane_top(viewplane.GetMax()[1]);
 
-  if (data.GetFStop() != 0.0f) {
+  houdini_cycles::bridge::set_lens_aperture(*cam, focalLength, data.GetFStop());
+  if (data.GetFStop() > 0.0f) {
     cam->set_focaldistance(data.GetFocusDistance() * metersPerUnit);
-    cam->set_aperturesize(focalLength / (2.0f * data.GetFStop()));
   }
 
   cam->set_matrix(convert_camera_transform(data.GetTransform(), metersPerUnit));

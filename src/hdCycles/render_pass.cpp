@@ -3,9 +3,12 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include "cycles_bridge/interactive_policy.h"
 #include "render_pass.h"
 #include "camera.h"
 #include "mesh.h"
+#include "curves.h"
+#include "pointcloud.h"
 #include "render_buffer.h"
 #include "render_delegate.h"
 #include "session.h"
@@ -190,14 +193,14 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     }
     if (displayAovChanged) {
       _displayAovResetPending = true;
-      if (displayAovBinding.aovName != HdAovTokens->color) {
+      houdini_cycles::bridge::clear_inspection_resource(
+          displayAovBinding, HdAovTokens->color, [](auto *buffer) {
         // Cycles writes only beauty directly into the display-driver Hgi
         // texture. Clear the newly selected inspection buffer's placeholder
         // resource once, then retain the display driver's published texture
         // across subsequent Hydra executes.
-        static_cast<HdCyclesRenderBuffer *>(displayAovBinding.renderBuffer)
-            ->SetResource(VtValue());
-      }
+        static_cast<HdCyclesRenderBuffer *>(buffer)->SetResource(VtValue());
+      });
       char details[256];
       std::snprintf(details,
                     sizeof(details),
@@ -232,8 +235,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       framing = CameraUtilFraming(GfRect2i(GfVec2i(0), int(vp[2]), int(vp[3])));
     }
 
-    scene->camera->set_full_width(framing.dataWindow.GetWidth());
-    scene->camera->set_full_height(framing.dataWindow.GetHeight());
+    houdini_cycles::bridge::set_projection_extent(*scene->camera, framing);
 #else
     const GfVec4f vp = renderPassState->GetViewport();
     scene->camera->set_full_width(int(vp[2]));
@@ -269,6 +271,16 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         if (const auto *mesh = dynamic_cast<const HdCyclesMesh *>(index->GetRprim(id))) {
           if (auto *delegate = index->GetSceneDelegateForRprim(id)) {
             mesh->RefreshMotionForShutter(delegate, shutterOpen, shutterClose, scene);
+          }
+        }
+        else if (shutterChanged || midpointChanged) {
+          auto *delegate = index->GetSceneDelegateForRprim(id);
+          if (!delegate) continue;
+          if (auto *curves = dynamic_cast<const HdCyclesCurves *>(index->GetRprim(id))) {
+            curves->RefreshMotionForShutter(delegate, shutterOpen, shutterClose, scene);
+          }
+          else if (auto *points = dynamic_cast<const HdCyclesPoints *>(index->GetRprim(id))) {
+            points->RefreshMotionForShutter(delegate, shutterOpen, shutterClose, scene);
           }
         }
       }

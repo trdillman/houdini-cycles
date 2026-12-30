@@ -1289,7 +1289,7 @@ TfToken HdCyclesDelegate::GetMaterialNetworkSelector() const
 #else
 TfTokenVector HdCyclesDelegate::GetMaterialRenderContexts() const
 {
-  return {_tokens->cycles};
+  return {_tokens->cycles, TfToken("mtlx"), TfToken()};
 }
 #endif
 

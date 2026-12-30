@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "curves.h"
+#include "curve_sampling.h"
 #include "attribute.h"
 #include "geometry.inl"
 #include "scene/hair.h"
@@ -60,20 +61,36 @@ void ResetCurveMotion(Hair *hair)
 void PopulateCurveMotion(Hair *hair,
                          HdSceneDelegate *sceneDelegate,
                          const SdfPath &id,
-                         const array<float3> &centerPoints)
+                         const array<float3> &centerPoints,
+                         double shutterOpen, double shutterClose, bool midpoint)
 {
   HdTimeSampleArray<VtValue, kCurveMotionSteps> boxedSamples;
-  sceneDelegate->SamplePrimvar(id, HdTokens->points, &boxedSamples);
+  if (shutterClose > shutterOpen) {
+    sceneDelegate->SamplePrimvar(id, HdTokens->points, float(shutterOpen), float(shutterClose), &boxedSamples);
+  }
+  else {
+    sceneDelegate->SamplePrimvar(id, HdTokens->points, &boxedSamples);
+  }
 
   HdTimeSampleArray<VtVec3fArray, kCurveMotionSteps> pointSamples;
   if (!pointSamples.UnboxFrom(boxedSamples) || pointSamples.count < 2) {
     return;
   }
 
-  const float openTime = pointSamples.times[0];
-  const float closeTime = pointSamples.times[pointSamples.count - 1];
-  const VtVec3fArray openPoints = pointSamples.Resample(openTime);
-  const VtVec3fArray closePoints = pointSamples.Resample(closeTime);
+  const float openTime = shutterClose > shutterOpen ? float(shutterOpen) : pointSamples.times[0];
+  const float closeTime = shutterClose > shutterOpen ? float(shutterClose) : pointSamples.times[pointSamples.count - 1];
+  const CurveSampling sampling(sceneDelegate->GetBasisCurvesTopology(id));
+  auto sample = [&](float t) { return sampling.evaluate(pointSamples.Resample(t)); };
+  const auto openPoints = sample(openTime);
+  const auto closePoints = sample(closeTime);
+  if (midpoint && shutterClose > shutterOpen) {
+    const auto middle = sample((openTime + closeTime) * 0.5f);
+    if (middle.size() != centerPoints.size()) return;
+    array<float3> points;
+    points.reserve(middle.size());
+    for (const auto &p : middle) points.push_back_reserved(make_float3(p[0], p[1], p[2]));
+    hair->set_curve_keys(points);
+  }
 
   if (openPoints.size() != centerPoints.size() || closePoints.size() != centerPoints.size()) {
     TF_WARN("Ignoring BasisCurves motion with changing point count for %s", id.GetText());
@@ -149,7 +166,7 @@ HdDirtyBits HdCyclesCurves::_PropagateDirtyBits(HdDirtyBits bits) const
 }
 
 void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate,
-                            HdRenderParam * /*renderParam*/,
+                            HdRenderParam *renderParam,
                             HdDirtyBits dirtyBits,
                             bool &rebuild)
 {
@@ -161,7 +178,13 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate,
     const bool pointsValid = PopulatePoints(sceneDelegate);
     const bool widthsValid = PopulateWidths(sceneDelegate);
     if (pointsValid && widthsValid) {
-      PopulateCurveMotion(_geom, sceneDelegate, GetId(), _geom->get_curve_keys());
+      auto *session = static_cast<HdCyclesSession *>(renderParam);
+      double open, close;
+      session->GetShutterInterval(open, close);
+      if (_useMotionBlur) {
+        PopulateCurveMotion(_geom, sceneDelegate, GetId(), _geom->get_curve_keys(), open, close,
+                            static_cast<const Scene *>(_geom->get_owner())->need_motion() == Scene::MOTION_BLUR);
+      }
     }
   }
 
@@ -200,7 +223,7 @@ bool HdCyclesCurves::PopulatePoints(HdSceneDelegate *sceneDelegate)
     return false;
   }
 
-  const auto &points = value.UncheckedGet<VtVec3fArray>();
+  const auto points = CurveSampling(GetBasisCurvesTopology(sceneDelegate)).evaluate(value.UncheckedGet<VtVec3fArray>());
   if (points.size() != _geom->num_keys()) {
     TF_WARN("Invalid points count for %s", GetId().GetText());
     return false;
@@ -227,7 +250,11 @@ bool HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
     return false;
   }
 
-  const auto &widths = value.UncheckedGet<VtFloatArray>();
+  auto widths = value.UncheckedGet<VtFloatArray>();
+  if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
+    widths = CurveSampling(GetBasisCurvesTopology(sceneDelegate)).evaluate(
+        widths, interpolation == HdInterpolationVarying);
+  }
 
   array<float> radiusDataCycles;
   // Every supported interpolation expands to one radius per curve key.
@@ -263,7 +290,7 @@ bool HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
       }
     }
   }
-  else if (interpolation == HdInterpolationVertex) {
+  else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
     if (widths.size() != _geom->num_keys()) {
       TF_WARN("Invalid vertex widths count for %s", GetId().GetText());
       return false;
@@ -302,7 +329,7 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         continue;
       }
 
-      const VtValue value = GetPrimvar(sceneDelegate, desc.name);
+      VtValue value = GetPrimvar(sceneDelegate, desc.name);
       if (value.IsEmpty()) {
         continue;
       }
@@ -321,7 +348,7 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       {
         if (value.IsHolding<VtVec3fArray>() && value.GetArraySize() == 1) {
           const GfVec3f color = value.UncheckedGet<VtVec3fArray>()[0];
-          _instances[0]->set_color(make_float3(color[0], color[1], color[2]));
+          if (GetInstancerId().IsEmpty() && !_instances.empty()) _instances[0]->set_color(make_float3(color[0], color[1], color[2]));
         }
       }
 
@@ -332,6 +359,15 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         AttributeElement elem = interpolation.second;
         if (std == ATTR_STD_VERTEX_NORMAL) {
           elem = ATTR_ELEMENT_CURVE_KEY_NORMAL;
+        }
+        if (interpolation.first == HdInterpolationVertex || interpolation.first == HdInterpolationVarying) {
+          const CurveSampling sampling(GetBasisCurvesTopology(sceneDelegate));
+          const bool varying = interpolation.first == HdInterpolationVarying;
+          if (value.IsHolding<VtFloatArray>()) value = sampling.evaluate(value.UncheckedGet<VtFloatArray>(), varying);
+          else if (value.IsHolding<VtVec2fArray>()) value = sampling.evaluate(value.UncheckedGet<VtVec2fArray>(), varying);
+          else if (value.IsHolding<VtVec3fArray>()) value = sampling.evaluate(value.UncheckedGet<VtVec3fArray>(), varying);
+          else if (value.IsHolding<VtVec4fArray>()) value = sampling.evaluate(value.UncheckedGet<VtVec4fArray>(), varying);
+          if (value.GetArraySize() != sampling.keys.size()) continue;
         }
         ApplyPrimvars(_geom->attributes, name, value, elem, std);
       }
@@ -366,23 +402,26 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
                  isSupportedLinear ? "thick_linear" : "ribbon_fallback");
   }
 
-  _geom->resize_curves(topology.GetNumCurves(), topology.CalculateNeededNumberOfControlPoints());
-
-  const VtIntArray vertCounts = topology.GetCurveVertexCounts();
-
-  int *curve_first_key = _geom->get_curve_first_key().data();
-
-  for (int curve = 0, key = 0; curve < topology.GetNumCurves(); ++curve) {
-    // Always reference shader at index zero, which is the primitive material
-    curve_first_key[curve] = key;
-
-    key += vertCounts[curve];
-  }
+  const CurveSampling sampling(topology);
+  _geom->resize_curves(sampling.starts.size(), sampling.keys.size());
+  std::copy(sampling.starts.begin(), sampling.starts.end(), _geom->get_curve_first_key().data());
+  std::fill_n(_geom->get_curve_radius().data(), sampling.keys.size(), 0.0f);
 
   std::fill_n(_geom->get_curve_shader().data(), _geom->get_curve_shader().size(), 0);
 
   _geom->tag_curve_first_key_modified();
   _geom->tag_curve_shader_modified();
+}
+
+void HdCyclesCurves::RefreshMotionForShutter(HdSceneDelegate *delegate, double open, double close, Scene *scene) const
+{
+  if (!_geom || !_useMotionBlur || IsReusedPrototype()) return;
+  auto *self = const_cast<HdCyclesCurves *>(this);
+  if (self->PopulatePoints(delegate)) {
+    PopulateCurveMotion(_geom, delegate, GetId(), _geom->get_curve_keys(), open, close,
+                        scene->need_motion() == Scene::MOTION_BLUR);
+    _geom->tag_update(scene, false);
+  }
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

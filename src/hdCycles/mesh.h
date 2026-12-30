@@ -57,6 +57,9 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   PXR_NS::HdMeshTopology _topology;
   PXR_NS::VtVec3fArray _framePoints;
   PXR_NS::VtIntArray _primitiveParams;
+  PXR_NS::VtIntArray _splitVertices;
+  PXR_NS::VtIntArray _visibleFaces;
+  PXR_NS::VtIntArray _visibleCorners;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

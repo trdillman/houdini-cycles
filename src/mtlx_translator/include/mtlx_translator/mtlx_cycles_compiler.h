@@ -9,6 +9,10 @@
 
 namespace houdini_cycles::mtlx {
 
+// Shared by host translation and the live Hydra graph builder.
+std::string map_node_type(const std::string &src_type, bool *supported);
+std::string map_input_socket(const std::string &cycles_type, const std::string &src_param);
+
 struct SourceShaderNode {
   std::string id;
   std::string node_type;  // e.g. UsdPreviewSurface, ND_open_pbr_surface_surfaceshader, kma_image, ND_geompropvalue_color3

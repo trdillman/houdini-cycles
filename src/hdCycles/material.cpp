@@ -13,6 +13,8 @@
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#include "mtlx_translator/mtlx_cycles_compiler.h"
+#include <pxr/base/tf/getenv.h>
 #ifdef WITH_OSL
 #  include "cycles_houdini/osl_cache.h"
 #  include "scene/osl.h"
@@ -193,7 +195,7 @@ class UsdToCyclesMapping {
           case SocketType::FLOAT:
           case SocketType::INT:
           case SocketType::UINT:
-            return "alpha";
+            return "fac";
           case SocketType::COLOR:
           case SocketType::VECTOR:
           case SocketType::POINT:
@@ -206,7 +208,15 @@ class UsdToCyclesMapping {
 
     // Simple mapping case
     const auto it = _paramMap.find(name);
-    return it != _paramMap.end() ? it->second.string() : name.GetString();
+    if (it != _paramMap.end()) return it->second.string();
+    if (inputConnection) return name.GetString();
+    auto socket = houdini_cycles::mtlx::map_input_socket(_nodeType.string(), name.GetString());
+    if (socket != name.GetString()) {
+      for (auto &c : socket) {
+        c = c == ' ' ? '_' : char(std::tolower(static_cast<unsigned char>(c)));
+      }
+    }
+    return socket;
   }
 
  private:
@@ -962,6 +972,12 @@ class UsdToCycles {
           {TfToken("base_color"), ustring("base_color")},
           {TfToken("specular_roughness"), ustring("roughness")},
           {TfToken("metalness"), ustring("metallic")},
+          {TfToken("transmission"), ustring("transmission_weight")},
+          {TfToken("emission"), ustring("emission_strength")},
+          {TfToken("specular_IOR"), ustring("ior")},
+          {TfToken("specular_ior"), ustring("ior")},
+          {TfToken("coat"), ustring("coat_weight")},
+          {TfToken("specular"), ustring("specular_ior_level")},
           {CyclesMaterialTokens->out, ustring("BSDF")},
       }};
   const UsdToCyclesMapping MaterialXOpenPbrSurface = {
@@ -969,6 +985,9 @@ class UsdToCycles {
       {
           {TfToken("base_color"), ustring("base_color")},
           {TfToken("base_metalness"), ustring("metallic")},
+          {TfToken("geometry_normal"), ustring("normal")},
+          {TfToken("specular_ior"), ustring("ior")},
+          {TfToken("specular_weight"), ustring("specular_ior_level")},
           {TfToken("specular_roughness"), ustring("roughness")},
           {TfToken("specular_haze"), ustring("coat_weight")},
           {TfToken("specular_haze_spread"), ustring("coat_roughness")},
@@ -1033,6 +1052,21 @@ class UsdToCycles {
           {TfToken("geomprop"), ustring("attribute")},
           {CyclesMaterialTokens->out, ustring("fac")},
       }};
+  const UsdToCyclesMapping Volume = {"principled_volume", {{TfToken("out"), ustring("volume")}}};
+  const UsdToCyclesMapping Bump = {"bump", {{TfToken("in"), ustring("height")},
+                                           {TfToken("out"), ustring("normal")}}};
+  const UsdToCyclesMapping Mapping = {"mapping", {{TfToken("in"), ustring("vector")},
+                                                 {TfToken("texcoord"), ustring("vector")},
+                                                 {TfToken("out"), ustring("vector")}}};
+  const UsdToCyclesMapping MaterialXNormalMap = {
+      "normal_map", {{TfToken("in"), ustring("color")}, {TfToken("scale"), ustring("strength")},
+                     {TfToken("out"), ustring("normal")}}};
+  const UsdToCyclesMapping MaterialXMix = {
+      "mix", {{TfToken("bg"), ustring("color1")}, {TfToken("fg"), ustring("color2")},
+              {TfToken("mix"), ustring("fac")}, {TfToken("out"), ustring("color")}}};
+  const UsdToCyclesMapping MaterialXMultiply = {
+      "mix", {{TfToken("in1"), ustring("color1")}, {TfToken("in2"), ustring("color2")},
+              {TfToken("out"), ustring("color")}}};
   const UsdToCyclesMapping MaterialXImageColor3 = {
       "image_texture",
       {
@@ -1083,8 +1117,26 @@ class UsdToCycles {
     {
       return &GeomPropScalar;
     }
-    if (usdNodeType == CyclesMaterialTokens->NDImageColor3) {
-      return &MaterialXImageColor3;
+    const std::string &id = usdNodeType.GetString();
+    bool supported = false;
+    const auto mapped = houdini_cycles::mtlx::map_node_type(id, &supported);
+    if (supported) {
+      if (mapped == "normal_map") return &MaterialXNormalMap;
+      if (mapped == "bump") return &Bump;
+      if (mapped == "mapping") return &Mapping;
+      if (mapped == "mix") return &MaterialXMix;
+      if (mapped == "math") return &MaterialXMultiply;
+      if (mapped == "image_texture") return &MaterialXImageColor3;
+      if (mapped == "principled_volume") return &Volume;
+      if (mapped == "principled_hair_bsdf") return &KarmaHairSurface;
+      if (mapped == "principled_bsdf") {
+        if (id.find("open_pbr") != std::string::npos) return &MaterialXOpenPbrSurface;
+        if (id.find("gltf") != std::string::npos) return &MaterialXGltfPbr;
+        return &MaterialXStandardSurface;
+      }
+      if (mapped == "attribute" && id.find("PrimvarReader") == std::string::npos) {
+        return id.find("color") == std::string::npos ? &GeomPropScalar : &GeomPropColor3;
+      }
     }
     if (usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float ||
         usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float2 ||
@@ -1595,8 +1647,7 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
         cyclesFilename = materializedFilename;
         nodeDesc.node->set(*input, ustring(cyclesFilename));
       }
-      if ((std::getenv("CYCLES_TX_CACHE_DIR") != nullptr ||
-           std::getenv("CYCLES_TX_CACHE_ENABLE") != nullptr) &&
+      if ((TfGetenvBool("CYCLES_TX_CACHE_ENABLE", std::getenv("CYCLES_TX_CACHE_DIR") != nullptr)) &&
           cyclesFilename.find("<UDIM>") == std::string::npos)
       {
         const cycles_houdini::TxCacheResult txRes =
@@ -1849,6 +1900,29 @@ bool HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
       continue;
     }
 
+    if (dstSocketName == TfToken("normal") &&
+        matNode.nodeTypeId == CyclesMaterialTokens->UsdPreviewSurface &&
+        outputMapping == sUsdToCyles->findUsd(CyclesMaterialTokens->UsdUVTexture)) {
+      // UsdPreviewSurface consumes a tangent-space normal. Cycles NormalMap
+      // decodes the conventional texture scale/bias and builds the tangent frame.
+      auto *normal = shaderGraph->create_node<NormalMapNode>();
+      shaderGraph->connect(output, normal->input("Color"));
+      shaderGraph->connect(normal->output("Normal"), input);
+      continue;
+    }
+    if (dstSocketName == TfToken("emissiveColor") && matNode.nodeTypeId == CyclesMaterialTokens->UsdPreviewSurface) {
+      static_cast<PrincipledBsdfNode *>(nodeDesc.node)->set_emission_strength(1.0f);
+    }
+    if (outputMapping && outputMapping->nodeType() == "image_texture" &&
+        (upstreamOutputName == CyclesMaterialTokens->r ||
+         upstreamOutputName == CyclesMaterialTokens->g ||
+         upstreamOutputName == CyclesMaterialTokens->b)) {
+      auto *split = shaderGraph->create_node<SeparateColorNode>();
+      shaderGraph->connect(output, split->input("Color"));
+      shaderGraph->connect(split->output(upstreamOutputName == CyclesMaterialTokens->r ? "Red" :
+                                         upstreamOutputName == CyclesMaterialTokens->g ? "Green" : "Blue"), input);
+      continue;
+    }
     if (IsApprovedMaterialXScalarTextureBridge(
             inputMapping, dstSocketName, outputMapping, upstreamOutputName, input))
     {
@@ -1880,6 +1954,12 @@ bool HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
 
 bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
 {
+  // Static-link registration callbacks must run before the first native lookup.
+  static const bool registered = []() {
+    NodeType::register_all_types();
+    return true;
+  }();
+  (void)registered;
   _nodes.clear();
 
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
@@ -1963,6 +2043,14 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
         nodeDesc.node = graph->create_node<ImageTextureNode>();
         _nodes.emplace(nodePath, nodeDesc);
       }
+      else if (cyclesType == "mix" && (nodeTypeId.find("multiply") != std::string::npos ||
+                                      nodeTypeId.find("add") != std::string::npos)) {
+        auto *multiply = graph->create_node<MixNode>();
+        multiply->set_mix_type(nodeTypeId.find("multiply") != std::string::npos ? NODE_MIX_MUL : NODE_MIX_ADD);
+        multiply->set_fac(1.0f);
+        nodeDesc.node = multiply;
+        _nodes.emplace(nodePath, nodeDesc);
+      }
       else if (cyclesType == "normal_map") {
         nodeDesc.node = graph->create_node<NormalMapNode>();
         _nodes.emplace(nodePath, nodeDesc);
@@ -2027,9 +2115,34 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
       }
 #ifdef WITH_OSL
       else if (nodeTypeId == "CyclesOSLShader" || nodeTypeId == "osl_script" ||
-               nodeTypeId == "cycles:osl")
+               nodeTypeId == "cycles:osl" || nodeTypeId.rfind("cycles_osl_", 0) == 0)
       {
+        nodeDesc.strict_native = false;
         std::string oslFile;
+        if (nodeTypeId.rfind("cycles_osl_", 0) == 0) {
+          const auto stem = nodeTypeId.substr(11);
+          if (!stem.empty() && stem.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos) {
+            const auto search = TfGetenv("CYCLES_OSL_PATH");
+#ifdef _WIN32
+            constexpr char separator = ';';
+#else
+            constexpr char separator = ':';
+#endif
+            size_t begin = 0;
+            while (begin < search.size()) {
+              const auto end = search.find(separator, begin);
+              const auto dir = search.substr(begin, end - begin);
+              const auto file = std::filesystem::path(dir) / (stem + ".osl");
+              std::error_code ec;
+              if (!dir.empty() && std::filesystem::is_regular_file(file, ec)) {
+                oslFile = file.string();
+                break;
+              }
+              if (end == std::string::npos) break;
+              begin = end + 1;
+            }
+          }
+        }
         for (const char *pname : {"filepath", "file", "osl_file", "cycles:osl:filepath"}) {
           const auto pit = nodeEntry.second.parameters.find(TfToken(pname));
           if (pit != nodeEntry.second.parameters.end()) {

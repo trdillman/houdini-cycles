@@ -24,6 +24,8 @@ class HdCyclesPoints final : public HdCyclesGeometry<PXR_NS::HdPoints, CCL_NS::P
 
   PXR_NS::HdDirtyBits GetInitialDirtyBitsMask() const override;
 
+  void RefreshMotionForShutter(PXR_NS::HdSceneDelegate *, double, double, CCL_NS::Scene *) const;
+
  private:
   PXR_NS::HdDirtyBits _PropagateDirtyBits(PXR_NS::HdDirtyBits bits) const override;
 

@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
 import time
 
 
@@ -1186,16 +1187,42 @@ def main() -> int:
         vol_exr = out_dir / "composition_volume_denoised.exr"
         ok_vol, _, err_vol = render(vol_scene, vol_exr, env)
         st_vol = oiio_stats(vol_exr) if ok_vol else {}
-        crypto_scene = repo_root / "tests" / "usd_scenes" / "aov" / "cryptomatte_object.usda"
+        crypto_template = repo_root / "tests" / "usd_scenes" / "aov" / "cryptomatte_object.usda"
+        # Exercise both features in one product. Preserve anchored VDB resolution.
+        volume = vol_scene.read_text(encoding="utf-8").replace(
+            "@ia_alpha_vol_017_variable_density.vdb@",
+            f"@{(vol_scene.parent / 'ia_alpha_vol_017_variable_density.vdb').as_posix()}@",
+        ).replace('defaultPrim = "World"', 'defaultPrim = "World"\n    renderSettingsPrimPath = "/Render/cycles_settings"')
+        product = crypto_template.read_text(encoding="utf-8").split('def Scope "Render"', 1)[1]
+        crypto_scene = write_scene(scenes_dir / "volume_matte.usda", volume + '\ndef Scope "Render"' + product)
         crypto_exr = out_dir / "composition_cryptomatte.exr"
-        ok_cr, _, err_cr = render(crypto_scene, crypto_exr, env)
-        st_cr = oiio_stats(crypto_exr) if ok_cr else {}
-        comp_ok = ok_vol and ok_cr and bool(st_vol.get("max")) and max(st_vol["max"]) > 0.0 and bool(st_cr.get("max")) and max(st_cr["max"]) > 0.0
+        ok_cr, _, err_cr = render(crypto_scene, crypto_exr, env, use_gpu=False)
+        matte = out_dir / "object_matte.exr"
+        matte.unlink(missing_ok=True)
+        info = ""
+        if ok_cr:
+            info = subprocess.run([OIIO_EXE, "--info", "-v", "-a", str(crypto_exr)],
+                                  capture_output=True, text=True, check=True).stdout
+            subprocess.run([OIIO_EXE, str(crypto_exr), "--subimage", "cryptomatte_object",
+                            "-o", str(matte)], capture_output=True, check=False)
+        st_cr = oiio_stats(matte) if matte.is_file() else {}
+        coverage = st_cr.get("mean", [0, 0])[1]
+        no_volume = write_scene(scenes_dir / "without_volume.usda",
+                                crypto_scene.read_text(encoding="utf-8").replace(
+                                    'def Volume "VariableDensityVolume" (', 'def Volume "VariableDensityVolume" (active = false\n'))
+        control = out_dir / "without_volume.exr"
+        control_ok, _, _ = render(no_volume, control, env, use_gpu=False)
+        delta = oiio_diff_metrics(crypto_exr, control)["rms_error"] if ok_cr and control_ok else 0
+        comp_ok = (ok_vol and ok_cr and delta > 1e-4 and "cryptomatte_object.R" in info
+                   and 0 < coverage <= 1 and len(st_cr.get("max", [])) == 4
+                   and st_cr["stddev"][0] > 0 and st_cr["max"][1] > 0)
         checks.append({
             "name": "composition_volume_cryptomatte",
             "status": "pass" if comp_ok else "fail",
             "volume_max": st_vol.get("max"),
             "cryptomatte_max": st_cr.get("max"),
+            "object_coverage": coverage,
+            "volume_beauty_delta": delta,
             "error": f"{err_vol} {err_cr}".strip(),
         })
         print(f"{'PASS' if comp_ok else 'FAIL'}: composition_volume_cryptomatte")
@@ -2123,11 +2150,21 @@ def Scope "Render"
             p = subprocess.run(cmd, env=osl_env, capture_output=True, text=True, timeout=120, check=False)
             return (p.returncode == 0 and exr.is_file()), (p.stdout or "") + "\n" + (p.stderr or "")
 
+        osl_env["CYCLES_OSL_PATH"] = str(good_osl.parent)
         ok_base, _ = _render_with_log(s_off, osl_work / "osl_off.exr")
         ok_r1, log_r1 = _render_with_log(s_on, osl_work / "osl_r1.exr")
         ok_r2, log_r2 = _render_with_log(s_on, osl_work / "osl_r2.exr")
         ok_f2, _ = _render_with_log(s_f2, osl_work / "osl_freq12.exr")
         ok_brk, log_brk = _render_with_log(s_brk, osl_work / "osl_broken.exr")
+        discovered = build_osl_scene(good_osl, 6.0).replace("CyclesOSLShader", "cycles_osl_" + good_osl.stem)
+        discovered = "\n".join(line for line in discovered.splitlines() if "inputs:filepath" not in line)
+        disc_path = osl_work / "discovered.exr"
+        ok_disc, disc_log = _render_with_log(write_scene(scenes_dir / "osl_discovered.usda", discovered), disc_path)
+        disc_diff = oiio_diff_metrics(disc_path, osl_work / "osl_r1.exr") if ok_disc and ok_r1 else {}
+        same = disc_diff.get("rms_reported") and disc_diff["rms_error"] < 0.001
+        checks.append({"name": "osl_discovered_identifier",
+                       "status": "pass" if same and "HDCYCLES_OSL_NODE event=loaded" in disc_log else "fail",
+                       "diagnostic": disc_log[-500:]})
         oso_count = len(list(osl_cache_dir.glob("*.oso")))
         miss_r1 = "HDCYCLES_OSL_CACHE status=miss" in log_r1
         hit_r2 = "HDCYCLES_OSL_CACHE status=hit" in log_r2 and "status=miss" not in log_r2
@@ -2626,6 +2663,9 @@ print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
         })
         print(f"{'PASS' if mi_pass else 'FAIL'}: multi_instancer_shared_proto "
               f"non_black={mi_non_black} reused={mi_reused} max={mi_max}")
+
+        from artist_contracts import run_contracts
+        checks.extend(run_contracts(sys.modules[__name__], out_dir / "artist", env))
 
     failed = [c for c in checks if c["status"] != "pass"]
     report = {

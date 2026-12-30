@@ -1,0 +1,59 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+    startTimeCode = 1
+    endTimeCode = 1
+)
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+
+        double3 xformOp:translate = (0, 0, 2.2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def BasisCurves "C" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bezier"
+        uniform token wrap = "nonperiodic"
+        int[] curveVertexCounts = [4]
+        point3f[] points = [(-1.5,0,0),(-0.5,0.8,0),(0.5,-0.6,0),(1.5,0,0)]
+        float[] widths = [0.3,0.3] (interpolation = "varying")
+        rel material:binding = </World/M>
+    }
+
+    def Material "M"
+    {
+        token outputs:surface.connect = </World/M/Surf.outputs:surface>
+        def Shader "Surf"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0,0,0)
+            color3f inputs:emissiveColor = (1,1,1)
+            token outputs:surface
+        }
+    }
+    def DomeLight "Env"
+    {
+        float inputs:intensity = 0
+
+
+    }
+}
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        custom int cycles:samples = 16
+    }
+}

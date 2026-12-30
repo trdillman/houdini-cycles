@@ -291,6 +291,25 @@ def run_inner() -> dict:
     record("hud_setting_usd_attr", hud_ok, f"attr={hud_attr.Get() if hud_attr and hud_attr.IsValid() else None} toggle={hud_toggle}")
 
     record("tx_srgb_pixel", *check_tx_pixel())
+
+    from cycles_houdini import (material_builder, node_catalog, object_render_setup,
+                                quick_material, render_output, render_target_graph, universal_light)
+    catalog = node_catalog.load_catalog()
+    node_catalog.load_ui_annotations(catalog)
+    for creator in (material_builder.create_cycles_material_builder_node,
+                    object_render_setup.create_object_render_setup,
+                    render_output.create_render_output,
+                    render_target_graph.create_render_target_graph,
+                    universal_light.create_universal_light):
+        try:
+            created = creator()
+            record(creator.__name__, bool(created and created.path()), str(created))
+        except Exception as exc:
+            record(creator.__name__, False, str(exc))
+    quick_path = quick_material.package_hda_path()
+    hou.hda.installFile(str(quick_path), change_oplibraries_file=False, force_use_assets=True)
+    quick = hou.node("/obj").createNode("geo").createNode(quick_material.HDA_TYPE_NAME)
+    record("quick_material_sop", quick.type().name() == quick_material.HDA_TYPE_NAME, quick.path())
     failed = [c for c in checks if c["status"] != "pass"]
     return {
         "gate": "gate_1_ui_plumbing",

@@ -77,7 +77,7 @@ for u, v in {POLYGON!r}:
             "use_adaptive_sampling": 0,
             "use_denoise": 0,
             "transparent_background": 1,
-            "aovs": "combined uv",
+            "aovs": "combined uv cryptomatte_object",
         }
     )
     return rop
@@ -113,6 +113,13 @@ def inspect_pixels(
     inspection.check_returncode()
     if not re.search(rf"\b{width}\s*x\s*{height}\b", stats):
         raise RuntimeError(f"{output} does not have the expected {width} x {height} data window")
+    header = subprocess.run([str(oiiotool), "--info", "-v", "-a", str(output)],
+                            capture_output=True, text=True, check=True).stdout
+    manifest = re.search(r'cryptomatte/([0-9a-f]+)/manifest: "(.*)"', header)
+    if not manifest or "CryptoObject00.R" not in header or "/obj/concave_subject" not in json.loads(manifest[2]):
+        raise RuntimeError("Object Cryptomatte channels or subject manifest missing")
+    if f'cryptomatte/{manifest[1]}/name: "CryptoObject"' not in header:
+        raise RuntimeError("Object manifest does not identify the CryptoObject layer")
     rows = re.findall(r"Stats Avg:\s+(\S+)\s+(\S+)\s+(\S+)", stats)
     if len(rows) != len(witnesses):
         raise RuntimeError(f"Could not read all pixel witnesses from {output}")

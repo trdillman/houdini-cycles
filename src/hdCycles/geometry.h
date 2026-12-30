@@ -50,6 +50,7 @@ template<typename Base, typename CyclesBase> class HdCyclesGeometry : public Bas
   size_t _instanceCount = 1;
   std::string _cryptomatteAssetName;
   bool _useMotionBlur = true;
+  bool IsReusedPrototype() const { return _isSharedPrototypeReused; }
   int _objectPassId = 0;
   unsigned int _receiverLightSet = 0;
   unsigned int _blockerShadowSet = 0;

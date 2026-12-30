@@ -90,6 +90,27 @@ gs = stage.createNode("cycles::geomsettings::1.0", "gs")
 mat = hou.node("/mat") or hou.node("/").createNode("matnet", "mat")
 mb = mat.createNode("cycles::materialbuilder::1.0", "mb")
 
+# Resolve through the extracted package, not a development Python path.
+from cycles_houdini import (material_builder, node_catalog, object_render_setup,
+                            quick_material, render_output, render_target_graph, universal_light)
+if os.path.commonpath([extract_root, os.path.normcase(os.path.realpath(node_catalog.__file__))]) != extract_root:
+    raise RuntimeError("Artist modules loaded outside the extracted ZIP")
+catalog = node_catalog.load_catalog()
+node_catalog.load_ui_annotations(catalog)
+created = [material_builder.create_cycles_material_builder_node(),
+           object_render_setup.create_object_render_setup(),
+           render_output.create_render_output(),
+           render_target_graph.create_render_target_graph(),
+           universal_light.create_universal_light()]
+quick_path = quick_material.package_hda_path()
+if not quick_path.is_file():
+    raise RuntimeError(f"Missing Quick Material asset {quick_path}")
+hou.hda.installFile(str(quick_path), change_oplibraries_file=False, force_use_assets=True)
+geo = hou.node("/obj").createNode("geo")
+created.append(geo.createNode(quick_material.HDA_TYPE_NAME))
+if any(node is None or not node.path() for node in created):
+    raise RuntimeError("Package artist action did not create a live node")
+
 # Load Hydra & Sdr plugins explicitly
 reg = Plug.Registry()
 loaded_plugins = []
@@ -135,6 +156,7 @@ print("PROBE_JSON:" + json.dumps({
     "resolved_dlls": resolved,
     "extract_root": extract_root,
     "nodes": [rs.path(), gs.path(), mb.path()],
+    "artist_nodes": [node.path() for node in created],
 }))
 '''
 

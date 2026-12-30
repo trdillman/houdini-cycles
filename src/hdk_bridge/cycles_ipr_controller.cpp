@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include "cycles_bridge/interactive_policy.h"
 #include "houdini/cycles_ipr_controller.h"
 
 #include "houdini/direct_ipr_trace.h"
@@ -283,7 +284,8 @@ IprUpdateResult CyclesIprController::update_locked(const HoudiniSceneSnapshot &s
   else if (active_snapshot_ && kind != IprUpdateKind::Device) {
     effective.render.width = active_snapshot_->render.width;
     effective.render.height = active_snapshot_->render.height;
-    effective.camera = active_snapshot_->camera;
+    // Keep an interactive free view, but evaluate an authored lens on every time change.
+    houdini_cycles::bridge::retain_viewer_camera(effective, *active_snapshot_);
   }
   const char *const kind_name = update_kind_name(kind);
   emit_direct_ipr_trace({0, 0, "scene_update_requested", kind_name});

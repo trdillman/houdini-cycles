@@ -54,20 +54,35 @@ void ResetPointMotion(PointCloud *pointCloud)
 void PopulatePointMotion(PointCloud *pointCloud,
                          HdSceneDelegate *sceneDelegate,
                          const SdfPath &id,
-                         const array<float3> &centerPoints)
+                         const array<float3> &centerPoints,
+                         double shutterOpen, double shutterClose, bool midpoint)
 {
   HdTimeSampleArray<VtValue, kPointMotionSteps> boxedSamples;
-  sceneDelegate->SamplePrimvar(id, HdTokens->points, &boxedSamples);
+  if (shutterClose > shutterOpen) {
+    sceneDelegate->SamplePrimvar(id, HdTokens->points, float(shutterOpen), float(shutterClose), &boxedSamples);
+  }
+  else {
+    sceneDelegate->SamplePrimvar(id, HdTokens->points, &boxedSamples);
+  }
 
   HdTimeSampleArray<VtVec3fArray, kPointMotionSteps> pointSamples;
   if (!pointSamples.UnboxFrom(boxedSamples) || pointSamples.count < 2) {
     return;
   }
 
-  const float openTime = pointSamples.times[0];
-  const float closeTime = pointSamples.times[pointSamples.count - 1];
-  const VtVec3fArray openPoints = pointSamples.Resample(openTime);
-  const VtVec3fArray closePoints = pointSamples.Resample(closeTime);
+  const float openTime = shutterClose > shutterOpen ? float(shutterOpen) : pointSamples.times[0];
+  const float closeTime = shutterClose > shutterOpen ? float(shutterClose) : pointSamples.times[pointSamples.count - 1];
+  auto sample = [&](float t) { return pointSamples.Resample(t); };
+  const auto openPoints = sample(openTime);
+  const auto closePoints = sample(closeTime);
+  if (midpoint && shutterClose > shutterOpen) {
+    const auto middle = sample((openTime + closeTime) * 0.5f);
+    if (middle.size() != centerPoints.size()) return;
+    array<float3> points;
+    points.reserve(middle.size());
+    for (const auto &p : middle) points.push_back_reserved(make_float3(p[0], p[1], p[2]));
+    pointCloud->set_points(points);
+  }
 
   if (openPoints.size() != centerPoints.size() || closePoints.size() != centerPoints.size()) {
     TF_WARN("Ignoring point-cloud motion with changing point count for %s", id.GetText());
@@ -149,7 +164,7 @@ HdDirtyBits HdCyclesPoints::_PropagateDirtyBits(HdDirtyBits bits) const
 }
 
 void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate,
-                            HdRenderParam * /*renderParam*/,
+                            HdRenderParam *renderParam,
                             HdDirtyBits dirtyBits,
                             bool &rebuild)
 {
@@ -159,7 +174,13 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate,
     const bool pointsValid = PopulatePoints(sceneDelegate);
     const bool widthsValid = PopulateWidths(sceneDelegate);
     if (pointsValid && widthsValid) {
-      PopulatePointMotion(_geom, sceneDelegate, GetId(), _geom->get_points());
+      auto *session = static_cast<HdCyclesSession *>(renderParam);
+      double open, close;
+      session->GetShutterInterval(open, close);
+      if (_useMotionBlur) {
+        PopulatePointMotion(_geom, sceneDelegate, GetId(), _geom->get_points(), open, close,
+                            static_cast<const Scene *>(_geom->get_owner())->need_motion() == Scene::MOTION_BLUR);
+      }
     }
 
     rebuild = _geom->num_points() != numPoints;
@@ -283,7 +304,7 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         continue;
       }
 
-      const VtValue value = GetPrimvar(sceneDelegate, desc.name);
+      VtValue value = GetPrimvar(sceneDelegate, desc.name);
       if (value.IsEmpty()) {
         continue;
       }
@@ -307,7 +328,7 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       {
         if (value.IsHolding<VtVec3fArray>() && value.GetArraySize() == 1) {
           const GfVec3f color = value.UncheckedGet<VtVec3fArray>()[0];
-          _instances[0]->set_color(make_float3(color[0], color[1], color[2]));
+          if (GetInstancerId().IsEmpty() && !_instances.empty()) _instances[0]->set_color(make_float3(color[0], color[1], color[2]));
         }
       }
 
@@ -318,6 +339,17 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         ApplyPrimvars(_geom->attributes, name, value, interpolation.second, std);
       }
     }
+  }
+}
+
+void HdCyclesPoints::RefreshMotionForShutter(HdSceneDelegate *delegate, double open, double close, Scene *scene) const
+{
+  if (!_geom || !_useMotionBlur || IsReusedPrototype()) return;
+  auto *self = const_cast<HdCyclesPoints *>(this);
+  if (self->PopulatePoints(delegate)) {
+    PopulatePointMotion(_geom, delegate, GetId(), _geom->get_points(), open, close,
+                        scene->need_motion() == Scene::MOTION_BLUR);
+    _geom->tag_update(scene, false);
   }
 }
 

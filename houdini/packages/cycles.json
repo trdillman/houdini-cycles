@@ -12,7 +12,7 @@
     {
       "CYCLES_OSL_PATH": {
         "method": "prepend",
-        "value": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/osl"
+        "value": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/osl;$CYCLES_OSL_PATH"
       }
     },
     {

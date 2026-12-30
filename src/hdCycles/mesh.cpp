@@ -45,7 +45,29 @@ void ResetMeshMotion(Mesh *mesh)
   mesh->set_use_motion_blur(false);
 }
 
-float PopulateMeshMotion(Mesh *mesh,
+template<class T>
+VtArray<T> Gather(const VtArray<T> &values, const VtIntArray &indices)
+{
+  VtArray<T> result(indices.size());
+  for (size_t i = 0; i < indices.size(); ++i) {
+    if (size_t(indices[i]) >= values.size()) {
+      return {};
+    }
+    result[i] = values[indices[i]];
+  }
+  return result;
+}
+
+VtValue GatherAttribute(const VtValue &v, const VtIntArray &indices)
+{
+  if (v.IsHolding<VtFloatArray>()) return VtValue(Gather(v.UncheckedGet<VtFloatArray>(), indices));
+  if (v.IsHolding<VtVec2fArray>()) return VtValue(Gather(v.UncheckedGet<VtVec2fArray>(), indices));
+  if (v.IsHolding<VtVec3fArray>()) return VtValue(Gather(v.UncheckedGet<VtVec3fArray>(), indices));
+  if (v.IsHolding<VtVec4fArray>()) return VtValue(Gather(v.UncheckedGet<VtVec4fArray>(), indices));
+  return {};
+}
+
+float PopulateMeshMotion(Mesh *mesh, const VtIntArray &split,
                         HdSceneDelegate *sceneDelegate,
                         const SdfPath &id,
                         const VtVec3fArray &centerPoints,
@@ -56,9 +78,11 @@ float PopulateMeshMotion(Mesh *mesh,
 {
   // Cycles stores the implicit middle motion step in verts. Restore the authored
   // frame first so closing the shutter cannot retain a previous midpoint.
+  const auto expand = [&](const VtVec3fArray &v) { return split.empty() ? v : Gather(v, split); };
+  const auto frame = expand(centerPoints);
   array<float3> frameVerts;
   frameVerts.reserve(centerPoints.size());
-  for (const GfVec3f &point : centerPoints) {
+  for (const GfVec3f &point : frame) {
     frameVerts.push_back_reserved(make_float3(point[0], point[1], point[2]));
   }
   mesh->set_verts(frameVerts);
@@ -108,18 +132,21 @@ float PopulateMeshMotion(Mesh *mesh,
     return 0.0f;
   }
 
+  const auto openKeys = expand(openPoints);
+  const auto closeKeys = expand(closePoints);
+  const auto midKeys = expand(middlePoints);
   array<float3> middleVerts;
-  middleVerts.reserve(middlePoints.size());
-  for (const GfVec3f &point : middlePoints) {
+  middleVerts.reserve(midKeys.size());
+  for (const GfVec3f &point : midKeys) {
     middleVerts.push_back_reserved(make_float3(point[0], point[1], point[2]));
   }
   mesh->set_verts(middleVerts);
   if (MeshMotionDiagnosticsEnabled()) {
     std::fprintf(stderr, "HDCYCLES_MESH_BASE prim=%s time=%g center_x=%g\n",
-                 id.GetText(), middleTime, middlePoints.empty() ? 0.0f : middlePoints[0][0]);
+                 id.GetText(), middleTime, midKeys.empty() ? 0.0f : midKeys[0][0]);
   }
 
-  if (!PointsDiffer(openPoints, middlePoints) && !PointsDiffer(closePoints, middlePoints)) {
+  if (!PointsDiffer(openKeys, midKeys) && !PointsDiffer(closeKeys, midKeys)) {
     return middleTime;
   }
 
@@ -128,11 +155,11 @@ float PopulateMeshMotion(Mesh *mesh,
   Attribute *motionPoints = mesh->attributes.add(ATTR_STD_MOTION_VERTEX_POSITION);
   float3 *motionData = motionPoints->data_float3();
 
-  for (size_t i = 0; i < centerPoints.size(); ++i) {
-    const GfVec3f &openPoint = openPoints[i];
-    const GfVec3f &closePoint = closePoints[i];
+  for (size_t i = 0; i < midKeys.size(); ++i) {
+    const GfVec3f &openPoint = openKeys[i];
+    const GfVec3f &closePoint = closeKeys[i];
     motionData[i] = make_float3(openPoint[0], openPoint[1], openPoint[2]);
-    motionData[centerPoints.size() + i] =
+    motionData[midKeys.size() + i] =
         make_float3(closePoint[0], closePoint[1], closePoint[2]);
   }
 
@@ -286,7 +313,7 @@ HdDirtyBits HdCyclesMesh::GetInitialDirtyBitsMask() const
 
 HdDirtyBits HdCyclesMesh::_PropagateDirtyBits(HdDirtyBits bits) const
 {
-  if (bits & (HdChangeTracker::DirtyMaterialId)) {
+  if (bits & (HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyNormals)) {
     // Update used shaders from geometry subsets if any exist in the topology
     bits |= HdChangeTracker::DirtyTopology;
   }
@@ -383,7 +410,7 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam 
   renderSession->GetShutterInterval(_sampledShutterOpen, _sampledShutterClose);
   const Scene *const scene = static_cast<const Scene *>(_geom->get_owner());
   _sampledMidpoint = scene->need_motion() == Scene::MOTION_BLUR;
-  _sampledBaseTime = PopulateMeshMotion(_geom, sceneDelegate, GetId(), points, _useMotionBlur,
+  _sampledBaseTime = PopulateMeshMotion(_geom, _splitVertices, sceneDelegate, GetId(), points, _useMotionBlur,
                                        _sampledMidpoint, _sampledShutterOpen, _sampledShutterClose);
   _sampledUseMotionBlur = _useMotionBlur;
   renderSession->TagMeshMotionChanged();
@@ -403,7 +430,7 @@ void HdCyclesMesh::RefreshMotionForShutter(HdSceneDelegate *sceneDelegate,
   // steps, retaining the authored frame independently of the previous midpoint.
   ResetMeshMotion(_geom);
   _sampledMidpoint = scene->need_motion() == Scene::MOTION_BLUR;
-  _sampledBaseTime = PopulateMeshMotion(_geom, sceneDelegate, GetId(), _framePoints, _useMotionBlur,
+  _sampledBaseTime = PopulateMeshMotion(_geom, _splitVertices, sceneDelegate, GetId(), _framePoints, _useMotionBlur,
                                        _sampledMidpoint, shutterOpen, shutterClose);
   _sampledShutterOpen = shutterOpen;
   _sampledShutterClose = shutterClose;
@@ -514,18 +541,18 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate) const
     }
   }
   else if (interpolation == HdInterpolationFaceVarying) {
-    TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaceVaryings()));
-
-    // TODO: Cycles has no per-corner normals, so ignore until supported.
-#if 0
-    if (!_util.ComputeTriangulatedFaceVaryingPrimvar(
-            normals.data(), normals.size(), HdTypeFloatVec3, &value))
-    {
+    VtValue corners;
+    if (_splitVertices.empty() || normals.size() != size_t(_topology.GetNumFaceVaryings()) ||
+        !_util.ComputeTriangulatedFaceVaryingPrimvar(normals.data(), normals.size(),
+                                                      HdTypeFloatVec3, &corners) ||
+        !corners.IsHolding<VtVec3fArray>() || corners.GetArraySize() != _geom->get_verts().size()) {
       return;
     }
-
-    const auto &normalsTriangulated = value.UncheckedGet<VtVec3fArray>();
-#endif
+    const auto &values = corners.UncheckedGet<VtVec3fArray>();
+    auto *dst = _geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_normal();
+    for (size_t i = 0; i < values.size(); ++i) {
+      dst[i] = packed_normal(make_float3(values[i][0], values[i][1], values[i][2]));
+    }
   }
 }
 
@@ -577,7 +604,9 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       {
         if (value.IsHolding<VtVec3fArray>() && value.GetArraySize() == 1) {
           const GfVec3f color = value.UncheckedGet<VtVec3fArray>()[0];
-          _instances[0]->set_color(make_float3(color[0], color[1], color[2]));
+          if (GetInstancerId().IsEmpty() && !_instances.empty()) {
+            _instances[0]->set_color(make_float3(color[0], color[1], color[2]));
+          }
         }
       }
 
@@ -604,7 +633,17 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
           }
         }
 
-        ApplyPrimvars(attributes, name, value, interpolation.second, std);
+        if (!_splitVertices.empty() && (interpolation.first == HdInterpolationVertex ||
+                                        interpolation.first == HdInterpolationVarying)) {
+          value = GatherAttribute(value, _splitVertices);
+        }
+        if (subdivision && !_topology.GetHoleIndices().empty()) {
+          if (interpolation.first == HdInterpolationUniform) value = GatherAttribute(value, _visibleFaces);
+          if (interpolation.first == HdInterpolationFaceVarying) value = GatherAttribute(value, _visibleCorners);
+        }
+        if (!value.IsEmpty() && value.GetArraySize()) {
+          ApplyPrimvars(attributes, name, value, interpolation.second, std);
+        }
       }
     }
   }
@@ -616,6 +655,9 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   _geom->clear(true);
 
   const HdDisplayStyle displayStyle = GetDisplayStyle(sceneDelegate);
+  _splitVertices.clear();
+  _visibleFaces.clear();
+  _visibleCorners.clear();
   _topology = HdMeshTopology(GetMeshTopology(sceneDelegate), displayStyle.refineLevel);
 
   const TfToken subdivScheme = _topology.GetScheme();
@@ -700,7 +742,18 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
     VtVec3iArray triangles;
     _util.ComputeTriangleIndices(&triangles, &_primitiveParams);
 
-    _geom->resize_mesh(_topology.GetNumPoints(), triangles.size());
+    // Cycles stores smooth normals on vertices. Split only meshes with authored
+    // corner normals and use this same index map for points, motion and primvars.
+    if (GetPrimvarInterpolation(sceneDelegate, HdTokens->normals) == HdInterpolationFaceVarying) {
+      for (auto &tri : triangles) {
+        for (int j = 0; j < 3; ++j) {
+          _splitVertices.push_back(tri[j]);
+          tri[j] = int(_splitVertices.size() - 1);
+        }
+      }
+    }
+    _geom->resize_mesh(_splitVertices.empty() ? _topology.GetNumPoints() : _splitVertices.size(),
+                       triangles.size());
 
     float *elementIds = _geom->attributes
                             .add(ustring(HdAovTokens->elementId.GetString()),
@@ -734,44 +787,38 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
     const PxOsdSubdivTags subdivTags = GetSubdivTags(sceneDelegate);
     _topology.SetSubdivTags(subdivTags);
 
-    size_t numCorners = 0;
-    for (const int vertCount : vertCounts) {
-      numCorners += vertCount;
+    const auto &holes = _topology.GetHoleIndices();
+    int corner = 0;
+    for (int face = 0; face < int(vertCounts.size()); ++face) {
+      if (std::find(holes.begin(), holes.end(), face) == holes.end()) {
+        _visibleFaces.push_back(face);
+        for (int j = 0; j < vertCounts[face]; ++j) {
+          _visibleCorners.push_back(corner + j);
+        }
+      }
+      corner += vertCounts[face];
     }
-
-    _geom->resize_subd_faces(_topology.GetNumFaces(), numCorners);
-
+    const size_t numCorners = _visibleCorners.size();
+    _geom->resize_subd_faces(_visibleFaces.size(), numCorners);
     float *elementIds = _geom->subd_attributes
-                            .add(ustring(HdAovTokens->elementId.GetString()),
-                                 TypeFloat,
-                                 ATTR_ELEMENT_FACE)
+                            .add(ustring(HdAovTokens->elementId.GetString()), TypeFloat, ATTR_ELEMENT_FACE)
                             ->data_float();
-    for (int face = 0; face < _topology.GetNumFaces(); ++face) {
-      elementIds[face] = float(face + 1);
+    for (size_t i = 0; i < numCorners; ++i) {
+      _geom->get_subd_face_corners()[i] = vertIndx[_visibleCorners[i]];
     }
-
-    std::copy_n(vertIndx.data(), vertIndx.size(), _geom->get_subd_face_corners().data());
-
-    int *subd_start_corner = _geom->get_subd_start_corner().data();
-    int *subd_num_corners = _geom->get_subd_num_corners().data();
-    int *subd_ptex_offset = _geom->get_subd_ptex_offset().data();
-
-    // TODO: Handle hole indices
-    int ptex_offset = 0;
-    size_t faceIndex = 0;
-    size_t indexOffset = 0;
-    for (const int vertCount : vertCounts) {
-      subd_start_corner[faceIndex] = indexOffset;
-      subd_num_corners[faceIndex] = vertCount;
-      subd_ptex_offset[faceIndex] = ptex_offset;
-      const int num_ptex = (vertCount == 4) ? 1 : vertCount;
-      ptex_offset += num_ptex;
-
-      faceIndex++;
-      indexOffset += vertCount;
+    int ptex = 0;
+    int offset = 0;
+    for (size_t i = 0; i < _visibleFaces.size(); ++i) {
+      const int face = _visibleFaces[i];
+      const int count = vertCounts[face];
+      elementIds[i] = float(face + 1);
+      _geom->get_subd_start_corner()[i] = offset;
+      _geom->get_subd_num_corners()[i] = count;
+      _geom->get_subd_ptex_offset()[i] = ptex;
+      _geom->get_subd_shader()[i] = faceShaders[face];
+      ptex += count == 4 ? 1 : count;
+      offset += count;
     }
-
-    std::copy_n(faceShaders.data(), faceShaders.size(), _geom->get_subd_shader().data());
     std::fill_n(_geom->get_subd_smooth().data(), _geom->get_subd_smooth().size(), smooth);
 
     _geom->tag_subd_face_corners_modified();
@@ -793,7 +840,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
       const VtIntArray creaseIndices = subdivTags.GetCreaseIndices();
       const VtFloatArray creaseWeights = subdivTags.GetCreaseWeights();
 
-      indexOffset = 0;
+      size_t indexOffset = 0;
       size_t creaseLengthOffset = 0;
       size_t createWeightOffset = 0;
       for (const int creaseLength : creaseLengths) {
@@ -876,6 +923,9 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
 
 void HdCyclesMesh::Finalize(PXR_NS::HdRenderParam *renderParam)
 {
+  _splitVertices.clear();
+  _visibleFaces.clear();
+  _visibleCorners.clear();
   _topology = HdMeshTopology();
   _primitiveParams.clear();
 
