@@ -1,0 +1,53 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 400
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.01, 100)
+    }
+    def Mesh "Mirror" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, -1, -2), (1, -1, -2), (1, 1, -2), (-1, 1, -2)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/M>
+    }
+    def Material "M"
+    {
+        token outputs:surface.connect = </World/M/Surf.outputs:surface>
+        def Shader "Surf"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (1, 1, 1)
+            float inputs:metallic = 1
+            float inputs:roughness = 0
+            token outputs:surface
+        }
+    }
+    def DomeLight "Env"
+    {
+        float inputs:intensity = 1
+        asset inputs:texture:file = @./direction.exr@
+        token inputs:texture:format = "latlong"
+        float3 xformOp:rotateXYZ = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+}
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        custom int cycles:samples = 16
+    }
+}

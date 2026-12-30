@@ -32,6 +32,26 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 );
 // clang-format on
 
+/* Texture-lookup space to world space for a dome light's latitude-longitude image.
+ * USD domes are Y-up with +Z at the image centre and +X a quarter turn to its left, while
+ * Cycles' equirectangular lookup is Z-up with +X at the image centre. DomeLight_1 adds a
+ * pole-axis offset, which Hydra supplies separately from the light's transform. */
+static Transform DomeTextureTransform(HdSceneDelegate *sceneDelegate,
+                                      const SdfPath &id,
+                                      Transform lightTfm)
+{
+  transform_set_column(&lightTfm, 3, zero_float3());  // Remove translation
+
+  const VtValue offset = sceneDelegate->GetLightParamValue(id, HdLightTokens->domeOffset);
+  if (offset.IsHolding<GfMatrix4d>()) {
+    lightTfm = lightTfm * convert_transform(offset.UncheckedGet<GfMatrix4d>());
+  }
+
+  return lightTfm * make_transform(0.0f, 1.0f, 0.0f, 0.0f,
+                                   0.0f, 0.0f, 1.0f, 0.0f,
+                                   1.0f, 0.0f, 0.0f, 0.0f);
+}
+
 static VtValue GetLightInputValue(HdSceneDelegate *sceneDelegate,
                                   const SdfPath &id,
                                   const TfToken &hydraName,
@@ -589,11 +609,8 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
       }
       ImageSlotTextureNode *textureNode = nullptr;
       if (!filename.empty() && isDomeLight) {
-        Transform tfm = _object->get_tfm();
-        transform_set_column(&tfm, 3, zero_float3());  // Remove translation
-
         TextureCoordinateNode *coordNode = graph->create_node<TextureCoordinateNode>();
-        coordNode->set_ob_tfm(tfm);
+        coordNode->set_ob_tfm(DomeTextureTransform(sceneDelegate, id, _object->get_tfm()));
         coordNode->set_use_transform(true);
 
         textureNode = graph->create_node<EnvironmentTextureNode>();

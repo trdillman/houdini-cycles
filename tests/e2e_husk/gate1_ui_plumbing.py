@@ -310,6 +310,7 @@ def run_inner() -> dict:
     hou.hda.installFile(str(quick_path), change_oplibraries_file=False, force_use_assets=True)
     quick = hou.node("/obj").createNode("geo").createNode(quick_material.HDA_TYPE_NAME)
     record("quick_material_sop", quick.type().name() == quick_material.HDA_TYPE_NAME, quick.path())
+    check_tab_menu_creators(hou, record)
     failed = [c for c in checks if c["status"] != "pass"]
     return {
         "gate": "gate_1_ui_plumbing",
@@ -318,6 +319,35 @@ def run_inner() -> dict:
         "skipped_count": 0,
         "checks": checks,
     }
+
+
+def check_tab_menu_creators(hou, record) -> None:
+    """Run the Tab-menu creators through Houdini's real SOP/VOP tool functions.
+
+    hython has no network editor, so only the final pane-level placement is replaced.
+    """
+    import toolutils
+    from cycles_houdini import quick_material, shader_nodes, vop_quick_material
+
+    def place(scriptargs, nodetypename, nodename=None, nodetypecategory=None, exact_node_type=True):
+        return scriptargs["parent"].createNode(nodetypename, nodename, exact_type_name=exact_node_type)
+
+    geo = hou.node("/obj").createNode("geo", "tab_menu_creators")
+    mat = hou.node("/mat") or hou.node("/").createNode("mat")
+    original = toolutils.genericTool, toolutils.activePane
+    toolutils.genericTool, toolutils.activePane = place, lambda scriptargs: None
+    try:
+        for creator, parent, name in (
+                (quick_material.create_quick_material_node, geo, "cycles_quick_material"),
+                (vop_quick_material.create_cycles_vop_quick_material, mat, vop_quick_material.HDA_NODE_NAME),
+                (shader_nodes.create_cycles_material_builder, mat, "cyclesmaterial")):
+            try:
+                node = creator({"parent": parent})
+                record(creator.__name__, node.parent() == parent and node.name().startswith(name), node.path())
+            except Exception as exc:
+                record(creator.__name__, False, f"{type(exc).__name__}: {exc}")
+    finally:
+        toolutils.genericTool, toolutils.activePane = original
 
 
 def main() -> int:

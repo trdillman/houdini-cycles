@@ -473,7 +473,7 @@ def create_cycles_material_builder(kwargs: dict[str, Any]) -> Any:
     builder = voptoolutils.genericTool(
         kwargs,
         MATERIAL_BUILDER_TYPE_NAME,
-        node_name="cyclesmaterial",
+        nodename="cyclesmaterial",
     )
     if builder is None:
         raise RuntimeError("Houdini did not create the Cycles Material Builder")

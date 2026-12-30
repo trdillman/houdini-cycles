@@ -540,7 +540,7 @@ def create_quick_material_node(kwargs: dict[str, Any]) -> Any:
     if not path.is_file():
         raise RuntimeError(f"Cycles Quick Material HDA is missing: {path}")
     hou.hda.installFile(str(path), change_oplibraries_file=False, force_use_assets=True)
-    node = soptoolutils.genericTool(kwargs, HDA_TYPE_NAME, node_name="cycles_quick_material")
+    node = soptoolutils.genericTool(kwargs, HDA_TYPE_NAME, nodename="cycles_quick_material")
     if node is None:
         raise RuntimeError("Houdini did not create Cycles Quick Material")
     return node

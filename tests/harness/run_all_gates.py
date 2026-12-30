@@ -47,10 +47,12 @@ def check_receipt(name: str, data: dict, head: str) -> bool:
     checks = data.get("checks", [])
     names = {c.get("name") for c in checks}
     minimum, required = {
-        "gate_1": (18, {"classic_tiled_concave_reopen", "quick_material_sop", "create_cycles_material_builder_node",
+        "gate_1": (21, {"create_quick_material_node", "create_cycles_vop_quick_material",
+            "create_cycles_material_builder", "classic_tiled_concave_reopen", "quick_material_sop", "create_cycles_material_builder_node",
             "create_object_render_setup", "create_render_output", "create_render_target_graph",
             "create_universal_light", "tx_srgb_pixel"}),
-        "gate_2": (62, {
+        "gate_2": (66, {
+            "dome_centre", "dome_yaw", "dome_pitch", "dome_pole_z",
             "analytic_shapes",
             "camera_fisheye_equisolid_stage_scale",
             "vram_texture_budget",

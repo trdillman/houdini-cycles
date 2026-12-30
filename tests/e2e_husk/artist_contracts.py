@@ -56,6 +56,20 @@ def run_contracts(gate, output: Path, env: dict[str, str]) -> list[dict]:
                            ("q_red_mtlx_green_preview", (0.8, 0, 0)), ("inst_red", (1, 0, 0))]:
         rgb = image(name)[:3]
         check("artist_" + name, max(abs(a-b) for a, b in zip(rgb, expected)) < 0.01, rgb=rgb)
+    # The mirror shows the dome along +Z. Red is image u, green is image v from the bottom.
+    subprocess.run([gate.OIIO_EXE, "--pattern",
+                    "fill:topleft=0,1,0.25:topright=1,1,0.25:bottomleft=0,0,0.25:bottomright=1,0,0.25",
+                    "512x256", "3", "-d", "float", "-o", str(output / "direction.exr")], check=True, env=env)
+    dome = body("dome_direction")
+    for name, text, expected in [
+            ("dome_centre", dome, (0.5, 0.5)),
+            ("dome_yaw", dome.replace("(0, 0, 0)", "(0, 60, 0)"), (0.5 + 60 / 360, 0.5)),
+            ("dome_pitch", dome.replace("(0, 0, 0)", "(40, 0, 0)"), (0.5, 0.5 + 40 / 180)),
+            ("dome_pole_z", dome.replace('def DomeLight "Env"', 'def DomeLight_1 "Env"').replace(
+                "(0, 0, 0)", "(0, 40, 0)").replace("float inputs:intensity",
+                'uniform token poleAxis = "Z"\n        float inputs:intensity'), (0.75, 0.5 + 50 / 180))]:
+        rgb = image(name, text)[:3]
+        check(name, max(abs(a - b) for a, b in zip(rgb, expected)) < 0.01, rgb=rgb)
     image("chan_r")
     image("chan_g", body("chan_r").replace("Img.outputs:r>", "Img.outputs:g>"))
     compare("orm_channels", "chan_r", "chan_g", 0.01, 1.0)

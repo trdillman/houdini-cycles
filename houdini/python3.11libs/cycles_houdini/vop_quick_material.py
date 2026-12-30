@@ -468,7 +468,7 @@ def create_cycles_vop_quick_material(kwargs: dict[str, Any]) -> Any:
     node = voptoolutils.genericTool(
         kwargs,
         HDA_TYPE_NAME,
-        node_name=HDA_NODE_NAME,
+        nodename=HDA_NODE_NAME,
     )
     if node is None:
         raise RuntimeError("Houdini did not create the Cycles Quick Material")
