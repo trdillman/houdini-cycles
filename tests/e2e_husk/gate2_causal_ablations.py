@@ -2664,6 +2664,56 @@ print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
         print(f"{'PASS' if mi_pass else 'FAIL'}: multi_instancer_shared_proto "
               f"non_black={mi_non_black} reused={mi_reused} max={mi_max}")
 
+        # embree_cpu_bvh: static no-SYCL Embree 4 CPU BVH vs OptiX reference
+        emb_cpu_env = dict(env)
+        emb_cpu_env["CYCLES_DEVICE"] = "CPU"
+        emb_cpu_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
+        emb_optix_env = dict(env)
+        emb_optix_env["CYCLES_DEVICE"] = "OPTIX"
+        emb_optix_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
+        emb_scene_results = {}
+        emb_all_ok = True
+        for emb_name in ("bounces_8.usda", "curves_thick.usda"):
+            emb_scene = g2_scenes / emb_name
+            emb_cpu_exr = out_dir / f"embree_cpu_{emb_scene.stem}.exr"
+            emb_optix_exr = out_dir / f"embree_optix_{emb_scene.stem}.exr"
+            emb_cpu_log = out_dir / f"embree_cpu_{emb_scene.stem}.log"
+            c_ok, c_ms, c_err = render(
+                emb_scene, emb_cpu_exr, emb_cpu_env,
+                extra_args=["-s", "/Render/rendersettings"],
+                use_gpu=False, log_path=emb_cpu_log,
+            )
+            o_ok, o_ms, o_err = render(
+                emb_scene, emb_optix_exr, emb_optix_env,
+                extra_args=["-s", "/Render/rendersettings"],
+                use_gpu=True,
+            )
+            c_log_text = emb_cpu_log.read_text(encoding="utf-8", errors="replace") if emb_cpu_log.is_file() else ""
+            c_embree_active = "embree_mask=1 embree_compiled=1" in c_log_text
+            c_stats = oiio_stats(emb_cpu_exr) if c_ok and emb_cpu_exr.is_file() else {}
+            c_max = c_stats.get("max", [])[:3]
+            c_non_black = len(c_max) == 3 and max(c_max) > 0.1
+            c_diff = oiio_diff_metrics(emb_cpu_exr, emb_optix_exr) if (c_ok and o_ok) else {"rms_error": 1.0}
+            c_rms = c_diff.get("rms_error", 1.0)
+            s_ok = c_ok and o_ok and c_embree_active and c_non_black and c_rms < 0.05
+            emb_all_ok = emb_all_ok and s_ok
+            emb_scene_results[emb_name] = {
+                "status": "pass" if s_ok else "fail",
+                "cpu_ms": c_ms,
+                "optix_ms": o_ms,
+                "embree_active": c_embree_active,
+                "non_black": c_non_black,
+                "max_rgb": c_max,
+                "rms_vs_optix": c_rms,
+                "error": c_err or o_err,
+            }
+        checks.append({
+            "name": "embree_cpu_bvh",
+            "status": "pass" if emb_all_ok else "fail",
+            "scenes": emb_scene_results,
+        })
+        print(f"{'PASS' if emb_all_ok else 'FAIL'}: embree_cpu_bvh scenes={emb_scene_results}")
+
         from artist_contracts import run_contracts
         checks.extend(run_contracts(sys.modules[__name__], out_dir / "artist", env))
 

@@ -81,3 +81,7 @@ Their respective licenses and attributions are summarized below:
 20. LLVM (JIT compiler runtime statically linked inside oslexec / oslcomp)
     License: Apache License, Version 2.0 with LLVM Exception
     Source: https://github.com/llvm/llvm-project
+
+21. Intel Embree 4.3.2 (static CPU ray-tracing kernel library, no SYCL)
+    License: Apache License, Version 2.0
+    Source: https://github.com/RenderKit/embree

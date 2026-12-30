@@ -6,7 +6,7 @@ function(cycles_houdini_validate_build_policy)
   if(NOT DEFINED Houdini_VERSION OR Houdini_VERSION STREQUAL "")
     message(FATAL_ERROR "Direct Houdini build policy requires Houdini_VERSION")
   endif()
-  if(Houdini_VERSION VERSION_GREATER_EQUAL "21" AND WITH_CYCLES_EMBREE)
+  if(Houdini_VERSION VERSION_GREATER_EQUAL "21" AND WITH_CYCLES_EMBREE AND NOT HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL)
     message(FATAL_ERROR
       "Houdini 21 direct builds require WITH_CYCLES_EMBREE=OFF because the "
       "qualified Embree 4.4/SYCL8 dependency family crashes during process "

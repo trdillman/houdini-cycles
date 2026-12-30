@@ -17,6 +17,7 @@
 #include "render_pass.h"
 #include "session.h"
 #include "volume.h"
+#include "bvh/params.h"
 #include "scene/film.h"
 #include "scene/integrator.h"
 #include "scene/scene.h"
@@ -797,6 +798,18 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
 
     if (GpuDiagnosticsEnabled()) {
       GpuDiagnosticsLogDevice("active_session_device", cyclesSession->session->device->info);
+      const BVHLayoutMask bvhMask =
+          cyclesSession->session->device->get_bvh_layout_mask(0);
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS active_bvh_layout=%s embree_mask=%d embree_compiled=%d\n",
+          bvh_layout_name(cyclesSession->session->scene->params.bvh_layout),
+          (bvhMask & BVH_LAYOUT_EMBREE) ? 1 : 0,
+#ifdef WITH_EMBREE
+          1
+#else
+          0
+#endif
+      );
       GpuDiagnosticsWrite(
           "HDCYCLES_GPU_DIAGNOSTICS lifecycle event=session_replace_complete "
           "selected_type=%s selected_id=%s\n",
@@ -891,6 +904,17 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
 
   if (GpuDiagnosticsEnabled()) {
     GpuDiagnosticsLogDevice("active_session_device", _renderParam->session->device->info);
+    const BVHLayoutMask bvhMask = _renderParam->session->device->get_bvh_layout_mask(0);
+    GpuDiagnosticsWrite(
+        "HDCYCLES_GPU_DIAGNOSTICS active_bvh_layout=%s embree_mask=%d embree_compiled=%d\n",
+        bvh_layout_name(_renderParam->session->scene->params.bvh_layout),
+        (bvhMask & BVH_LAYOUT_EMBREE) ? 1 : 0,
+#ifdef WITH_EMBREE
+        1
+#else
+        0
+#endif
+    );
   }
 
 #if defined(WITH_OPTIX) && !defined(WITH_OPENIMAGEDENOISE)
