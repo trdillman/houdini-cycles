@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-14]
+        os: [ubuntu-22.04, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -40,6 +40,7 @@ jobs:
         run: python -m pip install --upgrade pip pytest
 
       - name: Run pure-Python harness tests
+        shell: bash
         run: |
           python -m pytest \
             tests/harness/test_check_dll_abi.py \
@@ -112,7 +113,7 @@ jobs:
             dist_subdir: dist/h22
 
           - name: macOS H21 (Metal)
-            os: macos-14
+            os: macos-latest
             houdini_version: "21.0"
             usd_version: "25.05"
             platform: macos
@@ -126,7 +127,7 @@ jobs:
             dist_subdir: dist/h21
 
           - name: macOS H22 (Metal)
-            os: macos-14
+            os: macos-latest
             houdini_version: "22.0"
             usd_version: "26.05"
             platform: macos
