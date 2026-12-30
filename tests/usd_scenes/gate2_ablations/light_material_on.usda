@@ -1,0 +1,106 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0.6, 5.8)
+        float3 xformOp:rotateXYZ = (-6, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "SphereMat"
+        {
+            token outputs:surface.connect = </World/Looks/SphereMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.75, 0.75, 0.75)
+                float inputs:roughness = 0.5
+                token outputs:surface
+            }
+        }
+
+        def Material "FloorMat"
+        {
+            token outputs:surface.connect = </World/Looks/FloorMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                float inputs:roughness = 0.85
+                token outputs:surface
+            }
+        }
+    }
+
+    def Sphere "SphereA" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        double radius = 0.75
+        double3 xformOp:translate = (-1.5, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/SphereMat>
+    }
+
+    def Sphere "SphereB" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        double radius = 0.75
+        double3 xformOp:translate = (1.5, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/SphereMat>
+    }
+
+    def Mesh "Floor" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5.0, -0.76, 3.0), (5.0, -0.76, 3.0), (5.0, -0.76, -4.0), (-5.0, -0.76, -4.0)]
+        rel material:binding = </World/Looks/FloorMat>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "BackWall" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5.0, -0.76, -2.5), (5.0, -0.76, -2.5), (5.0, 3.5, -2.5), (-5.0, 3.5, -2.5)]
+        rel material:binding = </World/Looks/FloorMat>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def RectLight "KeyLight"
+    {
+        float inputs:intensity = 30
+        float inputs:width = 2.5
+        float inputs:height = 2.5
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        custom token cycles:light:procedural = "checker"
+        custom color3f cycles:light:color1 = (1.0, 0.1, 0.1)
+        custom color3f cycles:light:color2 = (0.1, 0.2, 1.0)
+        custom float cycles:light:scale = 4.0
+        double3 xformOp:translate = (0.0, 2.8, 1.8)
+        float3 xformOp:rotateXYZ = (-60, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        custom int cycles:samples = 16
+    }
+}

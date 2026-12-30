@@ -16,10 +16,40 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <mutex>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
+
+struct SharedPrototypeEntry {
+  CCL_NS::Geometry *geom = nullptr;
+  size_t refCount = 0;
+};
+
+struct SharedPrototypeKey {
+  const CCL_NS::Scene *scene = nullptr;
+  std::string key;
+
+  bool operator==(const SharedPrototypeKey &other) const
+  {
+    return scene == other.scene && key == other.key;
+  }
+};
+
+struct SharedPrototypeKeyHash {
+  size_t operator()(const SharedPrototypeKey &k) const noexcept
+  {
+    const size_t h1 = std::hash<const CCL_NS::Scene *>{}(k.scene);
+    const size_t h2 = std::hash<std::string>{}(k.key);
+    return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+  }
+};
+
+std::mutex gSharedPrototypeMutex;
+std::unordered_map<SharedPrototypeKey, SharedPrototypeEntry, SharedPrototypeKeyHash>
+    gSharedPrototypes;
 
 const TfToken kCryptomatteAssetPrimvar("cryptomatte_asset");
 
@@ -715,6 +745,80 @@ VtMatrix4dArray HdCyclesInstancer::ComputeInstanceTransformsForValues(
   }
 
   return resultTransforms;
+}
+
+CCL_NS::Geometry *HdCyclesInstancer::AcquireSharedPrototype(const CCL_NS::Scene *scene,
+                                                            const std::string &prototypeKey)
+{
+  if (!scene || prototypeKey.empty()) {
+    return nullptr;
+  }
+  std::lock_guard<std::mutex> lock(gSharedPrototypeMutex);
+  auto it = gSharedPrototypes.find(SharedPrototypeKey{scene, prototypeKey});
+  if (it == gSharedPrototypes.end() || !it->second.geom) {
+    return nullptr;
+  }
+  ++it->second.refCount;
+  return it->second.geom;
+}
+
+void HdCyclesInstancer::RegisterSharedPrototype(const CCL_NS::Scene *scene,
+                                                const std::string &prototypeKey,
+                                                CCL_NS::Geometry *geom)
+{
+  if (!scene || prototypeKey.empty() || !geom) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(gSharedPrototypeMutex);
+  SharedPrototypeEntry &entry = gSharedPrototypes[SharedPrototypeKey{scene, prototypeKey}];
+  entry.geom = geom;
+  entry.refCount = 1;
+}
+
+bool HdCyclesInstancer::ReleaseSharedPrototype(const CCL_NS::Scene *scene,
+                                               const std::string &prototypeKey,
+                                               CCL_NS::Geometry *geom)
+{
+  if (!scene || prototypeKey.empty()) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(gSharedPrototypeMutex);
+  const SharedPrototypeKey key{scene, prototypeKey};
+  auto it = gSharedPrototypes.find(key);
+  if (it == gSharedPrototypes.end() || (geom && it->second.geom != geom)) {
+    return true;
+  }
+  if (it->second.refCount > 1) {
+    --it->second.refCount;
+    return false;
+  }
+  gSharedPrototypes.erase(it);
+  return true;
+}
+
+size_t HdCyclesInstancer::GetSharedPrototypeCount(const CCL_NS::Scene *scene)
+{
+  std::lock_guard<std::mutex> lock(gSharedPrototypeMutex);
+  size_t count = 0;
+  for (const auto &kv : gSharedPrototypes) {
+    if (kv.first.scene == scene) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+void HdCyclesInstancer::ClearSharedPrototypesForScene(const CCL_NS::Scene *scene)
+{
+  std::lock_guard<std::mutex> lock(gSharedPrototypeMutex);
+  for (auto it = gSharedPrototypes.begin(); it != gSharedPrototypes.end();) {
+    if (it->first.scene == scene) {
+      it = gSharedPrototypes.erase(it);
+    }
+    else {
+      ++it;
+    }
+  }
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

@@ -18,9 +18,10 @@
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/timeSampleArray.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <algorithm>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -32,6 +33,13 @@ const TfToken kCryptomatteAssetPrimvar("cryptomatte_asset");
 const TfToken kCyclesMotionBlurPrimvar("cycles_motion_blur");
 const TfToken kCyclesObjectIdPrimvar("cycles_object_id");
 const TfToken kCyclesReceiverLightSetPrimvar("cycles_receiver_light_set");
+const TfToken kCyclesObjectReceiverLightSetPrimvar("cycles:object:receiver_light_set");
+const TfToken kCyclesBlockerShadowSetPrimvar("cycles_blocker_shadow_set");
+const TfToken kCyclesObjectBlockerShadowSetPrimvar("cycles:object:blocker_shadow_set");
+const TfToken kCyclesLightSetMembershipPrimvar("cycles_light_set_membership");
+const TfToken kCyclesObjectLightSetMembershipPrimvar("cycles:object:light_set_membership");
+const TfToken kCyclesShadowSetMembershipPrimvar("cycles_shadow_set_membership");
+const TfToken kCyclesObjectShadowSetMembershipPrimvar("cycles:object:shadow_set_membership");
 
 bool ReadConstantBoolPrimvar(HdSceneDelegate *sceneDelegate,
                              const SdfPath &id,
@@ -57,6 +65,45 @@ int ReadConstantIntPrimvar(HdSceneDelegate *sceneDelegate,
   }
   const VtValue value = sceneDelegate->Get(id, name);
   return value.IsHolding<int>() ? value.UncheckedGet<int>() : fallback;
+}
+
+bool TryExtractUint64(const VtValue &value, uint64_t &out)
+{
+  if (value.IsHolding<uint64_t>()) {
+    out = value.UncheckedGet<uint64_t>();
+    return true;
+  }
+  if (value.IsHolding<int64_t>()) {
+    out = static_cast<uint64_t>(value.UncheckedGet<int64_t>());
+    return true;
+  }
+  if (value.IsHolding<uint32_t>()) {
+    out = static_cast<uint64_t>(value.UncheckedGet<uint32_t>());
+    return true;
+  }
+  if (value.IsHolding<int>()) {
+    out = static_cast<uint64_t>(value.UncheckedGet<int>());
+    return true;
+  }
+  return false;
+}
+
+VtValue ReadObjectAttribute(HdSceneDelegate *sceneDelegate,
+                            const SdfPath &id,
+                            const TfToken &name,
+                            const HdInterpolation interpolation)
+{
+  if (interpolation == HdInterpolationConstant || interpolation == HdInterpolationUniform) {
+    const VtValue value = sceneDelegate->Get(id, name);
+    if (!value.IsEmpty()) {
+      return value;
+    }
+  }
+  VtValue value = sceneDelegate->Get(id, name);
+  if (value.IsEmpty()) {
+    value = sceneDelegate->Get(id, TfToken(std::string("primvars:") + name.GetString()));
+  }
+  return value;
 }
 
 bool GeometryDisplacementDiagnosticsEnabled()
@@ -254,6 +301,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const bool previousUseMotionBlur = _useMotionBlur;
     const int previousObjectPassId = _objectPassId;
     const unsigned int previousReceiverLightSet = _receiverLightSet;
+    const unsigned int previousBlockerShadowSet = _blockerShadowSet;
+    const uint64_t previousLightSetMembership = _lightSetMembership;
+    const uint64_t previousShadowSetMembership = _shadowSetMembership;
     _useMotionBlur = ReadConstantBoolPrimvar(
         sceneDelegate,
         id,
@@ -267,18 +317,50 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                                kCyclesObjectIdPrimvar,
                                GetPrimvarInterpolation(sceneDelegate, kCyclesObjectIdPrimvar),
                                0));
-    _receiverLightSet = static_cast<unsigned int>(std::clamp(
-        ReadConstantIntPrimvar(sceneDelegate,
-                               id,
-                               kCyclesReceiverLightSetPrimvar,
-                               GetPrimvarInterpolation(sceneDelegate,
-                                                       kCyclesReceiverLightSetPrimvar),
-                               0),
-        0,
-        63));
+
+    auto readLightSetIndex = [&](const TfToken &fullName, const TfToken &shortName) -> unsigned int {
+      VtValue v = ReadObjectAttribute(
+          sceneDelegate, id, fullName, GetPrimvarInterpolation(sceneDelegate, fullName));
+      if (v.IsEmpty()) {
+        v = ReadObjectAttribute(
+            sceneDelegate, id, shortName, GetPrimvarInterpolation(sceneDelegate, shortName));
+      }
+      uint64_t raw = 0;
+      if (TryExtractUint64(v, raw)) {
+        return static_cast<unsigned int>(std::min<uint64_t>(raw, 63));
+      }
+      return 0;
+    };
+
+    auto readLightSetMask = [&](const TfToken &fullName, const TfToken &shortName) -> uint64_t {
+      VtValue v = ReadObjectAttribute(
+          sceneDelegate, id, fullName, GetPrimvarInterpolation(sceneDelegate, fullName));
+      if (v.IsEmpty()) {
+        v = ReadObjectAttribute(
+            sceneDelegate, id, shortName, GetPrimvarInterpolation(sceneDelegate, shortName));
+      }
+      uint64_t raw = ~uint64_t(0);
+      if (TryExtractUint64(v, raw)) {
+        return raw;
+      }
+      return ~uint64_t(0);
+    };
+
+    _receiverLightSet = readLightSetIndex(kCyclesObjectReceiverLightSetPrimvar,
+                                          kCyclesReceiverLightSetPrimvar);
+    _blockerShadowSet = readLightSetIndex(kCyclesObjectBlockerShadowSetPrimvar,
+                                          kCyclesBlockerShadowSetPrimvar);
+    _lightSetMembership = readLightSetMask(kCyclesObjectLightSetMembershipPrimvar,
+                                           kCyclesLightSetMembershipPrimvar);
+    _shadowSetMembership = readLightSetMask(kCyclesObjectShadowSetMembershipPrimvar,
+                                            kCyclesShadowSetMembershipPrimvar);
+
     cyclesObjectControlsDirty = previousUseMotionBlur != _useMotionBlur ||
                                 previousObjectPassId != _objectPassId ||
-                                previousReceiverLightSet != _receiverLightSet;
+                                previousReceiverLightSet != _receiverLightSet ||
+                                previousBlockerShadowSet != _blockerShadowSet ||
+                                previousLightSetMembership != _lightSetMembership ||
+                                previousShadowSetMembership != _shadowSetMembership;
   }
 
   if (GeometryInstancerDiagnosticsEnabled()) {
@@ -475,6 +557,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   for (Object *instance : _instances) {
     instance->set_pass_id(_objectPassId > 0 ? _objectPassId : Base::GetPrimId() + 1);
     instance->set_receiver_light_set(_receiverLightSet);
+    instance->set_blocker_shadow_set(_blockerShadowSet);
+    instance->set_light_set_membership(_lightSetMembership);
+    instance->set_shadow_set_membership(_shadowSetMembership);
   }
 
   if (HdChangeTracker::IsVisibilityDirty(*dirtyBits, id) ||

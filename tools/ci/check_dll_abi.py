@@ -114,6 +114,19 @@ def is_allowed_hfs_import(name: str) -> bool:
     )
 
 
+def is_forbidden_runtime_import(name: str) -> bool:
+    low = name.lower()
+    return (low.startswith("sycl") and low.endswith(".dll")) or low == "embree4.dll"
+
+
+def match_forbidden_embree_export(name: str) -> str | None:
+    if name.startswith("rtc") or name.startswith("?rtc"):
+        return "rtc*"
+    if "embree" in name.lower():
+        return "embree"
+    return None
+
+
 def _rva_to_offset(rva: int, sections: list[tuple[int, int, int, int]]) -> int | None:
     for vaddr, vsize, raw_ptr, raw_size in sections:
         span = max(vsize, raw_size)
@@ -213,6 +226,7 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
 
     scanned: list[dict] = []
     forbidden_collisions: list[dict] = []
+    forbidden_imports: list[dict] = []
     leaked_exports: list[dict] = []
 
     for dll in dlls:
@@ -220,14 +234,23 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
         imports, exports = parse_pe_imports_and_exports(dll)
         is_first_party = dll.name.lower() in FIRST_PARTY_DLLS
         bad_imps = []
+        bad_rt_imps = []
         for imp in imports:
+            if is_forbidden_runtime_import(imp):
+                bad_rt_imps.append(imp)
+                forbidden_imports.append({"binary": rel, "import": imp})
             if imp.lower() in hfs_dlls and not is_allowed_hfs_import(imp):
                 bad_imps.append(imp)
                 forbidden_collisions.append({"binary": rel, "import": imp})
 
         bad_exps = []
-        if is_first_party:
-            for exp in exports:
+        for exp in exports:
+            embree_pat = match_forbidden_embree_export(exp)
+            if embree_pat is not None:
+                bad_exps.append(exp)
+                leaked_exports.append({"binary": rel, "export": exp, "pattern": embree_pat})
+                continue
+            if is_first_party:
                 for pat in FORBIDDEN_EXPORT_SUBSTRINGS:
                     if pat in exp:
                         bad_exps.append(exp)
@@ -240,10 +263,16 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
             "import_count": len(imports),
             "export_count": len(exports),
             "forbidden_collision_count": len(bad_imps),
+            "forbidden_import_count": len(bad_rt_imps),
             "leaked_export_count": len(bad_exps),
         })
 
-    passed = len(dlls) > 0 and len(forbidden_collisions) == 0 and len(leaked_exports) == 0
+    passed = (
+        len(dlls) > 0
+        and len(forbidden_collisions) == 0
+        and len(forbidden_imports) == 0
+        and len(leaked_exports) == 0
+    )
     return {
         "gate": "gate_abi_audit",
         "status": "pass" if passed else "fail",
@@ -252,6 +281,7 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
         "hfs_dir": str(hfs_dir),
         "scanned_binary_count": len(dlls),
         "forbidden_collisions": forbidden_collisions,
+        "forbidden_imports": forbidden_imports,
         "leaked_exports": leaked_exports,
         "scanned_binaries": scanned,
     }
@@ -273,11 +303,15 @@ def main() -> int:
         f"gate_abi_audit: {receipt['status'].upper()} | "
         f"scanned={receipt['scanned_binary_count']} | "
         f"collisions={len(receipt['forbidden_collisions'])} | "
+        f"forbidden_imports={len(receipt['forbidden_imports'])} | "
         f"leaked_exports={len(receipt['leaked_exports'])}"
     )
     if receipt["forbidden_collisions"]:
         for c in receipt["forbidden_collisions"][:10]:
             print(f"  COLLISION: {c['binary']} imports {c['import']}", file=sys.stderr)
+    if receipt["forbidden_imports"]:
+        for f in receipt["forbidden_imports"][:10]:
+            print(f"  FORBIDDEN IMPORT: {f['binary']} imports {f['import']}", file=sys.stderr)
     if receipt["leaked_exports"]:
         for e in receipt["leaked_exports"][:10]:
             print(f"  LEAKED EXPORT: {e['binary']} exports {e['export']} (matched {e['pattern']})", file=sys.stderr)

@@ -199,10 +199,11 @@ bool GetAlphaPixels(const OutputDriver::Tile &tile,
 }
 
 bool GetAovPixels(const OutputDriver::Tile &tile,
-                  const TfToken &aovName,
+                  const HdRenderPassAovBinding &aovBinding,
                   const size_t channels,
                   float *pixels)
 {
+  const TfToken &aovName = aovBinding.aovName;
   if (aovName == kAlphaAov && channels == 1) {
     return GetAlphaPixels(tile, aovName, pixels);
   }
@@ -242,7 +243,26 @@ bool GetAovPixels(const OutputDriver::Tile &tile,
   if (channels == 4 && GetCryptomattePixels(tile, aovName, pixels)) {
     return true;
   }
-  return tile.get_pass_pixels(aovName.GetString(), static_cast<int>(channels), pixels);
+  if (tile.get_pass_pixels(aovName.GetString(), static_cast<int>(channels), pixels)) {
+    return true;
+  }
+
+  // Fallback for non-lightgroup Karma LPE RenderVars when Cycles normalizes the pass name.
+  CyclesPassMapping mapping;
+  if (ResolveAovBindingPassMapping(aovBinding, mapping) && mapping.isLpe && !mapping.isLightgroup) {
+    if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
+      if (pathTraceTile->get_pass_pixels(
+              mapping.type, mapping.mode, static_cast<int>(channels), pixels))
+      {
+        return true;
+      }
+      if (mapping.mode == PassMode::DENOISED) {
+        return pathTraceTile->get_pass_pixels(
+            mapping.type, PassMode::NOISY, static_cast<int>(channels), pixels);
+      }
+    }
+  }
+  return false;
 }
 
 void WriteInspectionPixelRange(const TfToken &aovName,
@@ -373,7 +393,7 @@ bool HdCyclesOutputDriver::update_render_tile(const Tile &tile)
       // GPU readback can include kernel work and device synchronization. Do it
       // before Map() so Houdini readers never wait behind that work on the
       // render buffer's data mutex. Map only for the bounded CPU publication.
-      if (!GetAovPixels(tile, aovBinding.aovName, channels, pixels.data())) {
+      if (!GetAovPixels(tile, aovBinding, channels, pixels.data())) {
         TF_RUNTIME_ERROR("Could not find pass for AOV '%s'", aovBinding.aovName.GetText());
         continue;
       }

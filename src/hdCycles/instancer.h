@@ -48,6 +48,21 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   bool SampleInstanceTransforms(const PXR_NS::SdfPath &prototypeId,
                                 TransformSamples *samples);
 
+  // Thread-safe, scene-scoped ref-counted registry for sharing ccl::Geometry
+  // prototypes across multiple PointInstancer prims. Callers (e.g. geometry.inl)
+  // acquire on prototype creation and delete the underlying node only when
+  // ReleaseSharedPrototype() returns true (refcount reached zero).
+  static CCL_NS::Geometry *AcquireSharedPrototype(const CCL_NS::Scene *scene,
+                                                    const std::string &prototypeKey);
+  static void RegisterSharedPrototype(const CCL_NS::Scene *scene,
+                                      const std::string &prototypeKey,
+                                      CCL_NS::Geometry *geom);
+  static bool ReleaseSharedPrototype(const CCL_NS::Scene *scene,
+                                     const std::string &prototypeKey,
+                                     CCL_NS::Geometry *geom);
+  static size_t GetSharedPrototypeCount(const CCL_NS::Scene *scene);
+  static void ClearSharedPrototypesForScene(const CCL_NS::Scene *scene);
+
  private:
   void SyncPrimvars();
   PXR_NS::VtMatrix4dArray ComputeInstanceTransformsForValues(

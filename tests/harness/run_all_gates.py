@@ -38,12 +38,25 @@ def check_receipt(name: str, data: dict, head: str) -> bool:
     if data.get("status") != "pass" or data.get("git_head", head) != head:
         return False
     if name == "gate_abi_audit":
-        return data.get("scanned_binary_count", 0) > 0 and data.get("forbidden_collisions") == []
+        return (
+            data.get("scanned_binary_count", 0) > 0
+            and data.get("forbidden_collisions") == []
+            and data.get("forbidden_imports", []) == []
+            and data.get("leaked_exports", []) == []
+        )
     checks = data.get("checks", [])
     names = {c.get("name") for c in checks}
     minimum, required = {
         "gate_1": (12, {"classic_tiled_concave_reopen", "tx_srgb_pixel"}),
-        "gate_2": (25, {"analytic_shapes", "camera_fisheye_equisolid_stage_scale", "vram_texture_budget"}),
+        "gate_2": (29, {
+            "analytic_shapes",
+            "camera_fisheye_equisolid_stage_scale",
+            "vram_texture_budget",
+            "light_linking_isolation",
+            "light_material_procedural",
+            "lpe_karma_syntax",
+            "openpbr12_haze_emission",
+        }),
         "gate_3": (4, {"viewport_hud_overlay", "windowed_viewport_ipr"}),
     }[name]
     return (len(checks) >= minimum and required <= names and len(names) == len(checks) and all(names)

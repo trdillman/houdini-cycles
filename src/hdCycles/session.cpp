@@ -20,6 +20,10 @@
 #include "session/session.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <utility>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -30,12 +34,18 @@ const TfToken kEmissionAov("emission");
 const TfToken kPositionAov("position");
 const TfToken kVolumeAov("volume");
 const TfToken kAoAov("ao");
+const TfToken kDiffuseAov("diffuse");
+const TfToken kGlossyAov("glossy");
+const TfToken kTransmissionAov("transmission");
 const TfToken kDiffuseColorAov("diffuse_color");
 const TfToken kGlossyColorAov("glossy_color");
+const TfToken kTransmissionColorAov("transmission_color");
 const TfToken kDiffuseDirectAov("diffuse_direct");
 const TfToken kDiffuseIndirectAov("diffuse_indirect");
 const TfToken kGlossyDirectAov("glossy_direct");
 const TfToken kGlossyIndirectAov("glossy_indirect");
+const TfToken kTransmissionDirectAov("transmission_direct");
+const TfToken kTransmissionIndirectAov("transmission_indirect");
 const TfToken kRoughnessAov("roughness");
 const TfToken kSampleCountAov("sample_count");
 const TfToken kMotionAov("motion");
@@ -60,12 +70,18 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {kPositionAov, PASS_POSITION},
     {kVolumeAov, PASS_VOLUME},
     {kAoAov, PASS_AO},
+    {kDiffuseAov, PASS_DIFFUSE},
+    {kGlossyAov, PASS_GLOSSY},
+    {kTransmissionAov, PASS_TRANSMISSION},
     {kDiffuseColorAov, PASS_DIFFUSE_COLOR},
     {kGlossyColorAov, PASS_GLOSSY_COLOR},
+    {kTransmissionColorAov, PASS_TRANSMISSION_COLOR},
     {kDiffuseDirectAov, PASS_DIFFUSE_DIRECT},
     {kDiffuseIndirectAov, PASS_DIFFUSE_INDIRECT},
     {kGlossyDirectAov, PASS_GLOSSY_DIRECT},
     {kGlossyIndirectAov, PASS_GLOSSY_INDIRECT},
+    {kTransmissionDirectAov, PASS_TRANSMISSION_DIRECT},
+    {kTransmissionIndirectAov, PASS_TRANSMISSION_INDIRECT},
     {kRoughnessAov, PASS_ROUGHNESS},
     {kSampleCountAov, PASS_SAMPLE_COUNT},
     {kMotionAov, PASS_MOTION},
@@ -86,7 +102,263 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {HdAovTokens->elementId, PASS_AOV_VALUE},
 };
 
+std::string StripWhitespace(const std::string &input)
+{
+  std::string out;
+  out.reserve(input.size());
+  for (const char ch : input) {
+    if (!std::isspace(static_cast<unsigned char>(ch))) {
+      out.push_back(ch);
+    }
+  }
+  return out;
+}
+
+bool ExtractLightgroupFromLpe(const std::string &expr, std::string &groupOut)
+{
+  // Match Karma/OSL lightgroup LPE syntax such as:
+  //   C.*<L.'group'>
+  //   C<.*>.*<L.'group'>
+  //   C.*<L."group">
+  size_t pos = expr.find("<L.'");
+  char quote = '\'';
+  if (pos == std::string::npos) {
+    pos = expr.find("<L.\"");
+    quote = '"';
+  }
+  if (pos == std::string::npos) {
+    return false;
+  }
+  const size_t nameStart = pos + 4;
+  const size_t nameEnd = expr.find(quote, nameStart);
+  if (nameEnd == std::string::npos || nameEnd == nameStart) {
+    return false;
+  }
+  if (nameEnd + 1 >= expr.size() || expr[nameEnd + 1] != '>') {
+    return false;
+  }
+  groupOut = expr.substr(nameStart, nameEnd - nameStart);
+  return true;
+}
+
+bool ParseKarmaLpe(const std::string &rawExpr, CyclesPassMapping &out)
+{
+  const std::string expr = StripWhitespace(rawExpr);
+  if (expr.empty()) {
+    return false;
+  }
+
+  out = CyclesPassMapping{};
+  out.isLpe = true;
+
+  std::string lightgroup;
+  if (ExtractLightgroupFromLpe(expr, lightgroup)) {
+    out.type = PASS_COMBINED;
+    out.mode = PassMode::NOISY;
+    out.isLightgroup = true;
+    out.lightgroup = std::move(lightgroup);
+    return true;
+  }
+
+  // Beauty / full path
+  if (expr == "C.*" || expr == "C.*<LO>" || expr == "C.*L" || expr == "C[DSV]*[LO]" ||
+      expr == "C[DSV]*<LO>")
+  {
+    out.type = PASS_COMBINED;
+    out.mode = PassMode::DENOISED;
+    return true;
+  }
+
+  // Emission / Background
+  if (expr == "C<O>" || expr == "CO" || expr == "C<E>" || expr == "CE" || expr == "C<L>") {
+    out.type = PASS_EMISSION;
+    return true;
+  }
+  if (expr == "C<B>" || expr == "CB") {
+    out.type = PASS_BACKGROUND;
+    return true;
+  }
+
+  // Diffuse
+  if (expr == "C<RD>.*" || expr == "C<RD>.*L" || expr == "C<RD>.*<LO>" || expr == "C<RD>[LO]*" ||
+      expr == "CD.*" || expr == "CD.*L" || expr == "CD.*<LO>" || expr == "C<D>.*")
+  {
+    out.type = PASS_DIFFUSE;
+    out.includeAlbedo = true;
+    return true;
+  }
+  if (expr == "C<RD>[LO]" || expr == "C<RD><LO>" || expr == "C<RD>L" || expr == "C<RD><L>" ||
+      expr == "CD[LO]" || expr == "CDL")
+  {
+    out.type = PASS_DIFFUSE_DIRECT;
+    out.includeAlbedo = true;
+    return true;
+  }
+  if (expr == "C<RD>.+[LO]" || expr == "C<RD>.+<LO>" || expr == "C<RD>.+L" ||
+      expr == "C<RD>.*[^C].*" || expr == "CD.+[LO]" || expr == "CD.+L")
+  {
+    out.type = PASS_DIFFUSE_INDIRECT;
+    out.includeAlbedo = true;
+    return true;
+  }
+
+  // Glossy / Specular reflection
+  if (expr == "C<RS>.*" || expr == "C<RS>.*L" || expr == "C<RS>.*<LO>" || expr == "C<RG>.*" ||
+      expr == "C<RG>.*L" || expr == "C<RG>.*<LO>" || expr == "CG.*" || expr == "CG.*L" ||
+      expr == "CS.*" || expr == "CS.*L")
+  {
+    out.type = PASS_GLOSSY;
+    out.includeAlbedo = true;
+    return true;
+  }
+  if (expr == "C<RS>[LO]" || expr == "C<RS><LO>" || expr == "C<RS>L" || expr == "C<RS><L>" ||
+      expr == "C<RG>[LO]" || expr == "C<RG><LO>" || expr == "C<RG>L" || expr == "CG[LO]" ||
+      expr == "CS[LO]")
+  {
+    out.type = PASS_GLOSSY_DIRECT;
+    out.includeAlbedo = true;
+    return true;
+  }
+  if (expr == "C<RS>.+[LO]" || expr == "C<RS>.+<LO>" || expr == "C<RS>.+L" ||
+      expr == "C<RG>.+[LO]" || expr == "C<RG>.+<LO>" || expr == "C<RG>.+L" ||
+      expr == "CG.+[LO]" || expr == "CS.+[LO]")
+  {
+    out.type = PASS_GLOSSY_INDIRECT;
+    out.includeAlbedo = true;
+    return true;
+  }
+
+  // Transmission
+  if (expr == "C<T>.*" || expr == "C<TS>.*" || expr == "C<TD>.*" || expr == "CT.*") {
+    out.type = PASS_TRANSMISSION;
+    out.includeAlbedo = true;
+    return true;
+  }
+  if (expr == "C<T>[LO]" || expr == "C<TS>[LO]" || expr == "C<TD>[LO]" || expr == "CT[LO]" ||
+      expr == "C<T>L" || expr == "C<TS>L" || expr == "C<TD>L")
+  {
+    out.type = PASS_TRANSMISSION_DIRECT;
+    out.includeAlbedo = true;
+    return true;
+  }
+  if (expr == "C<T>.+[LO]" || expr == "C<TS>.+[LO]" || expr == "C<TD>.+[LO]" || expr == "CT.+[LO]")
+  {
+    out.type = PASS_TRANSMISSION_INDIRECT;
+    out.includeAlbedo = true;
+    return true;
+  }
+
+  // Volume
+  if (expr == "C<V>.*" || expr == "CV.*") {
+    out.type = PASS_VOLUME;
+    return true;
+  }
+  if (expr == "C<V>[LO]" || expr == "C<V>L" || expr == "CV[LO]" || expr == "CVL") {
+    out.type = PASS_VOLUME_DIRECT;
+    return true;
+  }
+  if (expr == "C<V>.+[LO]" || expr == "C<V>.+L" || expr == "CV.+[LO]") {
+    out.type = PASS_VOLUME_INDIRECT;
+    return true;
+  }
+
+  return false;
+}
+
+bool DeviceContainsGpu(const DeviceInfo &info)
+{
+  if (info.type != DEVICE_CPU && info.type != DEVICE_MULTI && info.type != DEVICE_NONE) {
+    return true;
+  }
+  for (const DeviceInfo &sub : info.multi_devices) {
+    if (DeviceContainsGpu(sub)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ParseEnvBool(const char *name, bool &outValue)
+{
+  const char *raw = std::getenv(name);
+  if (raw == nullptr || raw[0] == '\0') {
+    return false;
+  }
+  std::string lower(raw);
+  std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  if (lower == "1" || lower == "true" || lower == "yes" || lower == "on") {
+    outValue = true;
+    return true;
+  }
+  if (lower == "0" || lower == "false" || lower == "no" || lower == "off") {
+    outValue = false;
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
+
+bool ResolveCyclesPassMapping(const TfToken &aovName, CyclesPassMapping &out)
+{
+  const std::string &nameStr = aovName.GetString();
+  if (nameStr.rfind("lpe:", 0) == 0) {
+    return ParseKarmaLpe(nameStr.substr(4), out);
+  }
+
+  const auto it = kAovToPass.find(aovName);
+  if (it == kAovToPass.end()) {
+    return false;
+  }
+
+  out = CyclesPassMapping{};
+  out.type = it->second;
+  out.mode = (out.type == PASS_SAMPLE_COUNT || out.type == PASS_CRYPTOMATTE) ?
+                 PassMode::NOISY :
+                 PassMode::DENOISED;
+  out.includeAlbedo = (out.type == PASS_DIFFUSE || out.type == PASS_GLOSSY ||
+                       out.type == PASS_TRANSMISSION);
+  return true;
+}
+
+bool ResolveAovBindingPassMapping(const HdRenderPassAovBinding &aovBinding,
+                                  CyclesPassMapping &out)
+{
+  if (ResolveCyclesPassMapping(aovBinding.aovName, out)) {
+    return true;
+  }
+
+  auto extractString = [](const VtValue &val, std::string &dst) -> bool {
+    if (val.IsHolding<std::string>()) {
+      dst = val.UncheckedGet<std::string>();
+      return !dst.empty();
+    }
+    if (val.IsHolding<TfToken>()) {
+      dst = val.UncheckedGet<TfToken>().GetString();
+      return !dst.empty();
+    }
+    return false;
+  };
+
+  std::string sourceName;
+  const auto srcIt = aovBinding.aovSettings.find(TfToken("sourceName"));
+  if (srcIt == aovBinding.aovSettings.end() || !extractString(srcIt->second, sourceName)) {
+    return false;
+  }
+
+  std::string sourceType;
+  const auto typeIt = aovBinding.aovSettings.find(TfToken("sourceType"));
+  if (typeIt != aovBinding.aovSettings.end()) {
+    extractString(typeIt->second, sourceType);
+  }
+  if (sourceType == "lpe" && sourceName.rfind("lpe:", 0) != 0) {
+    sourceName = "lpe:" + sourceName;
+  }
+
+  return ResolveCyclesPassMapping(TfToken(sourceName), out);
+}
 
 SceneLock::SceneLock(const HdRenderParam *renderParam)
     : scene(nullptr),
@@ -121,10 +393,54 @@ static SceneParams MakeHdCyclesSceneParams(const SessionParams &params)
 {
   SceneParams sceneParams;
 #ifdef WITH_OSL
-  const char *useOslEnv = std::getenv("CYCLES_USE_OSL");
-  const bool wantOsl = (useOslEnv && useOslEnv[0] == '1') || params.device.type == DEVICE_CPU;
+  bool explicitOsl = false;
+  const bool hasExplicitEnv = ParseEnvBool("CYCLES_USE_OSL", explicitOsl);
+  const bool wantOsl = hasExplicitEnv ? explicitOsl : (params.device.type == DEVICE_CPU);
   if (wantOsl) {
-    sceneParams.shadingsystem = SHADINGSYSTEM_OSL;
+    const bool isGpu = DeviceContainsGpu(params.device);
+    bool allowOptixOsl = false;
+    ParseEnvBool("CYCLES_OPTIX_OSL", allowOptixOsl);
+    const bool deviceSupportsOsl =
+        (params.device.type == DEVICE_CPU) || (params.device.has_osl && allowOptixOsl);
+    if (deviceSupportsOsl) {
+      sceneParams.shadingsystem = SHADINGSYSTEM_OSL;
+      if (isGpu) {
+        const std::string deviceName = Device::string_from_type(params.device.type);
+        std::fprintf(
+            stderr,
+            "HDCYCLES_OSL_DIAG event=gpu_osl_enabled device=%s "
+            "raytrace_nodes_supported=false fallback_hint=CYCLES_DEVICE=CPU\n",
+            deviceName.c_str());
+        std::fflush(stderr);
+        TF_WARN("Experimental OptiX/GPU OSL enabled on %s via CYCLES_OPTIX_OSL=1. "
+                "Shader ray-tracing nodes such as Ambient Occlusion (@ao) and Bevel (@bevel) "
+                "cannot trace rays on OptiX OSL; use CYCLES_DEVICE=CPU if required.",
+                deviceName.c_str());
+      }
+    }
+    else if (isGpu && params.device.has_osl && !allowOptixOsl) {
+      const std::string deviceName = Device::string_from_type(params.device.type);
+      std::fprintf(stderr,
+                   "HDCYCLES_OSL_DIAG event=gpu_osl_deferred device=%s fallback=SVM "
+                   "opt_in=CYCLES_OPTIX_OSL=1 hint=CYCLES_DEVICE=CPU\n",
+                   deviceName.c_str());
+      std::fflush(stderr);
+      TF_WARN("OSL on %s is gated behind CYCLES_OPTIX_OSL=1 due to OptiX 9.0 + OSL 1.14.7 "
+              "JIT stall. Using SHADINGSYSTEM_SVM on GPU; set CYCLES_DEVICE=CPU for OSL "
+              "or CYCLES_OPTIX_OSL=1 for experimental GPU OSL.",
+              deviceName.c_str());
+    }
+    else {
+      const std::string deviceName = Device::string_from_type(params.device.type);
+      std::fprintf(stderr,
+                   "HDCYCLES_OSL_DIAG event=gpu_osl_unsupported device=%s fallback=SVM\n",
+                   deviceName.c_str());
+      std::fflush(stderr);
+      TF_WARN("CYCLES_USE_OSL was requested on %s, which reports has_osl=false. "
+              "Falling back to SHADINGSYSTEM_SVM on this device (use CYCLES_DEVICE=CPU "
+              "for OSL shading).",
+              deviceName.c_str());
+    }
   }
 #endif
   return sceneParams;
@@ -369,6 +685,45 @@ void HdCyclesSession::UpdateScene()
 
     scene->background->tag_update(scene);
   }
+
+#ifdef WITH_OSL
+  if (scene->params.shadingsystem == SHADINGSYSTEM_OSL &&
+      DeviceContainsGpu(session->device->info) &&
+      !_oslRaytraceWarned.load(std::memory_order_relaxed))
+  {
+    for (const Shader *shader : scene->shaders) {
+      if (shader == nullptr || shader->graph == nullptr) {
+        continue;
+      }
+      for (const ShaderNode *node : shader->graph->nodes) {
+        if (node == nullptr || node->type == nullptr) {
+          continue;
+        }
+        const std::string nodeType = node->type->name.string();
+        if (nodeType == "ambient_occlusion" || nodeType == "bevel") {
+          _oslRaytraceWarned.store(true, std::memory_order_relaxed);
+          const std::string deviceName = Device::string_from_type(session->device->info.type);
+          std::fprintf(stderr,
+                       "HDCYCLES_OSL_WARNING event=unsupported_shader_raytrace device=%s "
+                       "shader=%s node=%s recommendation=CYCLES_DEVICE=CPU\n",
+                       deviceName.c_str(),
+                       shader->name.c_str(),
+                       nodeType.c_str());
+          std::fflush(stderr);
+          TF_WARN("OptiX GPU OSL shader '%s' uses '%s', which requires shader ray-tracing "
+                  "not supported by OptiX OSL (services_gpu.h osl_trace_set_* stubs). "
+                  "Use CYCLES_DEVICE=CPU for full shader ray-tracing parity.",
+                  shader->name.c_str(),
+                  nodeType.c_str());
+          break;
+        }
+      }
+      if (_oslRaytraceWarned.load(std::memory_order_relaxed)) {
+        break;
+      }
+    }
+  }
+#endif
 }
 
 void HdCyclesSession::TagSceneContentChanged()
@@ -392,14 +747,15 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   // Update passes with requested AOV bindings
   _aovBindings = aovBindings;
 
-  const auto addPass = [scene](const TfToken &name, const PassType type) {
-    const PassMode mode = (type == PASS_SAMPLE_COUNT || type == PASS_CRYPTOMATTE) ?
-                              PassMode::NOISY :
-                              PassMode::DENOISED;
+  const auto addPass = [scene](const TfToken &name, const CyclesPassMapping &mapping) {
     Pass *pass = scene->create_node<Pass>();
-    pass->set_type(type);
-    pass->set_mode(mode);
+    pass->set_type(mapping.type);
+    pass->set_mode(mapping.isLightgroup ? PassMode::NOISY : mapping.mode);
     pass->set_name(ustring(name.GetString()));
+    pass->set_include_albedo(mapping.includeAlbedo);
+    if (mapping.isLightgroup) {
+      pass->set_lightgroup(ustring(mapping.lightgroup));
+    }
   };
 
   bool useCryptomatteObject = false;
@@ -411,10 +767,14 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     hasColorAov |= aovBinding.aovName == HdAovTokens->color;
   }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
-    const auto cyclesAov = kAovToPass.find(aovBinding.aovName);
-    if (cyclesAov == kAovToPass.end()) {
-      // TODO: Use PASS_AOV_COLOR and PASS_AOV_VALUE for these?
-      TF_WARN("Unknown pass %s", aovBinding.aovName.GetText());
+    CyclesPassMapping mapping;
+    if (!ResolveAovBindingPassMapping(aovBinding, mapping)) {
+      if (aovBinding.aovName.GetString().rfind("lpe:", 0) == 0) {
+        TF_WARN("Unsupported Karma/Cycles LPE RenderVar '%s'", aovBinding.aovName.GetText());
+      }
+      else {
+        TF_WARN("Unknown pass %s", aovBinding.aovName.GetText());
+      }
       continue;
     }
 
@@ -442,7 +802,7 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     if (aovBinding.aovName == kAlphaAov && hasColorAov) {
       continue;  // Reuse color's Combined pass for alpha extraction.
     }
-    addPass(aovBinding.aovName, cyclesAov->second);
+    addPass(aovBinding.aovName, mapping);
   }
 
   const CryptomatteType cryptomattePasses = static_cast<CryptomatteType>(
@@ -456,22 +816,25 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
   // The kernel writes every depth layer for object, material, then asset consecutively. Allocate
   // hidden layers too when enabled types request different depths so subsequent offsets stay valid.
+  CyclesPassMapping cryptomatteMapping;
+  cryptomatteMapping.type = PASS_CRYPTOMATTE;
+  cryptomatteMapping.mode = PassMode::NOISY;
   if (useCryptomatteObject) {
-    addPass(kCryptomatteObjectAov, PASS_CRYPTOMATTE);
+    addPass(kCryptomatteObjectAov, cryptomatteMapping);
     if (cryptomatteDepth > 1) {
-      addPass(kCryptomatteObject01Aov, PASS_CRYPTOMATTE);
+      addPass(kCryptomatteObject01Aov, cryptomatteMapping);
     }
   }
   if (useCryptomatteMaterial) {
-    addPass(kCryptomatteMaterialAov, PASS_CRYPTOMATTE);
+    addPass(kCryptomatteMaterialAov, cryptomatteMapping);
     if (cryptomatteDepth > 1) {
-      addPass(kCryptomatteMaterial01Aov, PASS_CRYPTOMATTE);
+      addPass(kCryptomatteMaterial01Aov, cryptomatteMapping);
     }
   }
   if (useCryptomatteAsset) {
-    addPass(kCryptomatteAssetAov, PASS_CRYPTOMATTE);
+    addPass(kCryptomatteAssetAov, cryptomatteMapping);
     if (cryptomatteDepth > 1) {
-      addPass(kCryptomatteAsset01Aov, PASS_CRYPTOMATTE);
+      addPass(kCryptomatteAsset01Aov, cryptomatteMapping);
     }
   }
 }

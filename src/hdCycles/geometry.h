@@ -9,6 +9,7 @@
 
 #include <pxr/imaging/hd/rprim.h>
 
+#include <cstdint>
 #include <string>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -51,6 +52,9 @@ template<typename Base, typename CyclesBase> class HdCyclesGeometry : public Bas
   bool _useMotionBlur = true;
   int _objectPassId = 0;
   unsigned int _receiverLightSet = 0;
+  unsigned int _blockerShadowSet = 0;
+  uint64_t _lightSetMembership = ~uint64_t(0);
+  uint64_t _shadowSetMembership = ~uint64_t(0);
 
  private:
   void Initialize(PXR_NS::HdRenderParam *renderParam);

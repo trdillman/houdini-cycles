@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <sstream>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -247,6 +248,261 @@ const char *VolumeDiagnosticsOpenVDBState()
 #endif
 }
 
+std::string TrimWhitespace(std::string value)
+{
+  const auto isNotSpace = [](unsigned char ch) { return !std::isspace(ch); };
+  value.erase(value.begin(), std::find_if(value.begin(), value.end(), isNotSpace));
+  value.erase(std::find_if(value.rbegin(), value.rend(), isNotSpace).base(), value.end());
+  return value;
+}
+
+std::vector<std::string> SplitString(const std::string &input, const char delim)
+{
+  std::vector<std::string> parts;
+  std::stringstream ss(input);
+  std::string item;
+  while (std::getline(ss, item, delim)) {
+    item = TrimWhitespace(item);
+    if (!item.empty()) {
+      parts.push_back(std::move(item));
+    }
+  }
+  return parts;
+}
+
+bool IsMultiOrAutoDeviceSpec(const std::string &spec)
+{
+  return spec == "AUTO" || spec.find('+') != std::string::npos ||
+         spec.find(',') != std::string::npos || spec.find(':') != std::string::npos;
+}
+
+struct DeviceSelectionResult {
+  vector<DeviceInfo> devices;
+  bool isMultiSpec = false;
+  bool isAuto = false;
+  bool isExplicitHybridCpu = false;
+  bool singleCpuOnly = false;
+  bool hasError = false;
+  std::string errorMessage;
+  DeviceType primaryType = DEVICE_CPU;
+};
+
+void AppendUniqueDevice(vector<DeviceInfo> &out, const DeviceInfo &candidate)
+{
+  const auto existing = std::find_if(out.begin(), out.end(), [&](const DeviceInfo &item) {
+    return item.type == candidate.type && item.id == candidate.id;
+  });
+  if (existing == out.end()) {
+    out.push_back(candidate);
+  }
+}
+
+DeviceSelectionResult ResolveDeviceSelection(const std::string &rawSpec,
+                                             const std::string &requestedDeviceId)
+{
+  DeviceSelectionResult result;
+  std::string spec = TrimWhitespace(rawSpec);
+  std::transform(spec.begin(), spec.end(), spec.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::toupper(ch));
+  });
+
+  if (spec.empty()) {
+    spec = "CPU";
+  }
+
+  if (spec == "AUTO") {
+    result.isAuto = true;
+    for (const DeviceType candidate : {DEVICE_OPTIX, DEVICE_CUDA, DEVICE_CPU}) {
+      vector<DeviceInfo> avail = Device::available_devices(DEVICE_MASK(candidate));
+      if (!avail.empty()) {
+        result.primaryType = candidate;
+        result.devices = std::move(avail);
+        break;
+      }
+    }
+    result.singleCpuOnly = (result.primaryType == DEVICE_CPU);
+    if (!requestedDeviceId.empty()) {
+      const auto it = std::find_if(result.devices.begin(),
+                                   result.devices.end(),
+                                   [&](const DeviceInfo &info) { return info.id == requestedDeviceId; });
+      if (it == result.devices.end()) {
+        result.devices.clear();
+        result.hasError = true;
+        result.errorMessage = TfStringPrintf(
+            "Cycles device affinity '%s' is unavailable for AUTO selection.",
+            requestedDeviceId.c_str());
+      }
+      else {
+        const DeviceInfo selected = *it;
+        result.devices.assign(1, selected);
+      }
+    }
+    return result;
+  }
+
+  result.isMultiSpec = IsMultiOrAutoDeviceSpec(spec);
+
+  if (!result.isMultiSpec) {
+    result.primaryType = Device::type_from_string(spec.c_str());
+    result.singleCpuOnly = (result.primaryType == DEVICE_CPU);
+    vector<DeviceInfo> avail = Device::available_devices(DEVICE_MASK(result.primaryType));
+    if (!requestedDeviceId.empty()) {
+      const auto ids = SplitString(requestedDeviceId, ',');
+      if (ids.size() <= 1) {
+        const auto selected = std::find_if(
+            avail.begin(),
+            avail.end(),
+            [&](const DeviceInfo &info) { return info.id == requestedDeviceId; });
+        if (selected == avail.end()) {
+          result.hasError = true;
+          result.errorMessage = TfStringPrintf(
+              "Cycles device affinity '%s' is unavailable for device type %s.",
+              requestedDeviceId.c_str(),
+              Device::string_from_type(result.primaryType).c_str());
+          return result;
+        }
+        result.devices.assign(1, *selected);
+      }
+      else {
+        result.isMultiSpec = true;
+        for (const std::string &id : ids) {
+          const auto selected = std::find_if(
+              avail.begin(), avail.end(), [&](const DeviceInfo &info) { return info.id == id; });
+          if (selected == avail.end()) {
+            result.hasError = true;
+            result.errorMessage = TfStringPrintf(
+                "Cycles device affinity '%s' is unavailable for device type %s.",
+                id.c_str(),
+                Device::string_from_type(result.primaryType).c_str());
+            return result;
+          }
+          AppendUniqueDevice(result.devices, *selected);
+        }
+      }
+    }
+    else {
+      result.devices = std::move(avail);
+    }
+    return result;
+  }
+
+  // Parse multi-GPU / hybrid mask such as:
+  //   OPTIX+CPU, CUDA+CPU, OPTIX:0,1, CUDA:0,1+CPU, OPTIX:0+OPTIX:1
+  bool hasGpu = false;
+  bool hasCpu = false;
+  DeviceType lastType = DEVICE_NONE;
+
+  std::string normalized = spec;
+  std::replace(normalized.begin(), normalized.end(), ',', '+');
+  const auto tokens = SplitString(normalized, '+');
+  if (tokens.empty()) {
+    result.hasError = true;
+    result.errorMessage = TfStringPrintf("Empty Cycles device mask '%s'.", rawSpec.c_str());
+    return result;
+  }
+
+  for (const std::string &token : tokens) {
+    const bool isAllDigits =
+        !token.empty() &&
+        std::all_of(token.begin(), token.end(), [](unsigned char ch) { return std::isdigit(ch); });
+
+    DeviceType tokenType = DEVICE_NONE;
+    bool hasIndex = false;
+    int deviceIndex = -1;
+
+    if (isAllDigits) {
+      if (lastType == DEVICE_NONE) {
+        result.hasError = true;
+        result.errorMessage = TfStringPrintf(
+            "Device index '%s' in mask '%s' has no preceding device type.",
+            token.c_str(),
+            rawSpec.c_str());
+        return result;
+      }
+      tokenType = lastType;
+      hasIndex = true;
+      deviceIndex = std::stoi(token);
+    }
+    else {
+      const size_t colonPos = token.find(':');
+      const std::string typeName =
+          (colonPos == std::string::npos) ? token : token.substr(0, colonPos);
+      tokenType = Device::type_from_string(typeName.c_str());
+      if (tokenType == DEVICE_NONE) {
+        result.hasError = true;
+        result.errorMessage = TfStringPrintf(
+            "Unknown device type '%s' in Cycles device mask '%s'.",
+            typeName.c_str(),
+            rawSpec.c_str());
+        return result;
+      }
+      if (colonPos != std::string::npos) {
+        const std::string indexStr = token.substr(colonPos + 1);
+        const bool validIndex =
+            !indexStr.empty() &&
+            std::all_of(indexStr.begin(), indexStr.end(), [](unsigned char ch) {
+              return std::isdigit(ch);
+            });
+        if (!validIndex) {
+          result.hasError = true;
+          result.errorMessage = TfStringPrintf(
+              "Invalid device index '%s' in Cycles device mask '%s'.",
+              indexStr.c_str(),
+              rawSpec.c_str());
+          return result;
+        }
+        hasIndex = true;
+        deviceIndex = std::stoi(indexStr);
+      }
+    }
+
+    lastType = tokenType;
+    if (result.primaryType == DEVICE_CPU && tokenType != DEVICE_CPU) {
+      result.primaryType = tokenType;
+    }
+
+    const vector<DeviceInfo> avail = Device::available_devices(DEVICE_MASK(tokenType));
+    if (avail.empty()) {
+      result.hasError = true;
+      result.errorMessage = TfStringPrintf(
+          "No compatible %s device is available for mask '%s'.",
+          Device::string_from_type(tokenType).c_str(),
+          rawSpec.c_str());
+      return result;
+    }
+
+    if (hasIndex) {
+      if (deviceIndex < 0 || static_cast<size_t>(deviceIndex) >= avail.size()) {
+        result.hasError = true;
+        result.errorMessage = TfStringPrintf(
+            "Device %s:%d is out of range (%zu available) in mask '%s'.",
+            Device::string_from_type(tokenType).c_str(),
+            deviceIndex,
+            avail.size(),
+            rawSpec.c_str());
+        return result;
+      }
+      AppendUniqueDevice(result.devices, avail[static_cast<size_t>(deviceIndex)]);
+    }
+    else {
+      for (const DeviceInfo &info : avail) {
+        AppendUniqueDevice(result.devices, info);
+      }
+    }
+
+    if (tokenType == DEVICE_CPU) {
+      hasCpu = true;
+    }
+    else {
+      hasGpu = true;
+    }
+  }
+
+  result.isExplicitHybridCpu = hasGpu && hasCpu;
+  result.singleCpuOnly = hasCpu && !hasGpu;
+  return result;
+}
+
 SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
 {
   SessionParams params;
@@ -265,32 +521,37 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   }
 
   const std::string deviceType = GetDeviceType(settings);
-
-  const DeviceType requestedDeviceType = Device::type_from_string(deviceType.c_str());
   const std::string requestedDeviceId = GetDeviceId(settings);
+  const DeviceSelectionResult selection = ResolveDeviceSelection(deviceType, requestedDeviceId);
+  const DeviceType requestedDeviceType = selection.primaryType;
+
   if (GpuDiagnosticsEnabled()) {
     GpuDiagnosticsWrite(
         "HDCYCLES_GPU_DIAGNOSTICS device_request settingOrEnv=%s env_CYCLES_DEVICE=%s "
-        "requestedType=%s requestedId=%s threads=%d background=%s\n",
+        "requestedType=%s requestedId=%s multiSpec=%d hybridCpu=%d threads=%d background=%s\n",
         deviceType.c_str(),
         TfGetenv("CYCLES_DEVICE").c_str(),
         Device::string_from_type(requestedDeviceType).c_str(),
         requestedDeviceId.c_str(),
+        selection.isMultiSpec ? 1 : 0,
+        selection.isExplicitHybridCpu ? 1 : 0,
         params.threads,
         params.background ? "true" : "false");
   }
 
-  if (GpuDiagnosticsEnabled()) {
-    GpuDiagnosticsWrite(
-        "HDCYCLES_GPU_DIAGNOSTICS before_available_devices type=%s\n",
-        Device::string_from_type(requestedDeviceType).c_str());
+  vector<DeviceInfo> devices = selection.devices;
+  if (selection.hasError) {
+    TF_RUNTIME_ERROR("%s", selection.errorMessage.c_str());
+    if (GpuDiagnosticsEnabled()) {
+      GpuDiagnosticsWrite(
+          "HDCYCLES_GPU_DIAGNOSTICS requested_device_error type=%s id=%s err=%s fallback=CPU\n",
+          deviceType.c_str(),
+          requestedDeviceId.c_str(),
+          selection.errorMessage.c_str());
+    }
+    devices.clear();
   }
-  vector<DeviceInfo> devices = Device::available_devices(DEVICE_MASK(requestedDeviceType));
-  if (GpuDiagnosticsEnabled()) {
-    GpuDiagnosticsWrite(
-        "HDCYCLES_GPU_DIAGNOSTICS after_available_devices type=%s count=%zu\n",
-        Device::string_from_type(requestedDeviceType).c_str(),
-        devices.size());
+  else if (GpuDiagnosticsEnabled()) {
     GpuDiagnosticsWrite(
         "HDCYCLES_GPU_DIAGNOSTICS requested_available_count type=%s count=%zu\n",
         Device::string_from_type(requestedDeviceType).c_str(),
@@ -299,35 +560,12 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
       GpuDiagnosticsLogDevice("requested_available_device", devices[i]);
     }
   }
-  if (!requestedDeviceId.empty()) {
-    const auto selected = std::find_if(
-        devices.begin(), devices.end(), [&](const DeviceInfo &info) { return info.id == requestedDeviceId; });
-    if (selected == devices.end()) {
-      TF_RUNTIME_ERROR("Cycles device affinity '%s' is unavailable for device type %s.",
-                       requestedDeviceId.c_str(),
-                       Device::string_from_type(requestedDeviceType).c_str());
-      if (GpuDiagnosticsEnabled()) {
-        GpuDiagnosticsWrite(
-            "HDCYCLES_GPU_DIAGNOSTICS requested_device_id_unavailable type=%s id=%s "
-            "fallback=CPU\n",
-            Device::string_from_type(requestedDeviceType).c_str(),
-            requestedDeviceId.c_str());
-      }
-      devices.clear();
-    }
-    else {
-      const DeviceInfo selectedDevice = *selected;
-      devices.assign(1, selectedDevice);
-      if (GpuDiagnosticsEnabled()) {
-        GpuDiagnosticsLogDevice("matched_device_affinity", selectedDevice);
-      }
-    }
-  }
+
   if (devices.empty()) {
     if (GpuDiagnosticsEnabled()) {
       GpuDiagnosticsWrite(
           "HDCYCLES_GPU_DIAGNOSTICS requested_device_unavailable type=%s fallback=CPU\n",
-          Device::string_from_type(requestedDeviceType).c_str());
+          deviceType.c_str());
     }
     devices = Device::available_devices(DEVICE_MASK_CPU);
     if (!devices.empty()) {
@@ -341,11 +579,17 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
     }
   }
   else {
+    // Cycles' Device::get_multi_device disables CPU subdevices when background==false.
+    // Preserve explicit hybrid requests (e.g. OPTIX+CPU, CUDA+CPU) without altering
+    // SessionParams::background or Hydra output-driver tile mode.
+    const bool keepHybridCpu = params.background || selection.isExplicitHybridCpu;
     if (GpuDiagnosticsEnabled()) {
       GpuDiagnosticsWrite(
-          "HDCYCLES_GPU_DIAGNOSTICS before_multi_device count=%zu\n", devices.size());
+          "HDCYCLES_GPU_DIAGNOSTICS before_multi_device count=%zu keepHybridCpu=%d\n",
+          devices.size(),
+          keepHybridCpu ? 1 : 0);
     }
-    params.device = Device::get_multi_device(devices, params.threads, params.background);
+    params.device = Device::get_multi_device(devices, params.threads, keepHybridCpu);
     if (GpuDiagnosticsEnabled()) {
       GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS after_multi_device\n");
       GpuDiagnosticsLogDevice("selected_requested_device", params.device);
@@ -355,7 +599,7 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
     }
   }
 
-    params.denoise_device = params.device;
+  params.denoise_device = params.device;
 
   return params;
 }
@@ -454,7 +698,8 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
     }
     std::string requestedType = device;
     std::transform(requestedType.begin(), requestedType.end(), requestedType.begin(), ::toupper);
-    if (deviceId.empty() && requestedType != "CPU") {
+    const bool isMultiOrAuto = IsMultiOrAutoDeviceSpec(requestedType);
+    if (deviceId.empty() && requestedType != "CPU" && !isMultiOrAuto) {
       TF_RUNTIME_ERROR("Active Cycles Render Settings prim %s requests device %s without "
                        "cycles:device_id; session replacement was rejected.",
                        GetId().GetText(),
@@ -471,8 +716,12 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
         VtValue(cyclesSession->session->params.threads);
     const SessionParams sessionParams = GetSessionParams(sessionSettings);
 
-    if (Device::string_from_type(sessionParams.device.type) != requestedType ||
-        (!deviceId.empty() && sessionParams.device.id != deviceId))
+    const std::string resolvedType = Device::string_from_type(sessionParams.device.type);
+    const bool typeMatches = isMultiOrAuto ?
+                                 (sessionParams.device.type != DEVICE_NONE) :
+                                 (resolvedType == requestedType);
+    if (!typeMatches ||
+        (!isMultiOrAuto && !deviceId.empty() && sessionParams.device.id != deviceId))
     {
       TF_RUNTIME_ERROR("Active Cycles Render Settings prim %s requested %s/%s but resolved "
                        "%s/%s; session replacement was rejected.",
@@ -557,39 +806,23 @@ bool HdCyclesDelegate::ValidateDeviceSettings(const HdRenderSettingsMap &setting
 {
   const std::string requestedDeviceId = GetDeviceId(settingsMap);
   const std::string requestedDeviceTypeName = GetDeviceType(settingsMap);
-  const DeviceType requestedDeviceType =
-      Device::type_from_string(requestedDeviceTypeName.c_str());
-  const vector<DeviceInfo> devices =
-      Device::available_devices(DEVICE_MASK(requestedDeviceType));
-  if (requestedDeviceId.empty()) {
-    if (requestedDeviceType == DEVICE_CPU || !devices.empty()) {
-      return true;
-    }
+  const DeviceSelectionResult selection =
+      ResolveDeviceSelection(requestedDeviceTypeName, requestedDeviceId);
+  if (selection.hasError) {
     if (errorMessage != nullptr) {
-      *errorMessage = TfStringPrintf(
-          "Cycles could not create the render delegate because no compatible %s device is "
-          "available. Select CPU or repair the GPU driver/runtime; CPU fallback is disabled for "
-          "explicit GPU selections.",
-          requestedDeviceTypeName.c_str());
+      *errorMessage = selection.errorMessage;
     }
     return false;
   }
-
-  const auto selected = std::find_if(
-      devices.begin(),
-      devices.end(),
-      [&](const DeviceInfo &info) { return info.id == requestedDeviceId; });
-  if (selected != devices.end()) {
+  if (selection.singleCpuOnly || !selection.devices.empty()) {
     return true;
   }
-
   if (errorMessage != nullptr) {
     *errorMessage = TfStringPrintf(
-        "Cycles could not create the render delegate because the explicitly selected %s device "
-        "'%s' is unavailable. Choose a live device or All compatible devices; "
-        "CPU fallback is disabled for explicit device selections.",
-        requestedDeviceTypeName.c_str(),
-        requestedDeviceId.c_str());
+        "Cycles could not create the render delegate because no compatible %s device is "
+        "available. Select CPU or repair the GPU driver/runtime; CPU fallback is disabled for "
+        "explicit GPU selections.",
+        requestedDeviceTypeName.c_str());
   }
   return false;
 }
@@ -1134,6 +1367,20 @@ HdAovDescriptor HdCyclesDelegate::GetDefaultAovDescriptor(const TfToken &name) c
     return HdAovDescriptor(HdFormatInt32, false, VtValue(-1));
   }
 
+  CyclesPassMapping mapping;
+  if (ResolveCyclesPassMapping(name, mapping)) {
+    const int numComponents =
+        Pass::get_info(mapping.type, mapping.mode, mapping.includeAlbedo, mapping.isLightgroup)
+            .num_components;
+    if (numComponents == 1) {
+      return HdAovDescriptor(HdFormatFloat32, false, VtValue(0.0f));
+    }
+    if (numComponents == 4) {
+      return HdAovDescriptor(HdFormatFloat32Vec4, false, VtValue(GfVec4f(0.0f)));
+    }
+    return HdAovDescriptor(HdFormatFloat32Vec3, false, VtValue(GfVec3f(0.0f)));
+  }
+
   return HdAovDescriptor();
 }
 
@@ -1223,6 +1470,7 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Denoising Start Sample", TfToken("cycles:denoising_start_sample"), VtValue(scene->integrator->get_denoise_start_sample())});
   descriptors.push_back({"Texture Memory Target (MB)", TfToken("cycles:vram_limit_mb"), VtValue(0)});
   descriptors.push_back({"Out-of-Core Request (Legacy)", TfToken("cycles:out_of_core"), VtValue(true)});
+  descriptors.push_back({"Use OSL Shading System", TfToken("cycles:use_osl"), VtValue(scene->params.shadingsystem == SHADINGSYSTEM_OSL)});
   descriptors.push_back({"Viewport HUD", TfToken("cycles:hud:enabled"), VtValue(true)});
 
   return descriptors;
@@ -1520,6 +1768,9 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
   }
   if (key == TfToken("cycles:out_of_core")) {
     return VtValue(_outOfCore.load());
+  }
+  if (key == TfToken("cycles:use_osl")) {
+    return VtValue(scene->params.shadingsystem == SHADINGSYSTEM_OSL);
   }
   if (key == TfToken("cycles:hud:enabled")) {
     return VtValue(_renderParam->IsViewportHudEnabled());

@@ -963,7 +963,11 @@ class UsdToCycles {
           {TfToken("base_color"), ustring("base_color")},
           {TfToken("base_metalness"), ustring("metallic")},
           {TfToken("specular_roughness"), ustring("roughness")},
+          {TfToken("specular_haze"), ustring("coat_weight")},
+          {TfToken("specular_haze_spread"), ustring("coat_roughness")},
+          {TfToken("retroreflectivity"), ustring("sheen_weight")},
           {TfToken("emission_color"), ustring("emission_color")},
+          {TfToken("emission_weight"), ustring("emission_strength")},
           {CyclesMaterialTokens->out, ustring("BSDF")},
       }};
   const UsdToCyclesMapping GeomPropColor3 = {

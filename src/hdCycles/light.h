@@ -31,6 +31,7 @@ class HdCyclesLight final : public PXR_NS::HdLight {
 
   CCL_NS::Object *_object = nullptr;
   CCL_NS::Light *_light = nullptr;
+  CCL_NS::Shader *_defaultShader = nullptr;
   PXR_NS::TfToken _lightType;
 };
 

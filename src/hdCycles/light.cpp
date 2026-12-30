@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "light.h"
+#include "material.h"
 #include "session.h"
 #include "kernel/types.h"
 #include "scene/light.h"
@@ -19,6 +20,7 @@
 #include <pxr/usd/sdf/assetPath.h>
 
 #include <algorithm>
+#include <cstdint>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -40,6 +42,164 @@ static VtValue GetLightInputValue(HdSceneDelegate *sceneDelegate,
     value = sceneDelegate->GetLightParamValue(id, usdInputName);
   }
   return value;
+}
+
+static bool TryReadUint64Value(const VtValue &value, uint64_t &out)
+{
+  if (value.IsHolding<uint64_t>()) {
+    out = value.UncheckedGet<uint64_t>();
+    return true;
+  }
+  if (value.IsHolding<int64_t>()) {
+    out = static_cast<uint64_t>(value.UncheckedGet<int64_t>());
+    return true;
+  }
+  if (value.IsHolding<uint32_t>()) {
+    out = static_cast<uint64_t>(value.UncheckedGet<uint32_t>());
+    return true;
+  }
+  if (value.IsHolding<int>()) {
+    out = static_cast<uint64_t>(value.UncheckedGet<int>());
+    return true;
+  }
+  return false;
+}
+
+static bool TryReadIntValue(const VtValue &value, int &out)
+{
+  if (value.IsHolding<int>()) {
+    out = value.UncheckedGet<int>();
+    return true;
+  }
+  if (value.IsHolding<uint32_t>()) {
+    out = static_cast<int>(value.UncheckedGet<uint32_t>());
+    return true;
+  }
+  if (value.IsHolding<int64_t>()) {
+    out = static_cast<int>(value.UncheckedGet<int64_t>());
+    return true;
+  }
+  if (value.IsHolding<uint64_t>()) {
+    out = static_cast<int>(value.UncheckedGet<uint64_t>());
+    return true;
+  }
+  return false;
+}
+
+static uint64_t ReadLightLinkSetMask(HdSceneDelegate *sceneDelegate,
+                                     const SdfPath &id,
+                                     const char *maskAttr,
+                                     const char *maskInputAttr,
+                                     const char *legacyMaskAttr,
+                                     const char *legacyMaskInputAttr,
+                                     const char *setAttr,
+                                     const char *setInputAttr,
+                                     const char *legacySetAttr,
+                                     const char *legacySetInputAttr)
+{
+  VtValue value = GetLightInputValue(sceneDelegate, id, TfToken(maskAttr), TfToken(maskInputAttr));
+  if (value.IsEmpty()) {
+    value = GetLightInputValue(
+        sceneDelegate, id, TfToken(legacyMaskAttr), TfToken(legacyMaskInputAttr));
+  }
+  uint64_t mask = 0;
+  if (TryReadUint64Value(value, mask)) {
+    return mask;
+  }
+
+  value = GetLightInputValue(sceneDelegate, id, TfToken(setAttr), TfToken(setInputAttr));
+  if (value.IsEmpty()) {
+    value = GetLightInputValue(
+        sceneDelegate, id, TfToken(legacySetAttr), TfToken(legacySetInputAttr));
+  }
+  int setIndex = 0;
+  if (TryReadIntValue(value, setIndex)) {
+    setIndex = std::clamp(setIndex, 0, 63);
+    return setIndex == 0 ? LIGHT_LINK_MASK_ALL : (uint64_t(1) << setIndex);
+  }
+
+  return LIGHT_LINK_MASK_ALL;
+}
+
+static float3 ReadLightFloat3(const VtValue &value, const float3 fallback)
+{
+  if (value.IsHolding<GfVec3f>()) {
+    const GfVec3f v = value.UncheckedGet<GfVec3f>();
+    return make_float3(v[0], v[1], v[2]);
+  }
+  if (value.IsHolding<GfVec3d>()) {
+    const GfVec3d v = value.UncheckedGet<GfVec3d>();
+    return make_float3(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
+  }
+  return fallback;
+}
+
+static float ReadLightFloat(const VtValue &value, const float fallback)
+{
+  if (value.IsHolding<float>()) {
+    return value.UncheckedGet<float>();
+  }
+  if (value.IsHolding<double>()) {
+    return static_cast<float>(value.UncheckedGet<double>());
+  }
+  if (value.IsHolding<int>()) {
+    return static_cast<float>(value.UncheckedGet<int>());
+  }
+  return fallback;
+}
+
+static SdfPath ParseLightMaterialPath(HdSceneDelegate *sceneDelegate, const SdfPath &id)
+{
+  VtValue value = GetLightInputValue(sceneDelegate,
+                                     id,
+                                     TfToken("cycles:light:material"),
+                                     TfToken("inputs:cycles:light:material"));
+  if (value.IsHolding<SdfPath>()) {
+    return value.UncheckedGet<SdfPath>();
+  }
+  if (value.IsHolding<TfToken>()) {
+    const std::string s = value.UncheckedGet<TfToken>().GetString();
+    return s.empty() ? SdfPath() : SdfPath(s);
+  }
+  if (value.IsHolding<std::string>()) {
+    const std::string &s = value.UncheckedGet<std::string>();
+    return s.empty() ? SdfPath() : SdfPath(s);
+  }
+  return sceneDelegate->GetMaterialId(id);
+}
+
+static void MultiplyIntoColorInput(ShaderGraph *graph,
+                                   ShaderNode *outputNode,
+                                   ShaderOutput *newColorOutput,
+                                   const bool isDomeLight,
+                                   const float3 domeStrength,
+                                   const bool alreadyHasColorLink)
+{
+  ShaderInput *const outputNodeInput = outputNode->input("Color");
+  if (outputNodeInput == nullptr || newColorOutput == nullptr) {
+    return;
+  }
+
+  if (alreadyHasColorLink && outputNodeInput->link != nullptr) {
+    VectorMathNode *mathNode = graph->create_node<VectorMathNode>();
+    mathNode->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+
+    graph->connect(newColorOutput, mathNode->input("Vector1"));
+    graph->connect(outputNodeInput->link, mathNode->input("Vector2"));
+    graph->disconnect(outputNodeInput);
+    graph->connect(mathNode->output("Vector"), outputNodeInput);
+  }
+  else if (isDomeLight) {
+    VectorMathNode *mathNode = graph->create_node<VectorMathNode>();
+    mathNode->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    mathNode->set_vector2(domeStrength);
+
+    graph->connect(newColorOutput, mathNode->input("Vector1"));
+    graph->connect(mathNode->output("Vector"), outputNodeInput);
+  }
+  else {
+    graph->connect(newColorOutput, outputNodeInput);
+  }
 }
 
 HdCyclesLight::HdCyclesLight(const SdfPath &sprimId, const TfToken &lightType)
@@ -253,21 +413,66 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       _light->set_max_bounces(std::max(0, value.UncheckedGet<int>()));
     }
 
-    value = GetLightInputValue(sceneDelegate,
-                               id,
-                               TfToken("cycles:light_set"),
-                               TfToken("inputs:cycles:light_set"));
-    int lightSet = value.IsHolding<int>() ? value.UncheckedGet<int>() : 0;
-    lightSet = std::clamp(lightSet, 0, 63);
-    _object->set_light_set_membership(lightSet == 0 ? LIGHT_LINK_MASK_ALL :
-                                                       uint64_t(1) << lightSet);
+    const uint64_t lightSetMask = ReadLightLinkSetMask(sceneDelegate,
+                                                       id,
+                                                       "cycles:light:light_set_membership",
+                                                       "inputs:cycles:light:light_set_membership",
+                                                       "cycles:light_set_membership",
+                                                       "inputs:cycles:light_set_membership",
+                                                       "cycles:light:light_set",
+                                                       "inputs:cycles:light:light_set",
+                                                       "cycles:light_set",
+                                                       "inputs:cycles:light_set");
+    _object->set_light_set_membership(lightSetMask);
 
-    PopulateShaderGraph(sceneDelegate);
-    shaderGraphChanged = true;
+    const uint64_t shadowSetMask = ReadLightLinkSetMask(
+        sceneDelegate,
+        id,
+        "cycles:light:shadow_set_membership",
+        "inputs:cycles:light:shadow_set_membership",
+        "cycles:shadow_set_membership",
+        "inputs:cycles:shadow_set_membership",
+        "cycles:light:shadow_set",
+        "inputs:cycles:light:shadow_set",
+        "cycles:shadow_set",
+        "inputs:cycles:shadow_set");
+    _object->set_shadow_set_membership(shadowSetMask);
+
+    // Light material binding: if a USD Material sprim is explicitly referenced via
+    // cycles:light:material or HdSceneDelegate::GetMaterialId, bind its Cycles shader directly.
+    Shader *externalShader = nullptr;
+    const SdfPath materialId = ParseLightMaterialPath(sceneDelegate, id);
+    if (!materialId.IsEmpty()) {
+      const auto *const material = static_cast<const HdCyclesMaterial *>(
+          sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->material, materialId));
+      if (material && material->GetCyclesShader()) {
+        externalShader = material->GetCyclesShader();
+      }
+    }
+
+    if (externalShader != nullptr) {
+      if (_light->get_shader() != externalShader) {
+        array<Node *> used_shaders;
+        used_shaders.push_back_slow(externalShader);
+        _light->set_used_shaders(used_shaders);
+        externalShader->tag_used(lock.scene);
+      }
+      shaderGraphChanged = true;
+    }
+    else {
+      if (_defaultShader != nullptr && _light->get_shader() != _defaultShader) {
+        array<Node *> used_shaders;
+        used_shaders.push_back_slow(_defaultShader);
+        _light->set_used_shaders(used_shaders);
+      }
+      PopulateShaderGraph(sceneDelegate);
+      shaderGraphChanged = true;
+    }
   }
   // Need to update shader graph when transform changes in case transform was baked into it
-  else if (_object->tfm_is_modified() && (_lightType == HdPrimTypeTokens->domeLight ||
-                                          _light->get_shader()->has_surface_spatial_varying))
+  else if (_light->get_shader() == _defaultShader && _object->tfm_is_modified() &&
+           (_lightType == HdPrimTypeTokens->domeLight ||
+            _light->get_shader()->has_surface_spatial_varying))
   {
     PopulateShaderGraph(sceneDelegate);
     shaderGraphChanged = true;
@@ -333,7 +538,8 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
   VtValue value;
   const SdfPath &id = GetId();
   bool hasSpatialVarying = false;
-  bool hasColorTemperature = false;
+  bool hasColorLink = false;
+  const bool isDomeLight = (_lightType == HdPrimTypeTokens->domeLight);
 
   if (sceneDelegate != nullptr) {
     value = sceneDelegate->GetLightParamValue(id, HdLightTokens->enableColorTemperature);
@@ -345,19 +551,13 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
         BlackbodyNode *blackbodyNode = graph->create_node<BlackbodyNode>();
         blackbodyNode->set_temperature(value.UncheckedGet<float>());
 
-        if (_lightType == HdPrimTypeTokens->domeLight) {
-          VectorMathNode *mathNode = graph->create_node<VectorMathNode>();
-          mathNode->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-          mathNode->set_vector2(_light->get_strength());
-
-          graph->connect(blackbodyNode->output("Color"), mathNode->input("Vector1"));
-          graph->connect(mathNode->output("Vector"), outputNode->input("Color"));
-        }
-        else {
-          graph->connect(blackbodyNode->output("Color"), outputNode->input("Color"));
-        }
-
-        hasColorTemperature = true;
+        MultiplyIntoColorInput(graph.get(),
+                               outputNode,
+                               blackbodyNode->output("Color"),
+                               isDomeLight,
+                               _light->get_strength(),
+                               hasColorLink);
+        hasColorLink = true;
       }
     }
 
@@ -388,7 +588,7 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
         filename = value.UncheckedGet<SdfAssetPath>().GetAssetPath();
       }
       ImageSlotTextureNode *textureNode = nullptr;
-      if (!filename.empty() && _lightType == HdPrimTypeTokens->domeLight) {
+      if (!filename.empty() && isDomeLight) {
         Transform tfm = _object->get_tfm();
         transform_set_column(&tfm, 3, zero_float3());  // Remove translation
 
@@ -412,26 +612,137 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
         graph->connect(coordNode->output("Parametric"), textureNode->input("Vector"));
       }
 
-      if (textureNode != nullptr && hasColorTemperature) {
-        VectorMathNode *mathNode = graph->create_node<VectorMathNode>();
-        mathNode->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-
-        graph->connect(textureNode->output("Color"), mathNode->input("Vector1"));
-        ShaderInput *const outputNodeInput = outputNode->input("Color");
-        graph->connect(outputNodeInput->link, mathNode->input("Vector2"));
-        graph->disconnect(outputNodeInput);
-        graph->connect(mathNode->output("Vector"), outputNodeInput);
+      if (textureNode != nullptr) {
+        MultiplyIntoColorInput(graph.get(),
+                               outputNode,
+                               textureNode->output("Color"),
+                               isDomeLight,
+                               _light->get_strength(),
+                               hasColorLink);
+        hasColorLink = true;
       }
-      else if (textureNode != nullptr && _lightType == HdPrimTypeTokens->domeLight) {
-        VectorMathNode *mathNode = graph->create_node<VectorMathNode>();
-        mathNode->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-        mathNode->set_vector2(_light->get_strength());
+    }
 
-        graph->connect(textureNode->output("Color"), mathNode->input("Vector1"));
-        graph->connect(mathNode->output("Vector"), outputNode->input("Color"));
+    // Explicit procedural light shader inputs (cycles:light:procedural = "checker" | "noise" | "gradient")
+    value = GetLightInputValue(sceneDelegate,
+                               id,
+                               TfToken("cycles:light:procedural"),
+                               TfToken("inputs:cycles:light:procedural"));
+    std::string proceduralType;
+    if (value.IsHolding<TfToken>()) {
+      proceduralType = value.UncheckedGet<TfToken>().GetString();
+    }
+    else if (value.IsHolding<std::string>()) {
+      proceduralType = value.UncheckedGet<std::string>();
+    }
+
+    if (!proceduralType.empty()) {
+      const VtValue scaleVal = GetLightInputValue(sceneDelegate,
+                                                  id,
+                                                  TfToken("cycles:light:scale"),
+                                                  TfToken("inputs:cycles:light:scale"));
+      const float scale = ReadLightFloat(scaleVal, 4.0f);
+
+      ShaderOutput *coordOutput = nullptr;
+      if (isDomeLight) {
+        Transform tfm = _object->get_tfm();
+        transform_set_column(&tfm, 3, zero_float3());
+        TextureCoordinateNode *coordNode = graph->create_node<TextureCoordinateNode>();
+        coordNode->set_ob_tfm(tfm);
+        coordNode->set_use_transform(true);
+        coordOutput = coordNode->output("Object");
+        hasSpatialVarying = true;
       }
-      else if (textureNode != nullptr) {
-        graph->connect(textureNode->output("Color"), outputNode->input("Color"));
+      else {
+        GeometryNode *coordNode = graph->create_node<GeometryNode>();
+        coordOutput = coordNode->output("Parametric");
+      }
+
+      ShaderNode *procNode = nullptr;
+      if (proceduralType == "checker") {
+        const VtValue c1Val = GetLightInputValue(sceneDelegate,
+                                                 id,
+                                                 TfToken("cycles:light:color1"),
+                                                 TfToken("inputs:cycles:light:color1"));
+        const VtValue c2Val = GetLightInputValue(sceneDelegate,
+                                                 id,
+                                                 TfToken("cycles:light:color2"),
+                                                 TfToken("inputs:cycles:light:color2"));
+        CheckerTextureNode *checker = graph->create_node<CheckerTextureNode>();
+        checker->set_color1(ReadLightFloat3(c1Val, make_float3(1.0f, 1.0f, 1.0f)));
+        checker->set_color2(ReadLightFloat3(c2Val, make_float3(0.0f, 0.0f, 0.0f)));
+        checker->set_scale(scale);
+        procNode = checker;
+      }
+      else if (proceduralType == "noise") {
+        NoiseTextureNode *noise = graph->create_node<NoiseTextureNode>();
+        noise->set_scale(scale);
+        procNode = noise;
+      }
+      else if (proceduralType == "gradient") {
+        GradientTextureNode *gradient = graph->create_node<GradientTextureNode>();
+        gradient->set_gradient_type(NODE_BLEND_LINEAR);
+        procNode = gradient;
+      }
+
+      if (procNode != nullptr) {
+        graph->connect(coordOutput, procNode->input("Vector"));
+        MultiplyIntoColorInput(graph.get(),
+                               outputNode,
+                               procNode->output("Color"),
+                               isDomeLight,
+                               _light->get_strength(),
+                               hasColorLink);
+        hasColorLink = true;
+      }
+    }
+
+    // Explicit shader color tint input (cycles:light:shader_color)
+    value = GetLightInputValue(sceneDelegate,
+                               id,
+                               TfToken("cycles:light:shader_color"),
+                               TfToken("inputs:cycles:light:shader_color"));
+    if (!value.IsEmpty()) {
+      const float3 tint = ReadLightFloat3(value, one_float3());
+      ShaderInput *const outputNodeInput = outputNode->input("Color");
+      if (outputNodeInput != nullptr) {
+        if (hasColorLink && outputNodeInput->link != nullptr) {
+          VectorMathNode *mathNode = graph->create_node<VectorMathNode>();
+          mathNode->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+          mathNode->set_vector2(tint);
+          graph->connect(outputNodeInput->link, mathNode->input("Vector1"));
+          graph->disconnect(outputNodeInput);
+          graph->connect(mathNode->output("Vector"), outputNodeInput);
+        }
+        else if (isDomeLight) {
+          outputNodeInput->set(tint * _light->get_strength());
+        }
+        else {
+          outputNodeInput->set(tint);
+        }
+      }
+    }
+
+    // Explicit shader strength multiplier (cycles:light:shader_strength)
+    value = GetLightInputValue(sceneDelegate,
+                               id,
+                               TfToken("cycles:light:shader_strength"),
+                               TfToken("inputs:cycles:light:shader_strength"));
+    if (!value.IsEmpty()) {
+      const float strengthMult = std::max(0.0f, ReadLightFloat(value, 1.0f));
+      ShaderInput *const strengthInput = outputNode->input("Strength");
+      if (strengthInput != nullptr) {
+        if (strengthInput->link != nullptr) {
+          MathNode *mathNode = graph->create_node<MathNode>();
+          mathNode->set_math_type(NODE_MATH_MULTIPLY);
+          mathNode->set_value2(strengthMult);
+          graph->connect(strengthInput->link, mathNode->input("Value1"));
+          graph->disconnect(strengthInput);
+          graph->connect(mathNode->output("Value"), strengthInput);
+        }
+        else {
+          strengthInput->set(outputNode->get_float(strengthInput->socket_type) * strengthMult);
+        }
       }
     }
   }
@@ -500,6 +811,7 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
   _object->set_visibility(PATH_RAY_ALL_VISIBILITY & ~PATH_RAY_CAMERA);
 
   Shader *const shader = lock.scene->create_node<Shader>();
+  _defaultShader = shader;
   array<Node *> used_shaders;
   used_shaders.push_back_slow(shader);
   _light->set_used_shaders(used_shaders);

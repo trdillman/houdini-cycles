@@ -2471,6 +2471,107 @@ def Scope "Render"
               f"non_black={has_beauties} bytes={payload_on}/{payload_off} "
               f"rms={diff['rms_error']:.6f} (min=0.005)")
 
+        # --- Phase 1 (v0.3.0) Causal Checks ---
+        g2_scenes = repo_root / "tests" / "usd_scenes" / "gate2_ablations"
+
+        # light_linking_isolation: SphereB drops near zero while SphereA stays lit
+        ll_off_exr = out_dir / "light_link_off.exr"
+        ll_on_exr = out_dir / "light_link_on.exr"
+        ll_ok0, ll_ms0, ll_err0 = render(g2_scenes / "light_link_off.usda", ll_off_exr, env, extra_args=["-s", "/Render/rendersettings"])
+        ll_ok1, ll_ms1, ll_err1 = render(g2_scenes / "light_link_on.usda", ll_on_exr, env, extra_args=["-s", "/Render/rendersettings"])
+        ll_diff = oiio_diff_metrics(ll_on_exr, ll_off_exr, out_dir / "light_link_diff.exr") if (ll_ok0 and ll_ok1) else {"rms_error": 0.0}
+        ll_left_on = oiio_stats(ll_on_exr, cut="160x180+0+0") if ll_ok1 else {}
+        ll_right_on = oiio_stats(ll_on_exr, cut="160x180+160+0") if ll_ok1 else {}
+        ll_right_off = oiio_stats(ll_off_exr, cut="160x180+160+0") if ll_ok0 else {}
+        ll_left_mean_on = sum(ll_left_on.get("mean", [0.0])[:3]) / 3.0 if ll_left_on.get("mean") else 0.0
+        ll_right_mean_on = sum(ll_right_on.get("mean", [0.0])[:3]) / 3.0 if ll_right_on.get("mean") else 1.0
+        ll_right_mean_off = sum(ll_right_off.get("mean", [0.0])[:3]) / 3.0 if ll_right_off.get("mean") else 0.0
+        ll_pass = (
+            ll_ok0 and ll_ok1 and ll_diff["rms_error"] > 0.05
+            and ll_right_mean_off > 0.05 and ll_right_mean_on < 0.01
+            and ll_left_mean_on > 0.02
+        )
+        checks.append({
+            "name": "light_linking_isolation",
+            "status": "pass" if ll_pass else "fail",
+            "elapsed_ms": ll_ms0 + ll_ms1,
+            "rms_error": ll_diff["rms_error"],
+            "left_mean_on": round(ll_left_mean_on, 6),
+            "right_mean_off": round(ll_right_mean_off, 6),
+            "right_mean_on": round(ll_right_mean_on, 6),
+            "error": f"{ll_err0} {ll_err1}".strip(),
+        })
+        print(f"{'PASS' if ll_pass else 'FAIL'}: light_linking_isolation rms={ll_diff['rms_error']:.6f} "
+              f"left_on={ll_left_mean_on:.4f} right_off={ll_right_mean_off:.4f} right_on={ll_right_mean_on:.4f}")
+
+        # light_material_procedural: procedural checker light shader vs plain white light
+        run_ablation(
+            "light_material_procedural",
+            g2_scenes / "light_material_on.usda",
+            g2_scenes / "light_material_off.usda",
+            min_rms=0.05,
+            extra_args=["-s", "/Render/rendersettings"],
+        )
+
+        # lpe_karma_syntax: verify all 4 Karma LPE / lightgroup subimages non-zero and distinct
+        lpe_exr = out_dir / "lpe_diffuse_vs_glossy.exr"
+        lpe_ok, lpe_ms, lpe_err = render(g2_scenes / "lpe_diffuse_vs_glossy.usda", lpe_exr, env, extra_args=["-s", "/Render/rendersettings"])
+        lpe_subimages = {}
+        lpe_pair_rms = {}
+        if lpe_ok and lpe_exr.is_file():
+            py_lpe = f"""
+import json, OpenImageIO as oiio, numpy as np
+inp = oiio.ImageInput.open(r"{lpe_exr}")
+subs = {{}}
+arrs = {{}}
+idx = 0
+while inp.seek_subimage(idx, 0):
+    spec = inp.spec()
+    name = spec.get_string_attribute("name", f"subimage_{{idx}}")
+    px = np.array(inp.read_image(oiio.FLOAT), dtype=np.float32)
+    subs[name] = {{"mean": float(px.mean()), "max": float(px.max())}}
+    arrs[name] = px.reshape(spec.height, spec.width, spec.nchannels)[..., :3]
+    idx += 1
+inp.close()
+def _rms(a, b): return float(np.sqrt(np.mean((a - b) ** 2)))
+pairs = {{}}
+if "lpe_diffuse" in arrs and "lpe_glossy" in arrs:
+    pairs["diffuse_vs_glossy"] = _rms(arrs["lpe_diffuse"], arrs["lpe_glossy"])
+if "lpe_key_lg" in arrs and "lpe_fill_lg" in arrs:
+    pairs["key_vs_fill_lg"] = _rms(arrs["lpe_key_lg"], arrs["lpe_fill_lg"])
+print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
+"""
+            lpe_proc = subprocess.run([str(hython), "-c", py_lpe], capture_output=True, text=True, timeout=60, check=False)
+            if lpe_proc.returncode == 0 and lpe_proc.stdout.strip():
+                lpe_data = json.loads(lpe_proc.stdout.strip().splitlines()[-1])
+                lpe_subimages = lpe_data.get("subimages", {})
+                lpe_pair_rms = lpe_data.get("pair_rms", {})
+        req_lpe = ("lpe_diffuse", "lpe_glossy", "lpe_key_lg", "lpe_fill_lg")
+        lpe_pass = (
+            lpe_ok
+            and all(lpe_subimages.get(k, {}).get("mean", 0.0) > 0.01 for k in req_lpe)
+            and lpe_pair_rms.get("diffuse_vs_glossy", 0.0) > 0.02
+            and lpe_pair_rms.get("key_vs_fill_lg", 0.0) > 0.02
+        )
+        checks.append({
+            "name": "lpe_karma_syntax",
+            "status": "pass" if lpe_pass else "fail",
+            "elapsed_ms": lpe_ms,
+            "subimages": lpe_subimages,
+            "pair_rms": lpe_pair_rms,
+            "error": lpe_err,
+        })
+        print(f"{'PASS' if lpe_pass else 'FAIL'}: lpe_karma_syntax pair_rms={lpe_pair_rms}")
+
+        # openpbr12_haze_emission: OpenPBR 1.2 haze/retroreflectivity/emission_weight ablation
+        run_ablation(
+            "openpbr12_haze_emission",
+            g2_scenes / "openpbr12_haze_emission.usda",
+            g2_scenes / "openpbr12_base.usda",
+            min_rms=0.05,
+            extra_args=["-s", "/Render/rendersettings"],
+        )
+
     failed = [c for c in checks if c["status"] != "pass"]
     report = {
         "gate": "gate_2_causal_ablations",

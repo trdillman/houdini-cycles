@@ -6,6 +6,7 @@
 #pragma once
 
 #include "config.h"
+#include "scene/pass.h"
 #include "util/thread.h"
 #include "viewport_hud.h"
 
@@ -20,6 +21,22 @@ class Hgi;
 PXR_NAMESPACE_CLOSE_SCOPE
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+struct CyclesPassMapping {
+  CCL_NS::PassType type = CCL_NS::PASS_NONE;
+  CCL_NS::PassMode mode = CCL_NS::PassMode::DENOISED;
+  bool includeAlbedo = false;
+  bool isLightgroup = false;
+  std::string lightgroup;
+  bool isLpe = false;
+};
+
+/* Resolve a Hydra AOV token or Karma-syntax LPE ("lpe:...") into a Cycles pass. */
+bool ResolveCyclesPassMapping(const PXR_NS::TfToken &aovName, CyclesPassMapping &out);
+
+/* Resolve an AOV binding, falling back to aovSettings["sourceName"] (and sourceType="lpe"). */
+bool ResolveAovBindingPassMapping(const PXR_NS::HdRenderPassAovBinding &aovBinding,
+                                  CyclesPassMapping &out);
 
 struct SceneLock {
   SceneLock(const PXR_NS::HdRenderParam *renderParam);
@@ -159,6 +176,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   double _shutterClose = 0.0;
   bool _meshMidpoint = false;
   std::atomic<uint64_t> _sceneContentVersion{0};
+  std::atomic_bool _oslRaytraceWarned{false};
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   mutable CCL_NS::thread_mutex _displayAovBindingMutex;
   PXR_NS::HdRenderPassAovBinding _displayAovBinding;

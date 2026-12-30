@@ -1,0 +1,184 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 32
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 1.0, 6.2)
+        float3 xformOp:rotateXYZ = (-10, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "DiffuseMat"
+        {
+            token outputs:surface.connect = </World/Looks/DiffuseMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.85, 0.12, 0.10)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:specular = 0.0
+                token outputs:surface
+            }
+        }
+
+        def Material "GlossyMat"
+        {
+            token outputs:surface.connect = </World/Looks/GlossyMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.15, 0.55, 0.95)
+                float inputs:metallic = 1.0
+                float inputs:roughness = 0.08
+                token outputs:surface
+            }
+        }
+
+        def Material "FloorMat"
+        {
+            token outputs:surface.connect = </World/Looks/FloorMat/Preview.outputs:surface>
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.35, 0.35, 0.35)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 0.9
+                token outputs:surface
+            }
+        }
+    }
+
+    def Mesh "DiffuseCube" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+        point3f[] points = [
+            (-2.1, -0.5, 0.6), (-0.9, -0.5, 0.6), (-0.9, 0.7, 0.6), (-2.1, 0.7, 0.6),
+            (-2.1, -0.5, -0.6), (-0.9, -0.5, -0.6), (-0.9, 0.7, -0.6), (-2.1, 0.7, -0.6)
+        ]
+        color3f[] primvars:displayColor = [(0.85, 0.12, 0.10)] (interpolation = "constant")
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/DiffuseMat>
+    }
+
+    def Sphere "GlossySphere" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        double radius = 0.65
+        double3 xformOp:translate = (1.5, 0.15, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        color3f[] primvars:displayColor = [(0.15, 0.55, 0.95)] (interpolation = "constant")
+        rel material:binding = </World/Looks/GlossyMat>
+    }
+
+    def Mesh "Floor" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5.0, -0.51, 3.5), (5.0, -0.51, 3.5), (5.0, -0.51, -4.5), (-5.0, -0.51, -4.5)]
+        rel material:binding = </World/Looks/FloorMat>
+        uniform token subdivisionScheme = "none"
+    }
+
+    def SphereLight "KeyLight"
+    {
+        float inputs:intensity = 45
+        float inputs:radius = 0.6
+        color3f inputs:color = (1.0, 0.96, 0.90)
+        custom token cycles:light:lightgroup = "key_lg"
+        double3 xformOp:translate = (-2.0, 3.0, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "FillLight"
+    {
+        float inputs:intensity = 18
+        float inputs:radius = 1.0
+        color3f inputs:color = (0.70, 0.85, 1.0)
+        custom token cycles:light:lightgroup = "fill_lg"
+        double3 xformOp:translate = (2.8, 2.2, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Scope "Render"
+{
+    def Scope "Vars"
+    {
+        def RenderVar "color"
+        {
+            token dataType = "color4f"
+            string driver:parameters:aov:name = "color"
+            string sourceName = "color"
+            token sourceType = "raw"
+        }
+
+        def RenderVar "lpe_diffuse"
+        {
+            token dataType = "color3f"
+            string driver:parameters:aov:name = "lpe_diffuse"
+            string sourceName = "lpe:C<RD>.*"
+            token sourceType = "raw"
+        }
+
+        def RenderVar "lpe_glossy"
+        {
+            token dataType = "color3f"
+            string driver:parameters:aov:name = "lpe_glossy"
+            string sourceName = "lpe:C<RS>.*"
+            token sourceType = "raw"
+        }
+
+        def RenderVar "lpe_key_lg"
+        {
+            token dataType = "color3f"
+            string driver:parameters:aov:name = "lpe_key_lg"
+            string sourceName = "lpe:C.*<L.'key_lg'>"
+            token sourceType = "raw"
+        }
+
+        def RenderVar "lpe_fill_lg"
+        {
+            token dataType = "color3f"
+            string driver:parameters:aov:name = "lpe_fill_lg"
+            string sourceName = "lpe:C.*<L.'fill_lg'>"
+            token sourceType = "raw"
+        }
+    }
+
+    def RenderProduct "product"
+    {
+        uniform token productName = "lpe_diffuse_vs_glossy.exr"
+        uniform token productType = "raster"
+        uniform int2 resolution = (512, 288)
+        rel camera = </World/Camera>
+        rel orderedVars = [
+            </Render/Vars/color>,
+            </Render/Vars/lpe_diffuse>,
+            </Render/Vars/lpe_glossy>,
+            </Render/Vars/lpe_key_lg>,
+            </Render/Vars/lpe_fill_lg>,
+        ]
+    }
+
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        rel products = </Render/product>
+        custom int cycles:samples = 16
+        custom int cycles:seed = 42
+    }
+}

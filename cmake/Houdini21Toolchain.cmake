@@ -36,8 +36,63 @@ function(houdini_cycles_configure_hdk)
 
   # Hard-won Houdini 21 ABI guards (ported from upstream/cycles/src/houdini/houdini_build_policy.cmake)
   if(Houdini_VERSION VERSION_GREATER_EQUAL "21" AND WITH_CYCLES_EMBREE)
-    message(FATAL_ERROR
-      "Houdini 21 builds require WITH_CYCLES_EMBREE=OFF: Embree 4.4/SYCL8 crashes during process teardown.")
+    if(NOT HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL)
+      message(FATAL_ERROR
+        "Houdini 21 builds require WITH_CYCLES_EMBREE=OFF unless a verified static, no-SYCL Embree 4 build is provided. "
+        "Dynamic Embree 4/SYCL crashes during process teardown. "
+        "To enable safely, build Embree 4 statically with -DEMBREE_STATIC_LIB=ON -DEMBREE_SYCL_SUPPORT=OFF, "
+        "point -DEMBREE_ROOT_DIR=<prefix> (containing include/embree4/rtcore_config.h and static lib/embree4.lib), "
+        "and pass -DHOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL=ON.")
+    endif()
+
+    set(_hc_embree_root "${EMBREE_ROOT_DIR}")
+    if(NOT _hc_embree_root AND DEFINED ENV{EMBREE_ROOT_DIR})
+      set(_hc_embree_root "$ENV{EMBREE_ROOT_DIR}")
+    endif()
+    if(NOT _hc_embree_root AND CYCLES_PRECOMPILED_LIBRARIES_DIR)
+      set(_hc_embree_root "${CYCLES_PRECOMPILED_LIBRARIES_DIR}/embree")
+    endif()
+
+    set(_hc_embree_config "${_hc_embree_root}/include/embree4/rtcore_config.h")
+    set(_hc_embree_lib "${_hc_embree_root}/lib/embree4.lib")
+    if(NOT EXISTS "${_hc_embree_config}")
+      message(FATAL_ERROR
+        "HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL=ON requires Embree 4 headers at ${_hc_embree_config}. "
+        "Pass -DEMBREE_ROOT_DIR=<static-no-sycl-embree-prefix>.")
+    endif()
+
+    file(READ "${_hc_embree_config}" _hc_embree_config_text)
+    if(NOT _hc_embree_config_text MATCHES "(^|[\r\n])#define[ \t]+EMBREE_STATIC_LIB")
+      message(FATAL_ERROR
+        "Embree at '${_hc_embree_root}' is NOT a static build (missing '#define EMBREE_STATIC_LIB' in rtcore_config.h). "
+        "Rebuild Embree 4 with -DEMBREE_STATIC_LIB=ON -DEMBREE_SYCL_SUPPORT=OFF.")
+    endif()
+    if(_hc_embree_config_text MATCHES "(^|[\r\n])#define[ \t]+EMBREE_SYCL_SUPPORT")
+      message(FATAL_ERROR
+        "Embree at '${_hc_embree_root}' was built WITH SYCL support ('#define EMBREE_SYCL_SUPPORT' in rtcore_config.h). "
+        "Houdini 21 requires a no-SYCL build (-DEMBREE_SYCL_SUPPORT=OFF).")
+    endif()
+
+    if(NOT EXISTS "${_hc_embree_lib}")
+      message(FATAL_ERROR
+        "HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL=ON requires static library '${_hc_embree_lib}'.")
+    endif()
+
+    file(GLOB _hc_embree_sycl_artifacts
+      "${_hc_embree_root}/lib/*sycl*"
+      "${_hc_embree_root}/bin/*sycl*"
+      "${_hc_embree_root}/bin/embree4*.dll")
+    if(_hc_embree_sycl_artifacts)
+      message(FATAL_ERROR
+        "Embree at '${_hc_embree_root}' contains disallowed SYCL or dynamic Embree runtime artifacts: "
+        "${_hc_embree_sycl_artifacts}")
+    endif()
+
+    unset(_hc_embree_root)
+    unset(_hc_embree_config)
+    unset(_hc_embree_lib)
+    unset(_hc_embree_config_text)
+    unset(_hc_embree_sycl_artifacts)
   endif()
 
   if(Houdini_VERSION VERSION_GREATER_EQUAL "21" AND WITH_CYCLES_OPENIMAGEDENOISE AND NOT HOUDINI_CYCLES_ALLOW_OIDN_ABI)

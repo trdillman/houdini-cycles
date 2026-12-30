@@ -65,6 +65,115 @@ int main() {
     CHECK(res.unsupported_nodes.size() == 1);
   }
 
+  // 3. OpenPBR 1.2 inputs (specular_haze / specular_haze_spread, retroreflectivity, emission_weight)
+  {
+    SourceShaderNetwork net;
+    net.name = "openpbr_12_features";
+    net.nodes = {
+        {"/Mat/OpenPBR12", "ND_open_pbr_surface_surfaceshader", {
+            {"base_color", std::array<float, 3>{0.2f, 0.5f, 0.8f}},
+            {"specular_roughness", 0.15f},
+            {"specular_haze", 0.6f},
+            {"specular_haze_spread", 0.45f},
+            {"retroreflectivity", 0.35f},
+            {"emission_weight", 2.5f},
+            {"emission_color", std::array<float, 3>{1.0f, 0.4f, 0.1f}},
+        }},
+    };
+    net.surface_terminal_node = "/Mat/OpenPBR12";
+
+    auto res = compile_network_to_cycles(net);
+    CHECK(res.ok);
+    CHECK(res.unsupported_nodes.empty());
+    CHECK(res.graph.surface_node == "/Mat/OpenPBR12");
+    CHECK(res.graph.nodes.size() == 1);
+    const auto &params = res.graph.nodes[0].params;
+    CHECK(res.graph.nodes[0].cycles_type == "principled_bsdf");
+    CHECK(params.count("Coat Weight") == 1);
+    CHECK(std::get<float>(params.at("Coat Weight")) == 0.6f);
+    CHECK(params.count("Coat Roughness") == 1);
+    CHECK(std::get<float>(params.at("Coat Roughness")) == 0.45f);
+    CHECK(params.count("Sheen Weight") == 1);
+    CHECK(std::get<float>(params.at("Sheen Weight")) == 0.35f);
+    CHECK(params.count("Emission Strength") == 1);
+    CHECK(std::get<float>(params.at("Emission Strength")) == 2.5f);
+    CHECK(params.count("Emission Color") == 1);
+    CHECK(!res.warnings.empty());
+  }
+
+  // 4. ND_gltf_pbr_surfaceshader -> Principled BSDF
+  {
+    SourceShaderNetwork net;
+    net.name = "gltf_pbr_lookdev";
+    net.nodes = {
+        {"/Mat/GltfPbr", "ND_gltf_pbr_surfaceshader", {
+            {"base_color", std::array<float, 3>{0.9f, 0.8f, 0.1f}},
+            {"metallic", 1.0f},
+            {"roughness", 0.2f},
+            {"alpha", 0.75f},
+            {"emissive", std::array<float, 3>{0.2f, 0.3f, 0.4f}},
+            {"emissive_strength", 1.5f},
+            {"iridescence_thickness", 300.0f},
+            {"iridescence_ior", 1.4f},
+        }},
+    };
+    net.surface_terminal_node = "/Mat/GltfPbr";
+
+    auto res = compile_network_to_cycles(net);
+    CHECK(res.ok);
+    CHECK(res.unsupported_nodes.empty());
+    CHECK(res.graph.surface_node == "/Mat/GltfPbr");
+    CHECK(res.graph.nodes[0].cycles_type == "principled_bsdf");
+    const auto &params = res.graph.nodes[0].params;
+    CHECK(params.count("Base Color") == 1);
+    CHECK(params.count("Metallic") == 1);
+    CHECK(params.count("Roughness") == 1);
+    CHECK(params.count("Alpha") == 1);
+    CHECK(params.count("Emission Color") == 1);
+    CHECK(params.count("Emission Strength") == 1);
+    CHECK(params.count("Thin Film Thickness") == 1);
+    CHECK(params.count("Thin Film IOR") == 1);
+  }
+
+  // 5. Karma Hair (kma_hair / kma_hair_surface) -> Principled Hair BSDF
+  {
+    SourceShaderNetwork net;
+    net.name = "karma_hair_lookdev";
+    net.nodes = {
+        {"/Mat/HairA", "kma_hair", {
+            {"base_color", std::array<float, 3>{0.15f, 0.08f, 0.04f}},
+            {"melanin", 0.7f},
+            {"melanin_redness", 0.9f},
+            {"roughness", 0.25f},
+            {"radial_roughness", 0.35f},
+            {"coat", 0.2f},
+        }},
+        {"/Mat/HairB", "kma_hair_surface", {
+            {"color", std::array<float, 3>{0.8f, 0.6f, 0.2f}},
+            {"cuticle_angle", 0.04f},
+        }},
+    };
+    net.surface_terminal_node = "/Mat/HairA";
+
+    auto res = compile_network_to_cycles(net);
+    CHECK(res.ok);
+    CHECK(res.unsupported_nodes.empty());
+    CHECK(res.graph.surface_node == "/Mat/HairA");
+    CHECK(res.graph.nodes.size() == 2);
+    CHECK(res.graph.nodes[0].cycles_type == "principled_hair_bsdf");
+    CHECK(res.graph.nodes[1].cycles_type == "principled_hair_bsdf");
+    const auto &p0 = res.graph.nodes[0].params;
+    CHECK(p0.count("Color") == 1);
+    CHECK(p0.count("Melanin") == 1);
+    CHECK(p0.count("Melanin Redness") == 1);
+    CHECK(p0.count("Roughness") == 1);
+    CHECK(p0.count("Radial Roughness") == 1);
+    CHECK(p0.count("Coat") == 1);
+    const auto &p1 = res.graph.nodes[1].params;
+    CHECK(p1.count("Color") == 1);
+    CHECK(p1.count("Offset") == 1);
+  }
+
   std::cout << "mtlx_translator_tests: PASS\n";
   return 0;
 }
