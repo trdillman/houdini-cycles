@@ -42,11 +42,12 @@ void ResetMeshMotion(Mesh *mesh)
   mesh->set_use_motion_blur(false);
 }
 
-void PopulateMeshMotion(Mesh *mesh,
+float PopulateMeshMotion(Mesh *mesh,
                         HdSceneDelegate *sceneDelegate,
                         const SdfPath &id,
                         const VtVec3fArray &centerPoints,
                         bool useMotionBlur,
+                        bool sampleMidpoint,
                         double shutterOpen,
                         double shutterClose)
 {
@@ -64,7 +65,7 @@ void PopulateMeshMotion(Mesh *mesh,
   }
   const bool hasShutter = shutterClose > shutterOpen;
   if (!useMotionBlur) {
-    return;
+    return 0.0f;
   }
 
   HdTimeSampleArray<VtValue, kMeshMotionSteps> boxedSamples;
@@ -84,7 +85,7 @@ void PopulateMeshMotion(Mesh *mesh,
 
   HdTimeSampleArray<VtVec3fArray, kMeshMotionSteps> pointSamples;
   if (!pointSamples.UnboxFrom(boxedSamples) || pointSamples.count < 2) {
-    return;
+    return 0.0f;
   }
 
   const float openTime = hasShutter ? static_cast<float>(shutterOpen) : pointSamples.times[0];
@@ -93,14 +94,15 @@ void PopulateMeshMotion(Mesh *mesh,
   const VtVec3fArray openPoints = pointSamples.Resample(openTime);
   // With a closed shutter the beauty remains at the authored frame, but motion
   // AOVs still consume the endpoint deformation samples independently of blur.
-  const float middleTime = hasShutter ? 0.5f * (openTime + closeTime) : 0.0f;
-  const VtVec3fArray middlePoints = hasShutter ? pointSamples.Resample(middleTime) : centerPoints;
+  const float middleTime = hasShutter && sampleMidpoint ? 0.5f * (openTime + closeTime) : 0.0f;
+  const VtVec3fArray middlePoints = hasShutter && sampleMidpoint ?
+                                      pointSamples.Resample(middleTime) : centerPoints;
   const VtVec3fArray closePoints = pointSamples.Resample(closeTime);
 
   if (openPoints.size() != centerPoints.size() || middlePoints.size() != centerPoints.size() ||
       closePoints.size() != centerPoints.size()) {
     TF_WARN("Ignoring points motion with changing point count for %s", id.GetText());
-    return;
+    return 0.0f;
   }
 
   array<float3> middleVerts;
@@ -115,7 +117,7 @@ void PopulateMeshMotion(Mesh *mesh,
   }
 
   if (!PointsDiffer(openPoints, middlePoints) && !PointsDiffer(closePoints, middlePoints)) {
-    return;
+    return middleTime;
   }
 
   mesh->set_motion_steps(kMeshMotionSteps);
@@ -149,6 +151,7 @@ void PopulateMeshMotion(Mesh *mesh,
                  middleTime,
                  middlePoints.empty() ? 0.0f : middlePoints[0][0]);
   }
+  return middleTime;
 }
 
 bool MeshDisplacementDiagnosticsEnabled()
@@ -311,12 +314,14 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate,
     PopulateTopology(sceneDelegate);
   }
 
-  if ((dirtyBits & HdChangeTracker::DirtyPoints) || _sampledUseMotionBlur != _useMotionBlur) {
+  const bool pointsChanged = (dirtyBits & HdChangeTracker::DirtyPoints) ||
+                            _sampledUseMotionBlur != _useMotionBlur;
+  if (pointsChanged) {
     PopulatePoints(sceneDelegate, renderParam);
   }
 
   // Must happen after topology update, so that normals attribute size can be calculated
-  if (dirtyBits & HdChangeTracker::DirtyNormals) {
+  if ((dirtyBits & HdChangeTracker::DirtyNormals) || pointsChanged) {
     PopulateNormals(sceneDelegate);
   }
 
@@ -373,8 +378,10 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam 
   _geom->set_verts(pointsDataCycles);
   auto *const renderSession = static_cast<HdCyclesSession *>(renderParam);
   renderSession->GetShutterInterval(_sampledShutterOpen, _sampledShutterClose);
-  PopulateMeshMotion(_geom, sceneDelegate, GetId(), points, _useMotionBlur,
-                     _sampledShutterOpen, _sampledShutterClose);
+  const Scene *const scene = static_cast<const Scene *>(_geom->get_owner());
+  _sampledMidpoint = scene->need_motion() == Scene::MOTION_BLUR;
+  _sampledBaseTime = PopulateMeshMotion(_geom, sceneDelegate, GetId(), points, _useMotionBlur,
+                                       _sampledMidpoint, _sampledShutterOpen, _sampledShutterClose);
   _sampledUseMotionBlur = _useMotionBlur;
   renderSession->TagMeshMotionChanged();
 }
@@ -385,14 +392,17 @@ void HdCyclesMesh::RefreshMotionForShutter(HdSceneDelegate *sceneDelegate,
                                            Scene *scene) const
 {
   if (!_geom || (_sampledShutterOpen == shutterOpen && _sampledShutterClose == shutterClose &&
-                 _sampledUseMotionBlur == _useMotionBlur)) {
+                 _sampledUseMotionBlur == _useMotionBlur &&
+                 _sampledMidpoint == (scene->need_motion() == Scene::MOTION_BLUR))) {
     return;
   }
   // Mesh sync may precede the selected camera. Resample only the motion
   // steps, retaining the authored frame independently of the previous midpoint.
   ResetMeshMotion(_geom);
-  PopulateMeshMotion(_geom, sceneDelegate, GetId(), _framePoints, _useMotionBlur,
-                     shutterOpen, shutterClose);
+  _sampledMidpoint = scene->need_motion() == Scene::MOTION_BLUR;
+  _sampledBaseTime = PopulateMeshMotion(_geom, sceneDelegate, GetId(), _framePoints, _useMotionBlur,
+                                       _sampledMidpoint, shutterOpen, shutterClose);
+  PopulateNormals(sceneDelegate);
   _sampledUseMotionBlur = _useMotionBlur;
   _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
   _geom->tag_update(scene, false);
@@ -400,7 +410,7 @@ void HdCyclesMesh::RefreshMotionForShutter(HdSceneDelegate *sceneDelegate,
   _sampledShutterClose = shutterClose;
 }
 
-void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
+void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate) const
 {
   _geom->attributes.remove(ATTR_STD_VERTEX_NORMAL);
 
@@ -436,6 +446,20 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
     }
 
     value = GetNormals(sceneDelegate);
+    if (_sampledBaseTime != 0.0f) {
+      HdTimeSampleArray<VtValue, kMeshMotionSteps> boxedNormals;
+      sceneDelegate->SamplePrimvar(GetId(), HdTokens->normals,
+                                   static_cast<float>(_sampledShutterOpen),
+                                   static_cast<float>(_sampledShutterClose), &boxedNormals);
+      HdTimeSampleArray<VtVec3fArray, kMeshMotionSteps> normalSamples;
+      if (normalSamples.UnboxFrom(boxedNormals) && normalSamples.count > 0) {
+        const auto sampled = normalSamples.Resample(_sampledBaseTime);
+        if (value.IsHolding<VtVec3fArray>() &&
+            sampled.size() == value.UncheckedGet<VtVec3fArray>().size()) {
+          value = VtValue(sampled);
+        }
+      }
+    }
   }
 
   if (!value.IsHolding<VtVec3fArray>()) {

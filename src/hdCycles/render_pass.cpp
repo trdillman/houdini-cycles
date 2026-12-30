@@ -258,7 +258,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     const double shutterClose = camera ? camera->GetShutterClose() : 0.0;
     const bool shutterChanged = _renderParam->SetShutterInterval(shutterOpen, shutterClose);
     const uint64_t meshMotionVersion = _renderParam->GetMeshMotionVersion();
-    if (shutterChanged || meshMotionVersion != _lastMeshMotionVersion) {
+    const bool sampleMidpoint = scene->need_motion() == Scene::MOTION_BLUR;
+    if (shutterChanged || meshMotionVersion != _lastMeshMotionVersion ||
+        sampleMidpoint != _lastMeshMidpoint) {
       HdRenderIndex *const index = GetRenderIndex();
       for (const SdfPath &id : index->GetRprimIds()) {
         if (const auto *mesh = dynamic_cast<const HdCyclesMesh *>(index->GetRprim(id))) {
@@ -268,6 +270,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         }
       }
       _lastMeshMotionVersion = meshMotionVersion;
+      _lastMeshMidpoint = sampleMidpoint;
     }
 
     BufferParams buffer_params;

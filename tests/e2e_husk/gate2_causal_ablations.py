@@ -815,7 +815,10 @@ def Scope "Render"
              "narrow_other_camera": (-0.0625, 0.0625),
              "forward": (0.0, 0.5), "backward": (-0.5, 0.0),
              "forward_oracle": (-0.25, 0.25), "backward_oracle": (-0.25, 0.25),
-             "object_off_forward": (0.0, 0.5), "object_off_backward": (-0.5, 0.0)}
+             "object_off_forward": (0.0, 0.5), "object_off_backward": (-0.5, 0.0),
+             "normal_forward": (0.0, 0.5), "normal_backward": (-0.5, 0.0),
+             "normal_forward_oracle": (-0.25, 0.25),
+             "normal_backward_oracle": (-0.25, 0.25)}
     results = {}
     outputs = {}
     for label, (shutter_open, shutter_close) in cases.items():
@@ -829,10 +832,24 @@ def Scope "Render"
             assert "bool primvars:cycles_motion_blur = false" in body
         # A time-shifted trajectory under a centered shutter is an independent
         # pixel oracle for the same trajectory under an asymmetric shutter.
-        offset = 0.6 if label == "forward_oracle" else -0.6 if label == "backward_oracle" else 0.0
+        offset = (0.6 if label.endswith("forward_oracle") else
+                  -0.6 if label.endswith("backward_oracle") else 0.0)
         if offset:
             for old, x in ((pts_m, -1.2), (pts_c, 0.0), (pts_p, 1.2)):
                 body = body.replace(old, _mesh_cube_points(x + offset, 0.0, 0.0, 0.55, 0.55, 0.55))
+        if label.startswith("normal_"):
+            def normal_array(x):
+                return "[" + ", ".join([f"({x}, 0, 1)"] * 8) + "]"
+
+            normal_offset = offset * 0.5
+            normals = ('normal3f[] normals (interpolation = "vertex")\n'
+                       '        normal3f[] normals.timeSamples = {\n'
+                       f'            0.5: {normal_array(-0.6 + normal_offset)},\n'
+                       f'            1.0: {normal_array(normal_offset)},\n'
+                       f'            1.5: {normal_array(0.6 + normal_offset)}\n'
+                       '        }\n        ')
+            body = body.replace('rel material:binding = </World/Looks/HeroMat>',
+                                normals + 'rel material:binding = </World/Looks/HeroMat>')
         if label == "narrow_other_camera":
             body = body.replace('    def Scope "Looks"', '''    def Camera "ZUnusedCamera"
     {
@@ -888,7 +905,7 @@ def Scope "Render"
             diffs[f"{a}_vs_{b}"] = oiio_diff_metrics(
                 outputs[a], outputs[b], out_dir / f"deform_mb_{a}_{b}_diff.exr"
             )
-        for label in ("forward", "backward"):
+        for label in ("forward", "backward", "normal_forward", "normal_backward"):
             diffs[label + "_oracle"] = oiio_diff_metrics(
                 outputs[label], outputs[label + "_oracle"], out_dir / f"deform_mb_{label}_oracle_diff.exr"
             )
@@ -898,9 +915,11 @@ def Scope "Render"
     # Use vertex animation only (no object transform), with a static causal control.
     motion_aov = {}
     motion_aov_outputs = {}
-    for label in ("animated", "static"):
-        body = deform_usda.replace("double shutter:open = -0.25", "double shutter:open = 0").replace(
-            "double shutter:close = 0.25", "double shutter:close = 0")
+    for label, interval in (("animated", (0, 0)), ("static", (0, 0)),
+                            ("forward", (0, 0.5)), ("backward", (-0.5, 0))):
+        body = deform_usda.replace("double shutter:open = -0.25",
+                                  f"double shutter:open = {interval[0]}").replace(
+            "double shutter:close = 0.25", f"double shutter:close = {interval[1]}")
         if label == "static":
             body = body.replace(pts_m, pts_c).replace(pts_p, pts_c)
         body = body.replace('rel camera = </World/Camera>',
@@ -929,8 +948,13 @@ def RenderVar "MotionVar"
         stats = oiio_stats(output) if ok else {}
         values = stats.get("min", []) + stats.get("max", [])
         amplitude = max(map(abs, values), default=0.0)
+        log = log_path.read_text(encoding="utf-8")
+        bases = re.findall(r"HDCYCLES_MESH_BASE prim=\S*DeformCube time=(\S+) center_x=(\S+)", log)
+        authored_base = bool(bases) and all(math.isclose(float(actual), expected, abs_tol=1e-5)
+                                          for actual, expected in zip(bases[-1], (0, -0.55), strict=True))
         motion_aov[label] = dict(render_ok=ok, elapsed_ms=elapsed, error=error,
-                                 amplitude=amplitude, stats=stats, log=str(log_path))
+                                 amplitude=amplitude, stats=stats, log=str(log_path),
+                                 authored_base=authored_base, base_samples=bases)
         motion_aov_outputs[label] = output
     motion_aov_diff = (oiio_diff_metrics(motion_aov_outputs["animated"],
                                         motion_aov_outputs["static"],
@@ -938,7 +962,8 @@ def RenderVar "MotionVar"
                        if all(case["render_ok"] for case in motion_aov.values()) else {})
     # Camera-vector components need not be zero. Vertex motion must differ from
     # that identical-camera static baseline, not merely yield a nonzero AOV.
-    motion_aov_ok = (motion_aov_diff.get("rms_reported", False) and
+    motion_aov_ok = (all(case["render_ok"] and case["authored_base"] for case in motion_aov.values()) and
+                     motion_aov_diff.get("rms_reported", False) and
                      motion_aov_diff["rms_error"] > 0.01)
     # Retain the original blur on/off pixel gate; additionally require distinguishable
     # wide/narrow output and the exact uploaded motion extent, not just a nonzero diff.
@@ -946,7 +971,8 @@ def RenderVar "MotionVar"
         rendered and motion_aov_ok
         and all(case["interval_ok"] and case["midpoint_ok"] for case in results.values())
         and all(diffs[label + "_oracle"]["rms_reported"] and
-                diffs[label + "_oracle"]["rms_error"] < 0.001 for label in ("forward", "backward"))
+                diffs[label + "_oracle"]["rms_error"] < 0.001
+                for label in ("forward", "backward", "normal_forward", "normal_backward"))
         and all(diffs[label]["rms_reported"] and diffs[label]["rms_error"] < 0.001
                 for label in ("object_off_forward", "object_off_backward"))
         and diffs["wide_vs_off"]["rms_reported"] and diffs["wide_vs_off"]["rms_error"] > 0.02

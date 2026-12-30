@@ -42,7 +42,7 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
 
   void PopulatePoints(PXR_NS::HdSceneDelegate *sceneDelegate,
                       PXR_NS::HdRenderParam *renderParam);
-  void PopulateNormals(PXR_NS::HdSceneDelegate *sceneDelegate);
+  void PopulateNormals(PXR_NS::HdSceneDelegate *sceneDelegate) const;
 
   void PopulatePrimvars(PXR_NS::HdSceneDelegate *sceneDelegate);
 
@@ -50,6 +50,8 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
 
   mutable double _sampledShutterOpen = 0.0;
   mutable bool _sampledUseMotionBlur = true;
+  mutable bool _sampledMidpoint = false;
+  mutable float _sampledBaseTime = 0.0f;
   mutable double _sampledShutterClose = 0.0;
   PXR_NS::HdMeshUtil _util;
   PXR_NS::HdMeshTopology _topology;
