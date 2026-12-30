@@ -11,6 +11,9 @@
 
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/imaging/hd/extComputationUtils.h>
+#include <pxr/imaging/hd/primvarsSchema.h>
+#include <pxr/imaging/hd/renderIndex.h>
+#include <pxr/imaging/hd/sceneIndex.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -402,12 +405,12 @@ void HdCyclesMesh::RefreshMotionForShutter(HdSceneDelegate *sceneDelegate,
   _sampledMidpoint = scene->need_motion() == Scene::MOTION_BLUR;
   _sampledBaseTime = PopulateMeshMotion(_geom, sceneDelegate, GetId(), _framePoints, _useMotionBlur,
                                        _sampledMidpoint, shutterOpen, shutterClose);
+  _sampledShutterOpen = shutterOpen;
+  _sampledShutterClose = shutterClose;
   PopulateNormals(sceneDelegate);
   _sampledUseMotionBlur = _useMotionBlur;
   _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
   _geom->tag_update(scene, false);
-  _sampledShutterOpen = shutterOpen;
-  _sampledShutterClose = shutterClose;
 }
 
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate) const
@@ -452,11 +455,29 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate) const
                                    static_cast<float>(_sampledShutterOpen),
                                    static_cast<float>(_sampledShutterClose), &boxedNormals);
       HdTimeSampleArray<VtVec3fArray, kMeshMotionSteps> normalSamples;
-      if (normalSamples.UnboxFrom(boxedNormals) && normalSamples.count > 0) {
+      if (normalSamples.UnboxFrom(boxedNormals) && normalSamples.count > 1) {
         const auto sampled = normalSamples.Resample(_sampledBaseTime);
         if (value.IsHolding<VtVec3fArray>() &&
             sampled.size() == value.UncheckedGet<VtVec3fArray>().size()) {
           value = VtValue(sampled);
+        }
+      }
+      else {
+        // Some scene-index adapters advertise one normal sample even though the
+        // underlying data source evaluates authored normals at arbitrary times.
+        // Query that public source at the same time as the implicit middle verts.
+        const auto sceneIndex = sceneDelegate->GetRenderIndex().GetTerminalSceneIndex();
+        if (sceneIndex) {
+          const auto prim = sceneIndex->GetPrim(GetId());
+          const auto primvar = HdPrimvarsSchema::GetFromParent(prim.dataSource)
+                                   .GetPrimvar(HdTokens->normals);
+          const auto source = primvar ? primvar.GetPrimvarValue() : nullptr;
+          const VtValue sampled = source ? source->GetValue(_sampledBaseTime) : VtValue();
+          if (sampled.IsHolding<VtVec3fArray>() && value.IsHolding<VtVec3fArray>() &&
+              sampled.UncheckedGet<VtVec3fArray>().size() ==
+                  value.UncheckedGet<VtVec3fArray>().size()) {
+            value = sampled;
+          }
         }
       }
     }
