@@ -232,7 +232,21 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     CameraUtilFraming framing = renderPassState->GetFraming();
     if (!framing.IsValid()) {
       const GfVec4f vp = renderPassState->GetViewport();
-      framing = CameraUtilFraming(GfRect2i(GfVec2i(0), int(vp[2]), int(vp[3])));
+      const GfVec2i film = renderDelegate->GetRenderSetting(TfToken("resolution"))
+                               .GetWithDefault(GfVec2i(0));
+      const GfVec4f full(0, 0, 1, 1);
+      const GfVec4f window = renderDelegate->GetRenderSetting(TfToken("dataWindowNDC"))
+                                 .GetWithDefault(full);
+      // husk supplies a lower-left viewport and separate full resolution.
+      // CameraUtilFraming instead measures its data window from the top.
+      if (window != full && film[0] > 0 && film[1] > 0) {
+        framing = CameraUtilFraming(GfRange2f(GfVec2f(0), GfVec2f(film)),
+                                    GfRect2i(GfVec2i(int(vp[0]), film[1] - int(vp[1] + vp[3])),
+                                             int(vp[2]), int(vp[3])));
+      }
+      else {
+        framing = CameraUtilFraming(GfRect2i(GfVec2i(0), int(vp[2]), int(vp[3])));
+      }
     }
 
     houdini_cycles::bridge::set_projection_extent(*scene->camera, framing);
@@ -289,13 +303,15 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
     BufferParams buffer_params;
 #if PXR_VERSION >= 2102
-    buffer_params.full_x = static_cast<int>(framing.displayWindow.GetMin()[0]);
-    buffer_params.full_y = static_cast<int>(framing.displayWindow.GetMin()[1]);
+    // Hydra's data window is a crop within the film, not overscan within
+    // the allocation. Cycles measures film offsets from the lower left.
+    buffer_params.full_x = framing.dataWindow.GetMinX() - int(framing.displayWindow.GetMin()[0]);
+    buffer_params.full_y = int(framing.displayWindow.GetMax()[1]) - framing.dataWindow.GetMaxY() - 1;
     buffer_params.full_width = static_cast<int>(framing.displayWindow.GetSize()[0]);
     buffer_params.full_height = static_cast<int>(framing.displayWindow.GetSize()[1]);
 
-    buffer_params.window_x = framing.dataWindow.GetMinX() - buffer_params.full_x;
-    buffer_params.window_y = framing.dataWindow.GetMinY() - buffer_params.full_y;
+    buffer_params.window_x = 0;
+    buffer_params.window_y = 0;
     buffer_params.window_width = framing.dataWindow.GetWidth();
     buffer_params.window_height = framing.dataWindow.GetHeight();
 

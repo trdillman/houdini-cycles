@@ -12,7 +12,7 @@ from run_all_gates import check_receipt
     ("gate_1", 18, ["classic_tiled_concave_reopen", "quick_material_sop", "create_cycles_material_builder_node",
         "create_object_render_setup", "create_render_output", "create_render_target_graph",
         "create_universal_light", "tx_srgb_pixel"]),
-    ("gate_2", 60, [
+    ("gate_2", 62, [
         "analytic_shapes",
         "camera_fisheye_equisolid_stage_scale",
         "vram_texture_budget",
@@ -45,7 +45,7 @@ from run_all_gates import check_receipt
         "scalar_primvar",
         "mtlx_transmission",
         "mtlx_mix",
-        "prototype_attribute_isolation",
+        "prototype_attribute_isolation", "prototype_width_isolation", "asymmetric_crop",
         "curve_shutter",
         "point_shutter",
         "mtlx_image_float",

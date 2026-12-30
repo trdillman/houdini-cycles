@@ -74,6 +74,24 @@ def run_contracts(gate, output: Path, env: dict[str, str]) -> list[dict]:
     curve = body("z_w_varying")
     alpha = image("bezier", curve)[3]
     check("varying_width_visible", 0.04 < alpha < 0.5, alpha=alpha)
+    # husk returns a cropped EXR with the original display window. Read
+    # the actual integer rectangle because NDC edges round outwards.
+    scene = gate.write_scene(output / "crop.usda", curve.replace(
+        "rel camera =", "uniform float4 dataWindowNDC = (0.2,0.2,0.7,0.6)\n        rel camera ="))
+    cropped = output / "crop.exr"
+    ok, _, error = gate.render(scene, cropped, env, use_gpu=False)
+    info = subprocess.run([gate.OIIO_EXE, "--info", "-v", str(cropped)],
+                          capture_output=True, text=True).stdout if ok else ""
+    position = re.search(r"pixel data origin: x=(\d+), y=(\d+)", info)
+    size = re.search(r":\s+(\d+) x\s+(\d+),", info)
+    if position and size and position[1] == "32" and size[1] == "80" and int(size[2]) in (36, 37):
+        rect = f"{size[1]}x{size[2]}+{position[1]}+{position[2]}"
+        subprocess.run([gate.OIIO_EXE, str(output / "bezier.exr"), "--crop", rect,
+                        "-o", str(output / "reference_crop.exr")], check=True)
+        compare("asymmetric_crop", "reference_crop", "crop", 0, 0.005)
+    else:
+        check("asymmetric_crop", False, error=error or info[:500])
+
     image("vertex", curve.replace('[0.3,0.3] (interpolation = "varying")',
                                   '[0.3,0.3,0.3,0.3] (interpolation = "vertex")'))
     compare("varying_width_matches_vertex", "bezier", "vertex", 0, 0.003)
@@ -145,6 +163,29 @@ def run_contracts(gate, output: Path, env: dict[str, str]) -> list[dict]:
     log = (output / "separate.log").read_text(errors="replace")
     check("prototype_attribute_isolation", "shared_prototype_reused" not in log and
           abs(rgb[0]-0.5) < 0.02 and abs(rgb[2]-0.5) < 0.02, rgb=rgb)
+
+    start = curve.index("    def BasisCurves")
+    end = curve.index("    def Material")
+    strand = curve[start:end].replace("0.8,0)", "0,0)").replace("-0.6,0)", "0,0)")
+
+    def hair_instance(name: str, y: float, width: float) -> str:
+        hair = strand.replace("[0.3,0.3]", f"[{width},{width}]")
+        return f"""    def PointInstancer "{name}" {{
+        point3f[] positions = [(0,{y},0)]
+        int[] protoIndices = [0]
+        rel prototypes = </World/{name}/Prototypes/C>
+        def Scope "Prototypes" {{
+{hair}
+        }}
+    }}
+"""
+
+    image("radii", curve[:start] + hair_instance("A", 0.32, 0.3) +
+          hair_instance("B", -0.32, 0.08) + curve[end:])
+    coverage = [gate.oiio_stats(output / "radii.exr", f"160x45+0+{y}")["mean"][3] for y in (0, 45)]
+    log = (output / "radii.log").read_text(errors="replace")
+    check("prototype_width_isolation", "shared_prototype_reused" not in log and
+          0.1 < coverage[1] < 0.17 and 3.5 < coverage[0] / coverage[1] < 4.0, coverage=coverage)
 
     for kind in ("curve", "point"):
         env[f"HDCYCLES_{kind.upper()}_MOTION_DIAGNOSTICS"] = "1"

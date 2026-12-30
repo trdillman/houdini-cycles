@@ -1486,6 +1486,10 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
+  if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
+    HdRenderDelegate::SetRenderSetting(key, value);
+    return;
+  }
   Scene *const scene = _renderParam->session->scene.get();
   Session *const session = _renderParam->session;
 
@@ -1740,6 +1744,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
 {
+  if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
+    return HdRenderDelegate::GetRenderSetting(key);
+  }
   Scene *const scene = _renderParam->session->scene.get();
   Session *const session = _renderParam->session;
 
