@@ -812,13 +812,44 @@ def Scope "Render"
     # The two nonzero intervals bracket the same frame and differ by exactly 4x.
     motion_env = dict(env, HDCYCLES_MESH_MOTION_DIAGNOSTICS="1")
     cases = {"wide": (-0.25, 0.25), "narrow": (-0.0625, 0.0625), "off": (0.0, 0.0),
-             "narrow_other_camera": (-0.0625, 0.0625)}
+             "narrow_other_camera": (-0.0625, 0.0625),
+             "forward": (0.0, 0.5), "backward": (-0.5, 0.0),
+             "forward_oracle": (-0.25, 0.25), "backward_oracle": (-0.25, 0.25),
+             "object_off_forward": (0.0, 0.5), "object_off_backward": (-0.5, 0.0),
+             "normal_forward": (0.0, 0.5), "normal_backward": (-0.5, 0.0),
+             "normal_forward_oracle": (-0.25, 0.25),
+             "normal_backward_oracle": (-0.25, 0.25)}
     results = {}
     outputs = {}
     for label, (shutter_open, shutter_close) in cases.items():
         body = deform_usda.replace("double shutter:open = -0.25", f"double shutter:open = {shutter_open}").replace(
             "double shutter:close = 0.25", f"double shutter:close = {shutter_close}"
         )
+        object_off = label.startswith("object_off_")
+        if object_off:
+            body = body.replace('def Mesh "DeformCube" (prepend apiSchemas = ["MaterialBindingAPI"])\n    {',
+                                'def Mesh "DeformCube" (prepend apiSchemas = ["MaterialBindingAPI"])\n    {\n        bool primvars:cycles_motion_blur = false')
+            assert "bool primvars:cycles_motion_blur = false" in body
+        # A time-shifted trajectory under a centered shutter is an independent
+        # pixel oracle for the same trajectory under an asymmetric shutter.
+        offset = (0.6 if label.endswith("forward_oracle") else
+                  -0.6 if label.endswith("backward_oracle") else 0.0)
+        if offset:
+            for old, x in ((pts_m, -1.2), (pts_c, 0.0), (pts_p, 1.2)):
+                body = body.replace(old, _mesh_cube_points(x + offset, 0.0, 0.0, 0.55, 0.55, 0.55))
+        if label.startswith("normal_"):
+            def normal_array(x):
+                return "[" + ", ".join([f"({x}, 0, 1)"] * 8) + "]"
+
+            normal_offset = offset * 0.5
+            normals = ('normal3f[] normals (interpolation = "vertex")\n'
+                       '        normal3f[] normals.timeSamples = {\n'
+                       f'            0.5: {normal_array(-0.6 + normal_offset)},\n'
+                       f'            1.0: {normal_array(normal_offset)},\n'
+                       f'            1.5: {normal_array(0.6 + normal_offset)}\n'
+                       '        }\n        ')
+            body = body.replace('rel material:binding = </World/Looks/HeroMat>',
+                                normals + 'rel material:binding = </World/Looks/HeroMat>')
         if label == "narrow_other_camera":
             body = body.replace('    def Scope "Looks"', '''    def Camera "ZUnusedCamera"
     {
@@ -841,10 +872,17 @@ def Scope "Render"
             r"open=(\S+) close=(\S+) max_motion_span=(\S+)", log
         )
         samples = [[float(value) for value in match] for match in matches]
+        centers = re.findall(r"HDCYCLES_MESH_BASE prim=\S*DeformCube time=(\S+) center_x=(\S+)", log)
+        expected_middle = 0.0 if object_off else 0.5 * (shutter_open + shutter_close)
+        expected_center = -0.55 + offset + 2.4 * expected_middle
+        midpoint_ok = bool(centers) and all(
+            math.isclose(float(actual), expected, rel_tol=1e-4, abs_tol=1e-5)
+            for actual, expected in zip(centers[-1], (expected_middle, expected_center), strict=True)
+        )
         expected_span = 2.4 * (shutter_close - shutter_open)
         # Mesh sync can log provisional samples before the render pass selects the camera.
         # The final mesh upload must match the selected shutter.
-        interval_ok = label == "off" or (bool(samples) and all(
+        interval_ok = label == "off" or object_off or (bool(samples) and all(
             math.isclose(actual, expected, rel_tol=1e-4, abs_tol=1e-5)
             for actual, expected in zip(samples[-1], (shutter_open, shutter_close, expected_span))
         ))
@@ -855,6 +893,8 @@ def Scope "Render"
             "non_black": len(rgb) == 3 and max(rgb) > 0.05,
             "expected_interval": [shutter_open, shutter_close], "expected_motion_span": expected_span,
             "samples": samples, "interval_ok": interval_ok, "log": str(log_path),
+            "midpoint_ok": midpoint_ok, "midpoint_samples": centers,
+            "expected_middle": expected_middle, "expected_center_x": expected_center,
         }
         outputs[label] = output
 
@@ -865,16 +905,83 @@ def Scope "Render"
             diffs[f"{a}_vs_{b}"] = oiio_diff_metrics(
                 outputs[a], outputs[b], out_dir / f"deform_mb_{a}_{b}_diff.exr"
             )
+        for label in ("forward", "backward", "normal_forward", "normal_backward"):
+            diffs[label + "_oracle"] = oiio_diff_metrics(
+                outputs[label], outputs[label + "_oracle"], out_dir / f"deform_mb_{label}_oracle_diff.exr"
+            )
+        for label in ("object_off_forward", "object_off_backward"):
+            diffs[label] = oiio_diff_metrics(outputs[label], outputs["off"], out_dir / f"{label}_off_diff.exr")
+    # A closed shutter still needs deformation samples for a requested motion AOV.
+    # Use vertex animation only (no object transform), with a static causal control.
+    motion_aov = {}
+    motion_aov_outputs = {}
+    for label, interval in (("animated", (0, 0)), ("static", (0, 0)),
+                            ("forward", (0, 0.5)), ("backward", (-0.5, 0))):
+        body = deform_usda.replace("double shutter:open = -0.25",
+                                  f"double shutter:open = {interval[0]}").replace(
+            "double shutter:close = 0.25", f"double shutter:close = {interval[1]}")
+        if label == "static":
+            body = body.replace(pts_m, pts_c).replace(pts_p, pts_c)
+        body = body.replace('rel camera = </World/Camera>',
+                            'rel camera = </World/Camera>\n        rel products = </MotionProduct>')
+        body += '''
+def RenderProduct "MotionProduct"
+{
+    token productType = "raster"
+    token productName = "motion.exr"
+    rel orderedVars = </MotionVar>
+}
+def RenderVar "MotionVar"
+{
+    token dataType = "float4"
+    string driver:parameters:aov:name = "motion"
+    string sourceName = "motion"
+    token sourceType = "raw"
+}
+'''
+        scene = write_scene(scenes_dir / f"closed_motion_{label}.usda", body)
+        output = out_dir / f"closed_motion_{label}.exr"
+        log_path = out_dir / f"closed_motion_{label}.log"
+        ok, elapsed, error = render(scene, output, motion_env,
+                                    extra_args=["-f", "1", "-s", "/Render/rendersettings"],
+                                    log_path=log_path)
+        stats = oiio_stats(output) if ok else {}
+        values = stats.get("min", []) + stats.get("max", [])
+        amplitude = max(map(abs, values), default=0.0)
+        log = log_path.read_text(encoding="utf-8")
+        bases = re.findall(r"HDCYCLES_MESH_BASE prim=\S*DeformCube time=(\S+) center_x=(\S+)", log)
+        authored_base = bool(bases) and all(math.isclose(float(actual), expected, abs_tol=1e-5)
+                                          for actual, expected in zip(bases[-1], (0, -0.55), strict=True))
+        motion_aov[label] = dict(render_ok=ok, elapsed_ms=elapsed, error=error,
+                                 amplitude=amplitude, stats=stats, log=str(log_path),
+                                 authored_base=authored_base, base_samples=bases)
+        motion_aov_outputs[label] = output
+    motion_aov_diff = (oiio_diff_metrics(motion_aov_outputs["animated"],
+                                        motion_aov_outputs["static"],
+                                        out_dir / "closed_motion_animated_static_diff.exr")
+                       if all(case["render_ok"] for case in motion_aov.values()) else {})
+    # Camera-vector components need not be zero. Vertex motion must differ from
+    # that identical-camera static baseline, not merely yield a nonzero AOV.
+    motion_aov_ok = (all(case["render_ok"] and case["authored_base"] for case in motion_aov.values()) and
+                     motion_aov_diff.get("rms_reported", False) and
+                     motion_aov_diff["rms_error"] > 0.01)
     # Retain the original blur on/off pixel gate; additionally require distinguishable
     # wide/narrow output and the exact uploaded motion extent, not just a nonzero diff.
     passed = (
-        rendered and all(case["interval_ok"] for case in results.values())
+        rendered and motion_aov_ok
+        and all(case["interval_ok"] and case["midpoint_ok"] for case in results.values())
+        and all(diffs[label + "_oracle"]["rms_reported"] and
+                diffs[label + "_oracle"]["rms_error"] < 0.001
+                for label in ("forward", "backward", "normal_forward", "normal_backward"))
+        and all(diffs[label]["rms_reported"] and diffs[label]["rms_error"] < 0.001
+                for label in ("object_off_forward", "object_off_backward"))
         and diffs["wide_vs_off"]["rms_reported"] and diffs["wide_vs_off"]["rms_error"] > 0.02
         and diffs["wide_vs_narrow"]["rms_reported"] and diffs["wide_vs_narrow"]["rms_error"] > 0.005
         and diffs["narrow_vs_off"]["rms_reported"] and diffs["narrow_vs_off"]["rms_error"] > 0.005
     )
     result = {"name": "deformation_motion_blur", "status": "pass" if passed else "fail",
-              "cases": results, "diffs": diffs}
+              "cases": results, "diffs": diffs, "closed_motion_aov": motion_aov,
+              "closed_motion_aov_diff": motion_aov_diff}
     print(f"{'PASS' if passed else 'FAIL'}: deformation_motion_blur " + json.dumps(result))
     return result
 

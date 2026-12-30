@@ -100,6 +100,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   }
 
   void TagMeshMotionChanged() { ++_meshMotionVersion; }
+  bool SetMeshMidpointMode(bool enabled)
+  {
+    const CCL_NS::thread_scoped_lock lock(_shutterMutex);
+    const bool changed = _meshMidpoint != enabled;
+    _meshMidpoint = enabled;
+    return changed;
+  }
   uint64_t GetMeshMotionVersion() const { return _meshMotionVersion.load(); }
 
   CCL_NS::thread_scoped_lock LockDisplayAovBinding() const
@@ -150,6 +157,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<uint64_t> _meshMotionVersion{0};
   double _shutterOpen = 0.0;
   double _shutterClose = 0.0;
+  bool _meshMidpoint = false;
   std::atomic<uint64_t> _sceneContentVersion{0};
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   mutable CCL_NS::thread_mutex _displayAovBindingMutex;
