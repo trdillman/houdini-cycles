@@ -15,6 +15,9 @@
 #include "util/hash.h"
 
 #include <pxr/base/tf/getenv.h>
+#include <pxr/imaging/hd/basisCurves.h>
+#include <pxr/imaging/hd/mesh.h>
+#include <pxr/imaging/hd/points.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/timeSampleArray.h>
 
@@ -22,6 +25,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <type_traits>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -40,6 +45,117 @@ const TfToken kCyclesLightSetMembershipPrimvar("cycles_light_set_membership");
 const TfToken kCyclesObjectLightSetMembershipPrimvar("cycles:object:light_set_membership");
 const TfToken kCyclesShadowSetMembershipPrimvar("cycles_shadow_set_membership");
 const TfToken kCyclesObjectShadowSetMembershipPrimvar("cycles:object:shadow_set_membership");
+const TfToken kCyclesPrototypeKeyPrimvar("cycles:prototype_key");
+const TfToken kCyclesPrimvarPrototypeKeyPrimvar("primvars:cycles:prototype_key");
+
+bool GpuSharedProtoDiagnosticsEnabled()
+{
+  const std::string value = TfGetenv("HDCYCLES_GPU_DIAGNOSTICS");
+  return !value.empty() && value[0] != '0';
+}
+
+void LogSharedPrototypeReused(const std::string &key,
+                              const SdfPath &primId,
+                              const SdfPath &instancerId,
+                              const size_t sharedCount)
+{
+  if (!GpuSharedProtoDiagnosticsEnabled()) {
+    return;
+  }
+
+  char message[2048];
+  std::snprintf(message,
+                sizeof(message),
+                "HDCYCLES_INSTANCER_DIAG event=shared_prototype_reused key=%s prim=%s "
+                "instancer=%s shared_count=%zu\n",
+                key.c_str(),
+                primId.GetText(),
+                instancerId.GetText(),
+                sharedCount);
+
+  std::fputs(message, stderr);
+  std::fflush(stderr);
+
+  const std::string path = TfGetenv("HDCYCLES_GPU_DIAGNOSTICS_FILE");
+  if (!path.empty()) {
+    if (FILE *file = std::fopen(path.c_str(), "a")) {
+      std::fputs(message, file);
+      std::fflush(file);
+      std::fclose(file);
+    }
+  }
+}
+
+void MixHash(uint64_t &h, const uint64_t v)
+{
+  h ^= v;
+  h *= 1099511628211ULL;
+}
+
+uint64_t HashPoints(HdSceneDelegate *sceneDelegate, const SdfPath &id, bool &hasPoints)
+{
+  hasPoints = false;
+  const VtValue pointsVal = sceneDelegate->Get(id, HdTokens->points);
+  if (!pointsVal.IsHolding<VtVec3fArray>()) {
+    return 0;
+  }
+  const VtVec3fArray &pts = pointsVal.UncheckedGet<VtVec3fArray>();
+  hasPoints = !pts.empty();
+  uint64_t h = 14695981039346656037ULL;
+  MixHash(h, static_cast<uint64_t>(pts.size()));
+  for (const GfVec3f &p : pts) {
+    uint32_t x = 0;
+    uint32_t y = 0;
+    uint32_t z = 0;
+    std::memcpy(&x, &p[0], sizeof(uint32_t));
+    std::memcpy(&y, &p[1], sizeof(uint32_t));
+    std::memcpy(&z, &p[2], sizeof(uint32_t));
+    MixHash(h, x);
+    MixHash(h, y);
+    MixHash(h, z);
+  }
+  return h;
+}
+
+std::string ReadExplicitPrototypeKey(HdSceneDelegate *sceneDelegate, const SdfPath &id)
+{
+  auto extract = [](const VtValue &val) -> std::string {
+    if (val.IsHolding<TfToken>()) {
+      return val.UncheckedGet<TfToken>().GetString();
+    }
+    if (val.IsHolding<std::string>()) {
+      return val.UncheckedGet<std::string>();
+    }
+    return std::string();
+  };
+
+  std::string key = extract(sceneDelegate->Get(id, kCyclesPrototypeKeyPrimvar));
+  if (key.empty()) {
+    key = extract(sceneDelegate->Get(id, kCyclesPrimvarPrototypeKeyPrimvar));
+  }
+  return key;
+}
+
+std::string ExtractCanonicalPrototypePath(const SdfPath &id, const SdfPath &instancerId)
+{
+  std::string idStr = id.GetString();
+  const size_t forInstPos = idStr.rfind("/ForInstancer");
+  if (forInstPos != std::string::npos) {
+    idStr.resize(forInstPos);
+  }
+  const std::string marker = "/Prototypes/";
+  const size_t markerPos = idStr.find(marker);
+  if (markerPos != std::string::npos) {
+    return idStr.substr(markerPos);
+  }
+
+  const std::string instStr = instancerId.GetString();
+  if (!instStr.empty() && idStr.rfind(instStr + "/", 0) == 0) {
+    return idStr.substr(instStr.size());
+  }
+
+  return std::string();
+}
 
 bool ReadConstantBoolPrimvar(HdSceneDelegate *sceneDelegate,
                              const SdfPath &id,
@@ -194,6 +310,75 @@ HdDirtyBits HdCyclesGeometry<Base, CyclesBase>::_PropagateDirtyBits(HdDirtyBits 
 }
 
 template<typename Base, typename CyclesBase>
+std::string HdCyclesGeometry<Base, CyclesBase>::ComputeSharedPrototypeKey(
+    HdSceneDelegate *sceneDelegate,
+    const SdfPath &id,
+    const SdfPath &instancerId,
+    const SdfPath &materialId,
+    const Shader *shader) const
+{
+  if (instancerId.IsEmpty()) {
+    return std::string();
+  }
+
+  const std::string explicitKey = ReadExplicitPrototypeKey(sceneDelegate, id);
+  std::string baseKey;
+  if (!explicitKey.empty()) {
+    baseKey = "explicit:" + explicitKey;
+  }
+  else {
+    const std::string canonicalPath = ExtractCanonicalPrototypePath(id, instancerId);
+    if (canonicalPath.empty()) {
+      return std::string();
+    }
+    baseKey = "path:" + canonicalPath;
+  }
+
+  uint64_t sig = 14695981039346656037ULL;
+  bool hasPoints = false;
+  if constexpr (std::is_same_v<Base, HdMesh>) {
+    const HdMeshTopology topo = sceneDelegate->GetMeshTopology(id);
+    MixHash(sig, static_cast<uint64_t>(topo.ComputeHash()));
+    MixHash(sig, static_cast<uint64_t>(topo.GetScheme().Hash()));
+    MixHash(sig, static_cast<uint64_t>(topo.GetOrientation().Hash()));
+    MixHash(sig, HashPoints(sceneDelegate, id, hasPoints));
+    baseKey += "|type=mesh";
+  }
+  else if constexpr (std::is_same_v<Base, HdBasisCurves>) {
+    const HdBasisCurvesTopology topo = sceneDelegate->GetBasisCurvesTopology(id);
+    MixHash(sig, static_cast<uint64_t>(topo.ComputeHash()));
+    MixHash(sig, static_cast<uint64_t>(topo.GetCurveType().Hash()));
+    MixHash(sig, static_cast<uint64_t>(topo.GetCurveBasis().Hash()));
+    MixHash(sig, static_cast<uint64_t>(topo.GetCurveWrap().Hash()));
+    MixHash(sig, HashPoints(sceneDelegate, id, hasPoints));
+    baseKey += "|type=curves";
+  }
+  else if constexpr (std::is_same_v<Base, HdPoints>) {
+    const uint64_t ptsHash = HashPoints(sceneDelegate, id, hasPoints);
+    if (!hasPoints && explicitKey.empty()) {
+      return std::string();
+    }
+    MixHash(sig, ptsHash);
+    baseKey += "|type=points";
+  }
+  else {
+    // Volumes and other prims may reference external files; require explicit opt-in key.
+    if (explicitKey.empty()) {
+      return std::string();
+    }
+    baseKey += "|type=other";
+  }
+
+  char sigBuf[32];
+  std::snprintf(sigBuf, sizeof(sigBuf), "%016llx", static_cast<unsigned long long>(sig));
+  const uintptr_t shaderAddr = reinterpret_cast<uintptr_t>(shader);
+  char shaderBuf[32];
+  std::snprintf(shaderBuf, sizeof(shaderBuf), "%llx", static_cast<unsigned long long>(shaderAddr));
+
+  return baseKey + "|mat=" + materialId.GetString() + "|shader=" + shaderBuf + "|topo=" + sigBuf;
+}
+
+template<typename Base, typename CyclesBase>
 void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                                               HdRenderParam *renderParam,
                                               HdDirtyBits *dirtyBits,
@@ -205,8 +390,6 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     return;
   }
 
-  Initialize(renderParam);
-
 #if PXR_VERSION >= 2102
   Base::_UpdateInstancer(sceneDelegate, dirtyBits);
   HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), Base::GetInstancerId());
@@ -214,27 +397,179 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   Base::_UpdateVisibility(sceneDelegate, dirtyBits);
 
   const SceneLock lock(renderParam);
+  const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
+  const SdfPath &id = Base::GetId();
+  const bool materialDirty = (*dirtyBits & HdChangeTracker::DirtyMaterialId) != 0;
 
-  if (*dirtyBits & HdChangeTracker::DirtyMaterialId) {
+  array<Node *> usedShaders(1);
+  Shader *resolvedShader = lock.scene->default_surface;
+  if (materialDirty) {
 #if HD_API_VERSION >= 37 && PXR_VERSION >= 2105
-    Base::SetMaterialId(sceneDelegate->GetMaterialId(Base::GetId()));
+    Base::SetMaterialId(sceneDelegate->GetMaterialId(id));
 #else
     Base::_SetMaterialId(sceneDelegate->GetRenderIndex().GetChangeTracker(),
-                         sceneDelegate->GetMaterialId(Base::GetId()));
+                         sceneDelegate->GetMaterialId(id));
 #endif
 
     const auto *const material = static_cast<const HdCyclesMaterial *>(
         sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->material,
                                                  Base::GetMaterialId()));
 
-    array<Node *> usedShaders(1);
     if (material && material->GetCyclesShader()) {
       usedShaders[0] = material->GetCyclesShader();
     }
     else {
       usedShaders[0] = lock.scene->default_surface;
     }
+    resolvedShader = static_cast<Shader *>(usedShaders[0]);
+  }
+  else {
+    const auto *const material = static_cast<const HdCyclesMaterial *>(
+        sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->material,
+                                                 Base::GetMaterialId()));
+    if (material && material->GetCyclesShader()) {
+      resolvedShader = material->GetCyclesShader();
+    }
+    usedShaders[0] = resolvedShader;
+  }
 
+  bool forcePopulate = false;
+  const bool instanced = !Base::GetInstancerId().IsEmpty();
+  const bool keyAffectingDirty = !_geom || materialDirty ||
+                                 (*dirtyBits & (HdChangeTracker::DirtyTopology |
+                                                HdChangeTracker::DirtyPoints |
+                                                HdChangeTracker::DirtyPrimvar)) != 0;
+
+  auto initNewGeomLocked = [&]() {
+    if (_geom) {
+      return;
+    }
+    _geom = lock.scene->create_node<CyclesBase>();
+    _geom->name = id.GetString();
+    if (_instances.empty()) {
+      _instances.push_back(lock.scene->create_node<Object>());
+      InitializeInstance(0);
+    }
+    else {
+      for (Object *instance : _instances) {
+        instance->set_geometry(_geom);
+      }
+    }
+    static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
+  };
+
+  if (instanced && keyAffectingDirty) {
+    const std::string candidateKey = ComputeSharedPrototypeKey(
+        sceneDelegate, id, Base::GetInstancerId(), Base::GetMaterialId(), resolvedShader);
+
+    if (!_geom) {
+      if (!candidateKey.empty()) {
+        if (Geometry *existing = HdCyclesInstancer::AcquireSharedPrototype(lock.scene,
+                                                                           candidateKey))
+        {
+          _geom = static_cast<CyclesBase *>(existing);
+          _sharedPrototypeKey = candidateKey;
+          _sharedPrototypeScene = lock.scene;
+          _isSharedPrototype = true;
+          _isSharedPrototypeReused = true;
+
+          _instances.push_back(lock.scene->create_node<Object>());
+          InitializeInstance(0);
+          static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
+
+          LogSharedPrototypeReused(_sharedPrototypeKey,
+                                   id,
+                                   Base::GetInstancerId(),
+                                   HdCyclesInstancer::GetSharedPrototypeCount(lock.scene));
+        }
+        else {
+          initNewGeomLocked();
+          HdCyclesInstancer::RegisterSharedPrototype(lock.scene, candidateKey, _geom);
+          _sharedPrototypeKey = candidateKey;
+          _sharedPrototypeScene = lock.scene;
+          _isSharedPrototype = true;
+          _isSharedPrototypeReused = false;
+        }
+      }
+      else {
+        initNewGeomLocked();
+      }
+    }
+    else if (_isSharedPrototype && candidateKey != _sharedPrototypeKey) {
+      // Material, topology, or explicit prototype key diverged on this prototype.
+      const bool lastRef = HdCyclesInstancer::ReleaseSharedPrototype(
+          _sharedPrototypeScene ? _sharedPrototypeScene : lock.scene,
+          _sharedPrototypeKey,
+          _geom);
+      if (lastRef && !keep_nodes) {
+        lock.scene->delete_node(_geom);
+      }
+      _geom = nullptr;
+      _sharedPrototypeKey.clear();
+      _sharedPrototypeScene = nullptr;
+      _isSharedPrototype = false;
+      _isSharedPrototypeReused = false;
+
+      if (!candidateKey.empty()) {
+        if (Geometry *existing = HdCyclesInstancer::AcquireSharedPrototype(lock.scene,
+                                                                           candidateKey))
+        {
+          _geom = static_cast<CyclesBase *>(existing);
+          _sharedPrototypeKey = candidateKey;
+          _sharedPrototypeScene = lock.scene;
+          _isSharedPrototype = true;
+          _isSharedPrototypeReused = true;
+
+          LogSharedPrototypeReused(_sharedPrototypeKey,
+                                   id,
+                                   Base::GetInstancerId(),
+                                   HdCyclesInstancer::GetSharedPrototypeCount(lock.scene));
+        }
+        else {
+          _geom = lock.scene->create_node<CyclesBase>();
+          _geom->name = id.GetString();
+          HdCyclesInstancer::RegisterSharedPrototype(lock.scene, candidateKey, _geom);
+          _sharedPrototypeKey = candidateKey;
+          _sharedPrototypeScene = lock.scene;
+          _isSharedPrototype = true;
+          _isSharedPrototypeReused = false;
+          forcePopulate = true;
+        }
+      }
+      else {
+        _geom = lock.scene->create_node<CyclesBase>();
+        _geom->name = id.GetString();
+        forcePopulate = true;
+      }
+
+      if (_instances.empty()) {
+        _instances.push_back(lock.scene->create_node<Object>());
+        InitializeInstance(0);
+      }
+      else {
+        for (Object *instance : _instances) {
+          instance->set_geometry(_geom);
+        }
+      }
+      static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
+    }
+  }
+  else if (!_geom) {
+    _geom = lock.scene->create_node<CyclesBase>();
+    _geom->name = id.GetString();
+    if (_instances.empty()) {
+      _instances.push_back(lock.scene->create_node<Object>());
+      InitializeInstance(0);
+    }
+    else {
+      for (Object *instance : _instances) {
+        instance->set_geometry(_geom);
+      }
+    }
+    static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
+  }
+
+  if (materialDirty || forcePopulate) {
     for (size_t shaderIndex = 0; shaderIndex < usedShaders.size(); ++shaderIndex) {
       Shader *shader = static_cast<Shader *>(usedShaders[shaderIndex]);
       shader->tag_used(lock.scene);
@@ -244,7 +579,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                                               shader->get_displacement_method() != DISPLACE_BUMP;
         std::fprintf(stderr,
                      "HDCYCLES_DISPLACEMENT_DIAGNOSTICS prim=%s material=%s geometry_shader_state index=%zu shader=%s has_displacement=%s displacement_method=%s true_displacement_eligible=%s\n",
-                     Base::GetId().GetText(),
+                     id.GetText(),
                      Base::GetMaterialId().GetText(),
                      shaderIndex,
                      shader->name.c_str(),
@@ -253,7 +588,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                      trueDisplacementEligible ? "true" : "false");
         std::fflush(stderr);
         TF_STATUS("HDCYCLES_DISPLACEMENT_DIAGNOSTICS prim=%s material=%s geometry_shader_state index=%zu shader=%s has_displacement=%s displacement_method=%s true_displacement_eligible=%s",
-                  Base::GetId().GetText(),
+                  id.GetText(),
                   Base::GetMaterialId().GetText(),
                   shaderIndex,
                   shader->name.c_str(),
@@ -263,10 +598,11 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
 
-    _geom->set_used_shaders(usedShaders);
+    if (!_isSharedPrototypeReused) {
+      _geom->set_used_shaders(usedShaders);
+    }
   }
 
-  const SdfPath &id = Base::GetId();
   bool cryptomatteAssetDirty = false;
   bool cyclesObjectControlsDirty = false;
 
@@ -665,12 +1001,16 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   // Must happen after material ID update, so that attribute decisions can be made
   // based on it (e.g. check whether an attribute is actually needed)
   bool rebuild = false;
-  Populate(sceneDelegate, renderParam, *dirtyBits, rebuild);
+  if (!_isSharedPrototypeReused) {
+    const HdDirtyBits populateDirtyBits =
+        forcePopulate ? (*dirtyBits | HdChangeTracker::AllDirty) : *dirtyBits;
+    Populate(sceneDelegate, renderParam, populateDirtyBits, rebuild);
 
-  _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
+    _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
 
-  if (_geom->is_modified() || rebuild) {
-    _geom->tag_update(lock.scene, rebuild);
+    if (_geom->is_modified() || rebuild) {
+      _geom->tag_update(lock.scene, rebuild);
+    }
   }
 
   for (Object *instance : _instances) {
@@ -690,12 +1030,26 @@ void HdCyclesGeometry<Base, CyclesBase>::Finalize(HdRenderParam *renderParam)
   const SceneLock lock(renderParam);
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
 
-  if (!keep_nodes) {
-    lock.scene->delete_node(_geom);
+  if (_geom) {
+    bool shouldDeleteGeom = !keep_nodes;
+    if (_isSharedPrototype) {
+      const bool lastRef = HdCyclesInstancer::ReleaseSharedPrototype(
+          _sharedPrototypeScene ? _sharedPrototypeScene : lock.scene,
+          _sharedPrototypeKey,
+          _geom);
+      shouldDeleteGeom = shouldDeleteGeom && lastRef;
+    }
+    if (shouldDeleteGeom) {
+      lock.scene->delete_node(_geom);
+    }
   }
   _geom = nullptr;
+  _sharedPrototypeKey.clear();
+  _sharedPrototypeScene = nullptr;
+  _isSharedPrototype = false;
+  _isSharedPrototypeReused = false;
 
-  if (!keep_nodes) {
+  if (!keep_nodes && !_instances.empty()) {
     lock.scene->delete_nodes(set<Object *>(_instances.begin(), _instances.end()));
   }
   _instances.clear();
@@ -729,7 +1083,7 @@ template<typename Base, typename CyclesBase>
 void HdCyclesGeometry<Base, CyclesBase>::InitializeInstance(int index)
 {
   Object *instance = _instances[index];
-  instance->name = _geom->name;
+  instance->name = Base::GetId().GetString();
   instance->set_asset_name(ustring(_cryptomatteAssetName));
   instance->set_geometry(_geom);
 
@@ -737,7 +1091,7 @@ void HdCyclesGeometry<Base, CyclesBase>::InitializeInstance(int index)
                                     _instances.size() == 1 ? -1.0f : static_cast<float>(index));
 
   instance->set_color(make_float3(0.8f, 0.8f, 0.8f));
-  instance->set_random_id(hash_uint2(hash_string(_geom->name.c_str()), index));
+  instance->set_random_id(hash_uint2(hash_string(instance->name.c_str()), index));
 }
 
 template<typename Base, typename CyclesBase>

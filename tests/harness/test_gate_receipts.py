@@ -10,7 +10,7 @@ from run_all_gates import check_receipt
 
 @pytest.mark.parametrize("gate,count,required", [
     ("gate_1", 12, ["classic_tiled_concave_reopen", "tx_srgb_pixel"]),
-    ("gate_2", 29, [
+    ("gate_2", 33, [
         "analytic_shapes",
         "camera_fisheye_equisolid_stage_scale",
         "vram_texture_budget",
@@ -18,6 +18,10 @@ from run_all_gates import check_receipt
         "light_material_procedural",
         "lpe_karma_syntax",
         "openpbr12_haze_emission",
+        "gltf_pbr_ablation",
+        "vex_principled_ablation",
+        "kma_hair_ablation",
+        "multi_instancer_shared_proto",
     ]),
     ("gate_3", 4, ["viewport_hud_overlay", "windowed_viewport_ipr"]),
 ])

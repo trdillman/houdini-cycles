@@ -81,6 +81,20 @@ bool IsImaketxTool(const std::filesystem::path &exe)
   return stem == "imaketx";
 }
 
+bool IsCopernicusOpPath(const std::string &path_str)
+{
+  if (path_str.size() < 3) {
+    return false;
+  }
+  return ToLowerAscii(path_str.substr(0, 3)) == "op:";
+}
+
+bool IsUdimPattern(const std::string &path_str)
+{
+  const std::string lower = ToLowerAscii(path_str);
+  return lower.find("<udim>") != std::string::npos || lower.find("%04d") != std::string::npos;
+}
+
 }  // namespace
 
 std::filesystem::path GetTxCacheDir()
@@ -190,8 +204,16 @@ TxCacheResult EnsureTxCached(const std::filesystem::path &source_path,
   TxCacheResult result;
   result.resolved_path = source_path;
 
+  const std::string raw = source_path.string();
+  if (IsCopernicusOpPath(raw) || IsUdimPattern(raw)) {
+    return result;
+  }
+
   std::error_code ec;
   const std::string ext = ToLowerAscii(source_path.extension().string());
+  if (ext == ".rat") {
+    return result;
+  }
   if (ext == ".tx") {
     result.used_tx = true;
     result.cache_hit = std::filesystem::is_regular_file(source_path, ec);

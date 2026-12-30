@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pythonPanelDocument>
+  <interface name="cycles_houdini_light_mixer" label="Cycles Light Mixer" icon="Cycles_LightMixer.svg" help_url="">
+    <script><![CDATA[from cycles_houdini import light_mixer
+
+def onCreateInterface():
+    return light_mixer.create_light_mixer_widget()
+]]></script>
+    <includeInPaneTabMenu menu_position="212" create_separator="false"/>
+  </interface>
+</pythonPanelDocument>

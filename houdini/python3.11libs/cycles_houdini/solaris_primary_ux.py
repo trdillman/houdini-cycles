@@ -258,6 +258,34 @@ def open_cycles_diagnostics() -> dict:
     return info
 
 
+def open_light_mixer_panel(panel_name: str = "cycles_houdini_light_mixer") -> dict:
+    """Open or focus the Cycles Light Mixer Python Panel in Solaris."""
+    try:
+        import hou  # type: ignore
+    except ImportError:
+        return {"status": "unavailable", "interface": panel_name, "opened": False, "reason": "hou_not_installed"}
+
+    if not hou.isUIAvailable():
+        return {"status": "unavailable", "interface": panel_name, "opened": False, "reason": "ui_unavailable"}
+
+    try:
+        for tab in hou.ui.paneTabs():
+            if tab.type() == hou.paneTabType.PythonPanel:
+                iface = tab.activeInterface()
+                if iface is not None and iface.name() == panel_name:
+                    tab.setIsCurrentTab()
+                    return {"status": "focused", "interface": panel_name, "opened": True}
+
+        desktop = hou.ui.curDesktop()
+        tab = desktop.createFloatingPaneTab(hou.paneTabType.PythonPanel)
+        iface = hou.pypanel.interfaceByName(panel_name)
+        if iface is not None:
+            tab.setActiveInterface(iface)
+        return {"status": "opened", "interface": panel_name, "opened": True}
+    except Exception as exc:
+        return {"status": "error", "interface": panel_name, "opened": False, "error": str(exc)}
+
+
 def _ensure_cycles_render_settings_parms(node) -> None:
     """Attach Cycles-specific USD RenderSettings spare parameters to a Render Settings LOP."""
     import hou  # type: ignore

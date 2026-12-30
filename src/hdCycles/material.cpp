@@ -107,8 +107,14 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (UsdUVTexture)
     ((NDStandardSurfaceSurfaceShader, "ND_standard_surface_surfaceshader"))
     ((NDOpenPbrSurfaceShader, "ND_open_pbr_surface_surfaceshader"))
+    ((NDGltfPbrSurfaceShader, "ND_gltf_pbr_surfaceshader"))
     ((KmaPrincipledBsdf, "kma_principled_bsdf"))
     ((KmaStandardSurface, "kma_standard_surface"))
+    ((KmaHair, "kma_hair"))
+    ((KmaHairSurface, "kma_hair_surface"))
+    ((VexPrincipled2, "principledshader::2.0"))
+    ((VexClassicShader, "classicshader"))
+    ((VexPrincipled, "vex_principled"))
     ((NDGeomPropValueColor3, "ND_geompropvalue_color3"))
     ((NDGeomPropValueFloat, "ND_geompropvalue_float"))
     ((NDGeomPropValueInteger, "ND_geompropvalue_integer"))
@@ -127,6 +133,7 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (b)
     (result)
     (out)
+    (surface)
     (st)
     (wrapS)
     (wrapT)
@@ -970,6 +977,50 @@ class UsdToCycles {
           {TfToken("emission_weight"), ustring("emission_strength")},
           {CyclesMaterialTokens->out, ustring("BSDF")},
       }};
+  const UsdToCyclesMapping MaterialXGltfPbr = {
+      "principled_bsdf",
+      {
+          {TfToken("base_color"), ustring("base_color")},
+          {TfToken("metallic"), ustring("metallic")},
+          {TfToken("roughness"), ustring("roughness")},
+          {TfToken("ior"), ustring("ior")},
+          {TfToken("emissive"), ustring("emission_color")},
+          {TfToken("emissive_strength"), ustring("emission_strength")},
+          {TfToken("alpha"), ustring("alpha")},
+          {TfToken("iridescence_thickness"), ustring("thin_film_thickness")},
+          {TfToken("iridescence_ior"), ustring("thin_film_ior")},
+          {CyclesMaterialTokens->out, ustring("BSDF")},
+      }};
+  const UsdToCyclesMapping KarmaHairSurface = {
+      "principled_hair_bsdf",
+      {
+          {TfToken("color"), ustring("color")},
+          {TfToken("base_color"), ustring("color")},
+          {TfToken("melanin"), ustring("melanin")},
+          {TfToken("melanin_redness"), ustring("melanin_redness")},
+          {TfToken("tint"), ustring("tint")},
+          {TfToken("roughness"), ustring("roughness")},
+          {TfToken("radial_roughness"), ustring("radial_roughness")},
+          {TfToken("coat"), ustring("coat")},
+          {TfToken("ior"), ustring("ior")},
+          {TfToken("cuticle_angle"), ustring("offset")},
+          {CyclesMaterialTokens->out, ustring("BSDF")},
+      }};
+  const UsdToCyclesMapping VexPrincipledShader = {
+      "principled_bsdf",
+      {
+          {TfToken("basecolor"), ustring("base_color")},
+          {TfToken("metallic"), ustring("metallic")},
+          {TfToken("rough"), ustring("roughness")},
+          {TfToken("ior"), ustring("ior")},
+          {TfToken("coat"), ustring("coat_weight")},
+          {TfToken("coatrough"), ustring("coat_roughness")},
+          {TfToken("emitcolor"), ustring("emission_color")},
+          {TfToken("emitint"), ustring("emission_strength")},
+          {TfToken("opac"), ustring("alpha")},
+          {CyclesMaterialTokens->surface, ustring("BSDF")},
+          {CyclesMaterialTokens->out, ustring("BSDF")},
+      }};
   const UsdToCyclesMapping GeomPropColor3 = {
       "attribute",
       {
@@ -1008,6 +1059,20 @@ class UsdToCycles {
     }
     if (usdNodeType == CyclesMaterialTokens->NDOpenPbrSurfaceShader) {
       return &MaterialXOpenPbrSurface;
+    }
+    if (usdNodeType == CyclesMaterialTokens->NDGltfPbrSurfaceShader) {
+      return &MaterialXGltfPbr;
+    }
+    if (usdNodeType == CyclesMaterialTokens->KmaHair ||
+        usdNodeType == CyclesMaterialTokens->KmaHairSurface)
+    {
+      return &KarmaHairSurface;
+    }
+    if (usdNodeType == CyclesMaterialTokens->VexPrincipled2 ||
+        usdNodeType == CyclesMaterialTokens->VexClassicShader ||
+        usdNodeType == CyclesMaterialTokens->VexPrincipled)
+    {
+      return &VexPrincipledShader;
     }
     if (usdNodeType == CyclesMaterialTokens->NDGeomPropValueColor3) {
       return &GeomPropColor3;
@@ -1951,6 +2016,10 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
                        nodeTypeId.c_str());
           std::fflush(stderr);
         }
+      }
+      else if (cyclesType == "principled_hair_bsdf") {
+        nodeDesc.node = graph->create_node<PrincipledHairBsdfNode>();
+        _nodes.emplace(nodePath, nodeDesc);
       }
       else if (cyclesType == "displacement") {
         nodeDesc.node = graph->create_node<DisplacementNode>();

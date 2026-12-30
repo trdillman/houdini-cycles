@@ -2573,6 +2573,60 @@ print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
             extra_args=["-s", "/Render/rendersettings"],
         )
 
+        # --- Phase 2 (v0.4.0) Causal Checks ---
+        run_ablation(
+            "gltf_pbr_ablation",
+            g2_scenes / "gltf_pbr_metal.usda",
+            g2_scenes / "gltf_pbr_dielectric.usda",
+            min_rms=0.05,
+            extra_args=["-s", "/Render/rendersettings"],
+        )
+        run_ablation(
+            "vex_principled_ablation",
+            g2_scenes / "vex_principled_red.usda",
+            g2_scenes / "vex_principled_blue.usda",
+            min_rms=0.05,
+            extra_args=["-s", "/Render/rendersettings"],
+        )
+        run_ablation(
+            "kma_hair_ablation",
+            g2_scenes / "kma_hair_blonde.usda",
+            g2_scenes / "kma_hair_dark.usda",
+            min_rms=0.05,
+            extra_args=["-s", "/Render/rendersettings"],
+        )
+
+        # multi_instancer_shared_proto: verify cross-PointInstancer prototype reuse
+        mi_exr = out_dir / "multi_instancer_shared_proto.exr"
+        mi_log = out_dir / "multi_instancer_shared_proto.log"
+        mi_env = dict(env)
+        mi_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
+        mi_ok, mi_ms, mi_err = render(
+            g2_scenes / "multi_instancer_shared_proto.usda",
+            mi_exr,
+            mi_env,
+            extra_args=["-s", "/Render/rendersettings"],
+            log_path=mi_log,
+        )
+        mi_stats = oiio_stats(mi_exr) if mi_ok and mi_exr.is_file() else {}
+        mi_max = mi_stats.get("max", [])[:3]
+        mi_log_text = mi_log.read_text(encoding="utf-8", errors="replace") if mi_log.is_file() else ""
+        mi_reused = "HDCYCLES_INSTANCER_DIAG event=shared_prototype_reused" in mi_log_text
+        mi_non_black = len(mi_max) == 3 and max(mi_max) > 0.1
+        mi_pass = mi_ok and mi_non_black and mi_reused
+        checks.append({
+            "name": "multi_instancer_shared_proto",
+            "status": "pass" if mi_pass else "fail",
+            "elapsed_ms": mi_ms,
+            "non_black": mi_non_black,
+            "max_rgb": mi_max,
+            "shared_prototype_reused": mi_reused,
+            "log": str(mi_log),
+            "error": mi_err,
+        })
+        print(f"{'PASS' if mi_pass else 'FAIL'}: multi_instancer_shared_proto "
+              f"non_black={mi_non_black} reused={mi_reused} max={mi_max}")
+
     failed = [c for c in checks if c["status"] != "pass"]
     report = {
         "gate": "gate_2_causal_ablations",

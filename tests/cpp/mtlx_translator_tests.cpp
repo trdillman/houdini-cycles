@@ -174,6 +174,89 @@ int main() {
     CHECK(p1.count("Offset") == 1);
   }
 
+  // 6. Houdini VEX Principled (principledshader::2.0, vex_principled) -> Principled BSDF
+  {
+    SourceShaderNetwork net;
+    net.name = "vex_principled_lookdev";
+    net.nodes = {
+        {"/Mat/VexP2", "principledshader::2.0", {
+            {"basecolor", std::array<float, 3>{0.85f, 0.12f, 0.08f}},
+            {"metallic", 0.35f},
+            {"rough", 0.2f},
+            {"ior", 1.48f},
+            {"coat", 0.6f},
+            {"coatrough", 0.1f},
+            {"emitcolor", std::array<float, 3>{0.1f, 0.2f, 0.9f}},
+            {"emitint", 1.25f},
+            {"opac", 0.9f},
+        }},
+        {"/Mat/VexP", "vex_principled", {
+            {"basecolor", std::array<float, 3>{0.1f, 0.25f, 0.9f}},
+            {"rough", 0.4f},
+        }},
+    };
+    net.surface_terminal_node = "/Mat/VexP2";
+
+    auto res = compile_network_to_cycles(net);
+    CHECK(res.ok);
+    CHECK(res.unsupported_nodes.empty());
+    CHECK(res.graph.surface_node == "/Mat/VexP2");
+    CHECK(res.graph.nodes.size() == 2);
+    CHECK(res.graph.nodes[0].cycles_type == "principled_bsdf");
+    CHECK(res.graph.nodes[1].cycles_type == "principled_bsdf");
+    const auto &p0 = res.graph.nodes[0].params;
+    CHECK(p0.count("Base Color") == 1);
+    CHECK(p0.count("Metallic") == 1);
+    CHECK(std::get<float>(p0.at("Metallic")) == 0.35f);
+    CHECK(p0.count("Roughness") == 1);
+    CHECK(std::get<float>(p0.at("Roughness")) == 0.2f);
+    CHECK(p0.count("IOR") == 1);
+    CHECK(std::get<float>(p0.at("IOR")) == 1.48f);
+    CHECK(p0.count("Coat Weight") == 1);
+    CHECK(std::get<float>(p0.at("Coat Weight")) == 0.6f);
+    CHECK(p0.count("Coat Roughness") == 1);
+    CHECK(std::get<float>(p0.at("Coat Roughness")) == 0.1f);
+    CHECK(p0.count("Emission Color") == 1);
+    CHECK(p0.count("Emission Strength") == 1);
+    CHECK(std::get<float>(p0.at("Emission Strength")) == 1.25f);
+    CHECK(p0.count("Alpha") == 1);
+    CHECK(std::get<float>(p0.at("Alpha")) == 0.9f);
+    const auto &p1 = res.graph.nodes[1].params;
+    CHECK(p1.count("Base Color") == 1);
+    CHECK(p1.count("Roughness") == 1);
+    CHECK(std::get<float>(p1.at("Roughness")) == 0.4f);
+  }
+
+  // 7. Houdini Classic Shader (classicshader) -> Principled BSDF
+  {
+    SourceShaderNetwork net;
+    net.name = "vex_classic_lookdev";
+    net.nodes = {
+        {"/Mat/Classic", "classicshader", {
+            {"basecolor", std::array<float, 3>{0.2f, 0.7f, 0.3f}},
+            {"rough", 0.55f},
+            {"metallic", 0.1f},
+            {"opac", 0.8f},
+        }},
+    };
+    net.surface_terminal_node = "/Mat/Classic";
+
+    auto res = compile_network_to_cycles(net);
+    CHECK(res.ok);
+    CHECK(res.unsupported_nodes.empty());
+    CHECK(res.graph.surface_node == "/Mat/Classic");
+    CHECK(res.graph.nodes.size() == 1);
+    CHECK(res.graph.nodes[0].cycles_type == "principled_bsdf");
+    const auto &params = res.graph.nodes[0].params;
+    CHECK(params.count("Base Color") == 1);
+    CHECK(params.count("Roughness") == 1);
+    CHECK(std::get<float>(params.at("Roughness")) == 0.55f);
+    CHECK(params.count("Metallic") == 1);
+    CHECK(std::get<float>(params.at("Metallic")) == 0.1f);
+    CHECK(params.count("Alpha") == 1);
+    CHECK(std::get<float>(params.at("Alpha")) == 0.8f);
+  }
+
   std::cout << "mtlx_translator_tests: PASS\n";
   return 0;
 }

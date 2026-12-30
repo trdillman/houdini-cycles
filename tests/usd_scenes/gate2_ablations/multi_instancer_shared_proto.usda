@@ -1,0 +1,103 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 28
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0.2, 8.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "SharedInstMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/SharedInstMat/Surf.outputs:out>
+            token outputs:surface.connect = </World/Looks/SharedInstMat/Surf.outputs:out>
+            def Shader "Surf"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/SharedInstMat/GeomCd.outputs:out>
+                float inputs:specular_roughness = 0.45
+                token outputs:out
+            }
+            def Shader "GeomCd"
+            {
+                uniform token info:id = "ND_geompropvalue_color3"
+                string inputs:geomprop = "inst_cd"
+                color3f outputs:out
+            }
+        }
+    }
+
+    def PointInstancer "InstancerA"
+    {
+        int[] protoIndices = [0, 0, 0]
+        point3f[] positions = [(-2.6, -0.9, 0.0), (-1.7, 0.2, -0.3), (-0.9, 1.2, 0.2)]
+        quath[] orientations = [(0.9659, 0.0, 0.2588, 0.0), (0.9239, 0.15, 0.35, 0.0), (0.866, 0.0, 0.5, 0.0)]
+        vec3f[] scales = [(0.9, 0.9, 0.9), (0.75, 0.75, 0.75), (0.65, 0.65, 0.65)]
+        color3f[] primvars:inst_cd = [(0.95, 0.18, 0.12), (0.98, 0.48, 0.10), (0.95, 0.78, 0.15)] (interpolation = "instance")
+        color3f[] primvars:displayColor = [(0.95, 0.18, 0.12), (0.98, 0.48, 0.10), (0.95, 0.78, 0.15)] (interpolation = "instance")
+        rel prototypes = [</World/InstancerA/Prototypes/Cube>]
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (prepend apiSchemas = ["MaterialBindingAPI"])
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+                point3f[] points = [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5)]
+                rel material:binding = </World/Looks/SharedInstMat>
+                uniform token subdivisionScheme = "none"
+            }
+        }
+    }
+
+    def PointInstancer "InstancerB"
+    {
+        int[] protoIndices = [0, 0, 0]
+        point3f[] positions = [(0.9, 1.2, 0.2), (1.7, 0.2, -0.3), (2.6, -0.9, 0.0)]
+        quath[] orientations = [(0.866, 0.0, -0.5, 0.0), (0.9239, -0.15, -0.35, 0.0), (0.9659, 0.0, -0.2588, 0.0)]
+        vec3f[] scales = [(0.65, 0.65, 0.65), (0.75, 0.75, 0.75), (0.9, 0.9, 0.9)]
+        color3f[] primvars:inst_cd = [(0.10, 0.78, 0.95), (0.12, 0.45, 0.98), (0.35, 0.18, 0.92)] (interpolation = "instance")
+        color3f[] primvars:displayColor = [(0.10, 0.78, 0.95), (0.12, 0.45, 0.98), (0.35, 0.18, 0.92)] (interpolation = "instance")
+        rel prototypes = [</World/InstancerB/Prototypes/Cube>]
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (prepend apiSchemas = ["MaterialBindingAPI"])
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 2, 3, 4, 7, 6, 5, 0, 4, 5, 1, 1, 5, 6, 2, 2, 6, 7, 3, 3, 7, 4, 0]
+                point3f[] points = [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5)]
+                rel material:binding = </World/Looks/SharedInstMat>
+                uniform token subdivisionScheme = "none"
+            }
+        }
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 1.8
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "rendersettings"
+    {
+        rel camera = </World/Camera>
+        custom int cycles:samples = 16
+        custom int cycles:max_bounces = 2
+    }
+}

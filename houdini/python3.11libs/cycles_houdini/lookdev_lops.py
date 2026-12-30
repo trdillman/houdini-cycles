@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Pure-Python / hou-compatible USD authoring helpers for Cycles Lookdev LOPs.
+
+Provides Cycles Sun & Sky (Nishita/physical sky + optional height fog box) and
+Cycles World (background color/strength, HDRI texture path, rotation, and world
+volume density) attribute builders and stage authoring helpers.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from cycles_houdini.solaris_authoring import validate_single_usd_prim_path
+
+
+DEFAULT_SUN_SKY_PRIM_PATH = "/lights/cycles_sun_sky"
+DEFAULT_WORLD_PRIM_PATH = "/lights/cycles_world"
+
+
+def _clamp_float(value: Any, low: float | None = None, high: float | None = None, *, label: str) -> float:
+    num = float(value)
+    if not math.isfinite(num):
+        raise ValueError(f"{label} must be a finite number, got {value!r}")
+    if low is not None and num < low:
+        num = low
+    if high is not None and num > high:
+        num = high
+    return num
+
+
+def _normalize_color3(
+    color: Any,
+    *,
+    label: str,
+    low: float = 0.0,
+    high: float | None = None,
+) -> tuple[float, float, float]:
+    if not isinstance(color, (tuple, list)) or len(color) != 3:
+        raise ValueError(f"{label} must be a 3-element RGB sequence, got {color!r}")
+    return (
+        _clamp_float(color[0], low, high, label=f"{label}[0]"),
+        _clamp_float(color[1], low, high, label=f"{label}[1]"),
+        _clamp_float(color[2], low, high, label=f"{label}[2]"),
+    )
+
+
+def _normalize_degrees(value: Any, *, label: str) -> float:
+    num = _clamp_float(value, label=label)
+    wrapped = num % 360.0
+    return 0.0 if wrapped == 360.0 else wrapped
+
+
+def _resolve_usd_type_name(value: Any) -> Any:
+    """Return a pxr.Sdf.ValueTypeNames value when pxr is available, else a string tag."""
+    try:
+        from pxr import Sdf
+    except ImportError:
+        if isinstance(value, bool):
+            return "bool"
+        if isinstance(value, int):
+            return "int"
+        if isinstance(value, float):
+            return "float"
+        if isinstance(value, tuple) and len(value) == 3:
+            return "color3f"
+        return "string"
+
+    if isinstance(value, bool):
+        return Sdf.ValueTypeNames.Bool
+    if isinstance(value, int):
+        return Sdf.ValueTypeNames.Int
+    if isinstance(value, float):
+        return Sdf.ValueTypeNames.Float
+    if isinstance(value, tuple) and len(value) == 3:
+        return Sdf.ValueTypeNames.Color3f
+    return Sdf.ValueTypeNames.String
+
+
+def _author_prim_attrs(prim: Any, attrs: dict[str, Any]) -> None:
+    """Author attributes onto either a real pxr.Usd.Prim or a lightweight mock prim."""
+    for name, value in attrs.items():
+        type_name = _resolve_usd_type_name(value)
+        attr = prim.CreateAttribute(name, type_name)
+        attr.Set(value)
+
+
+def build_sun_sky_usd_attrs(
+    *,
+    elevation: float = 35.0,
+    azimuth: float = 45.0,
+    intensity: float = 1.0,
+    sun_size: float = 0.545,
+    air: float = 1.0,
+    dust: float = 1.0,
+    ozone: float = 1.0,
+    fog_enabled: bool = False,
+    fog_density: float = 0.01,
+    fog_height: float = 20.0,
+    fog_falloff: float = 0.1,
+    fog_color: tuple[float, float, float] = (0.75, 0.82, 0.9),
+) -> dict[str, Any]:
+    """Build clamped USD attribute dictionary for Cycles Nishita Sun & Sky.
+
+    Optional height fog attributes are always included so downstream USD consumers
+    can toggle ``cycles:fog:enabled`` deterministically without missing schema keys.
+    """
+    return {
+        "cycles:sky:model": "nishita",
+        "cycles:sky:elevation": _clamp_float(elevation, -90.0, 90.0, label="elevation"),
+        "cycles:sky:azimuth": _normalize_degrees(azimuth, label="azimuth"),
+        "cycles:sky:intensity": _clamp_float(intensity, 0.0, None, label="intensity"),
+        "cycles:sky:sun_size": _clamp_float(sun_size, 0.0, None, label="sun_size"),
+        "cycles:sky:air": _clamp_float(air, 0.0, 10.0, label="air"),
+        "cycles:sky:dust": _clamp_float(dust, 0.0, 10.0, label="dust"),
+        "cycles:sky:ozone": _clamp_float(ozone, 0.0, 10.0, label="ozone"),
+        "cycles:fog:enabled": bool(fog_enabled),
+        "cycles:fog:density": _clamp_float(fog_density, 0.0, None, label="fog_density"),
+        "cycles:fog:height": _clamp_float(fog_height, 0.0, None, label="fog_height"),
+        "cycles:fog:falloff": _clamp_float(fog_falloff, 0.0, None, label="fog_falloff"),
+        "cycles:fog:color": _normalize_color3(fog_color, label="fog_color", low=0.0, high=1.0),
+    }
+
+
+def apply_cycles_sun_sky(
+    stage: Any,
+    prim_path: str = DEFAULT_SUN_SKY_PRIM_PATH,
+    *,
+    fog_prim_path: str | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Author a Cycles Sun & Sky DomeLight prim (and optional height fog box) on ``stage``."""
+    target_path = validate_single_usd_prim_path(prim_path, label="Sun & Sky prim path")
+    attrs = build_sun_sky_usd_attrs(**kwargs)
+
+    prim = stage.DefinePrim(target_path, "DomeLight")
+    _author_prim_attrs(prim, attrs)
+
+    result: dict[str, Any] = {
+        "prim_path": target_path,
+        "attrs": attrs,
+        "fog_prim_path": None,
+    }
+
+    if attrs["cycles:fog:enabled"]:
+        resolved_fog_path = validate_single_usd_prim_path(
+            fog_prim_path or f"{target_path}_fog",
+            label="Height fog prim path",
+        )
+        fog_prim = stage.DefinePrim(resolved_fog_path, "Cube")
+        fog_attrs = {
+            "cycles:fog:enabled": True,
+            "cycles:fog:density": attrs["cycles:fog:density"],
+            "cycles:fog:height": attrs["cycles:fog:height"],
+            "cycles:fog:falloff": attrs["cycles:fog:falloff"],
+            "cycles:fog:color": attrs["cycles:fog:color"],
+        }
+        _author_prim_attrs(fog_prim, fog_attrs)
+        result["fog_prim_path"] = resolved_fog_path
+
+    return result
+
+
+def build_world_usd_attrs(
+    *,
+    background_color: tuple[float, float, float] = (0.05, 0.05, 0.05),
+    strength: float = 1.0,
+    texture_path: str = "",
+    rotation: float = 0.0,
+    volume_density: float = 0.0,
+) -> dict[str, Any]:
+    """Build clamped USD attribute dictionary for Cycles World environment settings."""
+    return {
+        "cycles:world:background_color": _normalize_color3(
+            background_color,
+            label="background_color",
+            low=0.0,
+            high=None,
+        ),
+        "cycles:world:strength": _clamp_float(strength, 0.0, None, label="strength"),
+        "cycles:world:texture_path": str(texture_path).strip(),
+        "cycles:world:rotation": _normalize_degrees(rotation, label="rotation"),
+        "cycles:world:volume_density": _clamp_float(
+            volume_density,
+            0.0,
+            None,
+            label="volume_density",
+        ),
+    }
+
+
+def apply_cycles_world(
+    stage: Any,
+    prim_path: str = DEFAULT_WORLD_PRIM_PATH,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Author a Cycles World DomeLight prim on ``stage``."""
+    target_path = validate_single_usd_prim_path(prim_path, label="World prim path")
+    attrs = build_world_usd_attrs(**kwargs)
+
+    prim = stage.DefinePrim(target_path, "DomeLight")
+    _author_prim_attrs(prim, attrs)
+
+    return {
+        "prim_path": target_path,
+        "attrs": attrs,
+    }

@@ -36,7 +36,10 @@ std::string map_node_type(const std::string &src_type, bool *supported) {
       lower == "mtlxgltf_pbr" ||
       starts_with(lower, "nd_gltf_pbr") ||
       lower == "kma_principled_bsdf" ||
-      lower == "kma_standard_surface") {
+      lower == "kma_standard_surface" ||
+      lower == "principledshader::2.0" ||
+      lower == "classicshader" ||
+      lower == "vex_principled") {
     return "principled_bsdf";
   }
 
@@ -105,15 +108,15 @@ std::string map_input_socket(const std::string &cycles_type, const std::string &
   if (cycles_type == "principled_bsdf") {
     if (lower == "diffusecolor" || lower == "base_color" || lower == "basecolor") return "Base Color";
     if (lower == "metallic" || lower == "metalness" || lower == "base_metalness") return "Metallic";
-    if (lower == "roughness" || lower == "specular_roughness") return "Roughness";
+    if (lower == "rough" || lower == "roughness" || lower == "specular_roughness") return "Roughness";
     if (lower == "ior" || lower == "specular_ior") return "IOR";
     if (lower == "specular" || lower == "specular_weight") return "Specular IOR Level";
     if (lower == "specular_color") return "Specular Tint";
-    if (lower == "opacity" || lower == "geometry_opacity" || lower == "alpha") return "Alpha";
+    if (lower == "opac" || lower == "opacity" || lower == "geometry_opacity" || lower == "alpha") return "Alpha";
     if (lower == "transmission" || lower == "transmission_weight") return "Transmission Weight";
     if (lower == "coat" || lower == "coat_weight" || lower == "clearcoat" ||
         lower == "specular_haze") return "Coat Weight";
-    if (lower == "coat_roughness" || lower == "clearcoatroughness" ||
+    if (lower == "coatrough" || lower == "coat_roughness" || lower == "clearcoatroughness" ||
         lower == "clearcoat_roughness" || lower == "specular_haze_spread") return "Coat Roughness";
     if (lower == "coat_ior") return "Coat IOR";
     if (lower == "coat_tint" || lower == "coat_color") return "Coat Tint";
@@ -125,10 +128,10 @@ std::string map_input_socket(const std::string &cycles_type, const std::string &
     if (lower == "thin_film_weight" || lower == "thin_film_thickness" ||
         lower == "iridescence" || lower == "iridescence_thickness") return "Thin Film Thickness";
     if (lower == "thin_film_ior" || lower == "iridescence_ior") return "Thin Film IOR";
-    if (lower == "emissivecolor" || lower == "emission_color" || lower == "emissive") {
+    if (lower == "emitcolor" || lower == "emissivecolor" || lower == "emission_color" || lower == "emissive") {
       return "Emission Color";
     }
-    if (lower == "emission" || lower == "emission_luminance" ||
+    if (lower == "emitint" || lower == "emission" || lower == "emission_luminance" ||
         lower == "emission_strength" || lower == "emission_weight" ||
         lower == "emissive_strength") return "Emission Strength";
     if (lower == "normal" || lower == "geometry_normal") return "Normal";

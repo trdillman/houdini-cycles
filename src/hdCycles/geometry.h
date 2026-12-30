@@ -61,7 +61,17 @@ template<typename Base, typename CyclesBase> class HdCyclesGeometry : public Bas
 
   void InitializeInstance(const int index);
 
+  std::string ComputeSharedPrototypeKey(PXR_NS::HdSceneDelegate *sceneDelegate,
+                                        const PXR_NS::SdfPath &id,
+                                        const PXR_NS::SdfPath &instancerId,
+                                        const PXR_NS::SdfPath &materialId,
+                                        const CCL_NS::Shader *shader) const;
+
   PXR_NS::GfMatrix4d _geomTransform;
+  std::string _sharedPrototypeKey;
+  const CCL_NS::Scene *_sharedPrototypeScene = nullptr;
+  bool _isSharedPrototype = false;
+  bool _isSharedPrototypeReused = false;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

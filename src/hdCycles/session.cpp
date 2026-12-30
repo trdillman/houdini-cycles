@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "session.h"
+#include "instancer.h"
 #include "material.h"
 #include "output_driver.h"
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
@@ -509,6 +510,9 @@ HdCyclesSession::HdCyclesSession(const SessionParams &params,
 HdCyclesSession::~HdCyclesSession()
 {
   if (_ownCyclesSession) {
+    if (session && session->scene) {
+      HdCyclesInstancer::ClearSharedPrototypesForScene(session->scene.get());
+    }
     delete session;
   }
 }

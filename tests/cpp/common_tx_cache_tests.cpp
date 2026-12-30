@@ -73,6 +73,43 @@ int main()
   const auto tx_res = cycles_houdini::EnsureTxCached(existing_tx, "", false);
   Expect(tx_res.used_tx && tx_res.cache_hit, "Existing .tx returns used_tx and cache_hit");
 
+  // Live Copernicus op: path pass-through (never hits disk or maketx)
+  const fs::path cop_op_path("op:/obj/cop2net1/OUT");
+  const auto op_res = cycles_houdini::EnsureTxCached(cop_op_path, "sRGB", true);
+  Expect(!op_res.used_tx, "Copernicus op: path does not claim used_tx");
+  Expect(!op_res.cache_hit, "Copernicus op: path does not claim cache_hit");
+  Expect(op_res.resolved_path == cop_op_path, "Copernicus op: path returned unchanged");
+  Expect(op_res.error.empty(), "Copernicus op: path reports no error");
+  Expect(op_res.tool_used.empty(), "Copernicus op: path does not invoke maketx/imaketx");
+
+  // UDIM pattern pass-through (<UDIM>, <udim>, %04d)
+  for (const char *pattern : {
+           "textures/albedo.<UDIM>.exr",
+           "textures/roughness.<udim>.png",
+           "textures/normal.%04d.tif",
+       })
+  {
+    const fs::path udim_path(pattern);
+    const auto udim_res = cycles_houdini::EnsureTxCached(udim_path, "sRGB", true);
+    Expect(!udim_res.used_tx, "UDIM pattern does not claim used_tx");
+    Expect(!udim_res.cache_hit, "UDIM pattern does not claim cache_hit");
+    Expect(udim_res.resolved_path == udim_path, "UDIM pattern returned unchanged");
+    Expect(udim_res.error.empty(), "UDIM pattern reports no error");
+    Expect(udim_res.tool_used.empty(), "UDIM pattern does not invoke maketx/imaketx");
+  }
+
+  // Houdini .rat pass-through (case-insensitive)
+  for (const char *rat_name : {"env.rat", "HDR_SKY.RAT"}) {
+    const fs::path rat_path = tmp_root / rat_name;
+    WriteBytes(rat_path, "rat-placeholder");
+    const auto rat_res = cycles_houdini::EnsureTxCached(rat_path, "sRGB", true);
+    Expect(!rat_res.used_tx, ".rat file does not claim used_tx");
+    Expect(!rat_res.cache_hit, ".rat file does not claim cache_hit");
+    Expect(rat_res.resolved_path == rat_path, ".rat file returned unchanged");
+    Expect(rat_res.error.empty(), ".rat file reports no error");
+    Expect(rat_res.tool_used.empty(), ".rat file does not invoke maketx/imaketx");
+  }
+
   // Pre-populated cache hit
   WriteBytes(resolved, "cached-tx-payload");
   const auto hit_res = cycles_houdini::EnsureTxCached(src, "sRGB", false);
