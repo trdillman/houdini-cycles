@@ -2515,7 +2515,7 @@ def Scope "Render"
 
         # lpe_karma_syntax: verify all 4 Karma LPE / lightgroup subimages non-zero and distinct
         lpe_exr = out_dir / "lpe_diffuse_vs_glossy.exr"
-        lpe_ok, lpe_ms, lpe_err = render(g2_scenes / "lpe_diffuse_vs_glossy.usda", lpe_exr, env, extra_args=["-s", "/Render/rendersettings"])
+        lpe_ok, lpe_ms, lpe_err = render(g2_scenes / "lpe_diffuse_vs_glossy.usda", lpe_exr, env, use_gpu=False, extra_args=["-s", "/Render/rendersettings"])
         lpe_subimages = {}
         lpe_pair_rms = {}
         if lpe_ok and lpe_exr.is_file():
