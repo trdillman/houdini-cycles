@@ -365,7 +365,11 @@ def parse_macos_metal_memory_mb(text: str) -> float | None:
 
 
 def query_macos_metal_mb(pids: set[int]) -> float | None:
-    """Best-effort macOS Metal memory query via ioreg."""
+    """Best-effort macOS Metal memory query via ioreg.
+
+    Note: ``ioreg -c IOAccelerator`` reports accelerator-wide memory rather
+    than per-PID memory; ``pids`` is retained for API symmetry with Windows/Linux.
+    """
     try:
         proc = subprocess.run(
             ["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"],

@@ -419,7 +419,10 @@ def _collect_stage_binaries(stage_root: Path) -> list[Path]:
     if dlls:
         return dlls
     if sys.platform.startswith("linux"):
-        return sorted(p for p in stage_root.rglob("*") if p.is_file() and (".so" in p.name.lower()))
+        return sorted(
+            p for p in stage_root.rglob("*")
+            if p.is_file() and re.search(r"\.so(\.|$)", p.name.lower())
+        )
     if sys.platform == "darwin":
         return sorted(stage_root.rglob("*.dylib"))
     return dlls

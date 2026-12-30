@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -124,9 +125,10 @@ def _detect_gpu_name() -> str:
     return "Unknown GPU"
 
 
-def _make_render_env(package_dir: Path | None, temp_prefs: Path) -> dict[str, str]:
+def _make_render_env(package_dir: Path | None, temp_prefs: Path, device: str = "OPTIX") -> dict[str, str]:
     env = os.environ.copy()
     env["HOUDINI_USER_PREF_DIR"] = str(temp_prefs)
+    env["CYCLES_DEVICE"] = device
     if package_dir is not None and package_dir.exists():
         # Point HOUDINI_PACKAGE_DIR at the directory containing cycles.json if present.
         if (package_dir / "cycles.json").is_file():
@@ -184,6 +186,29 @@ def _build_hoiiotool_cmd(
     ]
 
 
+def _probe_png_stats(hoiiotool_exe: str, png_path: Path, env: dict[str, str]) -> tuple[list[float], list[float]]:
+    proc = subprocess.run(
+        [hoiiotool_exe, "--stats", str(png_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    text = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    avg_rgb: list[float] = []
+    max_rgb: list[float] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("Stats Avg:"):
+            nums = re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", s.split(":", 1)[1])
+            avg_rgb = [float(x) for x in nums[:3]]
+        elif s.startswith("Stats Max:"):
+            nums = re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", s.split(":", 1)[1])
+            max_rgb = [float(x) for x in nums[:3]]
+    return avg_rgb, max_rgb
+
+
 def _render_one_scene(
     scene: GalleryScene,
     *,
@@ -228,11 +253,14 @@ def _render_one_scene(
 
     husk_cmd = _build_husk_cmd(husk_exe, renderer, use_gpu, width, height, scene, scene_path, out_exr)
     oiio_cmd = _build_hoiiotool_cmd(hoiiotool_exe, out_exr, out_png, ocio_config, ocio_display, ocio_view)
+    display_exr = Path("gallery/exr") / out_exr.name
+    display_husk = _build_husk_cmd(husk_exe, renderer, use_gpu, width, height, scene, scene_path, display_exr)
+    display_oiio = _build_hoiiotool_cmd(hoiiotool_exe, display_exr, Path("gallery") / out_png.name, ocio_config, ocio_display, ocio_view)
     result["husk_cmd"] = " ".join(
-        f'"{a}"' if " " in a else a for a in _relativize_cmd(husk_cmd)
+        f'"{a}"' if " " in a else a for a in _relativize_cmd(display_husk)
     )
     result["oiio_cmd"] = " ".join(
-        f'"{a}"' if " " in a else a for a in _relativize_cmd(oiio_cmd)
+        f'"{a}"' if " " in a else a for a in _relativize_cmd(display_oiio)
     )
 
     peak_dedicated = 0.0
@@ -317,6 +345,14 @@ def _render_one_scene(
         result["error"] = f"hoiiotool exited {oiio_proc.returncode}: {tail}"
         return result
 
+    avg_rgb, max_rgb = _probe_png_stats(hoiiotool_exe, out_png, env)
+    result["avg_rgb"] = avg_rgb
+    result["max_rgb"] = max_rgb
+    if len(avg_rgb) < 3 or len(max_rgb) < 3 or max(max_rgb) <= 10.0 or (sum(avg_rgb) / 3.0) <= 0.5:
+        result["status"] = "blank_fail"
+        result["error"] = f"Output PNG failed non-black check: avg_rgb={avg_rgb}, max_rgb={max_rgb}"
+        return result
+
     result["status"] = "pass"
     return result
 
@@ -340,6 +376,7 @@ def write_benchmarks_md(
     width: int,
     height: int,
     renderer: str,
+    device: str,
     use_gpu: bool,
     gpu_name: str,
     ocio_display: str,
@@ -347,7 +384,7 @@ def write_benchmarks_md(
     vram_available: bool,
 ) -> None:
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    device_label = f"{gpu_name} (`--gpu`)" if use_gpu else "CPU"
+    device_label = f"{gpu_name} (`CYCLES_DEVICE={device}`{', `--gpu`' if use_gpu else ''})"
     vram_note = (
         "Peak dedicated VRAM measured per `husk` PID tree via Windows PDH (`tests/e2e_viewport/vram_tracker.py`, 250 ms polling)."
         if vram_available
@@ -362,12 +399,13 @@ def write_benchmarks_md(
         f"- **Device:** {device_label}",
         f"- **Renderer:** `husk --renderer {renderer}`",
         f"- **Resolution:** `{width}x{height}` (8-bit sRGB PNG via `hoiiotool`, OCIO `{ocio_display}` / `{ocio_view}`)",
+        f"- **Non-Black Guard:** Every render must pass `max(RGB) > 10` and `mean(RGB) > 0.5` (0–255 scale).",
         f"- **VRAM Methodology:** {vram_note}",
         "",
         "## Measured Results",
         "",
-        "| Image | Feature | Scene | Status | Elapsed (s) | Peak VRAM (MB) |",
-        "| --- | --- | --- | --- | ---: | ---: |",
+        "| Image | Feature | Scene | Status | Elapsed (s) | Peak VRAM (MB) | Avg RGB | Max RGB |",
+        "| --- | --- | --- | --- | ---: | ---: | --- | --- |",
     ]
 
     for item in results:
@@ -375,9 +413,11 @@ def write_benchmarks_md(
         status = item["status"].upper()
         elapsed = f"{item['elapsed_s']:.3f}" if item["elapsed_s"] is not None else "n/a"
         vram = f"{item['peak_vram_mb']:.2f}" if item["peak_vram_mb"] is not None else "n/a"
+        avg_s = ", ".join(f"{v:.1f}" for v in item.get("avg_rgb", [])) or "n/a"
+        max_s = ", ".join(f"{v:.0f}" for v in item.get("max_rgb", [])) or "n/a"
         img_link = f"[`{scene.output_png}`]({scene.output_png})"
         lines.append(
-            f"| {img_link} | {scene.title} | `{scene.scene_rel}` | {status} | {elapsed} | {vram} |"
+            f"| {img_link} | {scene.title} | `{scene.scene_rel}` | {status} | {elapsed} | {vram} | {avg_s} | {max_s} |"
         )
 
     lines.extend([
@@ -423,12 +463,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--husk", default=DEFAULT_HUSK)
     parser.add_argument("--hoiiotool", default=DEFAULT_HOIIOTOOL)
     parser.add_argument("--renderer", default="HdCyclesPlugin", help="Hydra renderer name passed to `husk --renderer`.")
-    parser.add_argument("--no-gpu", action="store_true", help="Omit --gpu when invoking husk.")
+    parser.add_argument("--device", default="OPTIX", help="Value for CYCLES_DEVICE (default: OPTIX).")
+    parser.add_argument("--husk-gpu-flag", action="store_true", help="Pass --gpu to husk (default off so OutputDriver writes full EXR pixels).")
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--ocio-config", default=DEFAULT_OCIO_CONFIG)
     parser.add_argument("--ocio-display", default="sRGB - Display")
-    parser.add_argument("--ocio-view", default="Un-tone-mapped")
+    parser.add_argument("--ocio-view", default="ACES 1.0 - SDR Video")
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "gallery")
     parser.add_argument("--benchmarks-md", type=Path, default=REPO_ROOT / "gallery" / "BENCHMARKS.md")
     parser.add_argument("--keep-exr", action="store_true", help="Keep intermediate EXRs under <out-dir>/exr.")
@@ -440,18 +481,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     husk_exe = _resolve_tool(args.husk, "husk")
     hoiiotool_exe = _resolve_tool(args.hoiiotool, "hoiiotool")
-    use_gpu = not args.no_gpu
+    use_gpu = bool(args.husk_gpu_flag)
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
     vram_sampler = _load_vram_sampler()
-    gpu_name = _detect_gpu_name() if use_gpu else "CPU"
+    gpu_name = _detect_gpu_name() if args.device.upper() != "CPU" else "CPU"
 
     with tempfile.TemporaryDirectory(prefix="hc_gallery_") as td:
         tmp_path = Path(td)
         exr_dir = (out_dir / "exr") if args.keep_exr else (tmp_path / "exr")
         exr_dir.mkdir(parents=True, exist_ok=True)
-        env = _make_render_env(args.package_dir, tmp_path / "prefs")
+        env = _make_render_env(args.package_dir, tmp_path / "prefs", device=args.device)
 
         results: list[dict] = []
         for scene in GALLERY_SCENES:
@@ -486,6 +527,7 @@ def main(argv: list[str] | None = None) -> int:
         width=args.width,
         height=args.height,
         renderer=args.renderer,
+        device=args.device,
         use_gpu=use_gpu,
         gpu_name=gpu_name,
         ocio_display=args.ocio_display,
