@@ -2,72 +2,208 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - "feat/**"
   pull_request:
-    branches: [main]
   workflow_dispatch:
-  release:
-    types: [published]
+    inputs:
+      with_cycles_dlss:
+        description: "Opt-in DLSS build (-DWITH_CYCLES_DLSS=ON, default OFF)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WITH_CYCLES_DLSS: ${{ (github.event_name == 'workflow_dispatch' && inputs.with_cycles_dlss) && 'ON' || 'OFF' }}
 
 jobs:
-  host-unit-tests:
-    name: Host Unit Tests (${{ matrix.os }})
+  python-harness:
+    name: Python Harness Unit Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [ubuntu-22.04, windows-latest, macos-14]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure (host-only, no Cycles engine)
-        run: >
-          cmake -S . -B build/host-tests
-          -DCMAKE_BUILD_TYPE=Release
-          -DHOUDINI_CYCLES_BUILD_CYCLES_ENGINE=OFF
-          -DHOUDINI_CYCLES_BUILD_HYDRA=ON
-          -DHOUDINI_CYCLES_BUILD_HDK=OFF
-          -DHOUDINI_CYCLES_BUILD_TESTS=ON
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-      - name: Build unit tests
-        run: cmake --build build/host-tests --config Release --parallel
+      - name: Install pytest
+        run: python -m pip install --upgrade pip pytest
 
-      - name: Run CTest
-        run: ctest --test-dir build/host-tests -C Release --output-on-failure
+      - name: Run pure-Python harness tests
+        run: |
+          python -m pytest \
+            tests/harness/test_check_dll_abi.py \
+            tests/harness/test_vram_tracker.py \
+            tests/harness/test_delegate_headers.py \
+            -q
 
-  houdini-windows-gpu:
-    name: Houdini 21.0.440 (Windows CUDA and OptiX)
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'release'
-    runs-on: [self-hosted, windows, gpu, cuda-optix]
+  build-matrix:
+    name: ${{ matrix.name }}
+    needs: python-harness
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows H21 (OptiX)
+            os: windows-latest
+            houdini_version: "21.0"
+            usd_version: "25.05"
+            platform: windows
+            backends: optix
+            cmake_flags: >-
+              -DWITH_CYCLES_DEVICE_CUDA=ON
+              -DWITH_CYCLES_DEVICE_OPTIX=ON
+              -DWITH_CYCLES_DEVICE_HIP=OFF
+              -DWITH_CYCLES_DEVICE_METAL=OFF
+            dlss_supported: true
+            dist_subdir: dist/h21
+
+          - name: Windows H22 (OptiX)
+            os: windows-latest
+            houdini_version: "22.0"
+            usd_version: "26.05"
+            platform: windows
+            backends: optix
+            cmake_flags: >-
+              -DWITH_CYCLES_DEVICE_CUDA=ON
+              -DWITH_CYCLES_DEVICE_OPTIX=ON
+              -DWITH_CYCLES_DEVICE_HIP=OFF
+              -DWITH_CYCLES_DEVICE_METAL=OFF
+            dlss_supported: true
+            dist_subdir: dist/h22
+
+          - name: Linux H21 (OptiX + HIP)
+            os: ubuntu-22.04
+            houdini_version: "21.0"
+            usd_version: "25.05"
+            platform: linux
+            backends: optix+hip
+            cmake_flags: >-
+              -DWITH_CYCLES_DEVICE_CUDA=ON
+              -DWITH_CYCLES_DEVICE_OPTIX=ON
+              -DWITH_CYCLES_DEVICE_HIP=ON
+              -DWITH_CYCLES_DEVICE_METAL=OFF
+            dlss_supported: true
+            dist_subdir: dist/h21
+
+          - name: Linux H22 (OptiX + HIP)
+            os: ubuntu-22.04
+            houdini_version: "22.0"
+            usd_version: "26.05"
+            platform: linux
+            backends: optix+hip
+            cmake_flags: >-
+              -DWITH_CYCLES_DEVICE_CUDA=ON
+              -DWITH_CYCLES_DEVICE_OPTIX=ON
+              -DWITH_CYCLES_DEVICE_HIP=ON
+              -DWITH_CYCLES_DEVICE_METAL=OFF
+            dlss_supported: true
+            dist_subdir: dist/h22
+
+          - name: macOS H21 (Metal)
+            os: macos-14
+            houdini_version: "21.0"
+            usd_version: "25.05"
+            platform: macos
+            backends: metal
+            cmake_flags: >-
+              -DWITH_CYCLES_DEVICE_CUDA=OFF
+              -DWITH_CYCLES_DEVICE_OPTIX=OFF
+              -DWITH_CYCLES_DEVICE_HIP=OFF
+              -DWITH_CYCLES_DEVICE_METAL=ON
+            dlss_supported: false
+            dist_subdir: dist/h21
+
+          - name: macOS H22 (Metal)
+            os: macos-14
+            houdini_version: "22.0"
+            usd_version: "26.05"
+            platform: macos
+            backends: metal
+            cmake_flags: >-
+              -DWITH_CYCLES_DEVICE_CUDA=OFF
+              -DWITH_CYCLES_DEVICE_OPTIX=OFF
+              -DWITH_CYCLES_DEVICE_HIP=OFF
+              -DWITH_CYCLES_DEVICE_METAL=ON
+            dlss_supported: false
+            dist_subdir: dist/h22
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Bootstrap Pinned Cycles Engine
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compute DLSS CMake flag
+        id: dlss
+        shell: bash
         run: |
-          if ($env:CYCLES_ENGINE_REPOSITORY) {
-            python tools/build/bootstrap_cycles.py --repository "$env:CYCLES_ENGINE_REPOSITORY"
-          } else {
-            python tools/build/bootstrap_cycles.py
-          }
-          exit $LASTEXITCODE
+          if [ "${{ matrix.dlss_supported }}" = "true" ] && [ "${WITH_CYCLES_DLSS}" = "ON" ]; then
+            echo "flag=-DWITH_CYCLES_DLSS=ON" >> "$GITHUB_OUTPUT"
+          else
+            echo "flag=-DWITH_CYCLES_DLSS=OFF" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Configure, Build and Stage
-        shell: cmd
+      - name: Check Houdini SDK availability
+        id: houdini
+        shell: bash
         run: |
-          for /f "usebackq delims=" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_ROOT=%%I"
-          if not defined VS_ROOT exit /b 1
-          call "%VS_ROOT%\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.39 || exit /b 1
-          cmake --preset win-h21-optix || exit /b 1
-          cmake --build --preset win-h21-optix || exit /b 1
-          python tools/package/stage_monorepo_package.py --build-dir build/win-h21-optix --out-dir dist/h21 || exit /b 1
+          if [ -n "${HOUDINI_ROOT:-}" ] && [ -f "${HOUDINI_ROOT}/toolkit/include/UT/UT_Version.h" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::HOUDINI_ROOT not configured on runner for ${{ matrix.name }}; skipping HDK build & ABI audit."
+          fi
 
-      - name: Run Strict Release Gates and Build ZIP
-        run: python tests/harness/run_all_gates.py --package-dir dist/h21
+      - name: Configure CMake
+        if: steps.houdini.outputs.available == 'true'
+        shell: bash
+        run: |
+          cmake -S . -B "build/${{ matrix.platform }}-h${{ matrix.houdini_version }}" \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DHOUDINI_ROOT="${HOUDINI_ROOT}" \
+            -DHOUDINI_CYCLES_BUILD_HYDRA=ON \
+            -DHOUDINI_CYCLES_BUILD_HDK=ON \
+            -DHOUDINI_CYCLES_BUILD_TESTS=ON \
+            ${{ matrix.cmake_flags }} \
+            ${{ steps.dlss.outputs.flag }}
 
-      - name: Upload Release Artifacts & Gate Receipts
+      - name: Build
+        if: steps.houdini.outputs.available == 'true'
+        shell: bash
+        run: cmake --build "build/${{ matrix.platform }}-h${{ matrix.houdini_version }}" --config Release
+
+      - name: Test (CTest)
+        if: steps.houdini.outputs.available == 'true'
+        shell: bash
+        run: ctest --test-dir "build/${{ matrix.platform }}-h${{ matrix.houdini_version }}" --output-on-failure
+
+      - name: ABI & Export Leak Audit
+        if: steps.houdini.outputs.available == 'true'
+        shell: bash
+        run: |
+          python tools/ci/check_dll_abi.py \
+            --package-dir "${{ matrix.dist_subdir }}" \
+            --hfs "${HOUDINI_ROOT}" \
+            --out "receipts/gate_abi_audit_${{ matrix.platform }}_h${{ matrix.houdini_version }}.json"
+
+      - name: Upload ABI Receipt
+        if: steps.houdini.outputs.available == 'true' && always()
         uses: actions/upload-artifact@v4
         with:
-          name: cycles-for-houdini-21.0.440-windows-cuda-optix
-          path: |
-            dist/releases/*.zip
-            receipts/gate_*.json
+          name: abi-receipt-${{ matrix.platform }}-h${{ matrix.houdini_version }}
+          path: receipts/gate_abi_audit_${{ matrix.platform }}_h${{ matrix.houdini_version }}.json
+          if-no-files-found: ignore

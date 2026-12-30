@@ -19,6 +19,7 @@ struct ViewportHudState {
   uint64_t memory_bytes = 0;
   uint64_t tx_cache_hits = 0;
   uint64_t tx_cache_misses = 0;
+  std::string active_aov;
 };
 
 inline constexpr int kViewportHudInset = 12;

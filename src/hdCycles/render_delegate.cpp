@@ -511,8 +511,15 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   // Cycles' tiled render path assembles on disk instead of writing Hydra output tiles.
   params.use_auto_tile = false;
   params.use_resolution_divider = false;
+  params.pixel_size = 1;
 
   HdRenderSettingsMap::const_iterator it;
+
+  it = settings.find(TfToken("cycles:viewport:pixel_size"));
+  if (it != settings.end()) {
+    params.pixel_size = std::min(
+        std::max(1, VtValue::Cast<int>(it->second).GetWithDefault(1)), 4);
+  }
 
   // Pull all setting that contribute to device creation first
   it = settings.find(HdCyclesRenderSettingsTokens->threads);
@@ -1472,6 +1479,7 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Out-of-Core Request (Legacy)", TfToken("cycles:out_of_core"), VtValue(true)});
   descriptors.push_back({"Use OSL Shading System", TfToken("cycles:use_osl"), VtValue(scene->params.shadingsystem == SHADINGSYSTEM_OSL)});
   descriptors.push_back({"Viewport HUD", TfToken("cycles:hud:enabled"), VtValue(true)});
+  descriptors.push_back({"Viewport Pixel Size", TfToken("cycles:viewport:pixel_size"), VtValue(1)});
 
   return descriptors;
 }
@@ -1643,6 +1651,14 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       const bool hudOn = VtValue::Cast<bool>(value).GetWithDefault(true);
       _renderParam->SetViewportHudEnabled(hudOn);
     }
+    else if (keyString == "cycles:viewport:pixel_size") {
+      const int pixelSize = std::min(
+          std::max(1, VtValue::Cast<int>(value).GetWithDefault(session->params.pixel_size)), 4);
+      if (session->params.pixel_size != pixelSize) {
+        session->params.pixel_size = pixelSize;
+        ++_settingsVersion;
+      }
+    }
     else if (keyString == "cycles:denoiser") {
       std::string mode = VtValue::Cast<std::string>(value).GetWithDefault(std::string("OPTIX"));
       if (value.IsHolding<TfToken>()) {
@@ -1774,6 +1790,9 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
   }
   if (key == TfToken("cycles:hud:enabled")) {
     return VtValue(_renderParam->IsViewportHudEnabled());
+  }
+  if (key == TfToken("cycles:viewport:pixel_size")) {
+    return VtValue(session->params.pixel_size);
   }
 
   const std::string &keyString = key.GetString();

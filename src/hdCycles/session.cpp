@@ -641,6 +641,10 @@ ViewportHudState HdCyclesSession::GetViewportHudState() const
   state.memory_bytes = atomic_fetch_and_add_z(&session->stats.mem_used, 0);
   state.tx_cache_hits = GetHdCyclesTxCacheHits();
   state.tx_cache_misses = GetHdCyclesTxCacheMisses();
+  {
+    const CCL_NS::thread_scoped_lock lock(_displayAovBindingMutex);
+    state.active_aov = _displayAovBinding.aovName.GetString();
+  }
   return state;
 }
 

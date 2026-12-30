@@ -81,7 +81,11 @@ std::vector<std::string> FormatViewportHudLines(const ViewportHudState &state,
     return lines;
   }
 
-  lines.emplace_back("Cycles | " + state.backend);
+  std::string header = "Cycles | " + state.backend;
+  if (!state.active_aov.empty() && state.active_aov != "color") {
+    header += " | AOV: " + state.active_aov;
+  }
+  lines.push_back(std::move(header));
   char buffer[128];
   std::snprintf(buffer, sizeof(buffer), "Sample %d/%d | %d%% | %.1fs",
                 state.sample, state.max_samples, GetViewportHudPercent(state), state.elapsed_s);

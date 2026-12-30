@@ -27,4 +27,5 @@ graft/
 *.png
 !tests/usd_scenes/**/*.png
 !docs/images/*.png
+!gallery/*.png
 houdini/otls/backup/

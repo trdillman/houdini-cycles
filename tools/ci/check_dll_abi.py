@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -85,6 +86,17 @@ FIRST_PARTY_DLLS = {
     "cycles_houdini_rop.dll",
 }
 
+FIRST_PARTY_BASENAMES = {
+    "hdcycles",
+    "libhdcycles",
+    "hdcyclesdiscovery",
+    "libhdcyclesdiscovery",
+    "sdrcycles",
+    "libsdrcycles",
+    "cycles_houdini_rop",
+    "libcycles_houdini_rop",
+}
+
 FORBIDDEN_EXPORT_SUBSTRINGS = (
     "OIIO",
     "CyclesOIIO",
@@ -104,9 +116,27 @@ SYSTEM_DLLS = {
     "winmm.dll", "wintrust.dll", "ws2_32.dll", "d3d11.dll", "dxgi.dll",
 }
 
+_BINARY_EXTS_BY_PLATFORM = {
+    "windows": (".dll",),
+    "linux": (".so",),
+    "macos": (".dylib",),
+}
+
+
+def _basename(name: str) -> str:
+    return name.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _is_first_party_binary(path: Path) -> bool:
+    low = path.name.lower()
+    if low in FIRST_PARTY_DLLS:
+        return True
+    stem = low.split(".", 1)[0]
+    return stem in FIRST_PARTY_BASENAMES
+
 
 def is_allowed_hfs_import(name: str) -> bool:
-    low = name.lower()
+    low = _basename(name).lower()
     return (
         low in ALLOWED_HFS_EXACT
         or low in SYSTEM_DLLS
@@ -115,16 +145,143 @@ def is_allowed_hfs_import(name: str) -> bool:
 
 
 def is_forbidden_runtime_import(name: str) -> bool:
-    low = name.lower()
-    return (low.startswith("sycl") and low.endswith(".dll")) or low == "embree4.dll"
+    low = _basename(name).lower()
+    # Windows
+    if (low.startswith("sycl") and low.endswith(".dll")) or low == "embree4.dll":
+        return True
+    # Linux (e.g. libsycl.so, libsycl.so.7, libembree4.so, libembree4.so.4)
+    if (low.startswith("libsycl") or low.startswith("sycl")) and (".so" in low):
+        return True
+    if low.startswith("libembree4.so") or low == "embree4.so":
+        return True
+    # macOS (e.g. libsycl.dylib, libsycl.7.dylib, libembree4.dylib)
+    if (low.startswith("libsycl") or low.startswith("sycl")) and low.endswith(".dylib"):
+        return True
+    if low.startswith("libembree4") and low.endswith(".dylib"):
+        return True
+    return False
 
 
 def match_forbidden_embree_export(name: str) -> str | None:
-    if name.startswith("rtc") or name.startswith("?rtc"):
+    if name.startswith("rtc") or name.startswith("?rtc") or name.startswith("_rtc"):
         return "rtc*"
     if "embree" in name.lower():
         return "embree"
     return None
+
+
+def parse_dumpbin_imports(text: str) -> list[str]:
+    """Parse DLL names imported from `dumpbin /dependents` output."""
+    imports: list[str] = []
+    in_deps = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.lower().startswith("image has the following dependencies"):
+            in_deps = True
+            continue
+        if in_deps:
+            if line.lower().startswith("summary"):
+                break
+            if line.lower().endswith(".dll"):
+                imports.append(line)
+    return imports
+
+
+def parse_dumpbin_exports(text: str) -> list[str]:
+    """Parse exported symbol names from `dumpbin /exports` output."""
+    exports: list[str] = []
+    in_table = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not in_table:
+            if re.match(r"^ordinal\s+hint\s+RVA\s+name$", line, re.IGNORECASE):
+                in_table = True
+            continue
+        if not line:
+            continue
+        if line.lower().startswith("summary"):
+            break
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].isdigit():
+            name = parts[3]
+            if name != "[NONAME]":
+                exports.append(name)
+    return exports
+
+
+def parse_ldd_output(text: str) -> list[str]:
+    """Parse shared library names from Linux `ldd` output."""
+    imports: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("linux-vdso"):
+            continue
+        if "=>" in line:
+            lhs = line.split("=>", 1)[0].strip()
+            if lhs:
+                imports.append(_basename(lhs))
+        else:
+            token = line.split()[0]
+            if ".so" in token and "ld-linux" not in token:
+                imports.append(_basename(token))
+    return imports
+
+
+def parse_readelf_needed(text: str) -> list[str]:
+    """Parse DT_NEEDED entries from Linux `readelf -d` output."""
+    needed: list[str] = []
+    pattern = re.compile(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]")
+    for raw in text.splitlines():
+        m = pattern.search(raw)
+        if m:
+            needed.append(_basename(m.group(1).strip()))
+    return needed
+
+
+def parse_nm_exports(text: str, strip_leading_underscore: bool = False) -> list[str]:
+    """Parse defined global/weak exported symbols from `nm` output."""
+    exports: list[str] = []
+    # Matches: [optional hex addr] <type letter> <symbol>
+    pattern = re.compile(r"^(?:[0-9a-fA-F]+\s+)?([A-Za-z])\s+(\S+)")
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = pattern.match(line)
+        if not m:
+            continue
+        sym_type, sym_name = m.group(1), m.group(2)
+        # Skip undefined ('U'/'u'/'w' without definition) and local lowercase symbols.
+        if sym_type in ("U", "u") or (sym_type.islower() and sym_type not in ("w", "v")):
+            continue
+        # Strip version suffix like foo@@GLIBC_2.2.5
+        if "@" in sym_name:
+            sym_name = sym_name.split("@", 1)[0]
+        if strip_leading_underscore and sym_name.startswith("_"):
+            sym_name = sym_name[1:]
+        if sym_name:
+            exports.append(sym_name)
+    return exports
+
+
+def parse_otool_imports(text: str) -> list[str]:
+    """Parse linked dylib basenames from macOS `otool -L` output."""
+    imports: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.endswith(":"):
+            continue
+        path_part = line.split(" (", 1)[0].strip()
+        if path_part:
+            imports.append(_basename(path_part))
+    return imports
+
+
+def parse_macos_nm_exports(text: str) -> list[str]:
+    """Parse exported symbols from macOS `nm -gU` output."""
+    return parse_nm_exports(text, strip_leading_underscore=True)
 
 
 def _rva_to_offset(rva: int, sections: list[tuple[int, int, int, int]]) -> int | None:
@@ -215,14 +372,79 @@ def get_git_head(repo_root: Path) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else "unknown"
 
 
+def parse_elf_imports_and_exports(path: Path) -> tuple[list[str], list[str]]:
+    """Inspect a Linux ELF .so via readelf/ldd and nm."""
+    imports: list[str] = []
+    exports: list[str] = []
+    readelf = subprocess.run(["readelf", "-d", str(path)], capture_output=True, text=True, check=False)
+    if readelf.returncode == 0:
+        imports = parse_readelf_needed(readelf.stdout)
+    else:
+        ldd = subprocess.run(["ldd", str(path)], capture_output=True, text=True, check=False)
+        if ldd.returncode == 0:
+            imports = parse_ldd_output(ldd.stdout)
+    nm = subprocess.run(["nm", "-D", "--defined-only", str(path)], capture_output=True, text=True, check=False)
+    if nm.returncode == 0:
+        exports = parse_nm_exports(nm.stdout, strip_leading_underscore=False)
+    return imports, exports
+
+
+def parse_macho_imports_and_exports(path: Path) -> tuple[list[str], list[str]]:
+    """Inspect a macOS Mach-O .dylib via otool and nm."""
+    imports: list[str] = []
+    exports: list[str] = []
+    otool = subprocess.run(["otool", "-L", str(path)], capture_output=True, text=True, check=False)
+    if otool.returncode == 0:
+        imports = parse_otool_imports(otool.stdout)
+    nm = subprocess.run(["nm", "-gU", str(path)], capture_output=True, text=True, check=False)
+    if nm.returncode == 0:
+        exports = parse_macos_nm_exports(nm.stdout)
+    return imports, exports
+
+
+def parse_binary_imports_and_exports(path: Path) -> tuple[list[str], list[str]]:
+    """Dispatch binary import/export parsing by extension."""
+    low = path.name.lower()
+    if low.endswith(".dll"):
+        return parse_pe_imports_and_exports(path)
+    if ".so" in low:
+        return parse_elf_imports_and_exports(path)
+    if low.endswith(".dylib"):
+        return parse_macho_imports_and_exports(path)
+    return [], []
+
+
+def _collect_stage_binaries(stage_root: Path) -> list[Path]:
+    dlls = sorted(stage_root.rglob("*.dll"))
+    if dlls:
+        return dlls
+    if sys.platform.startswith("linux"):
+        return sorted(p for p in stage_root.rglob("*") if p.is_file() and (".so" in p.name.lower()))
+    if sys.platform == "darwin":
+        return sorted(stage_root.rglob("*.dylib"))
+    return dlls
+
+
+def _collect_hfs_binaries(hfs_dir: Path) -> set[str]:
+    names: set[str] = set()
+    for subdir, pattern in (("bin", "*.dll"), ("dsolib", "*.so*"), ("Libraries", "*.dylib")):
+        d = hfs_dir / subdir
+        if d.is_dir():
+            for p in d.glob(pattern):
+                names.add(p.name.lower())
+    return names
+
+
 def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
     hfs_bin = hfs_dir / "bin"
     hfs_dlls = {p.name.lower() for p in hfs_bin.glob("*.dll")} if hfs_bin.is_dir() else set()
+    if not hfs_dlls:
+        hfs_dlls = _collect_hfs_binaries(hfs_dir)
 
     stage_root = package_dir / "cycles" / "runtime_stage"
     if not stage_root.is_dir():
         stage_root = package_dir
-    dlls = sorted(stage_root.rglob("*.dll"))
+    dlls = _collect_stage_binaries(stage_root)
 
     scanned: list[dict] = []
     forbidden_collisions: list[dict] = []
@@ -231,8 +453,8 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
 
     for dll in dlls:
         rel = str(dll.relative_to(package_dir)).replace("\\", "/")
-        imports, exports = parse_pe_imports_and_exports(dll)
-        is_first_party = dll.name.lower() in FIRST_PARTY_DLLS
+        imports, exports = parse_binary_imports_and_exports(dll)
+        is_first_party = _is_first_party_binary(dll)
         bad_imps = []
         bad_rt_imps = []
         for imp in imports:
