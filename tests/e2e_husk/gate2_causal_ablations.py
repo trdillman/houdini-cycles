@@ -2480,9 +2480,9 @@ def Scope "Render"
         ll_ok0, ll_ms0, ll_err0 = render(g2_scenes / "light_link_off.usda", ll_off_exr, env, extra_args=["-s", "/Render/rendersettings"])
         ll_ok1, ll_ms1, ll_err1 = render(g2_scenes / "light_link_on.usda", ll_on_exr, env, extra_args=["-s", "/Render/rendersettings"])
         ll_diff = oiio_diff_metrics(ll_on_exr, ll_off_exr, out_dir / "light_link_diff.exr") if (ll_ok0 and ll_ok1) else {"rms_error": 0.0}
-        ll_left_on = oiio_stats(ll_on_exr, cut="160x180+0+0") if ll_ok1 else {}
-        ll_right_on = oiio_stats(ll_on_exr, cut="160x180+160+0") if ll_ok1 else {}
-        ll_right_off = oiio_stats(ll_off_exr, cut="160x180+160+0") if ll_ok0 else {}
+        ll_left_on = oiio_stats(ll_on_exr, cut="80x90+0+0") if ll_ok1 else {}
+        ll_right_on = oiio_stats(ll_on_exr, cut="80x90+80+0") if ll_ok1 else {}
+        ll_right_off = oiio_stats(ll_off_exr, cut="80x90+80+0") if ll_ok0 else {}
         ll_left_mean_on = sum(ll_left_on.get("mean", [0.0])[:3]) / 3.0 if ll_left_on.get("mean") else 0.0
         ll_right_mean_on = sum(ll_right_on.get("mean", [0.0])[:3]) / 3.0 if ll_right_on.get("mean") else 1.0
         ll_right_mean_off = sum(ll_right_off.get("mean", [0.0])[:3]) / 3.0 if ll_right_off.get("mean") else 0.0
@@ -2541,7 +2541,8 @@ if "lpe_key_lg" in arrs and "lpe_fill_lg" in arrs:
     pairs["key_vs_fill_lg"] = _rms(arrs["lpe_key_lg"], arrs["lpe_fill_lg"])
 print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
 """
-            lpe_proc = subprocess.run([str(hython), "-c", py_lpe], capture_output=True, text=True, timeout=60, check=False)
+            hython_exe = Path(HUSK_EXE).parent / "hython.exe"
+            lpe_proc = subprocess.run([str(hython_exe), "-c", py_lpe], capture_output=True, text=True, timeout=60, check=False)
             if lpe_proc.returncode == 0 and lpe_proc.stdout.strip():
                 lpe_data = json.loads(lpe_proc.stdout.strip().splitlines()[-1])
                 lpe_subimages = lpe_data.get("subimages", {})
