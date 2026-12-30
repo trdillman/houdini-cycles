@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from cycles_houdini.package_paths import houdini_root
 from typing import Any, Iterable
 import webbrowser
 
@@ -125,7 +127,7 @@ def open_cycles_help(page: str) -> Path:
         filename = _CYCLES_HELP_PAGES[page]
     except KeyError as exc:
         raise ValueError(f"Unknown Cycles help page: {page}") from exc
-    path = Path(__file__).resolve().parents[3] / "help" / "cycles" / filename
+    path = houdini_root() / "help" / "cycles" / filename
     if not path.is_file():
         raise RuntimeError(f"Cycles help page is missing from the package: {path}")
     webbrowser.open(path.as_uri())

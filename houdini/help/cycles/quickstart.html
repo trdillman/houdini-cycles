@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cycles for Houdini — Quick Start</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav><a href="index.html">User Guide</a><a href="quickstart.html">Quick Start</a><a href="reference.html">Reference</a><a href="known-limitations.html">Known Limitations</a></nav>
+  <p class="eyebrow">Houdini 21.0.440 direct workflow</p>
+  <h1>Cycles quick start</h1>
+  <h2>The galleries</h2>
+  <p>Three ready-made scenes share one studio stage, each opening as a writable copy from <strong>Cycles &gt; Help &amp; Learning</strong> or the Cycles shelf:</p>
+  <ul>
+    <li><strong>Open Guided Studio</strong>: meshes and surface materials (the shader balls below).</li>
+    <li><strong>Open Smoke &amp; Fire Gallery</strong>: a Pyro Solver fire, a Pyro Solver smoke plume, a Cloud SOP cloud and a VDB modelled from a mesh. The Pyro solvers render straight from their output in the Material Creator's <strong>Pyro Fire</strong> and <strong>Pyro Smoke</strong> presets, the cloud in its <strong>Cloud</strong> preset, and motion blur is on.</li>
+    <li><strong>Open Particles &amp; Points Gallery</strong>: a POP fountain whose speed picks one of two materials per point, a POP wind swarm, a Vellum grain pile and a point-cloud scan. Every point renders as a sphere of radius <code>pscale</code>.</li>
+  </ul>
+  <p>The gallery simulations are ordinary Houdini networks and cook live from frame 1 to frame 48 when the scene opens, so the first viewport frame takes a few seconds. Pyro output needs no conversion: Houdini volumes and VDBs render as they are, with any field names. See <a href="reference.html#volumes">Smoke, fire and clouds</a>.</p>
+  <h2>The Guided Studio</h2>
+  <p>Choose <strong>Cycles &gt; Help &amp; Learning &gt; Open Guided Studio</strong> for a ready-made shader-ball studio: five balls in gold, clear-coat paint, glass, subsurface jade and a procedural node graph, on a curved cyclorama lit by a softbox key, a warm rim light and a studio HDRI dome. Its <code>/obj</code> network reads as numbered steps: <strong>1 Render</strong> (select Cycles Render Setup and press Cycles Viewport On / Off), <strong>2 Camera &amp; Lights</strong> (Light Placer and Focus Picker), <strong>3 Objects</strong>, <strong>4 Materials</strong> in <code>/mat</code>, and <strong>5 Final Render</strong> from the Setup's AOVs and Output tabs. It opens as a writable copy; save it under your own name.</p>
+  <h2>Direct Cycles in eight steps</h2>
+  <ol>
+    <li>Choose <strong>Cycles &gt; Help &amp; Learning &gt; Open Guided Studio</strong>, or start from a blank scene with <strong>Cycles &gt; Create Cycles Render Setup</strong> (also under <strong>Render &gt; Create Render Nodes &gt; Cycles Render Setup</strong>). Houdini creates one linked product: <code>cycles::render_setup::3.0</code> in <code>/obj</code>, <code>cycles::render_target::2.0</code> in <code>/mat</code>, and <code>cycles::rop::2.0</code> in <code>/out</code>.</li>
+    <li>Build or edit geometry in <code>/obj</code> with ordinary SOP nodes. Select an OBJ-level object and use <strong>Add Cycles OBJ Properties</strong> when you need object render controls.</li>
+    <li>Choose <strong>Cycles &gt; Materials &gt; Create Cycles Material...</strong>, create the native material in <code>/mat</code>, and assign it to the object. Enter its Cycles Material Builder to edit color, roughness, textures, and shader nodes as ordinary Houdini values.</li>
+    <li>Use normal camera, light, and environment objects in <code>/obj</code>. Select <strong>Cycles Render Setup</strong> and choose the render camera on its <strong>Camera</strong> tab. Its collapsed <strong>Advanced</strong> section links the source objects, lights, environment, material, and output ROP. Its <strong>Cycles</strong> tab links the Render Target, where samples, AOVs and output live.</li>
+    <li>On the Render Setup <strong>Cycles</strong> tab, choose CUDA or OptiX and one of the devices discovered by the loaded Cycles DSO. An unavailable explicit GPU reports an error instead of silently falling back.</li>
+    <li>Choose <strong>Cycles &gt; Open IPR</strong> to activate the Cycles desktop and start or reuse direct viewport rendering. The <strong>Cycles IPR</strong> pane clearly reports whether Cycles is active and exposes Start/Stop, Pause/Resume, Restart, GPU API, AOV, samples, bounce limits, DOF, focus distance, and aperture. Change geometry, a material, the camera, or a light and confirm the viewport updates.</li>
+    <li>On the Render Setup <strong>Quality</strong>, <strong>Image</strong>, and <strong>AOVs</strong> tabs, choose final-render settings; they write through to the linked <code>cycles::render_target::2.0</code>. Set the EXR path and compression on the <strong>Output</strong> tab, then press <strong>Render Current Frame</strong> or <strong>Render Frame Range</strong>. On <code>/out/cycles_direct_render</code>, choose the frame range and use Houdini's normal render controls for final output.</li>
+    <li>Use <strong>Save As</strong>, close Houdini, and reopen your saved copy. Confirm the OBJ setup, SOP geometry, MAT materials, Render Target, output driver, camera, lights, device choice, AOV, and EXR path persist.</li>
+  </ol>
+  <h2>Fast recovery</h2>
+  <div class="callout warn"><strong>GPU unavailable:</strong> choose a discovered CUDA or OptiX device, then confirm the requested and active GPU values match.</div>
+  <div class="callout"><strong>Viewport stalled:</strong> stop once from the Cycles IPR pane, read its status badge, and restart only after a requested device change. Do not repeatedly relaunch IPR.</div>
+  <div class="callout"><strong>Nothing visible:</strong> confirm the camera frames the objects, at least one light has non-zero intensity, and the direct Scene Viewer IPR is running.</div>
+  <div class="callout"><strong>Material not applied:</strong> inspect the material assignment on the OBJ object, the material node in <code>/mat</code>, and the Render Setup connection to its Render Target.</div>
+</body>
+</html>

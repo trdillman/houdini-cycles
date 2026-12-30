@@ -9,6 +9,8 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+
+from cycles_houdini.package_paths import houdini_root
 import shutil
 import tempfile
 import uuid
@@ -996,23 +998,23 @@ def open_ipr_panel(*, hou_module: Any | None = None) -> Any:
 
 def structural_studio_path() -> Path:
     """Return the immutable packaged direct structural-studio scene."""
-    return Path(__file__).resolve().parents[3] / "scenes" / "cycles_structural_studio.hip"
+    return houdini_root() / "scenes" / "cycles_structural_studio.hip"
 
 
 def smoke_fire_gallery_path() -> Path:
     """Return the immutable packaged Smoke, Fire & VDB gallery scene."""
-    return Path(__file__).resolve().parents[3] / "scenes" / "cycles_smoke_fire_gallery.hip"
+    return houdini_root() / "scenes" / "cycles_smoke_fire_gallery.hip"
 
 
 def particles_points_gallery_path() -> Path:
     """Return the immutable packaged Particles & Points gallery scene."""
-    return Path(__file__).resolve().parents[3] / "scenes" / "cycles_particles_points_gallery.hip"
+    return houdini_root() / "scenes" / "cycles_particles_points_gallery.hip"
 
 
 def solaris_structural_studio_path() -> Path:
     """Return the immutable packaged Solaris compatibility studio scene."""
     return (
-        Path(__file__).resolve().parents[3]
+        houdini_root()
         / "scenes"
         / "cycles_solaris_structural_studio.hip"
     )

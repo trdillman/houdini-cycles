@@ -1,0 +1,35 @@
+fullscreen   -1
+playbarshown 1
+playbar      -1
+shelf        -1
+menubar      -1
+statusbar    -1
+radial menu set main
+root {
+    split 0.72 H {
+        split 0.70 V {
+            tabs 0 1 {
+                pane panetab1 -a 1 -l 10 -H /obj/ -T OBJ -m sceneview
+            }
+            tabs 0 1 {
+                pane panetab2 -a 1 -l 10 -H /obj/ -T OBJ -m neteditor
+            }
+        }
+        split 0.58 V {
+            tabs 0 1 {
+                pane panetab3 -a 1 -l 10 -H /obj/ -T OBJ -m parmeditor
+            }
+            tabs 0 1 {
+                pane panetab4 -a 1 -l 10 -H /obj/ -T OBJ -m pythonpanel
+            }
+        }
+    }
+}
+shelfdock -o 1 -l icon_and_text -G "1.0" add cycles_houdini
+viewerstow -x open -b open -l open -m hide -c hide -d open Cycles.panetab1.world
+vieweroption -a 2 Cycles.panetab1.world
+viewlayout -s 1 Cycles.panetab1.world
+viewtype -t perspective Cycles.panetab1.world.`vpname("Cycles.panetab1.world",1)`
+parmeditor -T 0.25 -w 0 panetab3
+networkeditor -p '{\n    "showchilddep":"1",\n    "showdep":"0",\n    "showtree":"0",\n    "showtypesidebar":"0",\n    "showparmdialog":"0",\n    "showmenu":"1",\n    "overviewmode":"2"\n}\n' panetab2
+pythonpanel -s on -t off -n cycles_houdini_ipr panetab4

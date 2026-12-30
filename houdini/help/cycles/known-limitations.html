@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cycles for Houdini — Known Limitations</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav><a href="index.html">User Guide</a><a href="quickstart.html">Quick Start</a><a href="reference.html">Reference</a><a href="known-limitations.html">Known Limitations</a></nav>
+  <p class="eyebrow">Production Alpha boundary</p>
+  <h1>Known limitations</h1>
+  <ul>
+    <li>The current package target is the direct OBJ/SOP/MAT/OUT workflow on Windows x64 with Houdini 21.0.440. Other Houdini builds and operating systems require separate qualification.</li>
+    <li>The direct Render Setup currently exposes renderer-discovered CUDA and OptiX devices. CPU rendering remains a separately labelled compatibility capability until it is qualified through the direct product path.</li>
+    <li>The native Cycles material family is intentionally bounded; it is not the full Blender shader catalog. Portable USD Preview and approved MaterialX workflows remain separate compatibility paths.</li>
+    <li>Direct IPR render regions are entered numerically on Render Setup under <strong>Advanced</strong>. A drag-to-select Scene Viewer marquee is not part of the currently qualified direct workflow.</li>
+    <li>Solaris, Hydra, USD, and <code>husk</code> integrations are explicitly labelled compatibility workflows; they do not qualify or replace the direct Production Alpha path.</li>
+    <li>An explicitly selected unavailable CUDA or OptiX device is an error. Silent CPU fallback is not accepted.</li>
+    <li>Deep EXR, distributed/network rendering, broad arbitrary OSL graphs, and mature out-of-core behavior are outside the current Alpha boundary.</li>
+    <li>Renderer-reported device identity proves selection; operating-system GPU percentages alone are not sufficient proof of render ownership or viewport responsiveness.</li>
+  </ul>
+  <div class="callout warn"><strong>Release boundary:</strong> a passing focused workflow does not establish broad Production Alpha parity. Use the package version's accepted evidence and current release notes for claim scope.</div>
+</body>
+</html>

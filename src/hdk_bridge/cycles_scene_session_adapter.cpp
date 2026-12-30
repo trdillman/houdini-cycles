@@ -2920,6 +2920,15 @@ IprUpdateResult NativeCyclesSceneSessionAdapter::apply_ipr_scene_update(
         rebuild_scene_lights(impl_->ipr_session_->scene.get(), snapshot);
       }
       configure_camera(impl_->ipr_session_->scene.get(), snapshot.camera, impl_->ipr_render_);
+      if (direct_ipr_trace_enabled()) {
+        char details[256];
+        std::snprintf(details, sizeof(details),
+                      "frame=%g ortho_width=%g geometry=%d materials=%d lights=%d",
+                      double(snapshot.frame),
+                      2.0 * impl_->ipr_session_->scene->camera->get_viewplane_right(),
+                      int(geometry_changed || materials_changed), int(materials_changed), int(lights_changed));
+        emit_direct_ipr_trace({0, 0, "content_applied", details});
+      }
       impl_->ipr_session_->scene->scene_updated_while_loading_kernels = true;
     }
     impl_->ipr_session_->reset(impl_->ipr_params_, buffer_params(impl_->ipr_render_));

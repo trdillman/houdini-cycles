@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+
+from cycles_houdini.package_paths import houdini_root
 import re
 from typing import Any
 
@@ -378,7 +380,7 @@ def toggle_preview_from_context(
 
 
 def package_hda_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "otls" / HDA_FILE_NAME
+    return houdini_root() / "otls" / HDA_FILE_NAME
 
 
 def _eval(node: Any, name: str, default: Any = "") -> Any:

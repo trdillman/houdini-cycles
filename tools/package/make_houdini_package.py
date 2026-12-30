@@ -36,7 +36,8 @@ DLL_PATH_CANDIDATES = (
     ("PATH", ("bin",)),
     ("PATH", ()),
 )
-ARTIST_TOOLS_SOURCE = Path(__file__).resolve().parents[2] / "tools" / "houdini" / "artist_tools"
+ARTIST_TOOLS_SOURCE = Path(__file__).resolve().parents[2] / "houdini"
+SHADER_RESOURCES = ARTIST_TOOLS_SOURCE.parent / "src" / "hdCycles" / "resources"
 DEPENDENCY_FAMILY_DLLS = {
     ("OpenImageIO", "bin"): ("OpenImageIO.dll", "OpenImageIO_Util.dll"),
     ("openexr", "bin"): ("OpenEXR.dll", "OpenEXRCore.dll", "OpenEXRUtil.dll", "Iex.dll", "IlmThread.dll"),
@@ -624,15 +625,17 @@ def rewrite_usd_renderers_config(hpath_root: Path, install_root: Path, hydra_roo
 
 def validate_artist_tools_shader_catalog(artist_tools_root: Path) -> dict[str, object]:
     """Fail closed when catalog, annotations, manifest, and HDA do not agree."""
-    python_root = artist_tools_root / "scripts" / "python"
+    source_layout = artist_tools_root == ARTIST_TOOLS_SOURCE
+    python_root = artist_tools_root / ("python3.11libs" if source_layout else "scripts/python")
+    resources = SHADER_RESOURCES if source_layout else artist_tools_root / "config"
     if str(python_root) not in sys.path:
         sys.path.insert(0, str(python_root))
     try:
         from cycles_houdini import node_catalog
 
-        catalog = node_catalog.load_catalog(artist_tools_root / "config" / "cycles_node_catalog.json")
+        catalog = node_catalog.load_catalog(resources / "cycles_node_catalog.json")
         node_catalog.load_ui_annotations(
-            catalog, artist_tools_root / "config" / "cycles_node_ui_annotations.json"
+            catalog, resources / "cycles_node_ui_annotations.json"
         )
         manifest = node_catalog.validate_hda_manifest(
             catalog,
@@ -662,12 +665,19 @@ def install_artist_tools_payload(install_root: Path, hydra_root: Path | None) ->
         missing_ok=True
     )
     (hpath_root / "config" / "Menus" / "OPmenu.xml").unlink(missing_ok=True)
+    # The legacy descriptor publishes scripts/python. Keep one source tree
+    # and adapt the on-disk layout only at this packaging boundary.
+    ignore = shutil.ignore_patterns("backup", "__pycache__", "*.pyc", "*.pyo")
     shutil.copytree(
         ARTIST_TOOLS_SOURCE,
         hpath_root,
         dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("backup", "__pycache__", "*.pyc", "*.pyo"),
+        ignore=shutil.ignore_patterns("packages", "python3.11libs", "backup", "__pycache__", "*.pyc", "*.pyo"),
     )
+    shutil.copytree(ARTIST_TOOLS_SOURCE / "python3.11libs", hpath_root / "scripts" / "python",
+                    dirs_exist_ok=True, ignore=ignore)
+    for name in ("cycles_node_catalog.json", "cycles_node_ui_annotations.json"):
+        shutil.copy2(SHADER_RESOURCES / name, hpath_root / "config" / name)
     validate_artist_tools_shader_catalog(hpath_root)
     if hydra_root is None:
         (hpath_root / "UsdRenderers.json").unlink(missing_ok=True)

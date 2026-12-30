@@ -124,7 +124,12 @@ class NodeCatalog:
 
 
 def _discovery_resources() -> Path:
-    root = Path(__file__).resolve().parents[3]
+    from cycles_houdini.package_paths import houdini_root
+
+    hpath = houdini_root()
+    if (hpath / "config" / "cycles_node_catalog.json").is_file():
+        return hpath / "config"
+    root = hpath.parent
     staged = root / "hdCycles" / "hdCyclesDiscovery" / "resources"
     return staged if staged.is_dir() else root / "src" / "hdCycles" / "resources"
 

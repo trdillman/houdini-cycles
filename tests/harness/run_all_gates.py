@@ -91,7 +91,8 @@ def check_receipt(name: str, data: dict, head: str) -> bool:
             "osl_discovered_identifier",
             "composition_volume_cryptomatte",
         }),
-        "gate_3": (4, {"viewport_hud_overlay", "windowed_viewport_ipr"}),
+        "gate_3": (8, {"live_aperture_reset", "live_shutter_edit", "live_depth_only_restore",
+                      "live_classic_timeline", "viewport_hud_overlay", "windowed_viewport_ipr"}),
     }[name]
     return (len(checks) >= minimum and required <= names and len(names) == len(checks) and all(names)
             and data.get("skipped_count") == 0 and all(c.get("status") == "pass" for c in checks))

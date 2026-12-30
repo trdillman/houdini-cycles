@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cycles for Houdini — User Guide</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav><a href="index.html">User Guide</a><a href="quickstart.html">Quick Start</a><a href="reference.html">Reference</a><a href="known-limitations.html">Known Limitations</a></nav>
+  <p class="eyebrow">Cycles for Houdini</p>
+  <h1>Renderer workflow guide</h1>
+  <p class="lead">Use one direct OBJ/SOP/MAT Cycles Render Setup as the visible product entry point. It links ordinary Houdini geometry, cameras, lights, a native Cycles Render Target, and the final Cycles output ROP without requiring Solaris.</p>
+  <div class="grid">
+    <section class="card"><h2>Start rendering</h2><p>Choose <strong>Cycles &gt; Create Cycles Render Setup</strong>, then <strong>Cycles &gt; Open IPR</strong>. The Cycles IPR pane starts or reuses direct viewport rendering and exposes the active GPU, AOV, samples, bounce limits, DOF, focus, and aperture in one place.</p></section>
+    <section class="card"><h2>Build materials</h2><p>Use <strong>Cycles Material Creator</strong> to name, create, assign, and navigate to materials. <strong>Cycles Material Builder</strong> exposes the bounded native node family; <strong>Cycles Quick Material</strong> brings the same workflow to SOP geometry.</p></section>
+    <section class="card"><h2>Light and frame</h2><p>Use ordinary Houdini camera and light objects. Render Setup owns their connections and camera settings; render settings and AOVs live on its Render Target.</p></section>
+    <section class="card"><h2>Deliver images</h2><p>Set the EXR path and compression on <strong>Cycles Render Target &gt; Output</strong>, then press <strong>Cycles Render Setup &gt; Cycles</strong> <strong>Render Current Frame</strong> or <strong>Render Frame Range</strong>. Use <code>cycles::rop::2.0</code> only for frame range and Houdini's normal final-render execution.</p></section>
+  </div>
+  <h2>Primary entry points</h2>
+  <ul>
+    <li><strong>Render &gt; Create Render Nodes &gt; Cycles Render Setup</strong> — create the linked direct Setup, Render Target, and output ROP.</li>
+    <li><strong>Cycles &gt; Create Cycles Render Setup</strong> — the same primary creation action from the renderer menu.</li>
+    <li><strong>Cycles &gt; Open IPR</strong> — activate the Cycles desktop, start or reuse direct viewport rendering, and use the renderer controls in the Cycles IPR pane.</li>
+    <li><strong>Cycles &gt; Materials</strong> — create or enter native Cycles materials in <code>/mat</code>.</li>
+    <li><strong>Cycles &gt; Help &amp; Learning &gt; Open Guided Studio</strong> — open a writable OBJ/SOP/MAT/OUT lesson with graph-visible instructions.</li>
+    <li><strong>Cycles &gt; Help &amp; Learning &gt; About Cycles for Houdini</strong> — show the installed package, its Houdini build and commits, and copy a plain-text support report (package identity, direct DSO hash check, node-type registration, and Cycles output ROP state).</li>
+    <li><a href="reference.html"><strong>Reference manual</strong></a> — every Cycles node tab, panel, menu, and shelf tool with its defaults.</li>
+    <li><strong>Cycles &gt; Legacy Solaris Compatibility</strong> — access explicitly labelled legacy USD/Hydra tools when an existing Solaris scene requires them.</li>
+  </ul>
+  <div class="callout good"><strong>Best practice:</strong> keep one Cycles Render Setup authoritative. Do not maintain separate viewport and final-render settings.</div>
+</body>
+</html>

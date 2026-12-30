@@ -49,14 +49,15 @@ def cmake_paths(build_dir: Path) -> dict[str, Path]:
 
 
 def stage_houdini_assets(repo_root: Path, houdini_dir: Path) -> None:
-    dirs = {"otls", "python3.11libs", "toolbar", "python_panels"}
+    dirs = {"otls", "python3.11libs", "toolbar", "python_panels", "config", "desktop",
+            "help", "scenes", "viewer_states"}
     descriptors = {"UsdRenderers.json", "MainMenuCommon.xml", "OPmenu.xml", "NetworkViewMenu.xml"}
     names = git(repo_root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "houdini")
     for name in names.split(b"\0"):
         if name:
             path = Path(os.fsdecode(name))
             relative = path.relative_to("houdini")
-            if "__pycache__" in relative.parts or relative.suffix == ".pyc":
+            if "__pycache__" in relative.parts or relative.suffix in {".pyc", ".pyo"}:
                 continue
             if relative.parts[0] in dirs or relative.as_posix() in descriptors:
                 source = repo_root / path

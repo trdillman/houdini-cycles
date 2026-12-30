@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).resolve().parent / "make_houdini_package.py"
-ARTIST_TOOLS_SOURCE = SCRIPT.parents[2] / "tools" / "houdini" / "artist_tools"
+ARTIST_TOOLS_SOURCE = SCRIPT.parents[2] / "houdini"
 SPEC = importlib.util.spec_from_file_location("make_houdini_package", SCRIPT)
 assert SPEC is not None
 package_module = importlib.util.module_from_spec(SPEC)
@@ -327,6 +327,30 @@ class MakeHoudiniPackageTest(unittest.TestCase):
         package_module.validate_packaged_scene_portability(
             ARTIST_TOOLS_SOURCE / "scenes"
         )
+
+    def test_legacy_package_resolves_its_own_artist_resources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            hpath = package_module.install_artist_tools_payload(Path(tmp_dir), None)
+            self.assertFalse((hpath / "packages").exists())
+            self.assertFalse((hpath / "python3.11libs").exists())
+            # A fresh interpreter must not inherit the builder's imports.
+            probe = """
+import sys
+from pathlib import Path
+hpath = Path(sys.argv[1])
+sys.path.insert(0, str(hpath / "scripts/python"))
+from cycles_houdini import node_catalog, quick_material, product_shell
+catalog = node_catalog.load_catalog()
+node_catalog.load_ui_annotations(catalog)
+assert quick_material.package_hda_path().is_file()
+assert quick_material.package_hda_path().is_relative_to(hpath)
+assert product_shell.structural_studio_path().is_file()
+assert (hpath / "scenes/hdri/cycles_studio_garage_1k.exr").is_file()
+"""
+            subprocess.run([sys.executable, "-I", "-B", "-c", probe, str(hpath)], check=True)
+            (hpath / "otls/cycles_shader_nodes.hda").write_bytes(b"stale")
+            with self.assertRaisesRegex(SystemExit, "validation failed"):
+                package_module.validate_artist_tools_shader_catalog(hpath)
 
     def test_artist_tools_payload_installs_cycles_main_menu_and_guided_demo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -768,9 +792,9 @@ class MakeHoudiniPackageTest(unittest.TestCase):
         self.assertNotIn("hpath", package)
 
     def test_generated_package_accepts_current_hydra_root_runtime_layout(self) -> None:
-        cache_dir = ARTIST_TOOLS_SOURCE / "scripts" / "python" / "cycles_houdini" / "__pycache__"
+        cache_dir = ARTIST_TOOLS_SOURCE / "python3.11libs" / "cycles_houdini" / "__pycache__"
         cache_file = cache_dir / "package_copy_race_test.cpython-311.pyc"
-        pyo_file = ARTIST_TOOLS_SOURCE / "scripts" / "python" / "cycles_houdini" / "package_copy_race_test.pyo"
+        pyo_file = ARTIST_TOOLS_SOURCE / "python3.11libs" / "cycles_houdini" / "package_copy_race_test.pyo"
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp = Path(tmp_dir)
             install_root = tmp / "stage"

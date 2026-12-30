@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+from cycles_houdini.package_paths import houdini_root
 from typing import Any
 
 from cycles_houdini import artist_tools, hda_registry, shader_nodes, solaris_authoring
@@ -35,7 +37,7 @@ HDA_PARAMETER_NAMES = (
 
 
 def package_hda_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "otls" / HDA_FILE_NAME
+    return houdini_root() / "otls" / HDA_FILE_NAME
 
 
 def _button(

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cycles for Houdini — Reference Manual</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav><a href="index.html">User Guide</a><a href="quickstart.html">Quick Start</a><a href="reference.html">Reference</a><a href="known-limitations.html">Known Limitations</a></nav>
+  <p class="eyebrow">Cycles for Houdini</p>
+  <h1>Reference manual</h1>
+  <p class="lead">Every menu, shelf tool, node tab, and panel the package adds, with the defaults a new scene starts from.</p>
+  <p><a href="#menus">Menus and shelf</a> · <a href="#setup">Cycles Render Setup</a> · <a href="#target">Cycles Render Target</a> · <a href="#rop">Cycles Final Render</a> · <a href="#ipr">Cycles IPR pane</a> · <a href="#object">Cycles Object properties</a> · <a href="#light">Cycles Light</a> · <a href="#materials">Materials</a> · <a href="#install">Install, update, and support</a> · <a href="#troubleshooting">Troubleshooting</a></p>
+
+  <h2 id="menus">Menus and shelf</h2>
+  <h3>Cycles menu</h3>
+  <ul>
+    <li><strong>Create Cycles Render Setup</strong> — creates the linked <code>cycles::render_setup::3.0</code> in <code>/obj</code>, <code>cycles::render_target::2.0</code> in <code>/mat</code>, and <code>cycles::rop::2.0</code> in <code>/out</code>. The same action is under <strong>Render &gt; Create Render Nodes &gt; Cycles Render Setup</strong>.</li>
+    <li><strong>Open IPR</strong> (<kbd>Ctrl+Alt+C</kbd>, see <a href="#shortcuts">Shortcuts</a>) — switches to the Cycles desktop and starts or reuses direct viewport rendering.</li>
+    <li><strong>Add Cycles OBJ Properties</strong> / <strong>Remove Cycles OBJ Properties</strong> — adds or removes the <a href="#object">Cycles Object</a> tab on the selected OBJ nodes.</li>
+    <li><strong>Create Cycles Light</strong> — creates a <a href="#light">Cycles Light</a> in <code>/obj</code>.</li>
+    <li><strong>Materials &gt; Create Cycles Material...</strong> — names, creates, and assigns a native material in <code>/mat</code>.</li>
+    <li><strong>Help &amp; Learning</strong> — Open Guided Studio, User Guide, Quick Start, Known Limitations, and About Cycles for Houdini.</li>
+    <li><strong>Legacy Solaris Compatibility</strong> — tools for existing USD scenes only; not part of the direct workflow.</li>
+  </ul>
+  <h3>Cycles shelf</h3>
+  <p>Cycles Render Setup, Cycles IPR, Cycles Light, +OBJ Properties, Cycles Material Creator..., and Cycles Guided Studio run the same actions as the menu.</p>
+  <h3 id="shortcuts">Shortcuts</h3>
+  <p>Cycles adds one global shortcut, <kbd>Ctrl+Alt+C</kbd> for <strong>Open IPR</strong>. It is assigned at startup only when nothing else in Houdini's global context already uses that key, and it never replaces an existing binding. When it is assigned, the menu shows it beside <strong>Open IPR</strong>. Change or clear it in the Hotkey Manager under <strong>Open Cycles IPR</strong>. The Cycles IPR pane has no pane-only shortcuts.</p>
+
+  <h2 id="setup">Cycles Render Setup <code>cycles::render_setup::3.0</code></h2>
+  <p>The entry point: it turns the Cycles viewport on, picks the GPU and camera, and links the scene. Render settings and AOVs live on its <a href="#target">Render Target</a>; camera settings write through to the linked camera's own parameters.</p>
+  <h3>Cycles</h3>
+  <ul>
+    <li><strong>Requested Device</strong> — CUDA (default) or OptiX. <strong>GPU Device</strong> lists the devices the loaded Cycles library discovered; left empty, the viewport and final render use the first GPU of the requested type.</li>
+    <li><strong>Cycles Viewport On / Off</strong> — starts or stops direct viewport rendering. <strong>Pause</strong> is available while rendering; <strong>Resume</strong> while paused.</li>
+    <li><strong>Viewport status</strong> — the Scene Viewer HUD shows the renderer, the active GPU, the state and the sample progress; Houdini's status bar and console report each change, including failures.</li>
+    <li><strong>Render Target</strong> — the linked Render Target. <strong>Edit Render Settings and AOVs</strong> selects it so its settings open in the Parameter pane.</li>
+    <li><strong>Viewport Color Management</strong> — opens Houdini's viewport color controls.</li>
+    <li><strong>Render Current Frame</strong> and <strong>Render Frame Range</strong> — final renders through the linked output ROP.</li>
+  </ul>
+  <h3>Camera</h3>
+  <ul>
+    <li><strong>Camera</strong> — the OBJ camera to render through. <strong>Create / Select Camera</strong> makes one if none is linked.</li>
+    <li><strong>Depth of Field</strong> (off), <strong>Focal Length (mm)</strong> (50), <strong>Sensor Width (mm)</strong> (41.4214), <strong>Focus Distance</strong> (5), <strong>F-Stop</strong> (5.6). These edit the camera's focal length, aperture, focus distance, and f-stop.</li>
+    <li><strong>Pick Focus in Viewport</strong> — sets Focus Distance from a point you pick in the Scene Viewer.</li>
+  </ul>
+  <h3>Advanced (collapsed)</h3>
+  <ul>
+    <li>Connections: <strong>Cycles ROP</strong>, <strong>Source Objects</strong>, <strong>Lights</strong>, <strong>Environment</strong>, <strong>Cycles Material</strong>.</li>
+    <li>Render region: <strong>Enable Render Region</strong> (off), <strong>Region X</strong>, <strong>Region Y</strong>, <strong>Region Width</strong> (640), <strong>Region Height</strong> (360).</li>
+    <li>IPR details: <strong>IPR State</strong>, <strong>IPR Session ID</strong>, <strong>IPR Update Policy</strong> (incremental or restart), <strong>Last IPR Update</strong>, and <strong>Restart IPR</strong>.</li>
+  </ul>
+
+  <h2 id="target">Cycles Render Target <code>cycles::render_target::2.0</code></h2>
+  <p>The one place to edit render settings and AOVs, as in Octane's Render Target. Every change applies to the output ROP and a running Cycles viewport immediately. Open it with <strong>Edit Render Settings and AOVs</strong> on Render Setup, or select it in <code>/mat</code>.</p>
+  <h3>Quality</h3>
+  <ul>
+    <li><strong>Samples</strong> (64), <strong>Denoise</strong> (off).</li>
+    <li><strong>Time Limit (seconds)</strong> — 0 means no limit.</li>
+    <li><strong>Adaptive Sampling</strong> (off), <strong>Noise Threshold</strong> (0.01), <strong>Minimum Samples</strong> (0 = automatic).</li>
+  </ul>
+  <h3>Light Paths</h3>
+  <p><strong>Diffuse Bounces</strong> (4), <strong>Glossy Bounces</strong> (4), <strong>Transmission Bounces</strong> (8), <strong>Volume Bounces</strong> (2), <strong>Transparent Bounces</strong> (8). <strong>Max Bounces</strong> (8) caps the total.</p>
+  <h3>Motion Blur</h3>
+  <ul>
+    <li><strong>Motion Blur</strong> (off) — blurs objects that move during the shutter. Object transforms blur, and smoke and fire blur along their velocity field (<code>vel</code>, or Pyro's <code>vel.x</code>/<code>vel.y</code>/<code>vel.z</code>, in units per second). Other deforming geometry renders sharp. Turn it off per object with the <strong>Motion Blur</strong> toggle in <a href="#object">Cycles Object properties</a>.</li>
+    <li><strong>Shutter (frames)</strong> (0.5) — how long the shutter stays open, centred on the current frame. 0.5 opens a quarter frame before and closes a quarter frame after. The maximum is 2 frames.</li>
+    <li><strong>Motion Samples</strong> — 3 (default), 5, 7, or 9 transform samples across the shutter. Use more for fast rotation or curved paths.</li>
+    <li>Changing any of these while the Cycles viewport is on restarts the viewport render.</li>
+  </ul>
+  <h3>Advanced Sampling</h3>
+  <ul>
+    <li><strong>Clamp Direct (0 = off)</strong> (0) and <strong>Clamp Indirect (0 = off)</strong> (10) — cap the brightness of a single sample from direct and bounced light. Lower values remove fireflies but darken bright highlights.</li>
+    <li><strong>Pixel Filter</strong> — Box (default), Gaussian, or Blackman-Harris. <strong>Pixel Filter Width (pixels)</strong> (1) sets its width, from 0.01 to 10. Wider filters look softer.</li>
+    <li><strong>Sampling Seed</strong> (0) — changes the noise pattern without changing the image. Give each frame of a sequence a different seed to avoid fixed noise.</li>
+    <li><strong>Volume Step Rate</strong> (1) — how far Cycles steps through smoke, fire and clouds at a time, relative to the voxel size. Higher is faster and noisier; lower is slower and finer. From 0.01 to 100.</li>
+    <li><strong>Volume Max Steps</strong> (1024) — the most steps one ray takes through a volume. Raise it if a very large or finely stepped volume looks cut off.</li>
+    <li><strong>Light Tree</strong> (on) — samples the lights that matter most at each point. It helps scenes with many lights. Changing it while the Cycles viewport is on restarts the viewport render; the other controls update it live.</li>
+  </ul>
+  <h3>Image</h3>
+  <p><strong>Resolution</strong> (1280 × 720), <strong>Exposure (stops)</strong> (0), <strong>Transparent Background</strong> (off).</p>
+  <h3>AOVs</h3>
+  <ul>
+    <li><strong>AOV Preset</strong> — Beauty (default), Data, Lighting, Denoising Data, Cryptomatte (4 IDs), or Cryptomatte Deep (16 IDs).
+      <ul>
+        <li>Beauty: combined only.</li>
+        <li>Data: combined, depth, normal, position, object ID, UV, motion, and mist.</li>
+        <li>Lighting: combined with diffuse color, diffuse, glossy, transmission, and volume direct/indirect passes, emission, and background.</li>
+        <li>Denoising Data: combined with denoising normal, albedo, and depth.</li>
+        <li>Cryptomatte (4 IDs): combined with two layers each of the object, material, and asset Cryptomatte types.</li>
+        <li>Cryptomatte Deep (16 IDs): the same three types at the renderer's maximum of eight layers each.</li>
+      </ul>
+    </li>
+    <li><strong>Enabled AOVs</strong> — the passes written to the EXR (default <code>combined</code>). Click the menu button beside the field for a checklist of every pass. Cryptomatte depth is read from this list: each layer resolves two more IDs per pixel, a type's layers must be ticked from the top down with no gap, and every enabled type must have the same number of layers.</li>
+    <li><strong>IPR Display AOV</strong> — which enabled pass the viewport shows.</li>
+  </ul>
+  <h3>Output</h3>
+  <ul>
+    <li><strong>Output EXR</strong> — the multilayer EXR path. <strong>EXR Compression</strong> — ZIP (default), PIZ, DWAB, or None.</li>
+      </ul>
+
+  <h2 id="rop">Cycles Final Render <code>cycles::rop::2.0</code></h2>
+  <p>The output driver in <code>/out</code>. Use Houdini's normal render controls on it for frame ranges and batch rendering. Its render settings are written from the Render Target; edit them there, not on the ROP.</p>
+
+  <h2 id="ipr">Cycles IPR pane</h2>
+  <p>A status badge shows whether Cycles is rendering. <strong>Start Cycles IPR</strong>, <strong>Pause</strong>, and <strong>Restart</strong> sit above four tabs. Each tab's apply button updates the running viewport render without restarting it where Cycles allows.</p>
+  <ul>
+    <li><strong>Viewport</strong> — Renderer: GPU API (OptiX or CUDA), <strong>Apply GPU</strong>, the active device, and Viewport AOV (Combined, Depth, Normal). Live Quality: Samples, Time limit, Adaptive sampling with Noise threshold and Minimum samples, Denoise beauty (OptiX only), Exposure (stops), Transparent background, and <strong>Apply Live</strong>.</li>
+    <li><strong>Light Paths</strong> — Total, Diffuse, Glossy, Transmission, Volume, and Transparent bounces, and <strong>Apply Light Paths Live</strong>.</li>
+    <li><strong>Camera</strong> — Enable depth of field, Focus distance, Focal length (mm), Sensor width (mm), F-stop, and <strong>Apply Camera Live</strong>.</li>
+    <li><strong>Output</strong> — Resolution, Output EXR, Compression, <strong>Apply Output</strong>, and <strong>Render Current Frame</strong>.</li>
+  </ul>
+  <p><strong>Select Render Setup</strong>, <strong>Select Render Target</strong>, and <strong>Select Output</strong> jump to the linked nodes.</p>
+
+  <h2 id="object">Cycles Object properties</h2>
+  <p>Added to an OBJ node by <strong>Add Cycles OBJ Properties</strong> as a <strong>Cycles Object</strong> tab.</p>
+  <ul>
+    <li><strong>Create &amp; Assign Cycles Material...</strong> — make a native material and assign it to this object.</li>
+    <li><strong>Render Visibility</strong> — Visible (Inherited) or Invisible.</li>
+    <li><strong>Subdivision</strong> — None (default), Catmull-Clark, or Bilinear. <strong>Maximum Subdivision Level</strong> (2) caps object-space subdivision; small faces may use fewer levels. Displacement comes from the bound material.</li>
+    <li><strong>Motion Blur</strong> (on).</li>
+    <li><strong>Object AOV ID (0 = Automatic)</strong>, <strong>Receiver Light Set (0 = All)</strong>, and <strong>Cryptomatte Asset Name</strong>.</li>
+    <li><strong>Status</strong>, <strong>USD Prim Path</strong>, and <strong>Sync Solaris Compatibility</strong> serve legacy USD scenes only.</li>
+  </ul>
+
+  <h2 id="light">Cycles Light</h2>
+  <ul>
+    <li><strong>Light</strong> — Enabled, Light Type (Point, Sphere, Area (default), Distant, Spot, Dome), Color (white), Intensity (500), Exposure (0), Normalize (on).</li>
+    <li><strong>Shape</strong> — Radius (0.5), Width (2), Height (2), Distant Angle (0.53), Cone Angle (45), Cone Softness (0), and Dome Texture.</li>
+    <li><strong>Linking &amp; Passes</strong> — Light Group names a light-group AOV. Light Link Set (0 = All) restricts illumination to objects with the same nonzero Receiver Light Set. Object Pass ID (0 = Automatic). Dome lights always light everything.</li>
+  </ul>
+  <p>Ordinary Houdini light and environment-light objects render too; the Cycles Light adds the Cycles-specific controls.</p>
+
+  <h2 id="materials">Materials</h2>
+  <ul>
+    <li><strong>Cycles Material Builder</strong> (<code>/mat</code>) — its <strong>Cycles Material</strong> tab has <strong>Edit Shader Graph</strong>, a <strong>Geometry</strong> field with <strong>Assign This Material</strong>, and <strong>Load Texture Set...</strong>. Inside it, the Tab menu offers the native Cycles shader nodes.</li>
+    <li><strong>Cycles Quick Material Assignment (SOP)</strong> — add it from the Tab menu inside a geometry network; use <strong>Create / Update Material</strong> and <strong>Take Me to Material</strong>.</li>
+    <li>Assign materials with Houdini's normal OBJ material parameter or the Cycles actions above.</li>
+    <li><strong>Color Ramp</strong> and <strong>Float Curve</strong> nodes use their Houdini ramp exactly as drawn, including spline and constant keys.</li>
+  </ul>
+  <h3 id="volumes">Smoke, fire and clouds</h3>
+  <ul>
+    <li>Render a Pyro Solver, a Cloud SOP or any VDB straight from its output: Houdini volumes and VDBs both work, and every field keeps its name. The material decides which fields are used, and only those are loaded onto the GPU.</li>
+    <li>The <strong>Material Creator</strong> has <strong>Pyro Fire</strong>, <strong>Pyro Smoke</strong> and <strong>Cloud</strong> presets. Each puts its main controls on the material itself: <strong>Smoke Density</strong>, <strong>Smoke Color</strong>, <strong>Fire Intensity</strong>, <strong>Temperature</strong>, <strong>Blackbody Intensity</strong> and the <strong>Fire Color</strong> ramp for fire; density, colour and <strong>Anisotropy</strong> for clouds. The nodes inside stay editable.</li>
+    <li>A Principled Volume reads a field by the name in its <strong>Density Attribute</strong>, <strong>Color Attribute</strong> or <strong>Temperature Attribute</strong>; an <strong>Attribute</strong> node reads any field by name. If the material asks for a field the volume does not have, that field renders as zero and the viewport status and the Cycles ROP name it.</li>
+    <li>Fire lights the scene around it. When fire is the only light, keep <strong>Denoise</strong> on: at 64 samples the denoiser brings fire-lit surfaces to the same quality as surfaces lit by a Cycles light.</li>
+  </ul>
+
+  <h2 id="install">Install, update, and support</h2>
+  <ul>
+    <li><strong>Install and uninstall</strong> — follow <a href="install.md">install.md</a>. The installer checks the package against its <code>MANIFEST.sha256</code> checksums and moves any previous Cycles install aside as a backup.</li>
+    <li><strong>Update</strong> — close Houdini and install the new package the same way. Never copy new files over an old install.</li>
+    <li><strong>About Cycles for Houdini</strong> — shows the installed package, the Houdini build it targets, and its commits. <strong>Copy Support Report</strong> puts a plain-text report on the clipboard: package identity, whether the renderer library still matches its recorded hash, which Cycles node types loaded, and the state of every Cycles output ROP. Paste it into a support request.</li>
+  </ul>
+
+  <h2 id="troubleshooting">Troubleshooting</h2>
+  <div class="callout warn"><strong>GPU unavailable:</strong> choose a device the GPU Device menu lists, or leave GPU Device empty to use the first available one. A chosen device that cannot be used is reported as an error rather than silently replaced.</div>
+  <div class="callout"><strong>Viewport stalled:</strong> read the status badge in the Cycles IPR pane, stop once, and restart only after changing the device.</div>
+  <div class="callout"><strong>Nothing visible:</strong> check that the camera frames the objects, a light has non-zero intensity, and the Setup's Advanced &gt; Source Objects lists your geometry.</div>
+  <div class="callout"><strong>Menu or nodes missing after install:</strong> open About Cycles for Houdini, copy the support report, and check the node-type lines and the renderer library check.</div>
+</body>
+</html>

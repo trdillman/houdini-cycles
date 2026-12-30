@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from pathlib import Path
+
+from cycles_houdini.package_paths import houdini_root
 from typing import Any
 
 
@@ -95,7 +97,7 @@ class DirectLightReference:
 
 
 def package_hda_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "otls" / HDA_FILE_NAME
+    return houdini_root() / "otls" / HDA_FILE_NAME
 
 
 def _node_type_name(node: Any) -> str:

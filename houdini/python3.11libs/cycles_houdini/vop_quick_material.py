@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+
+from cycles_houdini.package_paths import houdini_root
 from typing import Any
 import uuid
 
@@ -182,7 +184,7 @@ def migrate_legacy_vop_quick_material(
 
 
 def package_hda_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "otls" / HDA_FILE_NAME
+    return houdini_root() / "otls" / HDA_FILE_NAME
 
 
 def _hou(hou_module: Any | None) -> Any:

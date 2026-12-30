@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+from cycles_houdini.package_paths import houdini_root
 from typing import Any
 
 from cycles_houdini import artist_tools, solaris_authoring
@@ -732,17 +734,17 @@ def build_cycles_lookdev_hda(output_path: str | Path, *, hou_module: Any | None 
 
 def package_hda_path() -> Path:
     """Return the expected HDA path inside the package-local Houdini path."""
-    return Path(__file__).resolve().parents[2] / "otls" / HDA_FILE_NAME
+    return houdini_root() / "otls" / HDA_FILE_NAME
 
 
 def package_native_sop_gallery_hda_path() -> Path:
     """Return the expected native SOP gallery HDA path inside the package hpath."""
-    return Path(__file__).resolve().parents[2] / "otls" / NATIVE_SOP_GALLERY_HDA_FILE_NAME
+    return houdini_root() / "otls" / NATIVE_SOP_GALLERY_HDA_FILE_NAME
 
 
 def package_glass_material_hda_path() -> Path:
     """Return the approved native glass authoring HDA path inside the package hpath."""
-    return Path(__file__).resolve().parents[2] / "otls" / GLASS_MATERIAL_HDA_FILE_NAME
+    return houdini_root() / "otls" / GLASS_MATERIAL_HDA_FILE_NAME
 
 
 def _glass_material_authoring_script() -> str:

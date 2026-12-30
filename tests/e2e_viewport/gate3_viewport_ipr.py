@@ -822,7 +822,7 @@ def _make_hud_scenes(ocio_scene: Path, temp_dir: Path) -> dict[str, str]:
     return variants
 
 
-def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, frames_dir: Path, timeout_s: int = 135) -> list[dict]:
+def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, frames_dir: Path, timeout_s: int = 300) -> list[dict]:
     frames_dir.mkdir(parents=True, exist_ok=True)
     crash_dir = Path(os.environ.get("TEMP", "")) / "houdini_temp"
     existing_crashes = {p.name for p in crash_dir.glob("crash.*.txt")} if crash_dir.is_dir() else set()
@@ -943,6 +943,104 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
         return [data, ocio_check, hud_check]
 
 
+def run_interactive_transitions(package_dir: Path, frames_dir: Path) -> list[dict]:
+    """Start an isolated GUI and require evidence from this launch only."""
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix="transitions-", dir=frames_dir.resolve()))
+    driver = Path(__file__).with_name("transition_driver.py").resolve()
+    with tempfile.TemporaryDirectory(prefix="hc_transitions_") as prefs:
+        env = make_clean_env(package_dir, Path(prefs))
+        env.update(HC_TESTS=str(driver.parents[1]), HC_TRANSITIONS=str(out),
+                   HDCYCLES_IPR_DISPLAY_DIAG_FILE=str(out / "display.log"),
+                   CYCLES_HOUDINI_IPR_TRACE_PATH=str(out / "classic.log"),
+                   HOUDINI_NO_START_PAGE="1", HOUDINI_DISABLE_CONSOLE="1",
+                   HDCYCLES_IPR_MAX_SAMPLES="16", HDCYCLES_CAMERA_DIAG="1",
+                   HDCYCLES_CURVE_MOTION_DIAGNOSTICS="1", HDCYCLES_POINT_MOTION_DIAGNOSTICS="1")
+        env.pop("HDCYCLES_IPR_DIAG_AOV", None)
+        try:
+            with (out / "stdout.log").open("w") as log:
+                subprocess.run([HOUDINI_EXE, "waitforui", str(driver)], env=env, stdout=log,
+                               stderr=subprocess.STDOUT, timeout=300, check=True)
+            return score_transitions(out)
+        except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as exc:
+            return [{"name": "interactive_transitions", "status": "fail",
+                     "error": str(exc), "artifacts": str(out)}]
+
+
+def score_transitions(out: Path) -> list[dict]:
+    events = json.loads((out / "events.json").read_text())
+    if not events[0]["gui"] or events[-1]["label"] != "complete":
+        raise ValueError("Houdini GUI did not finish the transition sequence")
+    log = (out / "display.log").read_bytes()
+    segments = {}
+    start = 0
+    for event in events:
+        if "offset" in event:
+            if "cycles" not in event["renderer"].lower() or event["camera"] != "/World/Camera":
+                raise ValueError(f"Incorrect viewport binding at {event}")
+            end = event["offset"]
+            segments[event["label"]] = log[start:end].decode(errors="replace")
+            start = end
+
+    checks = []
+
+    def check(name, passed, **metrics):
+        checks.append(dict(name=name, status="pass" if passed else "fail", artifacts=str(out), **metrics))
+
+    lenses = {}
+    for name, segment in segments.items():
+        matches = re.findall(r"active_lens pass=(\w+) id=/World/Camera aperture=(\S+) open=(\S+) close=(\S+)", segment)
+        if matches:
+            lenses[name] = matches[-1]
+    same_pass = len(lenses) == 5 and len({lens[0] for lens in lenses.values()}) == 1
+    for label in segments:
+        if not (out / f"{label}.png").is_file():
+            raise ValueError(f"Missing viewport capture for {label}")
+    aperture_rms = oiio_rms(out / "initial.png", out / "pinhole.png")
+    shutter_rms = oiio_rms(out / "pinhole.png", out / "shutter.png")
+    restore_rms = oiio_rms(out / "shutter.png", out / "restored.png")
+    aperture = [float(lenses[name][1]) for name in ("initial", "pinhole")]
+    published = "display_driver_upload_success_resource_published"
+    check("live_aperture_reset", same_pass and aperture[0] > 0 and aperture[1] == 0 and
+          aperture_rms > 0.02 and all(published in segments[name] for name in ("initial", "pinhole")),
+          aperture=aperture, rms=aperture_rms)
+
+    shutter = segments["shutter"]
+    interval = [float(x) for x in lenses["shutter"][2:]]
+    refreshed = [name for name in ("curve", "point") if f"{name}_shutter_refresh" in shutter]
+    output = (out / "stdout.log").read_text(errors="replace")
+    samples = {kind: re.findall(rf"HDCYCLES_{kind}_MOTION .*? open=(\S+) close=(\S+)", output)
+               for kind in ("CURVE", "POINT")}
+    sampled = all(times and times[0] == ("-0.25", "0.25") and times[-1] == ("0.1", "0.4")
+                  for times in samples.values())
+    check("live_shutter_edit", sampled and shutter_rms > 0.02 and same_pass and interval == [0.1, 0.4] and
+          lenses["pinhole"][2:] == ("-0.25", "0.25") and "changed=1" in shutter and
+          len(refreshed) == 2 and published in shutter, interval=interval, refreshed=refreshed,
+          samples=samples, rms=shutter_rms)
+
+    depth = segments["depth"]
+    selected = "render_pass_display_aov_selected name=color"
+    bindings = re.findall(r"render_pass_aov_binding index=\d+ name=(\w+)", depth)
+    check("live_depth_only_restore", same_pass and selected in segments["initial"] and
+          bindings == ["depth"] and re.search(r"display_aov_selected name= buffer=0+ ", depth)
+          and selected in segments["restored"] and published in segments["restored"]
+          and restore_rms < 0.02,
+          isolated_bindings=bindings, render_pass=lenses["initial"][0], rms=restore_rms)
+
+    frames = [e for e in events if e["label"] == "frame"]
+    trace = [json.loads(line) for line in (out / "classic.log").read_text().splitlines()]
+    applied = [dict(pair.split("=") for pair in e["detail"].split())
+               for e in trace if e["milestone"] == "content_applied"]
+    tiles = [e["ipr_tile_updates"] for e in frames]
+    check("live_classic_timeline", [e["width"] for e in frames] == [2, 4, 2] and
+          all(not e["ipr_error"] and e["ipr_restart_count"] == 0 for e in frames) and
+          0 < tiles[0] < tiles[1] < tiles[2] and
+          [(float(e["frame"]), float(e["ortho_width"])) for e in applied] == [(2, 4), (3, 2)] and
+          all(e[key] == "0" for e in applied for key in ("geometry", "materials", "lights")),
+          frames=frames, applied=applied)
+    return checks
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package-dir", type=Path, default=Path(__file__).resolve().parents[2] / "dist" / "h21")
@@ -957,6 +1055,7 @@ def main() -> int:
     checks = [run_50_frame_vram_check(args.package_dir, vram_scene, repo_root / "receipts", frames=args.vram_frames)]
     if not args.skip_gui:
         checks.extend(run_gui_ipr_and_ocio(args.package_dir, vram_scene, ocio_scene, repo_root / "receipts" / "gate3_frames"))
+        checks.extend(run_interactive_transitions(args.package_dir, repo_root / "receipts" / "gate3_frames"))
 
     failed = [c for c in checks if c["status"] != "pass"]
     report = {

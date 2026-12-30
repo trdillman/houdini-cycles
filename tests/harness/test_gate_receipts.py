@@ -53,7 +53,8 @@ from run_all_gates import check_receipt
         "osl_discovered_identifier",
         "composition_volume_cryptomatte",
     ]),
-    ("gate_3", 4, ["viewport_hud_overlay", "windowed_viewport_ipr"]),
+    ("gate_3", 8, ["live_aperture_reset", "live_shutter_edit", "live_depth_only_restore",
+                      "live_classic_timeline", "viewport_hud_overlay", "windowed_viewport_ipr"]),
 ])
 def test_receipt_requires_current_complete_evidence(gate, count, required):
     names = required + [f"check{i}" for i in range(count - len(required))]

@@ -1,0 +1,2 @@
+# Shipped binary image: never convert newlines.
+*.exr binary

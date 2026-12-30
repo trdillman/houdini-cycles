@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "cycles_bridge/interactive_policy.h"
+#include <pxr/base/tf/getenv.h>
 #include "render_pass.h"
 #include "camera.h"
 #include "mesh.h"
@@ -141,7 +142,19 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     return;  // Something went wrong and cannot continue without recreating the session
   }
 
-  const HdRenderPassAovBindingVector &aovBindings = renderPassState->GetAovBindings();
+  // A diagnostic viewport can isolate one real Hydra binding without
+  // changing the host's render pass state or allocating mock buffers.
+  const auto &bindings = renderPassState->GetAovBindings();
+  HdRenderPassAovBindingVector isolated;
+  const bool isolateDepth = renderDelegate->IsDisplaySupported() &&
+                            std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE") &&
+                            TfGetenv("HDCYCLES_IPR_DIAG_AOV") == "depth";
+  if (isolateDepth) {
+    for (const auto &binding : bindings) {
+      if (binding.aovName == HdAovTokens->depth) isolated.push_back(binding);
+    }
+  }
+  const auto &aovBindings = isolateDepth ? isolated : bindings;
   const bool aovBindingsChanged =
       _renderParam->GetAovBindings() != aovBindings;
   bool displayAovChanged = false;
@@ -278,6 +291,13 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     // base time since this pass last executed (beauty -> motion AOV -> beauty).
     const bool midpointChanged = _renderParam->SetMeshMidpointMode(
         scene->need_motion() == Scene::MOTION_BLUR);
+    if (camera && std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE")) {
+      char info[320];
+      std::snprintf(info, sizeof(info), "pass=%p id=%s aperture=%g open=%g close=%g changed=%d",
+                    static_cast<void *>(this), camera->GetId().GetText(),
+                    scene->camera->get_aperturesize(), shutterOpen, shutterClose, int(shutterChanged));
+      RenderPassDiag("active_lens", info);
+    }
     if (shutterChanged || meshMotionVersion != _lastMeshMotionVersion ||
         midpointChanged) {
       HdRenderIndex *const index = GetRenderIndex();
@@ -292,9 +312,11 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
           if (!delegate) continue;
           if (auto *curves = dynamic_cast<const HdCyclesCurves *>(index->GetRprim(id))) {
             curves->RefreshMotionForShutter(delegate, shutterOpen, shutterClose, scene);
+            RenderPassDiag("curve_shutter_refresh", id.GetText());
           }
           else if (auto *points = dynamic_cast<const HdCyclesPoints *>(index->GetRprim(id))) {
             points->RefreshMotionForShutter(delegate, shutterOpen, shutterClose, scene);
+            RenderPassDiag("point_shutter_refresh", id.GetText());
           }
         }
       }
