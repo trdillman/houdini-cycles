@@ -487,6 +487,7 @@ def start_cop_op_check():
         if state["cop_category"] != "Cop":
             raise RuntimeError("The texture fixture must exercise Copernicus, not legacy COP2")
         chk.cook(force=True)
+        state["cop_node_path"] = chk.path()
         state["cop_op_path"] = f"op:{chk.path()}"
         state["events"].append({"event": "cop_node_created", "op_path": state["cop_op_path"]})
         offset = mark_display_trace()
@@ -505,9 +506,15 @@ def start_cop_op_check():
 
 def wait_for_cop_frame(mode: str, cop_scenes: dict, offset: int, deadline: float):
     try:
-        draws = read_display_trace(offset).count("event=display_driver_draw_enter")
-        if draws < 3 and time.monotonic() < deadline:
-            QtCore.QTimer.singleShot(400, lambda: wait_for_cop_frame(mode, cop_scenes, offset, deadline))
+        trace = read_display_trace(offset)
+        draws = trace.count("event=display_driver_draw_enter")
+        complete = re.search(r"\bsample=8 target=8 percent=100\b", trace) is not None
+        files = {p.name for p in Path(os.environ["HDCYCLES_TEXTURE_CACHE_DIR"]).glob("hdcycles_op_*.exr")}
+        changed = mode != "changed" or bool(files - set(state["cop_files_before_edit"]))
+        if not (draws >= 3 and complete and changed):
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"COP {mode} did not finish a fresh texture render")
+            QtCore.QTimer.singleShot(200, lambda: wait_for_cop_frame(mode, cop_scenes, offset, deadline))
             return
         grab_viewport(f"frame_cop_op_{mode}")
         state["events"].append({"event": f"cop_op_{mode}_captured", "draws": draws})
@@ -518,6 +525,18 @@ def wait_for_cop_frame(mode: str, cop_scenes: dict, offset: int, deadline: float
             flush()
             next_deadline = time.monotonic() + 25.0
             QtCore.QTimer.singleShot(1500, lambda: wait_for_cop_frame("on", cop_scenes, next_offset, next_deadline))
+            return
+        if mode == "on":
+            state["cop_files_before_edit"] = sorted(files)
+            node = hou.node(state["cop_node_path"])
+            next_offset = mark_display_trace()
+            node.parmTuple("even").set((1.0, 0.0, 0.0, 1.0))
+            node.parmTuple("odd").set((0.0, 1.0, 0.0, 1.0))
+            # Do not change/reload the USD stage. Houdini's COP dependency
+            # notification must invalidate the renderer's existing image.
+            flush()
+            next_deadline = time.monotonic() + 25.0
+            QtCore.QTimer.singleShot(500, lambda: wait_for_cop_frame("changed", cop_scenes, next_offset, next_deadline))
             return
         state["status"] = "pass"
         finish(0)
@@ -943,7 +962,7 @@ def Scope "Render" {{
     def RenderSettings "rendersettings" {{
         custom int cycles:samples = 8
         custom bool cycles:use_denoising = false
-        custom bool cycles:hud:enabled = false
+        custom bool cycles:hud:enabled = true
     }}
 }}
 """, encoding="utf-8")
@@ -951,24 +970,53 @@ def Scope "Render" {{
     return variants
 
 
+def _cop_texture_pixels(path: Path) -> dict:
+    width, height, pixels = _read_png_rgb(path)
+    values = [tuple(pixels[3 * (y * width + x) + c] / 255.0 for c in range(3))
+              for y in range(height * 3 // 8, height * 5 // 8)
+              for x in range(width * 3 // 8, width * 5 // 8)]
+    if not values:
+        return {"contrast": 0.0, "gray_fraction": 0.0, "red_green_fraction": 0.0}
+    luminance = [sum(v) / 3 for v in values]
+    return {
+        "contrast": max(luminance) - min(luminance),
+        "gray_fraction": sum(max(v) - min(v) < 0.1 for v in values) / len(values),
+        "red_green_fraction": sum((r > g + 0.15 and r > b + 0.15) or
+                                  (g > r + 0.15 and g > b + 0.15)
+                                  for r, g, b in values) / len(values),
+    }
+
+
 def _verify_cop_op_check(data: dict, proc_log: str, cache_dir: Path, new_crashes: list[str]) -> dict:
     frames = data.get("frames", {})
     f_off = Path(frames.get("frame_cop_op_off", ""))
     f_on = Path(frames.get("frame_cop_op_on", ""))
+    f_changed = Path(frames.get("frame_cop_op_changed", ""))
     cache_files = sorted(p.name for p in cache_dir.glob("hdcycles_op_*.exr")) if cache_dir.is_dir() else []
     diag_hit = "event=materialized_houdini_op_texture source=op:/obj/cycles_cop_test/texture/chk" in proc_log
     materialized = bool(diag_hit or cache_files)
     mean_off = oiio_mean_cropped(f_off) if f_off.is_file() else 0.0
     mean_on = oiio_mean_cropped(f_on) if f_on.is_file() else 0.0
     rms = oiio_rms(f_on, f_off) if (f_on.is_file() and f_off.is_file()) else 0.0
+    original_pixels = _cop_texture_pixels(f_on) if f_on.is_file() else {}
+    changed_pixels = _cop_texture_pixels(f_changed) if f_changed.is_file() else {}
+    edit_rms = oiio_rms(f_changed, f_on) if (f_changed.is_file() and f_on.is_file()) else 0.0
     passed = (data.get("cop_category") == "Cop" and materialized and mean_off > 1.0
-              and mean_on > 1.0 and rms > 0.05 and not new_crashes)
+              and mean_on > 1.0 and rms > 0.05 and not new_crashes
+              and original_pixels.get("contrast", 0) > 0.25
+              and original_pixels.get("gray_fraction", 0) > 0.85
+              and changed_pixels.get("red_green_fraction", 0) > 0.7
+              and edit_rms > 0.05 and len(cache_files) >= 2)
     return {
         "name": "live_copernicus_op_texture",
         "status": "pass" if passed else "fail",
         "op_path": data.get("cop_op_path", ""),
         "node_category": data.get("cop_category", ""),
         "materialized_diag": diag_hit,
+        "original_pixels": original_pixels,
+        "changed_pixels": changed_pixels,
+        "live_edit_rms": edit_rms,
+        "stage_reloaded_for_edit": False,
         "cache_files": cache_files,
         "mean_off": round(mean_off, 4),
         "mean_on": round(mean_on, 4),
@@ -1039,6 +1087,9 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
                 {"name": "ocio_viewport_vs_husk_parity", "status": "fail", "error": "gui_no_result"},
                 {"name": "viewport_hud_overlay", "status": "fail", "error": "gui_no_result"},
             ]
+        (frames_dir / "gui_stdout.log").write_text(proc.stdout or "", encoding="utf-8")
+        (frames_dir / "gui_stderr.log").write_text(proc.stderr or "", encoding="utf-8")
+        (frames_dir / "gui_result.json").write_bytes(result_json.read_bytes())
         data = json.loads(result_json.read_text(encoding="utf-8"))
         f1 = Path(data.get("frames", {}).get("frame_cycles_1", ""))
         ft = Path(data.get("frames", {}).get("frame_tumble", ""))

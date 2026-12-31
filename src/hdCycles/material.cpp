@@ -10,6 +10,7 @@
 #include "session.h"
 #include "usd_texture_colorspace.h"
 #include "scene/scene.h"
+#include "scene/image_oiio.h"
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
@@ -31,6 +32,8 @@
 #  include <IMG/IMG_File.h>
 #  include <IMG/IMG_Stat.h>
 #  include <PXL/PXL_Raster.h>
+#  include <TIL/TIL_CopResolver.h>
+#  include <TIL/TIL_Raster.h>
 #endif
 
 #include <pxr/base/gf/vec3f.h>
@@ -521,17 +524,32 @@ std::string MaterializeHoudiniOpTexture(const std::string &source)
   return source;
 #else
   try {
-    IMG_FilePtr reader = IMG_File::open(source.c_str());
-    if (!reader) {
-      TF_WARN("Houdini IMG_File could not open live op: texture '%s'", source.c_str());
+    // COP textures are not files. Resolve on the image-loader thread after
+    // Hydra Sync releases Houdini's evaluation locks, as required by the HDK.
+    // https://www.sidefx.com/docs/hdk/_h_d_k__u_s_d_hydra.html
+    TIL_CopResolver::autoEnableCache enableCache(true);
+    TIL_CopResolver::clearResolverCache(true);
+    int opid = -1;
+    TIL_Raster *raster = TIL_CopResolver::getRaster(source.c_str(), opid);
+    if (!raster) {
+      std::fprintf(stderr, "HDCYCLES_TEXTURE_ERROR event=cop_resolve_failed source=%s\n",
+                   source.c_str());
       return source;
     }
-
+    const auto releaseRaster = [](TIL_Raster *value) {
+      TIL_CopResolver::doneWithRaster(value);
+    };
+    std::unique_ptr<TIL_Raster, decltype(releaseRaster)> heldRaster(raster, releaseRaster);
     UT_Array<UT_UniquePtr<PXL_Raster>> images;
-    if (!reader->readImages(images) || images.isEmpty()) {
-      TF_WARN("Houdini IMG_File returned no rasters for live op: texture '%s'", source.c_str());
-      return source;
-    }
+    images.append(UT_UniquePtr<PXL_Raster>(new PXL_Raster(*raster)));
+    // Force the Copernicus GPU-backed raster to become independent pixel data
+    // while its resolver handle is still alive. The EXR cache owns this copy.
+    images[0]->harden();
+    heldRaster.reset();
+    const IMG_Stat imageStat(static_cast<unsigned>(images[0]->getXres()),
+                             static_cast<unsigned>(images[0]->getYres()),
+                             IMGformatFromPXL(images[0]->getFormat()),
+                             IMGcolorModelFromPXL(images[0]->getPacking()));
 
     CCL_NS::MD5Hash contentHash;
     contentHash.append(reinterpret_cast<const uint8_t *>(source.data()),
@@ -581,7 +599,7 @@ std::string MaterializeHoudiniOpTexture(const std::string &source)
     const std::filesystem::path tmpPath = UniqueTextureCacheTempPath(outputPath);
     // Ensure temp path still ends with .exr so IMG_File selects the OpenEXR writer.
     const std::filesystem::path tmpExrPath(tmpPath.string() + ".exr");
-    IMG_FilePtr writer = IMG_File::create(tmpExrPath.string().c_str(), reader->getStat());
+    IMG_FilePtr writer = IMG_File::create(tmpExrPath.string().c_str(), imageStat);
     if (!writer || !writer->writeImages(images)) {
       TF_WARN("Houdini IMG_File could not write EXR for live op: texture '%s'", source.c_str());
       writer.reset();
@@ -633,11 +651,48 @@ std::string MaterializeHoudiniOpTexture(const std::string &source)
 #endif
 }
 
+// OIIO still owns format/color-space handling, but only after COP evaluation
+// has produced the immutable content-addressed EXR. Equality uses the authored
+// source and change epoch, rather than the not-yet-materialized disk filename.
+class HdCyclesOpImageLoader final : public OIIOImageLoader {
+ public:
+  HdCyclesOpImageLoader(const std::string &source, const uint64_t epoch)
+      : OIIOImageLoader(source), source_(source), epoch_(epoch) {}
+
+  bool load_metadata(ImageMetaData &metadata) override
+  {
+    filepath = ustring(MaterializeHoudiniOpTexture(source_));
+    return filepath.string() != source_ && OIIOImageLoader::load_metadata(metadata);
+  }
+
+  ustring osl_filepath() const override
+  {
+    return filepath.string() == source_ ? ustring() : filepath;
+  }
+
+  bool equals(const ImageLoader &other) const override
+  {
+    const auto *loader = dynamic_cast<const HdCyclesOpImageLoader *>(&other);
+    return loader && source_ == loader->source_ && epoch_ == loader->epoch_;
+  }
+
+ private:
+  std::string source_;
+  uint64_t epoch_;
+};
+
+std::atomic<uint64_t> g_cop_texture_epoch{0};
+
+void SetHoudiniOpImageHandle(Scene *scene, ImageTextureNode *texture)
+{
+  texture->handle = scene->image_manager->add_image(
+      make_unique<HdCyclesOpImageLoader>(texture->get_filename().string(),
+                                         g_cop_texture_epoch.load()),
+      texture->image_params());
+}
+
 std::string MaterializeHoudiniFsTexture(const std::string &source)
 {
-  if (StartsWithCaseInsensitive(source, "op:")) {
-    return MaterializeHoudiniOpTexture(source);
-  }
   if (!StartsWith(source, "opdef:")) {
     return source;
   }
@@ -1317,6 +1372,33 @@ bool IsApprovedMaterialXScalarTextureBridge(const UsdToCyclesMapping *inputMappi
 
 }  // namespace
 
+bool RefreshHdCyclesOpTextures(Scene *scene)
+{
+  ++g_cop_texture_epoch;
+  bool changed = false;
+  for (Shader *shader : scene->shaders) {
+    if (!shader->graph) {
+      continue;
+    }
+    bool shaderChanged = false;
+    for (ShaderNode *node : shader->graph->nodes) {
+      if (node->type != ImageTextureNode::get_node_type()) {
+        continue;
+      }
+      auto *texture = static_cast<ImageTextureNode *>(node);
+      if (StartsWithCaseInsensitive(texture->get_filename().string(), "op:")) {
+        SetHoudiniOpImageHandle(scene, texture);
+        shaderChanged = true;
+      }
+    }
+    if (shaderChanged) {
+      shader->tag_update(scene);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 HdCyclesMaterial::HdCyclesMaterial(const SdfPath &sprimId) : HdMaterial(sprimId) {}
 
 HdCyclesMaterial::~HdCyclesMaterial() = default;
@@ -1787,6 +1869,11 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
     }
     if (inputName == "filename" && nodeDesc.node->type->name == "image_texture") {
       std::string cyclesFilename = nodeDesc.node->get_string(*input).string();
+      if (StartsWithCaseInsensitive(cyclesFilename, "op:")) {
+        // The handle is created after every parameter (including colorspace,
+        // interpolation and alpha mode) has been translated below.
+        continue;
+      }
       const std::string materializedFilename = MaterializeHoudiniFsTexture(cyclesFilename);
       if (materializedFilename != cyclesFilename) {
         cyclesFilename = materializedFilename;
@@ -1862,6 +1949,12 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
       if (emissionStrengthInput) {
         SetNodeValue(nodeDesc.node, *emissionStrengthInput, VtValue(1.0f));
       }
+    }
+  }
+  if (nodeDesc.node->type == ImageTextureNode::get_node_type()) {
+    auto *texture = static_cast<ImageTextureNode *>(nodeDesc.node);
+    if (StartsWithCaseInsensitive(texture->get_filename().string(), "op:")) {
+      SetHoudiniOpImageHandle(_scene, texture);
     }
   }
   return true;

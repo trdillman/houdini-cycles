@@ -199,15 +199,25 @@ find_library(HDCYCLES_HOUDINI_PXL_LIBRARY
   NO_DEFAULT_PATH
 )
 
+find_library(HDCYCLES_HOUDINI_TIL_LIBRARY
+  NAMES libTIL TIL
+  HINTS
+    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_ROOT}/dsolib
+    ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
+  NO_DEFAULT_PATH
+)
+
 set(HDCYCLES_HOUDINI_IMG_LINK_LIBRARIES)
-if(HDCYCLES_HOUDINI_IMG_LIBRARY AND HDCYCLES_HOUDINI_PXL_LIBRARY)
+if(HDCYCLES_HOUDINI_IMG_LIBRARY AND HDCYCLES_HOUDINI_PXL_LIBRARY AND HDCYCLES_HOUDINI_TIL_LIBRARY)
   list(APPEND HDCYCLES_HOUDINI_IMG_LINK_LIBRARIES
     ${HDCYCLES_HOUDINI_IMG_LIBRARY}
     ${HDCYCLES_HOUDINI_PXL_LIBRARY}
+    ${HDCYCLES_HOUDINI_TIL_LIBRARY}
   )
   add_definitions(-DHDCYCLES_WITH_HOUDINI_IMG_TEXTURES)
 else()
-  message(WARNING "Houdini IMG/PXL libraries were not found; live op: Copernicus textures will not be materialized")
+  message(WARNING "Houdini IMG/PXL/TIL libraries were not found; live op: Copernicus textures will not be materialized")
 endif()
 
 add_library(cycles_hydra STATIC

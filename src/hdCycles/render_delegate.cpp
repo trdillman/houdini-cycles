@@ -1531,7 +1531,16 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
         static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()));
   }
 
-  if (key == HdCyclesRenderSettingsTokens->stageMetersPerUnit) {
+  if (key == TfToken("houdini:cop_texture_changed")) {
+    // Houdini has paused rendering before this notification. Replace handles
+    // now; the actual COP read happens later on Cycles' image-loader thread.
+    const thread_scoped_lock lock(scene->mutex);
+    if (RefreshHdCyclesOpTextures(scene)) {
+      _renderParam->TagSceneContentChanged();
+      ++_settingsVersion;
+    }
+  }
+  else if (key == HdCyclesRenderSettingsTokens->stageMetersPerUnit) {
     _renderParam->SetStageMetersPerUnit(
         VtValue::Cast<double>(value).GetWithDefault(_renderParam->GetStageMetersPerUnit()));
   }

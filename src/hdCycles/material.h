@@ -16,6 +16,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 uint64_t GetHdCyclesTxCacheHits();
 uint64_t GetHdCyclesTxCacheMisses();
+bool RefreshHdCyclesOpTextures(CCL_NS::Scene *scene);
 
 class HdCyclesMaterial final : public PXR_NS::HdMaterial {
  public:
