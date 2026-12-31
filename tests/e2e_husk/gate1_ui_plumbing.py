@@ -408,9 +408,23 @@ def main() -> int:
             detail["error"] = (render.stdout + render.stderr)[-2400:]
         result["checks"].append({"name": "classic_tiled_concave_reopen",
                                  "status": "pass" if ok else "fail", "detail": detail})
+        print(json.dumps(result["checks"][-1]))
+
+        direction = subprocess.run(
+            [args.hython, str(classic.with_name("environment_direction.py")),
+             "--package-dir", str(args.package_dir.resolve()),
+             "--out-dir", str(args.receipt.resolve().parent)],
+            env=env, capture_output=True, text=True, timeout=240, check=False,
+        )
+        aligned = direction.returncode == 0
+        if not aligned:
+            result["status"] = "fail"
+        result["checks"].append({"name": "classic_environment_direction",
+                                 "status": "pass" if aligned else "fail",
+                                 "detail": (direction.stdout + direction.stderr)[-2400:]})
         args.receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result["checks"][-1]))
-        return 0 if ok else 1
+        return 0 if ok and aligned else 1
 
 
 if __name__ == "__main__":

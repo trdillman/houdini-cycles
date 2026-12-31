@@ -1827,8 +1827,9 @@ void add_light(Scene *scene, const LightSnapshot &source)
 
 /* Euler angles (radians, applied X then Y then Z as Cycles' transform_euler does) that
  * turn a Houdini world direction into the lookup direction of the dome's texture.
- * Houdini is Y-up and Cycles' latitude-longitude lookup is Z-up, so the dome's own
- * rotation is undone and the result is turned +90 degrees about X. */
+ * A Houdini environment light is Y-up with -Z at the image centre and +X at u = 0.75.
+ * Cycles' latitude-longitude lookup is Z-up with +X at the centre and -Y at u = 0.75. So
+ * the dome's own rotation is undone, then its axes are renamed to Cycles'. */
 float3 dome_texture_rotation(const TransformSnapshot &light_to_world)
 {
   /* Rows of Houdini's row-vector matrix are the dome's world axes; as a column-vector
@@ -1844,11 +1845,11 @@ float3 dome_texture_rotation(const TransformSnapshot &light_to_world)
     axes[row][1] = y * inverse;
     axes[row][2] = z * inverse;
   }
-  /* m = Rx(+90) * axes, with Rx(+90) mapping (x, y, z) to (x, -z, y). */
+  /* Map the dome's local (x, y, z) to Cycles' (-z, -x, y). */
   float m[3][3];
   for (int column = 0; column < 3; ++column) {
-    m[0][column] = axes[0][column];
-    m[1][column] = -axes[2][column];
+    m[0][column] = -axes[2][column];
+    m[1][column] = -axes[0][column];
     m[2][column] = axes[1][column];
   }
   /* Decompose m = Rz(c) * Ry(b) * Rx(a). */
