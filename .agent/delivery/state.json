@@ -1,0 +1,18 @@
+{
+  "goal": "Finish every remaining V0.3.0_ROADMAP item, establish full hcycles parity and beyond, qualify every supported platform and Houdini version on authorized native workers, and ship the final v1.0.0 release with real SHA-specific receipts. No hosted GitHub CI and no skipped mandatory requirements.",
+  "revision": 2,
+  "owner": "MA",
+  "progress": "Integrated device-mask authoring and overflow rejection plus bit-exact checkpoint storage (f1ce20c); integrated genuine native sky/world/height fog renderer consumers (47e6dcb). Host CTest 5/5; focused device Python 23/23. Runtime integration not yet verified. Parallel engine/OSL+checkpoint, platform, deep, textures and lookdev UI lanes active. Full parity denominator includes pinned hcycles-v1.0 advanced shader nodes, arbitrary LPE, bake/guiding/temporal/splats/implicit geometry and production 4K gallery.",
+  "next": "Wire strict checkpoint frontend identity/raw restore, integrate deep product output and engine5.3 upgrade, build staged candidate; run native causal checks. Continue independent unsupported requirements; never declare final until complete zero-skip native qualification.",
+  "evidence": [
+    {
+      "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_checkpoint_host_tests.log",
+      "sha256": "e1dfebf03f7876af33ea97f749e98f3098d9222671b7e7438667560cdf9d2bb5"
+    }
+  ],
+  "holds": [
+    "No publication/merge without existing authority"
+  ],
+  "decisions": [],
+  "findings": []
+}
