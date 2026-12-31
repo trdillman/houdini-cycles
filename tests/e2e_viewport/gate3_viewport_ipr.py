@@ -468,6 +468,52 @@ def wait_for_hud(samples: int, offset: int, deadline: float):
         if samples == 16:
             load_hud_scene(32)
             return
+        start_cop_op_check()
+    except Exception as exc:
+        fail(exc)
+
+def start_cop_op_check():
+    try:
+        cop_scenes = json.loads(os.environ.get("HC_GATE3_COP_SCENES", "{}"))
+        if not cop_scenes:
+            state["status"] = "pass"
+            finish(0)
+            return
+        copnet = hou.node("/img").createNode("copnet", "copnet1")
+        chk = copnet.createNode("checkerboard", "chk")
+        chk.cook(force=True)
+        state["cop_op_path"] = f"op:{chk.path()}"
+        state["events"].append({"event": "cop_node_created", "op_path": state["cop_op_path"]})
+        offset = mark_display_trace()
+        state["sublayer"].parm("filepath1").set(cop_scenes["off"])
+        state["sublayer"].cook(force=True)
+        vp = state["viewer"].curViewport()
+        if vp is not None:
+            cam = vp.defaultCamera()
+            cam.setTranslation((0.0, 0.0, 3.0))
+            cam.setRotation(hou.hmath.buildRotate((0.0, 0.0, 0.0)).extractRotationMatrix3())
+        flush()
+        deadline = time.monotonic() + 20.0
+        QtCore.QTimer.singleShot(1200, lambda: wait_for_cop_frame("off", cop_scenes, offset, deadline))
+    except Exception as exc:
+        fail(exc)
+
+def wait_for_cop_frame(mode: str, cop_scenes: dict, offset: int, deadline: float):
+    try:
+        draws = read_display_trace(offset).count("event=display_driver_draw_enter")
+        if draws < 3 and time.monotonic() < deadline:
+            QtCore.QTimer.singleShot(400, lambda: wait_for_cop_frame(mode, cop_scenes, offset, deadline))
+            return
+        grab_viewport(f"frame_cop_op_{mode}")
+        state["events"].append({"event": f"cop_op_{mode}_captured", "draws": draws})
+        if mode == "off":
+            next_offset = mark_display_trace()
+            state["sublayer"].parm("filepath1").set(cop_scenes["on"])
+            state["sublayer"].cook(force=True)
+            flush()
+            next_deadline = time.monotonic() + 25.0
+            QtCore.QTimer.singleShot(1500, lambda: wait_for_cop_frame("on", cop_scenes, next_offset, next_deadline))
+            return
         state["status"] = "pass"
         finish(0)
     except Exception as exc:
@@ -834,6 +880,96 @@ def _make_hud_scenes(ocio_scene: Path, temp_dir: Path) -> dict[str, str]:
     return variants
 
 
+def _make_cop_op_scenes(temp_dir: Path) -> dict[str, str]:
+    variants = {}
+    for label, use_op in (("off", False), ("on", True)):
+        if use_op:
+            mat = """
+            token outputs:surface.connect = </World/Looks/M/P.outputs:surface>
+            def Shader "P" {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor.connect = </World/Looks/M/Tex.outputs:rgb>
+                color3f inputs:emissiveColor.connect = </World/Looks/M/Tex.outputs:rgb>
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }
+            def Shader "ST" {
+                uniform token info:id = "UsdPrimvarReader_float2"
+                token inputs:varname = "st"
+                float2 outputs:result
+            }
+            def Shader "Tex" {
+                uniform token info:id = "UsdUVTexture"
+                asset inputs:file = @op:/img/copnet1/chk@
+                float2 inputs:st.connect = </World/Looks/M/ST.outputs:result>
+                float3 outputs:rgb
+            }"""
+        else:
+            mat = """
+            token outputs:surface.connect = </World/Looks/M/P.outputs:surface>
+            def Shader "P" {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.25, 0.25, 0.25)
+                color3f inputs:emissiveColor = (0.25, 0.25, 0.25)
+                float inputs:roughness = 0.6
+                token outputs:surface
+            }"""
+        path = temp_dir / f"cop_op_{label}.usda"
+        path.write_text(f"""#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+)
+def Xform "World" {{
+    def Mesh "Plane" (prepend apiSchemas = ["MaterialBindingAPI"]) {{
+        rel material:binding = </World/Looks/M>
+        point3f[] points = [(-1.2, -1.2, 0.0), (1.2, -1.2, 0.0), (1.2, 1.2, 0.0), (-1.2, 1.2, 0.0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "faceVarying")
+    }}
+    def Scope "Looks" {{
+        def Material "M" {{
+            {mat}
+        }}
+    }}
+}}
+def Scope "Render" {{
+    def RenderSettings "rendersettings" {{
+        custom int cycles:samples = 8
+        custom bool cycles:use_denoising = false
+        custom bool cycles:hud:enabled = false
+    }}
+}}
+""", encoding="utf-8")
+        variants[label] = str(path)
+    return variants
+
+
+def _verify_cop_op_check(data: dict, proc_log: str, cache_dir: Path, new_crashes: list[str]) -> dict:
+    frames = data.get("frames", {})
+    f_off = Path(frames.get("frame_cop_op_off", ""))
+    f_on = Path(frames.get("frame_cop_op_on", ""))
+    cache_files = sorted(p.name for p in cache_dir.glob("hdcycles_op_*.exr")) if cache_dir.is_dir() else []
+    diag_hit = "event=materialized_houdini_op_texture source=op:/img/copnet1/chk" in proc_log
+    materialized = bool(diag_hit or cache_files)
+    mean_off = oiio_mean_cropped(f_off) if f_off.is_file() else 0.0
+    mean_on = oiio_mean_cropped(f_on) if f_on.is_file() else 0.0
+    rms = oiio_rms(f_on, f_off) if (f_on.is_file() and f_off.is_file()) else 0.0
+    passed = materialized and mean_off > 1.0 and mean_on > 1.0 and rms > 0.05 and not new_crashes
+    return {
+        "name": "live_copernicus_op_texture",
+        "status": "pass" if passed else "fail",
+        "op_path": data.get("cop_op_path", ""),
+        "materialized_diag": diag_hit,
+        "cache_files": cache_files,
+        "mean_off": round(mean_off, 4),
+        "mean_on": round(mean_on, 4),
+        "rms_on_vs_off": round(rms, 6),
+        "crash_logs_created": new_crashes,
+    }
+
+
 def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, frames_dir: Path, timeout_s: int = 300) -> list[dict]:
     frames_dir.mkdir(parents=True, exist_ok=True)
     crash_dir = Path(os.environ.get("TEMP", "")) / "houdini_temp"
@@ -848,6 +984,11 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
         env["HC_GATE3_FRAMES_DIR"] = str(frames_dir.resolve())
         env["HC_GATE3_SCENE"] = str(scene_path.resolve())
         env["HC_GATE3_HUD_SCENES"] = json.dumps(_make_hud_scenes(ocio_scene, tmp_root))
+        cop_cache_dir = tmp_root / "cop_op_cache"
+        cop_cache_dir.mkdir(parents=True, exist_ok=True)
+        env["HC_GATE3_COP_SCENES"] = json.dumps(_make_cop_op_scenes(tmp_root))
+        env["HDCYCLES_TEXTURE_DIAGNOSTICS"] = "1"
+        env["HDCYCLES_TEXTURE_CACHE_DIR"] = str(cop_cache_dir)
         env.pop("HDCYCLES_HUD_ENABLED", None)
         env["HDCYCLES_IPR_MAX_SAMPLES"] = "64"
         env["HDCYCLES_IPR_DEFAULT_SAMPLES"] = "64"
@@ -952,7 +1093,8 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
             data.get("ocio_view", ""),
         )
         hud_check = _verify_viewport_hud(data, new_crashes)
-        return [data, ocio_check, hud_check]
+        cop_check = _verify_cop_op_check(data, (proc.stdout or "") + "\n" + (proc.stderr or ""), cop_cache_dir, new_crashes)
+        return [data, ocio_check, hud_check, cop_check]
 
 
 def run_interactive_transitions(package_dir: Path, frames_dir: Path) -> list[dict]:

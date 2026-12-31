@@ -2714,6 +2714,13 @@ print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
         })
         print(f"{'PASS' if emb_all_ok else 'FAIL'}: embree_cpu_bvh scenes={emb_scene_results}")
 
+        # karma_vs_cycles_mtlx_parity: side-by-side BRAY_HdKarma vs Cycles OptiX
+        from karma_mtlx_parity import run_karma_mtlx_parity
+        kp_res = run_karma_mtlx_parity(args.package_dir, out_dir / "karma_mtlx_parity")
+        checks.append(kp_res)
+        kp_rms = {k: v.get("rms_vs_karma") for k, v in kp_res.get("shaders", {}).items()}
+        print(f"{'PASS' if kp_res['status'] == 'pass' else 'FAIL'}: karma_vs_cycles_mtlx_parity rms={kp_rms}")
+
         from artist_contracts import run_contracts
         checks.extend(run_contracts(sys.modules[__name__], out_dir / "artist", env))
 

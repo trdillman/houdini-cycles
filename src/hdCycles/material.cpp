@@ -27,6 +27,12 @@
 #  include <UT/UT_IStream.h>
 #endif
 
+#ifdef HDCYCLES_WITH_HOUDINI_IMG_TEXTURES
+#  include <IMG/IMG_File.h>
+#  include <IMG/IMG_Stat.h>
+#  include <PXL/PXL_Raster.h>
+#endif
+
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/usd/ar/resolver.h>
@@ -491,8 +497,147 @@ void SetImageTextureUdimTiles(CCL_NS::Node *node,
   }
 }
 
+bool StartsWithCaseInsensitive(const std::string &value, const char *prefix)
+{
+  const std::string prefixString(prefix);
+  if (value.size() < prefixString.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < prefixString.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(value[i])) !=
+        std::tolower(static_cast<unsigned char>(prefixString[i])))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string MaterializeHoudiniOpTexture(const std::string &source)
+{
+#ifndef HDCYCLES_WITH_HOUDINI_IMG_TEXTURES
+  TF_WARN("Houdini IMG support is unavailable; live op: texture '%s' was not materialized",
+          source.c_str());
+  return source;
+#else
+  try {
+    IMG_FilePtr reader = IMG_File::open(source.c_str());
+    if (!reader) {
+      TF_WARN("Houdini IMG_File could not open live op: texture '%s'", source.c_str());
+      return source;
+    }
+
+    UT_Array<UT_UniquePtr<PXL_Raster>> images;
+    if (!reader->readImages(images) || images.isEmpty()) {
+      TF_WARN("Houdini IMG_File returned no rasters for live op: texture '%s'", source.c_str());
+      return source;
+    }
+
+    CCL_NS::MD5Hash contentHash;
+    contentHash.append(reinterpret_cast<const uint8_t *>(source.data()),
+                       static_cast<int>(source.size()));
+    int width = 0;
+    int height = 0;
+    for (const auto &raster : images) {
+      if (!raster) {
+        continue;
+      }
+      const exint xres = raster->getXres();
+      const exint yres = raster->getYres();
+      const int64 stride = raster->getStride();
+      if (width == 0 && height == 0) {
+        width = static_cast<int>(xres);
+        height = static_cast<int>(yres);
+      }
+      const int dims[3] = {static_cast<int>(xres),
+                           static_cast<int>(yres),
+                           static_cast<int>(raster->getFormat())};
+      contentHash.append(reinterpret_cast<const uint8_t *>(dims), sizeof(dims));
+      const void *pixels = raster->getPixels();
+      if (pixels != nullptr && stride > 0 && yres > 0) {
+        contentHash.append(reinterpret_cast<const uint8_t *>(pixels),
+                           static_cast<int>(stride * yres));
+      }
+    }
+
+    const std::filesystem::path cacheDir = TextureCacheDirectory();
+    std::filesystem::create_directories(cacheDir);
+    const std::filesystem::path outputPath =
+        cacheDir / ("hdcycles_op_" + contentHash.get_hex() + ".exr");
+    if (IsReadableNonEmptyFile(outputPath)) {
+      if (TextureDiagnosticsEnabled()) {
+        std::fprintf(stderr,
+                     "HDCYCLES_TEXTURE_DIAGNOSTICS event=materialized_houdini_op_texture "
+                     "source=%s path=%s width=%d height=%d cache=hit\n",
+                     source.c_str(),
+                     outputPath.string().c_str(),
+                     width,
+                     height);
+        std::fflush(stderr);
+      }
+      return outputPath.string();
+    }
+
+    const std::filesystem::path tmpPath = UniqueTextureCacheTempPath(outputPath);
+    // Ensure temp path still ends with .exr so IMG_File selects the OpenEXR writer.
+    const std::filesystem::path tmpExrPath(tmpPath.string() + ".exr");
+    IMG_FilePtr writer = IMG_File::create(tmpExrPath.string().c_str(), reader->getStat());
+    if (!writer || !writer->writeImages(images)) {
+      TF_WARN("Houdini IMG_File could not write EXR for live op: texture '%s'", source.c_str());
+      writer.reset();
+      std::error_code removeError;
+      std::filesystem::remove(tmpExrPath, removeError);
+      return source;
+    }
+    writer.reset();
+
+    if (!IsReadableNonEmptyFile(tmpExrPath)) {
+      TF_WARN("Materialized live op: texture '%s' produced no bytes", source.c_str());
+      std::error_code removeError;
+      std::filesystem::remove(tmpExrPath, removeError);
+      return source;
+    }
+
+    std::error_code renameError;
+    std::filesystem::rename(tmpExrPath, outputPath, renameError);
+    if (renameError) {
+      if (IsReadableNonEmptyFile(outputPath)) {
+        std::error_code removeError;
+        std::filesystem::remove(tmpExrPath, removeError);
+        return outputPath.string();
+      }
+      TF_WARN("Could not finalize materialized live op: texture '%s': %s",
+              outputPath.string().c_str(),
+              renameError.message().c_str());
+      std::error_code removeError;
+      std::filesystem::remove(tmpExrPath, removeError);
+      return source;
+    }
+
+    if (TextureDiagnosticsEnabled()) {
+      std::fprintf(stderr,
+                   "HDCYCLES_TEXTURE_DIAGNOSTICS event=materialized_houdini_op_texture "
+                   "source=%s path=%s width=%d height=%d cache=miss\n",
+                   source.c_str(),
+                   outputPath.string().c_str(),
+                   width,
+                   height);
+      std::fflush(stderr);
+    }
+    return outputPath.string();
+  }
+  catch (const std::exception &ex) {
+    TF_WARN("Could not materialize live op: texture '%s': %s", source.c_str(), ex.what());
+    return source;
+  }
+#endif
+}
+
 std::string MaterializeHoudiniFsTexture(const std::string &source)
 {
+  if (StartsWithCaseInsensitive(source, "op:")) {
+    return MaterializeHoudiniOpTexture(source);
+  }
   if (!StartsWith(source, "opdef:")) {
     return source;
   }

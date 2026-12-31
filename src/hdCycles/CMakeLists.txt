@@ -181,6 +181,35 @@ if(HDCYCLES_HOUDINI_FS_LIBRARY AND HDCYCLES_HOUDINI_UT_LIBRARY)
   add_definitions(-DHDCYCLES_WITH_HOUDINI_FS_TEXTURES)
 endif()
 
+find_library(HDCYCLES_HOUDINI_IMG_LIBRARY
+  NAMES libIMG IMG
+  HINTS
+    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_ROOT}/dsolib
+    ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
+  NO_DEFAULT_PATH
+)
+
+find_library(HDCYCLES_HOUDINI_PXL_LIBRARY
+  NAMES libPXL PXL
+  HINTS
+    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_ROOT}/dsolib
+    ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
+  NO_DEFAULT_PATH
+)
+
+set(HDCYCLES_HOUDINI_IMG_LINK_LIBRARIES)
+if(HDCYCLES_HOUDINI_IMG_LIBRARY AND HDCYCLES_HOUDINI_PXL_LIBRARY)
+  list(APPEND HDCYCLES_HOUDINI_IMG_LINK_LIBRARIES
+    ${HDCYCLES_HOUDINI_IMG_LIBRARY}
+    ${HDCYCLES_HOUDINI_PXL_LIBRARY}
+  )
+  add_definitions(-DHDCYCLES_WITH_HOUDINI_IMG_TEXTURES)
+else()
+  message(WARNING "Houdini IMG/PXL libraries were not found; live op: Copernicus textures will not be materialized")
+endif()
+
 add_library(cycles_hydra STATIC
   ${SRC_HD_CYCLES}
   ${SRC_HD_CYCLES_HEADERS}
@@ -261,6 +290,7 @@ target_link_libraries(cycles_hydra
   ${HDCYCLES_USD_AR_LINK_LIBRARIES}
   ${HDCYCLES_HOUDINI_FS_LINK_LIBRARIES}
   ${HDCYCLES_HOUDINI_UT_LINK_LIBRARIES}
+  ${HDCYCLES_HOUDINI_IMG_LINK_LIBRARIES}
   bf::dependencies::openimageio
   PRIVATE
   ${LIB}
