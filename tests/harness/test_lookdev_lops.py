@@ -7,10 +7,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "houdini" / "python3.11libs"))
 
 from cycles_houdini.lookdev_lops import (  # noqa: E402
+    DEFAULT_CRYPTOMATTE_SCOPE_PATH,
     DEFAULT_SUN_SKY_PRIM_PATH,
     DEFAULT_WORLD_PRIM_PATH,
+    apply_cycles_cryptomatte,
     apply_cycles_sun_sky,
     apply_cycles_world,
+    build_cryptomatte_render_vars,
     build_sun_sky_usd_attrs,
     build_world_usd_attrs,
 )
@@ -26,11 +29,24 @@ class MockAttribute:
         self.value = value
 
 
+class MockRelationship:
+    def __init__(self, name: str):
+        self.name = name
+        self._targets: list[object] = []
+
+    def GetTargets(self) -> list[object]:
+        return list(self._targets)
+
+    def SetTargets(self, targets: list[object]) -> None:
+        self._targets = list(targets)
+
+
 class MockPrim:
     def __init__(self, path: str, type_name: str):
         self.path = path
         self.type_name = type_name
         self.attrs: dict[str, MockAttribute] = {}
+        self.rels: dict[str, MockRelationship] = {}
 
     def CreateAttribute(self, name: str, type_name: object) -> MockAttribute:
         attr = self.attrs.get(name)
@@ -38,6 +54,13 @@ class MockPrim:
             attr = MockAttribute(name, type_name)
             self.attrs[name] = attr
         return attr
+
+    def CreateRelationship(self, name: str, custom: bool = False) -> MockRelationship:
+        rel = self.rels.get(name)
+        if rel is None:
+            rel = MockRelationship(name)
+            self.rels[name] = rel
+        return rel
 
     def attr_values(self) -> dict[str, object]:
         return {name: attr.value for name, attr in self.attrs.items()}
@@ -198,3 +221,56 @@ def test_apply_cycles_world_mock_stage():
 
     with pytest.raises(ValueError):
         apply_cycles_world(stage, prim_path="relative/path")
+
+
+def test_build_cryptomatte_render_vars_and_clamping():
+    specs = build_cryptomatte_render_vars(depth=2)
+    names = [s["name"] for s in specs]
+    assert names == [
+        "cryptomatte_object",
+        "cryptomatte_object01",
+        "cryptomatte_material",
+        "cryptomatte_material01",
+        "cryptomatte_asset",
+        "cryptomatte_asset01",
+    ]
+    assert all(s["data_type"] == "color4f" for s in specs)
+
+    clamped_low = build_cryptomatte_render_vars(object_aov=True, material_aov=False, asset_aov=False, depth=0)
+    assert [s["name"] for s in clamped_low] == ["cryptomatte_object"]
+
+    clamped_high = build_cryptomatte_render_vars(object_aov=False, material_aov=True, asset_aov=False, depth=20)
+    assert len(clamped_high) == 8
+    assert clamped_high[0]["name"] == "cryptomatte_material"
+    assert clamped_high[-1]["name"] == "cryptomatte_material07"
+
+
+def test_apply_cycles_cryptomatte_mock_stage_and_product():
+    stage = MockStage()
+    product = stage.DefinePrim("/Render/Products/Main", "RenderProduct")
+    product.CreateRelationship("orderedVars", False).SetTargets(["/Render/Vars/beauty"])
+
+    res = apply_cycles_cryptomatte(
+        stage,
+        product_prim_path="/Render/Products/Main",
+        object_aov=True,
+        material_aov=True,
+        asset_aov=False,
+        depth=2,
+    )
+    assert res["scope_path"] == DEFAULT_CRYPTOMATTE_SCOPE_PATH
+    assert res["product_prim_path"] == "/Render/Products/Main"
+    assert len(res["render_var_paths"]) == 4
+
+    first_var = stage.GetPrimAtPath(f"{DEFAULT_CRYPTOMATTE_SCOPE_PATH}/cryptomatte_object")
+    assert first_var is not None
+    assert first_var.type_name == "RenderVar"
+    assert first_var.attr_values() == {
+        "sourceName": "cryptomatte_object",
+        "dataType": "color4f",
+        "sourceType": "raw",
+    }
+
+    targets = product.rels["orderedVars"].GetTargets()
+    assert targets[0] == "/Render/Vars/beauty"
+    assert targets[1:] == res["render_var_paths"]

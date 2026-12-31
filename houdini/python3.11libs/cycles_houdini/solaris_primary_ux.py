@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import math
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import uuid
-from typing import Iterable
+from typing import Any, Iterable
 
 
 def get_tx_cache_dir() -> Path:
@@ -219,6 +220,72 @@ def convert_selected_to_cycles_material() -> dict:
     else:
         node = matnet.createNode("subnet", "cycles_material")
     return {"material": node.path(), "selection_count": len(hou.selectedNodes())}
+
+
+def focus_solaris_camera_on_world_point(
+    stage: Any,
+    camera_prim_path: str,
+    world_point: Any,
+    *,
+    time_code: Any = None,
+) -> dict[str, Any]:
+    """Set a USD Camera prim's ``focusDistance`` from a world-space hit point."""
+    target_coords = tuple(float(c) for c in world_point)
+    if len(target_coords) != 3 or not all(math.isfinite(c) for c in target_coords):
+        raise ValueError(f"world_point must be 3 finite coordinates, got {world_point!r}")
+
+    camera_prim = stage.GetPrimAtPath(camera_prim_path)
+    if camera_prim is None:
+        raise ValueError(f"USD camera prim not found: {camera_prim_path}")
+
+    cam_origin: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    resolved_origin = False
+    try:
+        from pxr import Usd, UsdGeom  # type: ignore
+
+        if isinstance(camera_prim, Usd.Prim):
+            xformable = UsdGeom.Xformable(camera_prim)
+            if time_code is None:
+                mat = xformable.ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+            else:
+                mat = xformable.ComputeLocalToWorldTransform(time_code)
+            translation = mat.ExtractTranslation()
+            cam_origin = (float(translation[0]), float(translation[1]), float(translation[2]))
+            resolved_origin = True
+    except ImportError:
+        pass
+
+    if not resolved_origin and hasattr(camera_prim, "GetAttribute"):
+        translate_attr = camera_prim.GetAttribute("xformOp:translate")
+        if translate_attr is not None:
+            raw_val = translate_attr.Get() if hasattr(translate_attr, "Get") else None
+            if raw_val is not None and len(raw_val) == 3:
+                cam_origin = (float(raw_val[0]), float(raw_val[1]), float(raw_val[2]))
+
+    dx = target_coords[0] - cam_origin[0]
+    dy = target_coords[1] - cam_origin[1]
+    dz = target_coords[2] - cam_origin[2]
+    distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if not math.isfinite(distance) or distance <= 1e-6:
+        raise ValueError(
+            f"focus distance must be finite and positive (camera={cam_origin}, target={target_coords})"
+        )
+
+    try:
+        from pxr import Sdf  # type: ignore
+
+        float_type: Any = Sdf.ValueTypeNames.Float
+    except ImportError:
+        float_type = "float"
+
+    attr = camera_prim.CreateAttribute("focusDistance", float_type)
+    attr.Set(distance)
+
+    return {
+        "camera_prim_path": camera_prim_path,
+        "focus_distance": distance,
+        "world_point": target_coords,
+    }
 
 
 def toggle_cycles_hud() -> dict:

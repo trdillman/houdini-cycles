@@ -9,7 +9,10 @@ import xml.etree.ElementTree as ET
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "houdini" / "python3.11libs"))
 
-from cycles_houdini.solaris_primary_ux import export_tx_cache  # noqa: E402
+from cycles_houdini.solaris_primary_ux import (  # noqa: E402
+    export_tx_cache,
+    focus_solaris_camera_on_world_point,
+)
 
 
 def test_cycles_package_json_valid():
@@ -62,3 +65,49 @@ def test_transform_error_never_publishes_unconverted_pixels(tmp_path, monkeypatc
     result, = export_tx_cache([src], "sRGB", str(exe))
     assert result["status"] == "error"
     assert not list(tmp_path.rglob("*.tx"))
+
+
+def test_focus_solaris_camera_on_world_point():
+    class _Attr:
+        def __init__(self, value=None):
+            self.value = value
+
+        def Get(self):
+            return self.value
+
+        def Set(self, value):
+            self.value = value
+
+    class _Prim:
+        def __init__(self, attrs):
+            self.attrs = attrs
+
+        def GetAttribute(self, name):
+            return self.attrs.get(name)
+
+        def CreateAttribute(self, name, _type):
+            return self.attrs.setdefault(name, _Attr())
+
+    class _Stage:
+        def __init__(self, prims):
+            self.prims = prims
+
+        def GetPrimAtPath(self, path):
+            return self.prims.get(path)
+
+    cam = _Prim({"xformOp:translate": _Attr((0.0, 0.0, 10.0))})
+    stage = _Stage({"/cameras/main": cam})
+
+    res = focus_solaris_camera_on_world_point(stage, "/cameras/main", (3.0, 4.0, 10.0))
+    assert res["camera_prim_path"] == "/cameras/main"
+    assert res["focus_distance"] == pytest.approx(5.0)
+    assert cam.attrs["focusDistance"].Get() == pytest.approx(5.0)
+
+    with pytest.raises(ValueError):
+        focus_solaris_camera_on_world_point(stage, "/cameras/main", (0.0, 0.0, 10.0))
+
+    with pytest.raises(ValueError):
+        focus_solaris_camera_on_world_point(stage, "/cameras/missing", (0.0, 0.0, 0.0))
+
+    with pytest.raises(ValueError):
+        focus_solaris_camera_on_world_point(stage, "/cameras/main", (float("nan"), 0.0, 0.0))

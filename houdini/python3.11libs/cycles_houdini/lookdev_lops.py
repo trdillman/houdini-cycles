@@ -16,6 +16,8 @@ from cycles_houdini.solaris_authoring import validate_single_usd_prim_path
 
 DEFAULT_SUN_SKY_PRIM_PATH = "/lights/cycles_sun_sky"
 DEFAULT_WORLD_PRIM_PATH = "/lights/cycles_world"
+DEFAULT_CRYPTOMATTE_SCOPE_PATH = "/Render/Vars/CyclesCryptomatte"
+MAX_CRYPTOMATTE_DEPTH = 8
 
 
 def _clamp_float(value: Any, low: float | None = None, high: float | None = None, *, label: str) -> float:
@@ -204,4 +206,101 @@ def apply_cycles_world(
     return {
         "prim_path": target_path,
         "attrs": attrs,
+    }
+
+
+def build_cryptomatte_render_vars(
+    *,
+    object_aov: bool = True,
+    material_aov: bool = True,
+    asset_aov: bool = True,
+    depth: int = 2,
+) -> list[dict[str, str]]:
+    """Build Cycles Cryptomatte RenderVar specifications.
+
+    Layer 0 uses the bare token (e.g. ``cryptomatte_object``); subsequent layers
+    use a two-digit suffix (e.g. ``cryptomatte_object01``), matching ``direct_hdas.py``.
+    """
+    layer_count = max(1, min(int(depth), MAX_CRYPTOMATTE_DEPTH))
+    prefixes: list[str] = []
+    if object_aov:
+        prefixes.append("cryptomatte_object")
+    if material_aov:
+        prefixes.append("cryptomatte_material")
+    if asset_aov:
+        prefixes.append("cryptomatte_asset")
+
+    specs: list[dict[str, str]] = []
+    for prefix in prefixes:
+        for layer in range(layer_count):
+            name = prefix if layer == 0 else f"{prefix}{layer:02d}"
+            specs.append(
+                {
+                    "name": name,
+                    "source_name": name,
+                    "data_type": "color4f",
+                }
+            )
+    return specs
+
+
+def apply_cycles_cryptomatte(
+    stage: Any,
+    scope_path: str = DEFAULT_CRYPTOMATTE_SCOPE_PATH,
+    *,
+    product_prim_path: str | None = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Author Cycles Cryptomatte RenderVar prims under ``scope_path`` on ``stage``.
+
+    When ``product_prim_path`` is provided, appends the authored RenderVar paths
+    to the RenderProduct's ``orderedVars`` relationship.
+    """
+    target_scope = validate_single_usd_prim_path(scope_path, label="Cryptomatte scope path")
+    specs = build_cryptomatte_render_vars(**kwargs)
+
+    created_paths: list[str] = []
+    for spec in specs:
+        var_path = f"{target_scope.rstrip('/')}/{spec['name']}"
+        var_prim = stage.DefinePrim(var_path, "RenderVar")
+        _author_prim_attrs(
+            var_prim,
+            {
+                "sourceName": spec["source_name"],
+                "dataType": spec["data_type"],
+                "sourceType": "raw",
+            },
+        )
+        created_paths.append(var_path)
+
+    product_path: str | None = None
+    if product_prim_path is not None:
+        product_path = validate_single_usd_prim_path(
+            product_prim_path,
+            label="RenderProduct prim path",
+        )
+        product_prim = stage.GetPrimAtPath(product_path)
+        if product_prim is None:
+            product_prim = stage.DefinePrim(product_path, "RenderProduct")
+        if hasattr(product_prim, "CreateRelationship"):
+            rel = product_prim.CreateRelationship("orderedVars", False)
+            if created_paths:
+                existing = list(rel.GetTargets()) if hasattr(rel, "GetTargets") else []
+                merged = list(existing)
+                existing_str = {str(item) for item in existing}
+                for path in created_paths:
+                    if path not in existing_str:
+                        merged.append(path)
+                if hasattr(rel, "SetTargets"):
+                    rel.SetTargets(merged)
+                elif hasattr(rel, "AddTarget"):
+                    for path in created_paths:
+                        if path not in existing_str:
+                            rel.AddTarget(path)
+
+    return {
+        "scope_path": target_scope,
+        "render_var_paths": created_paths,
+        "product_prim_path": product_path,
+        "vars": specs,
     }
