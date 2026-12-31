@@ -9,11 +9,12 @@ from run_all_gates import check_receipt
 
 
 @pytest.mark.parametrize("gate,count,required", [
-    ("gate_1", 22, ["create_quick_material_node", "create_cycles_vop_quick_material",
+    ("gate_1", 24, ["package_delegate_cache_default", "package_delegate_cache_override", "create_quick_material_node", "create_cycles_vop_quick_material",
         "create_cycles_material_builder", "classic_tiled_concave_reopen", "classic_environment_direction", "quick_material_sop", "create_cycles_material_builder_node",
         "create_object_render_setup", "create_render_output", "create_render_target_graph",
         "create_universal_light", "tx_srgb_pixel"]),
-    ("gate_2", 66, [
+    ("gate_2", 67, [
+        "karma_vs_cycles_mtlx_parity",
         "dome_centre", "dome_yaw", "dome_pitch", "dome_pole_z",
         "analytic_shapes",
         "camera_fisheye_equisolid_stage_scale",
@@ -55,7 +56,7 @@ from run_all_gates import check_receipt
         "osl_discovered_identifier",
         "composition_volume_cryptomatte",
     ]),
-    ("gate_3", 8, ["live_aperture_reset", "live_shutter_edit", "live_depth_only_restore",
+    ("gate_3", 9, ["live_copernicus_op_texture", "live_aperture_reset", "live_shutter_edit", "live_depth_only_restore",
                       "live_classic_timeline", "viewport_hud_overlay", "windowed_viewport_ipr"]),
 ])
 def test_receipt_requires_current_complete_evidence(gate, count, required):

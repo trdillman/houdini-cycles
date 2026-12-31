@@ -221,6 +221,7 @@ FRAMES_DIR.mkdir(parents=True, exist_ok=True)
 
 state = {
     "status": "running",
+    "effective_delegate_cache": hou.getenv("HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT"),
     "events": [],
     "error": "",
     "viewer": None,
@@ -479,8 +480,12 @@ def start_cop_op_check():
             state["status"] = "pass"
             finish(0)
             return
-        copnet = hou.node("/img").createNode("copnet", "copnet1")
+        geo = hou.node("/obj").createNode("geo", "cycles_cop_test")
+        copnet = geo.createNode("copnet", "texture")
         chk = copnet.createNode("checkerboard", "chk")
+        state["cop_category"] = chk.type().category().name()
+        if state["cop_category"] != "Cop":
+            raise RuntimeError("The texture fixture must exercise Copernicus, not legacy COP2")
         chk.cook(force=True)
         state["cop_op_path"] = f"op:{chk.path()}"
         state["events"].append({"event": "cop_node_created", "op_path": state["cop_op_path"]})
@@ -900,7 +905,7 @@ def _make_cop_op_scenes(temp_dir: Path) -> dict[str, str]:
             }
             def Shader "Tex" {
                 uniform token info:id = "UsdUVTexture"
-                asset inputs:file = @op:/img/copnet1/chk@
+                asset inputs:file = @op:/obj/cycles_cop_test/texture/chk@
                 float2 inputs:st.connect = </World/Looks/M/ST.outputs:result>
                 float3 outputs:rgb
             }"""
@@ -951,16 +956,18 @@ def _verify_cop_op_check(data: dict, proc_log: str, cache_dir: Path, new_crashes
     f_off = Path(frames.get("frame_cop_op_off", ""))
     f_on = Path(frames.get("frame_cop_op_on", ""))
     cache_files = sorted(p.name for p in cache_dir.glob("hdcycles_op_*.exr")) if cache_dir.is_dir() else []
-    diag_hit = "event=materialized_houdini_op_texture source=op:/img/copnet1/chk" in proc_log
+    diag_hit = "event=materialized_houdini_op_texture source=op:/obj/cycles_cop_test/texture/chk" in proc_log
     materialized = bool(diag_hit or cache_files)
     mean_off = oiio_mean_cropped(f_off) if f_off.is_file() else 0.0
     mean_on = oiio_mean_cropped(f_on) if f_on.is_file() else 0.0
     rms = oiio_rms(f_on, f_off) if (f_on.is_file() and f_off.is_file()) else 0.0
-    passed = materialized and mean_off > 1.0 and mean_on > 1.0 and rms > 0.05 and not new_crashes
+    passed = (data.get("cop_category") == "Cop" and materialized and mean_off > 1.0
+              and mean_on > 1.0 and rms > 0.05 and not new_crashes)
     return {
         "name": "live_copernicus_op_texture",
         "status": "pass" if passed else "fail",
         "op_path": data.get("cop_op_path", ""),
+        "node_category": data.get("cop_category", ""),
         "materialized_diag": diag_hit,
         "cache_files": cache_files,
         "mean_off": round(mean_off, 4),

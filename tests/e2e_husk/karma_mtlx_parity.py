@@ -138,7 +138,7 @@ def Scope "Render" {{
 
 
 def _oiio_max_rgb(exr_path: Path) -> list[float]:
-    proc = subprocess.run([OIIO_EXE, "--stats", str(exr_path)], capture_output=True, text=True, check=False)
+    proc = subprocess.run([OIIO_EXE, "--stats", str(exr_path)], capture_output=True, text=True, timeout=60, check=False)
     for line in (proc.stdout + "\n" + proc.stderr).splitlines():
         s = line.strip()
         if s.startswith("Stats Max:"):
@@ -148,7 +148,7 @@ def _oiio_max_rgb(exr_path: Path) -> list[float]:
 
 
 def _oiio_diff_rms(img_a: Path, img_b: Path) -> float:
-    proc = subprocess.run([OIIO_EXE, "-v", str(img_a), str(img_b), "--diff"], capture_output=True, text=True, check=False)
+    proc = subprocess.run([OIIO_EXE, "-v", str(img_a), str(img_b), "--diff"], capture_output=True, text=True, timeout=60, check=False)
     text = (proc.stdout or "") + "\n" + (proc.stderr or "")
     m = re.search(r"RMS error\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", text)
     return float(m.group(1)) if m else 1.0

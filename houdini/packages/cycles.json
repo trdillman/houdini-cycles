@@ -4,6 +4,12 @@
   "hpath": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage/houdini",
   "env": [
     {
+      "HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT": {
+        "method": "replace",
+        "value": "${HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT-2}"
+      }
+    },
+    {
       "CYCLES_HOUDINI_ROOT": "$HOUDINI_PACKAGE_PATH/cycles/runtime_stage"
     },
     {

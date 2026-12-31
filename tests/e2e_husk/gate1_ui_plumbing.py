@@ -59,6 +59,11 @@ def run_inner() -> dict:
     def record(name: str, ok: bool, detail: str = "") -> None:
         checks.append({"name": name, "status": "pass" if ok else "fail", "detail": detail})
 
+    expected_cache = os.environ["HC_GATE_EXPECTED_DELEGATE_CACHE"]
+    actual_cache = hou.getenv("HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT")
+    record("package_delegate_cache_default", actual_cache == expected_cache,
+           f"expected={expected_cache}, actual={actual_cache}")
+
     hou.hipFile.clear(suppress_save_prompt=True)
 
     # 1. Instantiate Solaris Render Settings LOP & Geometry Settings LOP
@@ -377,6 +382,7 @@ def main() -> int:
         env["HOUDINI_PACKAGE_DIR"] = str(args.package_dir.resolve())
         env["HOUDINI_TEMP_DIR"] = str(tmp_root)
         env["CYCLES_DEVICE"] = "OPTIX"
+        env["HC_GATE_EXPECTED_DELEGATE_CACHE"] = os.environ.get("HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT", "2")
         env.pop("PXR_PLUGINPATH_NAME", None)
         proc = subprocess.run(
             [args.hython, str(Path(__file__).resolve()), "--inner", "--receipt", str(args.receipt.resolve())],
@@ -391,6 +397,21 @@ def main() -> int:
             print("STDERR:", proc.stderr.strip()[:1200])
         if proc.returncode:
             return proc.returncode
+
+        # Verify Houdini package expansion preserves an explicit user override.
+        override_env = dict(env, HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT="1")
+        override = subprocess.run(
+            [args.hython, "-c", "import hou; value = hou.getenv('HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT'); print('delegate_cache=' + str(value)); assert value == '1'"],
+            env=override_env, capture_output=True, text=True, timeout=60, check=False,
+        )
+        result = json.loads(args.receipt.read_text(encoding="utf-8"))
+        override_ok = override.returncode == 0 and "delegate_cache=1" in override.stdout
+        result["checks"].append({"name": "package_delegate_cache_override",
+                                 "status": "pass" if override_ok else "fail",
+                                 "detail": (override.stdout + override.stderr)[-1200:]})
+        if not override_ok:
+            result["status"] = "fail"
+        args.receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
         # Exercise the classic output driver in its own process, including HIP reload.
         classic = Path(__file__).resolve().parents[1] / "classic" / "final_tiled_concave.py"
@@ -424,7 +445,7 @@ def main() -> int:
                                  "detail": (direction.stdout + direction.stderr)[-2400:]})
         args.receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result["checks"][-1]))
-        return 0 if ok and aligned else 1
+        return 0 if override_ok and ok and aligned else 1
 
 
 if __name__ == "__main__":
