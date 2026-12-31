@@ -130,7 +130,7 @@ def main() -> int:
     parser.add_argument("--package-dir", type=Path)
     parser.add_argument("--receipts-dir", type=Path)
     parser.add_argument("--out-dir", type=Path)
-    parser.add_argument("--version", default="0.3.0")
+    parser.add_argument("--version", default="0.3.1")
     parser.add_argument("--houdini-version", default="h21.0")
     parser.add_argument("--platform", default="win64-optix")
     args = parser.parse_args()
