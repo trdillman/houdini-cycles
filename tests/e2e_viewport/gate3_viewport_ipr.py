@@ -486,6 +486,23 @@ def start_cop_op_check():
         state["cop_category"] = chk.type().category().name()
         if state["cop_category"] != "Cop":
             raise RuntimeError("The texture fixture must exercise Copernicus, not legacy COP2")
+        # Verify the intentional ABI import resolves to Houdini's own library,
+        # rather than a second copy shipped in the plug-in package.
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel.GetModuleHandleW.restype = wintypes.HMODULE
+        kernel.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+        kernel.GetModuleFileNameW.restype = wintypes.DWORD
+        til = kernel.GetModuleHandleW("libTIL.dll")
+        resolved = ctypes.create_unicode_buffer(32768)
+        if not til or not kernel.GetModuleFileNameW(til, resolved, len(resolved)):
+            raise RuntimeError("Houdini's TIL resolver library is not loaded")
+        expected = os.path.join(hou.expandString("$HFS"), "bin", "libTIL.dll")
+        if not os.path.samefile(resolved.value, expected):
+            raise RuntimeError("TIL resolver loaded outside Houdini: " + resolved.value)
+        state["cop_resolver_library"] = resolved.value
         chk.cook(force=True)
         state["cop_node_path"] = chk.path()
         state["cop_op_path"] = f"op:{chk.path()}"

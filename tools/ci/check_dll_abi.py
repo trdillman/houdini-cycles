@@ -34,6 +34,7 @@ ALLOWED_HFS_EXACT = {
     "libdm.dll",
     "libre.dll",
     "libpxl.dll",
+    "libtil.dll",  # Houdini's TIL_CopResolver; never a bundled image dependency.
     "libsys.dll",
     "libce.dll",
     "libgeo.dll",

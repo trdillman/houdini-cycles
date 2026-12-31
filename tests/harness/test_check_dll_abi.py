@@ -19,6 +19,14 @@ _SPEC.loader.exec_module(abi)
 
 # --- Windows parser tests ---
 
+def test_cop_resolver_shares_only_the_exact_houdini_til_library():
+    assert abi.is_allowed_hfs_import("libTIL.dll")
+    assert abi.is_allowed_hfs_import(r"C:\Houdini\bin\libTIL.dll")
+    assert not abi.is_allowed_hfs_import("libTIL_custom.dll")
+    assert not abi.is_allowed_hfs_import("libTIL2.dll")
+    assert not abi.is_allowed_hfs_import("OpenImageIO.dll")
+
+
 def test_windows_dumpbin_imports():
     sample = """
 Dump of file hdCycles.dll
