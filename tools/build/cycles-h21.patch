@@ -16,6 +16,115 @@ index 18071ec90c2aba813bb5214a11fc2e5cb3c47642..ffb85a6d7f32cc978559d525e36b92fa
    # Link oslexec with the -force_load flag on macOS.
    if(APPLE)
      target_link_libraries(bf_deps_optional_osl INTERFACE -force_load OSL::oslexec)
+diff --git a/src/cmake/external_libs.cmake b/src/cmake/external_libs.cmake
+index 31101038f05c62a62a619ae7f40dddc2408e87a0..3d09776f9160f750e27eda6a628e209042e09a74 100644
+--- a/src/cmake/external_libs.cmake
++++ b/src/cmake/external_libs.cmake
+@@ -532,35 +532,63 @@ endif()
+ 
+ if(WITH_CYCLES_EMBREE)
+   if(MSVC AND EXISTS ${_cycles_lib_dir})
+-    set(EMBREE_ROOT_DIR ${_cycles_lib_dir}/embree)
+-    set(EMBREE_INCLUDE_DIRS ${EMBREE_ROOT_DIR}/include)
+-    set(EMBREE_MAJOR_VERSION 4)
++    if(HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL AND EMBREE_ROOT_DIR AND EXISTS "${EMBREE_ROOT_DIR}/include/embree4/rtcore_config.h")
++      set(EMBREE_INCLUDE_DIRS ${EMBREE_ROOT_DIR}/include)
++      set(EMBREE_MAJOR_VERSION 4)
+ 
+-    file(READ ${EMBREE_ROOT_DIR}/include/embree${EMBREE_MAJOR_VERSION}/rtcore_config.h _embree_config_header)
+-    if(_embree_config_header MATCHES "#define EMBREE_SYCL_SUPPORT")
+-      set(EMBREE_SYCL_SUPPORT TRUE)
+-    else()
++      file(READ ${EMBREE_ROOT_DIR}/include/embree${EMBREE_MAJOR_VERSION}/rtcore_config.h _embree_config_header)
++      if(_embree_config_header MATCHES "#define[ \t]+EMBREE_SYCL_SUPPORT")
++        message(FATAL_ERROR "HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL=ON rejected SYCL-enabled Embree at ${EMBREE_ROOT_DIR}")
++      endif()
+       set(EMBREE_SYCL_SUPPORT FALSE)
+-    endif()
+ 
+-    set(EMBREE_LIBRARIES
+-      optimized ${EMBREE_ROOT_DIR}/lib/embree${EMBREE_MAJOR_VERSION}.lib
+-      debug ${EMBREE_ROOT_DIR}/lib/embree${EMBREE_MAJOR_VERSION}_d.lib
+-    )
++      file(GLOB _embree_static_libs "${EMBREE_ROOT_DIR}/lib/*.lib")
++      set(EMBREE_LIBRARIES)
++      if(EXISTS "${EMBREE_ROOT_DIR}/lib/embree${EMBREE_MAJOR_VERSION}.lib")
++        list(APPEND EMBREE_LIBRARIES "${EMBREE_ROOT_DIR}/lib/embree${EMBREE_MAJOR_VERSION}.lib")
++      endif()
++      foreach(_embree_lib IN LISTS _embree_static_libs)
++        get_filename_component(_embree_lib_name "${_embree_lib}" NAME_WE)
++        if(_embree_lib_name MATCHES "_d$" OR _embree_lib_name MATCHES "sycl" OR _embree_lib_name STREQUAL "embree${EMBREE_MAJOR_VERSION}")
++          continue()
++        endif()
++        list(APPEND EMBREE_LIBRARIES "${_embree_lib}")
++      endforeach()
++      unset(_embree_static_libs)
++      unset(_embree_lib)
++      unset(_embree_lib_name)
++      add_definitions(-DEMBREE_STATIC_LIB)
++    else()
++      set(EMBREE_ROOT_DIR ${_cycles_lib_dir}/embree)
++      set(EMBREE_INCLUDE_DIRS ${EMBREE_ROOT_DIR}/include)
++      set(EMBREE_MAJOR_VERSION 4)
+ 
+-    if(EMBREE_SYCL_SUPPORT AND WITH_CYCLES_DEVICE_ONEAPI)
+-      # MSVC debug version of embree may have been compiled without SYCL support.
+-      if(EXISTS ${EMBREE_ROOT_DIR}/lib/embree4_sycl_d.lib)
+-        set(EMBREE_LIBRARIES
+-          ${EMBREE_LIBRARIES}
+-          optimized ${EMBREE_ROOT_DIR}/lib/embree4_sycl.lib
+-          debug ${EMBREE_ROOT_DIR}/lib/embree4_sycl_d.lib
+-        )
++      file(READ ${EMBREE_ROOT_DIR}/include/embree${EMBREE_MAJOR_VERSION}/rtcore_config.h _embree_config_header)
++      if(_embree_config_header MATCHES "#define EMBREE_SYCL_SUPPORT")
++        set(EMBREE_SYCL_SUPPORT TRUE)
+       else()
+-        set(EMBREE_LIBRARIES
+-          ${EMBREE_LIBRARIES}
+-          optimized ${EMBREE_ROOT_DIR}/lib/embree4_sycl.lib
+-        )
++        set(EMBREE_SYCL_SUPPORT FALSE)
++      endif()
++
++      set(EMBREE_LIBRARIES
++        optimized ${EMBREE_ROOT_DIR}/lib/embree${EMBREE_MAJOR_VERSION}.lib
++        debug ${EMBREE_ROOT_DIR}/lib/embree${EMBREE_MAJOR_VERSION}_d.lib
++      )
++
++      if(EMBREE_SYCL_SUPPORT AND WITH_CYCLES_DEVICE_ONEAPI)
++        # MSVC debug version of embree may have been compiled without SYCL support.
++        if(EXISTS ${EMBREE_ROOT_DIR}/lib/embree4_sycl_d.lib)
++          set(EMBREE_LIBRARIES
++            ${EMBREE_LIBRARIES}
++            optimized ${EMBREE_ROOT_DIR}/lib/embree4_sycl.lib
++            debug ${EMBREE_ROOT_DIR}/lib/embree4_sycl_d.lib
++          )
++        else()
++          set(EMBREE_LIBRARIES
++            ${EMBREE_LIBRARIES}
++            optimized ${EMBREE_ROOT_DIR}/lib/embree4_sycl.lib
++          )
++        endif()
+       endif()
+     endif()
+   else()
+@@ -568,10 +596,12 @@ if(WITH_CYCLES_EMBREE)
+   endif()
+ endif()
+ 
+-if(WIN32)
+-  add_bundled_libraries(embree/bin)
+-else()
+-  add_bundled_libraries(embree/lib)
++if(WITH_CYCLES_EMBREE AND NOT HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL)
++  if(WIN32)
++    add_bundled_libraries(embree/bin)
++  else()
++    add_bundled_libraries(embree/lib)
++  endif()
+ endif()
+ 
+ ###########################################################################
 diff --git a/src/integrator/denoiser_gpu.cpp b/src/integrator/denoiser_gpu.cpp
 index d1cbef2aa802c4a1e44968b466a5513cb49b70ed..282dc833ff07168cdbd8b5786b9327853c5eba70 100644
 --- a/src/integrator/denoiser_gpu.cpp

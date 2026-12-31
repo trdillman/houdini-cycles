@@ -368,10 +368,22 @@ def step4_switch_back_cycles():
         state["vram_karma"] = snap_vram("switch_to_karma")
         t0 = time.perf_counter()
         target = state["cycles_target"]
+        offset = mark_display_trace()
         state["viewer"].setHydraRenderer(target)
         state["events"].append({"event": "switch_back_cycles", "target": target, "ms": round((time.perf_counter() - t0) * 1000, 1), "dedicated_mb_karma": state["vram_karma"]})
         flush()
-        QtCore.QTimer.singleShot(4500, step5_capture_and_load_ocio)
+        deadline = time.monotonic() + 30.0
+        QtCore.QTimer.singleShot(1500, lambda: wait_for_cycles_2_ready(offset, deadline))
+    except Exception as exc:
+        fail(exc)
+
+def wait_for_cycles_2_ready(offset: int, deadline: float):
+    try:
+        draws = read_display_trace(offset).count("event=display_driver_draw_enter")
+        if draws >= 2 or time.monotonic() >= deadline:
+            QtCore.QTimer.singleShot(1000, step5_capture_and_load_ocio)
+            return
+        QtCore.QTimer.singleShot(500, lambda: wait_for_cycles_2_ready(offset, deadline))
     except Exception as exc:
         fail(exc)
 
