@@ -7,6 +7,7 @@ a standard Solaris Render Settings LOP.
 from __future__ import annotations
 
 import math
+from cycles_houdini.device_selection import normalize_device_spec
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
@@ -81,7 +82,7 @@ SUPPORTED_PAYLOAD_CONTROLS = {
     "ipr_display_aov",
 }
 
-CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX")
+CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "METAL", "ONEAPI")
 CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "8"
 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER = "cycles_render_settings_controls_version"
 CYCLES_RENDER_SETTINGS_CONTROLS_FOLDER = "cycles_render_settings_controls"
@@ -285,7 +286,7 @@ CYCLES_DEVICE_CONTROL_SPECS = (
         "CPU",
         "string_menu",
         menu_items=CYCLES_DEVICE_TOKENS,
-        menu_labels=("CPU", "CUDA", "OptiX"),
+        menu_labels=("CPU", "CUDA", "OptiX", "Automatic", "CUDA + CPU", "OptiX + CPU", "HIP", "Metal", "oneAPI"),
     ),
     CyclesRenderSettingControlSpec(
         "cycles_device_id",
@@ -415,11 +416,8 @@ def validate_kernel_quality_values(
         if not 0.0 <= threshold <= 1.0:
             raise ValueError("Adaptive threshold must be between 0 and 1")
     if device is not None:
-        normalized_device = str(device).strip().upper()
-        if normalized_device and normalized_device not in CYCLES_DEVICE_TOKENS:
-            raise ValueError(
-                "Device must be one of: " + ", ".join(CYCLES_DEVICE_TOKENS)
-            )
+        if device != "":
+            normalize_device_spec(device)
     if device_id is not None:
         if not isinstance(device_id, str):
             raise ValueError("GPU affinity must be a string")

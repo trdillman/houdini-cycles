@@ -954,9 +954,7 @@ def apply_render_device_controls(
 ) -> DeviceApplyResult:
     """Author only the renderer-consumed scene device controls."""
     _validate_render_controls(values)
-    requested_device = values.device.strip().upper()
-    if requested_device not in render_settings_bridge.CYCLES_DEVICE_TOKENS:
-        raise ValueError("Select CPU, CUDA, or OptiX before restarting the Cycles delegate")
+    requested_device = render_settings_bridge.normalize_device_spec(values.device)
 
     render = apply_render_controls(replace(values, render_now=False), hou_module=hou_module)
     hou = hou_module

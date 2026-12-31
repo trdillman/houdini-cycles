@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "render_delegate.h"
+#include "device_selection_util.h"
 #include "camera.h"
 #include "curves.h"
 #include "field.h"
@@ -422,7 +423,12 @@ DeviceSelectionResult ResolveDeviceSelection(const std::string &rawSpec,
       }
       tokenType = lastType;
       hasIndex = true;
-      deviceIndex = std::stoi(token);
+      if (!cycles_houdini::ParseDeviceIndex(token, deviceIndex)) {
+        result.hasError = true;
+        result.errorMessage = TfStringPrintf("Device index '%s' exceeds the supported range.",
+                                            token.c_str());
+        return result;
+      }
     }
     else {
       const size_t colonPos = token.find(':');
@@ -439,11 +445,7 @@ DeviceSelectionResult ResolveDeviceSelection(const std::string &rawSpec,
       }
       if (colonPos != std::string::npos) {
         const std::string indexStr = token.substr(colonPos + 1);
-        const bool validIndex =
-            !indexStr.empty() &&
-            std::all_of(indexStr.begin(), indexStr.end(), [](unsigned char ch) {
-              return std::isdigit(ch);
-            });
+        const bool validIndex = cycles_houdini::ParseDeviceIndex(indexStr, deviceIndex);
         if (!validIndex) {
           result.hasError = true;
           result.errorMessage = TfStringPrintf(
@@ -453,7 +455,6 @@ DeviceSelectionResult ResolveDeviceSelection(const std::string &rawSpec,
           return result;
         }
         hasIndex = true;
-        deviceIndex = std::stoi(indexStr);
       }
     }
 

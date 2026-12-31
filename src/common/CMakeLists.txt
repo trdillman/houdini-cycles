@@ -2,6 +2,7 @@
 add_library(cycles_common STATIC
   src/osl_cache.cpp
   src/tx_cache.cpp
+  src/render_checkpoint.cpp
 )
 
 target_include_directories(cycles_common
