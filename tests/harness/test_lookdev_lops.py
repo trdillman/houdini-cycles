@@ -158,16 +158,18 @@ def test_apply_cycles_sun_sky_mock_stage_without_and_with_fog():
         fog_color=(0.8, 0.6, 0.5),
     )
     assert res_fog["prim_path"] == "/lights/sunset_sky"
-    assert res_fog["fog_prim_path"] == "/volumes/height_fog"
+    assert res_fog["fog_prim_path"] is None
+    assert res_fog["fog_source_prim_path"] == "/lights/sunset_sky"
     fog_prim = stage.GetPrimAtPath("/volumes/height_fog")
-    assert fog_prim is not None
-    assert fog_prim.type_name == "Cube"
-    fog_vals = fog_prim.attr_values()
-    assert fog_vals["cycles:fog:enabled"] is True
-    assert fog_vals["cycles:fog:density"] == pytest.approx(0.05)
-    assert fog_vals["cycles:fog:height"] == pytest.approx(35.0)
-    assert fog_vals["cycles:fog:falloff"] == pytest.approx(0.2)
-    assert fog_vals["cycles:fog:color"] == (0.8, 0.6, 0.5)
+    assert fog_prim is None
+    fog_vals = stage.GetPrimAtPath("/lights/sunset_sky").attr_values()
+    assert fog_vals["inputs:cycles:fog:enabled"] is True
+    assert fog_vals["inputs:cycles:fog:density"] == pytest.approx(0.05)
+    assert fog_vals["inputs:cycles:fog:height"] == pytest.approx(35.0)
+    assert fog_vals["inputs:cycles:fog:falloff"] == pytest.approx(0.2)
+    assert fog_vals["inputs:cycles:fog:color"] == (0.8, 0.6, 0.5)
+    apply_cycles_sun_sky(stage, prim_path="/lights/sunset_sky", fog_enabled=False)
+    assert stage.GetPrimAtPath("/lights/sunset_sky").attr_values()["inputs:cycles:fog:enabled"] is False
 
 
 def test_build_world_defaults_and_clamping():
@@ -218,9 +220,43 @@ def test_apply_cycles_world_mock_stage():
     assert values["cycles:world:texture_path"] == "C:/hdris/studio.exr"
     assert values["cycles:world:rotation"] == pytest.approx(120.0)
     assert values["cycles:world:volume_density"] == pytest.approx(0.02)
+    assert values["inputs:color"] == (0.1, 0.2, 0.3)
+    assert values["inputs:intensity"] == pytest.approx(1.5)
+    assert values["inputs:cycles:world:rotation"] == pytest.approx(120.0)
+    assert values["inputs:cycles:lookdev:up_axis"] == "Y"
+    apply_cycles_world(stage, texture_path="", volume_density=0.0)
+    values = prim.attr_values()
+    assert str(values["inputs:texture:file"]) in ("", "@@")
+    assert values["inputs:cycles:world:volume_density"] == 0.0
 
     with pytest.raises(ValueError):
         apply_cycles_world(stage, prim_path="relative/path")
+
+
+def test_real_usd_lookdev_light_inputs_and_legacy_cube_lifecycle():
+    pxr = pytest.importorskip("pxr")
+    from pxr import Sdf, Usd, UsdGeom, UsdLux
+
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, "Z")
+    UsdGeom.SetStageMetersPerUnit(stage, .01)
+    cube = UsdGeom.Cube.Define(stage, f"{DEFAULT_SUN_SKY_PRIM_PATH}_fog").GetPrim()
+    cube.CreateAttribute("cycles:fog:enabled", Sdf.ValueTypeNames.Bool).Set(True)
+    apply_cycles_sun_sky(stage, fog_enabled=True)
+    sun = stage.GetPrimAtPath(DEFAULT_SUN_SKY_PRIM_PATH)
+    assert sun.HasAPI(UsdLux.LightAPI)
+    assert sun.GetAttribute("inputs:cycles:sky:model").Get() == "nishita"
+    assert sun.GetAttribute("inputs:cycles:lookdev:up_axis").Get() == "Z"
+    assert sun.GetAttribute("inputs:cycles:lookdev:meters_per_unit").Get() == pytest.approx(.01)
+    assert not cube.IsActive()
+    apply_cycles_sun_sky(stage, fog_enabled=False)
+    assert not sun.GetAttribute("inputs:cycles:fog:enabled").Get()
+    apply_cycles_world(stage, texture_path="relative.exr", strength=2)
+    world = stage.GetPrimAtPath(DEFAULT_WORLD_PRIM_PATH)
+    assert UsdLux.DomeLight(world).GetTextureFileAttr().Get().path == "relative.exr"
+    assert UsdLux.LightAPI(world).GetIntensityAttr().Get() == 2
+    apply_cycles_world(stage, texture_path="", volume_density=0)
+    assert not UsdLux.DomeLight(world).GetTextureFileAttr().Get().path
 
 
 def test_build_cryptomatte_render_vars_and_clamping():

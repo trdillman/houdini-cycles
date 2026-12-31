@@ -168,6 +168,88 @@ static float ReadLightFloat(const VtValue &value, const float fallback)
   return fallback;
 }
 
+static VtValue LookdevValue(HdSceneDelegate *delegate, const SdfPath &id, const char *name)
+{
+  return GetLightInputValue(delegate, id, TfToken(name), TfToken(std::string("inputs:") + name));
+}
+
+static float LookdevFloat(HdSceneDelegate *delegate, const SdfPath &id,
+                         const char *name, const float fallback)
+{
+  return ReadLightFloat(LookdevValue(delegate, id, name), fallback);
+}
+
+static std::string LookdevString(HdSceneDelegate *delegate, const SdfPath &id, const char *name)
+{
+  const VtValue value = LookdevValue(delegate, id, name);
+  if (value.IsHolding<std::string>()) {
+    return value.UncheckedGet<std::string>();
+  }
+  return value.IsHolding<TfToken>() ? value.UncheckedGet<TfToken>().GetString() : std::string();
+}
+
+/* Geometry positions retain the USD axes in this delegate. SkyTextureNode expects
+ * Z-up directions, while a USD stage may be Y-up. This is a lookup-to-world
+ * transform: its inverse maps stage directions into the native sky frame. */
+static Transform SkyTextureTransform(const Transform &lightTfm, const bool zUp)
+{
+  Transform rotation = lightTfm;
+  transform_set_column(&rotation, 3, zero_float3());
+  return zUp ? rotation : rotation * make_transform(1, 0, 0, 0,
+                                                    0, 0, 1, 0,
+                                                    0, -1, 0, 0);
+}
+
+static void PopulateLookdevVolume(ShaderGraph *graph, HdSceneDelegate *delegate,
+                                 const SdfPath &id, const bool zUp)
+{
+  const VtValue enabled = LookdevValue(delegate, id, "cycles:fog:enabled");
+  const bool heightFog = enabled.IsHolding<bool>() && enabled.UncheckedGet<bool>();
+  const float unit = std::max(1.0e-6f,
+      LookdevFloat(delegate, id, "cycles:lookdev:meters_per_unit", 1.0f));
+  const float density = std::max(0.0f, LookdevFloat(delegate, id,
+      heightFog ? "cycles:fog:density" : "cycles:world:volume_density", 0.0f)) / unit;
+  if (density == 0.0f) {
+    return;
+  }
+  ScatterVolumeNode *scatter = graph->create_node<ScatterVolumeNode>();
+  scatter->set_density(density);
+  scatter->set_color(heightFog ? ReadLightFloat3(
+      LookdevValue(delegate, id, "cycles:fog:color"), make_float3(0.75f, 0.82f, 0.9f)) :
+      one_float3());
+  graph->connect(scatter->output("Volume"), graph->output()->input("Volume"));
+  if (!heightFog) {
+    return;
+  }
+
+  // rho(P) = density * exp(-max(P.up - height, 0) * falloff).
+  // This is an actual participating medium, with no surface/opaque proxy mesh.
+  GeometryNode *geometry = graph->create_node<GeometryNode>();
+  SeparateXYZNode *separate = graph->create_node<SeparateXYZNode>();
+  graph->connect(geometry->output("Position"), separate->input("Vector"));
+  MathNode *height = graph->create_node<MathNode>();
+  height->set_math_type(NODE_MATH_SUBTRACT);
+  height->set_value2(std::max(0.0f, LookdevFloat(delegate, id, "cycles:fog:height", 20.0f)) * unit);
+  graph->connect(separate->output(zUp ? "Z" : "Y"), height->input("Value1"));
+  MathNode *above = graph->create_node<MathNode>();
+  above->set_math_type(NODE_MATH_MAXIMUM);
+  above->set_value2(0.0f);
+  graph->connect(height->output("Value"), above->input("Value1"));
+  MathNode *falloff = graph->create_node<MathNode>();
+  falloff->set_math_type(NODE_MATH_MULTIPLY);
+  falloff->set_value2(-std::max(0.0f,
+      LookdevFloat(delegate, id, "cycles:fog:falloff", 0.1f)) / unit);
+  graph->connect(above->output("Value"), falloff->input("Value1"));
+  MathNode *exponential = graph->create_node<MathNode>();
+  exponential->set_math_type(NODE_MATH_EXPONENT);
+  graph->connect(falloff->output("Value"), exponential->input("Value1"));
+  MathNode *scale = graph->create_node<MathNode>();
+  scale->set_math_type(NODE_MATH_MULTIPLY);
+  scale->set_value2(density);
+  graph->connect(exponential->output("Value"), scale->input("Value1"));
+  graph->connect(scale->output("Value"), scatter->input("Density"));
+}
+
 static SdfPath ParseLightMaterialPath(HdSceneDelegate *sceneDelegate, const SdfPath &id)
 {
   VtValue value = GetLightInputValue(sceneDelegate,
@@ -282,6 +364,18 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     value = sceneDelegate->GetLightParamValue(id, HdLightTokens->intensity);
     if (!value.IsEmpty()) {
       strength *= value.Get<float>();
+    }
+
+    if (_lightType == HdPrimTypeTokens->domeLight) {
+      const VtValue worldColor = LookdevValue(sceneDelegate, id, "cycles:world:background_color");
+      if (!worldColor.IsEmpty()) {
+        strength = ReadLightFloat3(worldColor, one_float3()) *
+                   std::max(0.0f, LookdevFloat(sceneDelegate, id, "cycles:world:strength", 1.0f));
+      }
+      else if (LookdevString(sceneDelegate, id, "cycles:sky:model") == "nishita") {
+        strength = make_float3(std::max(0.0f,
+            LookdevFloat(sceneDelegate, id, "cycles:sky:intensity", 1.0f)));
+      }
     }
 
     if (_lightType == HdPrimTypeTokens->distantLight) {
@@ -562,6 +656,32 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
   const bool isDomeLight = (_lightType == HdPrimTypeTokens->domeLight);
 
   if (sceneDelegate != nullptr) {
+    if (isDomeLight) {
+      const bool zUp = LookdevString(sceneDelegate, id, "cycles:lookdev:up_axis") == "Z";
+      if (LookdevString(sceneDelegate, id, "cycles:sky:model") == "nishita") {
+        SkyTextureNode *sky = graph->create_node<SkyTextureNode>();
+        sky->set_sky_type(NODE_SKY_SINGLE_SCATTERING);
+        sky->set_sun_disc(true);
+        sky->set_sun_elevation(GfDegreesToRadians(
+            LookdevFloat(sceneDelegate, id, "cycles:sky:elevation", 35.0f)));
+        sky->set_sun_rotation(GfDegreesToRadians(
+            LookdevFloat(sceneDelegate, id, "cycles:sky:azimuth", 45.0f)));
+        sky->set_sun_size(GfDegreesToRadians(
+            LookdevFloat(sceneDelegate, id, "cycles:sky:sun_size", 0.545f)));
+        sky->set_air_density(LookdevFloat(sceneDelegate, id, "cycles:sky:air", 1.0f));
+        sky->set_aerosol_density(LookdevFloat(sceneDelegate, id, "cycles:sky:dust", 1.0f));
+        sky->set_ozone_density(LookdevFloat(sceneDelegate, id, "cycles:sky:ozone", 1.0f));
+        TextureCoordinateNode *coordinates = graph->create_node<TextureCoordinateNode>();
+        coordinates->set_ob_tfm(SkyTextureTransform(_object->get_tfm(), zUp));
+        coordinates->set_use_transform(true);
+        graph->connect(coordinates->output("Object"), sky->input("Vector"));
+        MultiplyIntoColorInput(graph.get(), outputNode, sky->output("Color"), true,
+                               _light->get_strength(), hasColorLink);
+        hasColorLink = true;
+        hasSpatialVarying = true;
+      }
+      PopulateLookdevVolume(graph.get(), sceneDelegate, id, zUp);
+    }
     value = sceneDelegate->GetLightParamValue(id, HdLightTokens->enableColorTemperature);
     const bool enableColorTemperature = value.IsHolding<bool>() && value.UncheckedGet<bool>();
 
@@ -602,6 +722,12 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
     }
 
     value = sceneDelegate->GetLightParamValue(id, HdLightTokens->textureFile);
+    const std::string worldTexture = LookdevString(sceneDelegate, id, "cycles:world:texture_path");
+    if (isDomeLight && !worldTexture.empty() &&
+        (!value.IsHolding<SdfAssetPath>() ||
+         value.UncheckedGet<SdfAssetPath>().GetAssetPath().empty())) {
+      value = VtValue(SdfAssetPath(worldTexture));
+    }
     if (value.IsHolding<SdfAssetPath>()) {
       std::string filename = value.UncheckedGet<SdfAssetPath>().GetResolvedPath();
       if (filename.empty()) {
@@ -610,7 +736,17 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
       ImageSlotTextureNode *textureNode = nullptr;
       if (!filename.empty() && isDomeLight) {
         TextureCoordinateNode *coordNode = graph->create_node<TextureCoordinateNode>();
-        coordNode->set_ob_tfm(DomeTextureTransform(sceneDelegate, id, _object->get_tfm()));
+        const bool zUp = LookdevString(sceneDelegate, id, "cycles:lookdev:up_axis") == "Z";
+        const float rotation = GfDegreesToRadians(
+            LookdevFloat(sceneDelegate, id, "cycles:world:rotation", 0.0f));
+        // Rotation is about the stage's up axis, in addition to the authored dome transform.
+        Transform rotated = _object->get_tfm() * transform_rotate(
+            rotation, zUp ? make_float3(0, 0, 1) : make_float3(0, 1, 0));
+        if (zUp) {
+          // Native USD dome lookup is Y-up. Lookdev worlds follow stage up.
+          rotated = rotated * transform_rotate(0.5f * M_PI_F, make_float3(1, 0, 0));
+        }
+        coordNode->set_ob_tfm(DomeTextureTransform(sceneDelegate, id, rotated));
         coordNode->set_use_transform(true);
 
         textureNode = graph->create_node<EnvironmentTextureNode>();
