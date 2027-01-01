@@ -30,6 +30,14 @@ int main()
   nested.multi_devices[1].type = ccl::DEVICE_METAL;
   device.multi_devices.push_back(nested);
   if (hdcycles::ValidateGsplatPeelingDevice(device, true, error)) return 4;
+  // Device::create selects MultiDevice from the children, including homogeneous
+  // containers whose type is still CPU or OPTIX rather than DEVICE_MULTI.
+  device.type = ccl::DEVICE_CPU;
+  if (hdcycles::ValidateGsplatPeelingDevice(device, true, error)) return 7;
+  device.type = ccl::DEVICE_OPTIX;
+  device.multi_devices[2].type = ccl::DEVICE_CPU;
+  if (hdcycles::ValidateGsplatPeelingDevice(device, true, error)) return 8;
+  device.type = ccl::DEVICE_MULTI;
   device.multi_devices.clear();
   if (hdcycles::ValidateGsplatPeelingDevice(device, true, error)) return 5;
   std::cout << "active device traversal policy passed\n";

@@ -12,13 +12,11 @@ namespace hdcycles {
 inline bool ValidateGsplatPeelingDevice(const ccl::DeviceInfo &device,
                                        bool cpuEmbree, std::string &error)
 {
-  if (device.type == ccl::DEVICE_MULTI) {
-    if (!device.multi_devices.empty()) {
-      for (const auto &child : device.multi_devices) {
-        if (!ValidateGsplatPeelingDevice(child, cpuEmbree, error)) return false;
-      }
-      return true;
+  if (!device.multi_devices.empty()) {
+    for (const auto &child : device.multi_devices) {
+      if (!ValidateGsplatPeelingDevice(child, cpuEmbree, error)) return false;
     }
+    return true;
   }
   else if ((device.type == ccl::DEVICE_CPU && cpuEmbree) || device.type == ccl::DEVICE_OPTIX) {
     return true;
