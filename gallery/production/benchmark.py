@@ -88,6 +88,8 @@ def validate_trial(trial, package, device):
         errors.append("native renderer exited unsuccessfully")
     if not trial["exr_exists"] or not trial["image_is_4k"] or not trial["nonconstant_rgb"]:
         errors.append("missing, non-4K or constant render output")
+    if trial.get("image_stats", {}).get("all_components_finite") is not True:
+        errors.append("native image statistics failed or not every component is finite")
     if device not in trial["active_backends"]:
         errors.append("requested backend not observed in native renderer diagnostics")
     if any(backend not in {device, "MULTI"} for backend in trial["active_backends"]):
@@ -149,6 +151,8 @@ def run_trial(args, scene_root, trial_index, identity):
     tool = args.hfs / "bin" / ("hoiiotool.exe" if os.name == "nt" else "hoiiotool")
     stats = subprocess.run([str(tool), "--info", "-v", "--stats", str(exr)], capture_output=True, text=True, check=False) if exr.is_file() else None
     info = (stats.stdout + stats.stderr) if stats else ""
+    from native_gate_artifacts import image_statistics
+    image_stats = image_statistics(info, stats.returncode if stats else None)
     (out / "image_info.log").write_text(info, encoding="utf-8")
     # Require variation in RGB, not just a nonzero alpha channel.
     ranges = re.search(r"Stats Min:\s*([^\r\n]+).*?Stats Max:\s*([^\r\n]+)", info, re.S)
@@ -167,6 +171,7 @@ def run_trial(args, scene_root, trial_index, identity):
                                         or key in {"HOUDINI_PACKAGE_DIR", "HOUDINI_USER_PREF_DIR"}},
              "loaded_modules": sorted(modules), "active_backends": backends, "vram": samples,
              "exr_exists": exr.is_file(), "image_is_4k": bool(re.search(r"3840\s*x\s*2160", info)),
+             "image_stats": image_stats,
              "nonconstant_rgb": nonconstant, "host": platform.platform()}
     trial["errors"] = validate_trial(trial, args.package_dir, args.device)
     if scene["scene"] == "07_live_cop" and "event=materialized_houdini_op_texture" not in text:

@@ -166,8 +166,8 @@ def main():
                 checks[name] = metrics[name]["rms_reported"] and (rms > .005 if different else rms < .00001)
         checks["all_images_rendered"] = len(images) == len(scenes)
         checks["finite_nonblack"] = all(s["finite"] and max(s["mean"][:3]) > .005 for s in stats.values())
-    binaries = {str(p.relative_to(args.package_dir)): hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in args.package_dir.rglob("hdCycles.dll")}
+    from native_gate_artifacts import renderer_binary_hashes
+    binaries = renderer_binary_hashes(args.package_dir)
     receipt = dict(source_sha=args.source_sha, binary_sha256=binaries, hda_sha256=hashes,
                    checks=checks, errors=errors, stats=stats, metrics=metrics,
                    generated_only=args.generate_only,

@@ -120,8 +120,8 @@ def main():
         metrics["cylinder_count"] = oiio_diff_metrics(images["cylinder_instanced"], images["cylinder_single"])
         checks["cylinder_count_changes_illumination"] = metrics["cylinder_count"]["rms_reported"] and metrics["cylinder_count"]["rms_error"] > .005
         checks["lit_images_finite_nonblack"] = all(s["finite"] and max(s["mean"][:3]) > .005 for k,s in stats.items() if k != "sphere_empty")
-    binaries = {str(p.relative_to(args.package_dir)): hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in args.package_dir.rglob("hdCycles.dll")}
+    from native_gate_artifacts import renderer_binary_hashes
+    binaries = renderer_binary_hashes(args.package_dir)
     receipt = dict(source_sha=args.source_sha, binary_sha256=binaries, checks=checks, metrics=metrics,
                    stats=stats, errors=errors, generated_only=args.generate_only,
                    limits="PointInstancer images; no native-instance, motion blur or same-session count-edit proof",

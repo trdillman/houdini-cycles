@@ -7,7 +7,7 @@ import argparse
 import json
 from pathlib import Path
 
-from pxr import Usd, UsdGeom, UsdRender, UsdShade, UsdVol
+from pxr import Usd, UsdGeom, UsdLux, UsdRender, UsdShade, UsdVol
 
 from build_scenes import RESOLUTION, SCENES, SETTINGS, sha256
 
@@ -25,8 +25,10 @@ def verify(root: Path) -> dict:
     instances = strands = curve_points = 0
     models = set()
     asset_paths = []
-    mesh_faces = 0
+    mesh_faces = sphere_count = area_lights = 0
     for prim in stage.Traverse():
+        sphere_count += int(prim.IsA(UsdGeom.Sphere))
+        area_lights += int(prim.IsA(UsdLux.RectLight))
         if prim.IsA(UsdGeom.PointInstancer):
             inst = UsdGeom.PointInstancer(prim)
             positions = inst.GetPositionsAttr().Get()
@@ -77,6 +79,8 @@ def verify(root: Path) -> dict:
         assert sum(p.IsA(UsdGeom.Sphere) for p in stage.Traverse()) == 144
         assert all(settings.GetPrim().GetAttribute("cycles:" + k).Get()
                    for k in ("caustics_reflective", "caustics_refractive"))
+    if key == "06_concert_hall":
+        assert area_lights == SCENES[key]["area_lights"], "production light count changed"
     if key == "07_live_cop":
         import hou
         hou.hipFile.load(str(root / "live_cop.hip"), suppress_save_prompt=True, ignore_load_warnings=True)
@@ -88,6 +92,8 @@ def verify(root: Path) -> dict:
     for asset in receipt["assets"]:
         assert sha256(root / asset["path"]) == asset["sha256"], "asset hash mismatch"
     return {"scene": key, "resolution": list(RESOLUTION), "instances": instances,
+            "samples": settings.GetPrim().GetAttribute("cycles:samples").Get(),
+            "sphere_count": sphere_count, "area_lights": area_lights, "scene_contract": receipt,
             "hair_strands": strands, "curve_points": curve_points, "mesh_faces": mesh_faces,
             "shader_models": sorted(models), "vdb_fields": asset_paths,
             "vdb_active_voxels": grids if key == "03_fire_smoke" else {},

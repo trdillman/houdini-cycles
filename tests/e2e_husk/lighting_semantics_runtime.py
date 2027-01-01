@@ -82,8 +82,8 @@ def main():
         black = stats["shadow_black"]["mean"]
         checks["shadow_tint_is_red_only"] = red[0] > black[0]+.0001 and abs(red[1]-black[1]) < .00001 and abs(red[2]-black[2]) < .00001
         checks["finite_images"] = all(s["finite"] for s in stats.values())
-    binaries = {str(p.relative_to(args.package_dir)): hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in args.package_dir.rglob("hdCycles.dll")}
+    from native_gate_artifacts import renderer_binary_hashes
+    binaries = renderer_binary_hashes(args.package_dir)
     receipt = dict(source_sha=args.source_sha, binary_sha256=binaries, device="CPU", checks=checks,
                    metrics=metrics, errors=errors, stats=stats, generated_only=args.generate_only,
                    passed=not args.generate_only and not errors and bool(checks) and all(checks.values()))

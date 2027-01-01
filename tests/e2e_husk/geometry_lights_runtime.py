@@ -108,8 +108,8 @@ def main() -> int:
         checks["finite_images"] = all(data["raw_rc"] == 0 and data["mean"] and
                                       data["finite"] == 96 * 72 * len(data["mean"])
                                       for data in stats.values())
-    binaries = {str(path.relative_to(args.package_dir)): hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in args.package_dir.rglob("hdCycles.dll")}
+    from native_gate_artifacts import renderer_binary_hashes
+    binaries = renderer_binary_hashes(args.package_dir)
     authoring_passed = all(all(data.values()) for data in authoring.values())
     receipt = dict(source_sha=args.source_sha, binary_sha256=binaries, device="CPU", authoring=authoring,
                    authoring_passed=authoring_passed, checks=checks, metrics=metrics, stats=stats,
