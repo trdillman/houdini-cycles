@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "light.h"
+#include "instancer.h"
 #include "material.h"
 #include "session.h"
 #include "kernel/types.h"
@@ -313,7 +314,7 @@ HdCyclesLight::~HdCyclesLight() = default;
 
 HdDirtyBits HdCyclesLight::GetInitialDirtyBitsMask() const
 {
-  return DirtyBits::DirtyTransform | DirtyBits::DirtyParams;
+  return DirtyBits::DirtyTransform | DirtyBits::DirtyParams | DirtyBits::DirtyInstancer;
 }
 
 void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
@@ -324,6 +325,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     return;
   }
 
+#if PXR_VERSION >= 2102
+  _UpdateInstancer(sceneDelegate, dirtyBits);
+  HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), GetInstancerId());
+#endif
   Initialize(renderParam);
 
   const SceneLock lock(renderParam);
@@ -333,19 +338,17 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   bool shaderGraphChanged = false;
 
   if (*dirtyBits & DirtyBits::DirtyTransform) {
-    const float metersPerUnit =
-        static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit();
-
-    const Transform tfm = transform_scale(make_float3(metersPerUnit)) *
 #if PXR_VERSION >= 2011
-                          convert_transform(sceneDelegate->GetTransform(id));
+    _lightTransform = sceneDelegate->GetTransform(id);
 #else
-                          convert_transform(
-                              sceneDelegate->GetLightParamValue(id, HdTokens->transform)
-                                  .Get<GfMatrix4d>());
+    _lightTransform = sceneDelegate->GetLightParamValue(id, HdTokens->transform).Get<GfMatrix4d>();
 #endif
-    _object->set_tfm(tfm);
   }
+  // Shader graph authoring uses the prototype frame. Instances receive their
+  // composed transforms only after the shared graph is synchronized.
+  _object->set_tfm(transform_scale(make_float3(
+      static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit())) *
+      convert_transform(_lightTransform));
 
   if (*dirtyBits & DirtyBits::DirtyParams) {
     float3 strength = make_float3(1.0f, 1.0f, 1.0f);
@@ -395,10 +398,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                                _tokens->visibleInPrimaryRay);
     if (!value.IsEmpty()) {
       if (value.Get<bool>()) {
-        _object->set_visibility(_object->get_visibility() | PATH_RAY_VISIBILITY_CAMERA);
+        _instanceVisibility |= PATH_RAY_VISIBILITY_CAMERA;
       }
       else {
-        _object->set_visibility(_object->get_visibility() & ~PATH_RAY_VISIBILITY_CAMERA);
+        _instanceVisibility &= ~PATH_RAY_VISIBILITY_CAMERA;
       }
     }
 
@@ -594,10 +597,14 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     shaderGraphChanged = true;
   }
 
+  SyncInstances(sceneDelegate, lock.scene,
+                static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit());
   bool sceneContentChanged = shaderGraphChanged;
-  if (_object->is_modified()) {
-    _object->tag_update(lock.scene);
-    sceneContentChanged = true;
+  for (Object *instance : _instances) {
+    if (instance->is_modified()) {
+      instance->tag_update(lock.scene);
+      sceneContentChanged = true;
+    }
   }
 
   if (_light->is_modified()) {
@@ -610,6 +617,46 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   *dirtyBits = DirtyBits::Clean;
+}
+
+void HdCyclesLight::SyncInstances(HdSceneDelegate *sceneDelegate, Scene *scene,
+                                  float metersPerUnit)
+{
+  auto *instancer = static_cast<HdCyclesInstancer *>(
+      sceneDelegate->GetRenderIndex().GetInstancer(GetInstancerId()));
+  VtMatrix4dArray transforms;
+  if (instancer) transforms = instancer->ComputeInstanceTransforms(GetId());
+  else transforms.push_back(GfMatrix4d(1.0));
+  const size_t count = transforms.size();
+  const size_t storage = std::max(size_t(1), count);
+  while (_instances.size() > storage) {
+    scene->delete_node(_instances.back());
+    _instances.pop_back();
+  }
+  while (_instances.size() < storage) {
+    Object *instance = scene->create_node<Object>();
+    instance->name = GetId().GetString() + "_instance_" + std::to_string(_instances.size());
+    _instances.push_back(instance);
+  }
+  for (size_t i = 0; i < storage; ++i) {
+    Object *instance = _instances[i];
+    if (instance != _object) {
+      // Copy native socket properties, including light/link groups and any
+      // future delegate controls, without copying transform or motion arrays.
+      for (const SocketType &socket : _object->type->inputs) {
+        if (socket.name != ustring("tfm") && socket.name != ustring("motion")) {
+          instance->set_value(socket, *_object, socket);
+        }
+      }
+      instance->attributes = _object->attributes;
+    }
+    instance->set_visibility(count ? _instanceVisibility : 0);
+    instance->set_random_id(hash_uint2(hash_string(GetId().GetText()), uint(i)));
+    if (i < count) {
+      instance->set_tfm(transform_scale(make_float3(metersPerUnit)) *
+                        convert_transform(_lightTransform * transforms[i]));
+    }
+  }
 }
 
 void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
@@ -919,10 +966,11 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
 
   if (!keep_nodes) {
+    for (Object *instance : _instances) lock.scene->delete_node(instance);
     lock.scene->delete_node(_light);
-    lock.scene->delete_node(_object);
   }
 
+  _instances.clear();
   _light = nullptr;
   _object = nullptr;
 }
@@ -936,6 +984,7 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
   const SceneLock lock(renderParam);
 
   _object = lock.scene->create_node<Object>();
+  _instances.push_back(_object);
   _object->name = GetId().GetString();
 
   if (_lightType == HdPrimTypeTokens->domeLight) {
@@ -963,7 +1012,8 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
 
   _object->set_geometry(_light);
   _object->set_random_id(hash_uint2(hash_string(_light->name.c_str()), 0));
-  _object->set_visibility(PATH_RAY_VISIBILITY_OBJECT_ALL & ~PATH_RAY_VISIBILITY_CAMERA);
+  _instanceVisibility = PATH_RAY_VISIBILITY_OBJECT_ALL & ~PATH_RAY_VISIBILITY_CAMERA;
+  _object->set_visibility(_instanceVisibility);
 
   Shader *const shader = lock.scene->create_node<Shader>();
   _defaultShader = shader;

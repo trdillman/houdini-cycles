@@ -8,6 +8,9 @@
 #include "config.h"
 
 #include <pxr/imaging/hd/light.h>
+#include <pxr/base/gf/matrix4d.h>
+#include <cstdint>
+#include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -28,11 +31,16 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   void Initialize(PXR_NS::HdRenderParam *renderParam);
 
   void PopulateShaderGraph(PXR_NS::HdSceneDelegate *sceneDelegate);
+  void SyncInstances(PXR_NS::HdSceneDelegate *sceneDelegate, CCL_NS::Scene *scene,
+                     float metersPerUnit);
 
   CCL_NS::Object *_object = nullptr;
   CCL_NS::Light *_light = nullptr;
   CCL_NS::Shader *_defaultShader = nullptr;
   PXR_NS::TfToken _lightType;
+  PXR_NS::GfMatrix4d _lightTransform{1.0};
+  std::vector<CCL_NS::Object *> _instances;
+  uint32_t _instanceVisibility = 0;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE
