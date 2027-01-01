@@ -356,11 +356,6 @@ HdCyclesSession::HdCyclesSession(const SessionParams &params,
 {
   Scene *const scene = session->scene.get();
 
-  std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER backend=%s shading=%s\n",
-               Device::string_from_type(session->device->info.type).c_str(),
-               scene->params.shadingsystem == SHADINGSYSTEM_OSL ? "OSL" : "SVM");
-  std::fflush(stderr);
-
   // Create background with ambient light
   {
     unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();

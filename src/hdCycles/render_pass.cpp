@@ -706,6 +706,13 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
     }
 
     // Start Cycles render thread if not already running
+    // Attest the resolved device only after scene settings/replacement and
+    // validation, at dispatch. Constructor diagnostics can describe unused
+    // provisional sessions and cannot establish which backend rendered.
+    std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER backend=%s shading=%s\n",
+                 Device::string_from_type(session->device->info.type).c_str(),
+                 scene->params.shadingsystem == SHADINGSYSTEM_OSL ? "OSL" : "SVM");
+    std::fflush(stderr);
     session->start();
   }
   else {
