@@ -38,3 +38,40 @@ Existing catalogs without the identity marker remain readable to bootstrap the
 first native build. They cannot pass the final native catalog gate and must be
 regenerated. Host synthetic tests check hash behavior; they do not qualify a
 native exporter or staged package.
+
+Regenerate source HDAs only after exporting the intended native engine and SDK
+build. Capture that exporter's stdout as UTF-8 JSON, then invoke the generator
+with `--reflection-json`, `--exporter`, `--engine-source`, `--build-cache`, and
+`--repo-root`. The generator executes the exporter again and rejects stale raw
+reflection before writing the catalog, bound annotations, or C++ header.
+
+Run the following from the repository in a disposable PowerShell process. Use a
+new work directory and the exact SDK version for the intended package. This
+avoids loading a staged package's preferred HDA definitions while rebuilding the
+source libraries.
+
+```powershell
+$hdaWork = 'H:/Codex/hc-parity-builds/source-hdas-FRESH'
+if (Test-Path -LiteralPath $hdaWork) { throw 'Use a new HDA generation directory' }
+New-Item -ItemType Directory -Path "$hdaWork/packages" | Out-Null
+$env:HOUDINI_NO_ENV_FILE = '1'
+$env:HOUDINI_USER_PREF_DIR = "$hdaWork/profile__HVER__"
+$env:HOUDINI_PACKAGE_DIR = "$hdaWork/packages"
+foreach ($name in @('HOUDINI_PATH', 'HOUDINI_OTLSCAN_PATH', 'HOUDINI_TOOLBAR_PATH',
+    'HOUDINI_SCRIPT_PATH', 'HOUDINI_DSO_PATH', 'HOUDINI_VEX_PATH', 'HSITE',
+    'PXR_PLUGINPATH_NAME', 'PYTHONPATH', 'CYCLES_HOUDINI_ROOT')) {
+    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+}
+$env:HFS = 'C:/Program Files/Side Effects Software/Houdini 21.0.440'
+& "$env:HFS/bin/hython.exe" tools/package/rebuild_source_hdas.py `
+    --expected-houdini 21.0.440 --receipt "$hdaWork/source_hdas.json"
+if ($LASTEXITCODE -ne 0) { throw 'Source HDA generation failed' }
+```
+
+The helper loads Python builders from this checkout, rejects foreign installed
+Cycles definitions, validates catalog/UI binding, rebuilds all source shader,
+material, render setup, direct, and Solaris/lookdev libraries, and retains their
+on-disk definition names and hashes. Its receipt says `generated_not_qualified`:
+generation does not replace fresh-profile installed-package checks or rendered
+proof. Rebuild the native header consumers, stage a new package, then run the
+mandatory native catalog and package gates against those final bytes.
