@@ -988,7 +988,11 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const bool visShadow = readRayVisibility("shadow", "shadow");
     const bool visVolumeScatter = readRayVisibility("volume_scatter", "volume_scatter");
 
-    uint32_t visMask = PATH_RAY_ALL_VISIBILITY;
+    // Intersection tests match any bit. REFLECT/SINGULAR/TRANSPARENT are path
+    // classification tags, not independent artist visibility classes; retaining
+    // those bits would let secondary rays bypass disabled diffuse/glossy masks.
+    uint32_t visMask = PATH_RAY_CAMERA | PATH_RAY_DIFFUSE | PATH_RAY_GLOSSY |
+                       PATH_RAY_TRANSMIT | PATH_RAY_VOLUME_SCATTER | PATH_RAY_SHADOW;
     if (!visCamera) {
       visMask &= ~PATH_RAY_CAMERA;
     }
