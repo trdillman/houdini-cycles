@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 
 from gate2_causal_ablations import make_env
@@ -66,6 +67,12 @@ def main():
         if len(cases) != len(locked) or {c['id'] for c in cases} != set(locked):
             raise RuntimeError('Scene manifest does not contain exactly the 19 locked cases')
         for case in cases:
+            original = Path(case['source'])
+            if not original.is_file() or digest(original) != case['source_sha256']:
+                raise RuntimeError('Original locked source changed: ' + case['id'])
+            retained_original = author_dir / hashlib.sha256(case['id'].encode()).hexdigest()[:20] / 'original_source.mtlx'
+            shutil.copy2(original, retained_original)
+            case['original_source_artifact'] = str(retained_original)
             scenes = {}
             for variant in ('baseline', 'ablation'):
                 entry = case['variants'][variant]['native']
