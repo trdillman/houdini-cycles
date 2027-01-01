@@ -133,7 +133,17 @@ bool PopulateGaussianSplatMotion(PointCloud *cloud, HdSceneDelegate *delegate, c
     }
     animated |= samples[k].count > 1;
   }
-  if (!animated) return true;
+  if (!animated) {
+    if (!midpoint) return true;
+    bool matchesFrame = true;
+    for (int k = 0; k < 6; ++k) {
+      if (samples[k].count && samples[k].Resample(times[1]) != delegate->Get(id, names[k])) {
+        matchesFrame = false;
+        break;
+      }
+    }
+    if (matchesFrame) return true;
+  }
   VtValue values[3][6];
   for (int t = 0; t < 3; ++t) {
     for (int k = 0; k < 6; ++k) {
@@ -177,6 +187,7 @@ bool PopulateGaussianSplatMotion(PointCloud *cloud, HdSceneDelegate *delegate, c
   }
   const auto &centerCoeff = values[1][4].UncheckedGet<VtVec3fArray>();
   const size_t coefficientCount = centerCoeff.size() / n;
+  if (coefficientCount != 1 && coefficientCount != 4 && coefficientCount != 9 && coefficientCount != 16) return false;
   // Inspect all source keys as well as the three resampled shutter values. A
   // higher-order coefficient can vary between those values and return to them.
   for (size_t key = 0; key < samples[4].count; ++key) {
@@ -199,6 +210,19 @@ bool PopulateGaussianSplatMotion(PointCloud *cloud, HdSceneDelegate *delegate, c
           TF_WARN("Animated higher-order Gaussian spherical harmonics are unsupported on %s", id.GetText());
           return false;
         }
+  }
+  if (midpoint && coefficientCount > 1) {
+    Attribute *restAttr = cloud->attributes.find(ATTR_STD_GSPLAT_RADIANCE_SPHERICAL_HARMONICS_REST);
+    if (!restAttr) return false;
+    auto *rest = restAttr->data_for_write<PackedSphericalHarmonicsRest>();
+    for (size_t i = 0; i < n; ++i) {
+      spherical_harmonics_rest_fill_zero(rest[i]);
+      for (size_t k = 1; k < coefficientCount; ++k) {
+        const auto &c = centerCoeff[i * coefficientCount + k];
+        for (int j = 0; j < 3; ++j) if (!std::isfinite(c[j])) return false;
+        spherical_harmonics_rest_set_coefficient(rest[i], int(k - 1), make_float3(c[0], c[1], c[2]));
+      }
+    }
   }
   cloud->set_motion_steps(steps);
   cloud->set_use_motion_blur(true);
