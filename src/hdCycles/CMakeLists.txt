@@ -78,6 +78,8 @@ set(SRC_HD_CYCLES
   node_util.cpp
   output_driver.cpp
   outline.cpp
+  dome_texture.cpp
+  dome_texture.h
   parallax_occlusion.cpp
   pointcloud.cpp
   render_buffer.cpp
