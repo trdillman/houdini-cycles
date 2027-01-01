@@ -25,7 +25,7 @@ from qualification import SCHEMA, digest, junit_results, materialx_execution_bud
 from graph_error_qualification import artifact_errors as graph_artifact_errors
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors
 from qualification import materialx_adapter_budget, materialx_adapter_lock_errors, adapter_artifact_errors, source_materialx_library_lock
-from qualification import materialx_contract_errors, corpus_artifact_errors
+from qualification import materialx_contract_errors, corpus_artifact_errors, corpus_delivery_errors
 from checkpoint_qualification import artifact_errors as checkpoint_artifact_errors
 from mx_pattern_qualification import artifact_errors as pattern_artifact_errors
 from subdivision_hituv_qualification import artifact_errors as subd_artifact_errors
@@ -168,7 +168,7 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
     if host == "windows":
         # Leave the leased GUI empty until all render/performance work finishes.
         add("phase2_artist", python, ROOT / "tests/e2e_viewport/phase2_artist_runtime.py", options,
-            "phase2_artist/phase2_artist_receipt.json", 900 + 120)
+            "phase2_artist/phase2_artist_receipt.json", 5 * 60 + 900 + 2 * 60 + 120)
     return entries
 
 
@@ -324,6 +324,9 @@ def run(args) -> dict:
                     errors += materialx_lock_errors(payload, head)
                     errors += materialx_contract_errors(payload, head)
                     errors += corpus_artifact_errors(payload, out / "mtlx_corpus", source_materialx_library_lock(head))
+                    errors += corpus_delivery_errors(payload, out / "mtlx_corpus", head)
+                    if payload.get("package_build") != build:
+                        errors.append("corpus frozen package build differs from the staged candidate")
                 if entry["name"] == "classic_artist_sockets":
                     errors += classic_artifact_errors(payload, out / entry["name"])
                     manifest = json.loads((args.package_dir / "cycles/package_manifest.json").read_bytes())

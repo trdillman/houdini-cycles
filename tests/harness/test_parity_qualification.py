@@ -415,6 +415,9 @@ def synthetic_source_corpus_locks(monkeypatch):
     plugins = {key: "a" * 64 for key in plugin_paths().values()}
     data = payloads("windows", "OPTIX", plugins)["mtlx_corpus"]
     data["inventory"].update(revision=data["corpus"]["revision"], materialx_version="1.39.3")
+    # Synthetic packet plumbing does not claim real shard/source-byte proof;
+    # dedicated source/shard adversarial suites exercise those actual readers.
+    monkeypatch.setattr(q, "corpus_delivery_errors", lambda *arguments: [])
     monkeypatch.setattr(q, "source_materialx_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(data["inventory"])))
     _, selected, documents, scopes = adapter_fixtures.example()
     monkeypatch.setattr(q, "source_adapter_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(selected), deepcopy(documents), deepcopy(scopes), "f" * 64))
@@ -737,6 +740,7 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
                 if path.is_file():
                     retain(path.relative_to(directory / "evidence").as_posix(), path.read_bytes())
         if name == "mtlx_corpus":
+            data["package_build"] = json.loads(contents["cycles/package_manifest.json"])["build"]
             actual, _ = corpus_fixtures.fixture(directory / "evidence" / name, backend)
             native = {**actual["inventory"]["renderables"][0], **data["inventory"]["renderables"][0]}
             actual["inventory"] = {**data["inventory"], "renderables": [native]}

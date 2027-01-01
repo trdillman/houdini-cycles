@@ -25,6 +25,8 @@ from classic_artist_socket_qualification import receipt_errors as classic_receip
 from phase2_artist_qualification import receipt_errors as phase2_receipt_errors
 from artist_runtime_qualification import classic_package_errors, phase2_zip_errors
 from materialx_literal_qualification import receipt_errors as literal_receipt_errors, artifact_errors as literal_artifact_errors
+from materialx_source_evidence import DEPENDENCIES as MATERIALX_SOURCE_DEPENDENCIES, source_errors as corpus_source_errors
+from materialx_shard_qualification import artifact_errors as corpus_shard_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -697,6 +699,24 @@ def materialx_contract_errors(data: dict, head: str) -> list[str]:
     return corpus_contract_errors(data, source_materialx_scope_lock(head), source_materialx_library_lock(head))
 
 
+def source_materialx_helper_blobs(head: str) -> dict[str, bytes]:
+    result = {}
+    for relative in MATERIALX_SOURCE_DEPENDENCIES:
+        process = subprocess.run(["git", "-C", str(SOURCE_ROOT), "show", head + ":" + relative], capture_output=True, check=False)
+        if process.returncode:
+            raise ValueError("source commit lacks a mandatory native MaterialX helper: " + relative)
+        result[relative] = process.stdout
+    return result
+
+
+def corpus_delivery_errors(data: dict, directory: Path, head: str) -> list[str]:
+    # The source-owned lock supplies the denominator; neither a packet nor its
+    # dispatcher can define a smaller accepted source or shard inventory.
+    _, native = source_materialx_locks(head)
+    return (corpus_source_errors(data, directory, source_materialx_helper_blobs(head)) +
+            corpus_shard_errors(data, directory, native, head))
+
+
 def materialx_adapter_budget(head: str, backend: str) -> int:
     _, selected, _, _, _ = source_adapter_locks(head)
     # Three renders/stats and two image differences for each native delegate and Karma.
@@ -1000,6 +1020,9 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
             errors += materialx_lock_errors(raw_payload, head)
             errors += materialx_contract_errors(raw_payload, head)
             errors += corpus_artifact_errors(raw_payload, root / "evidence/mtlx_corpus", source_materialx_library_lock(head))
+            errors += corpus_delivery_errors(raw_payload, root / "evidence/mtlx_corpus", head)
+            if raw_payload.get("package_build") != package["build"]:
+                errors.append("corpus frozen package build differs from the release ZIP")
         if check["name"] == "classic_artist_sockets":
             errors += classic_artifact_errors(raw_payload, root / "evidence/classic_artist_sockets")
             errors += classic_package_errors(raw_payload, root / "evidence/classic_artist_sockets", package["files"])
