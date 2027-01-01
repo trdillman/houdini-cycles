@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Materials, MaterialX and textures</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="materials-materialx-and-textures">Materials, MaterialX and textures</h1>
+<p><a href="index.html">Manual</a> · <a href="osl.html">OSL</a> · <a href="volumes.html">Volumes</a></p>
+<p>Create a Material Library LOP, build a material, and assign it to the intended
+geometry prims. Use standard USD material bindings. Check the assignment on the
+composed stage when inherited bindings or imported assets appear wrong.</p>
+<p>The translator recognizes <code>UsdPreviewSurface</code>, MaterialX
+<code>ND_standard_surface_surfaceshader</code>, <code>ND_open_pbr_surface_surfaceshader</code>,
+<code>ND_gltf_pbr_surfaceshader</code>, supported Karma families and native Cycles nodes.
+The Cycles Material Builder exposes native nodes. A node appearing in Houdini's
+Tab menu alone does not establish that its shader graph is supported.</p>
+<p>For MaterialX Standard Surface, begin with <code>base_color</code>, <code>metalness</code>,
+<code>specular_roughness</code>, <code>specular_IOR</code> and <code>transmission</code>. Connect image textures to
+the corresponding inputs and provide UV primvars. For normal maps, use a normal
+map node before the shader's normal input, and treat normal/bump data as data
+rather than display color.</p>
+<p>OpenPBR is translated into Cycles' principled shader. Base metalness, roughness,
+IOR, transmission, coat, fuzz, thin film and emission inputs have mappings.
+<code>specular_haze</code>/<code>specular_haze_spread</code> map to coat weight/roughness;
+<code>retroreflectivity</code> maps to sheen weight. These mappings are approximations of
+the respective models, not a promise of identical lobes in every renderer.
+Review the material under the shot's lighting and compare the relevant passes.</p>
+<p>Supported hair inputs on <code>kma_hair</code> include color, melanin, melanin redness, tint,
+longitudinal/radial roughness and IOR. Bind the material to actual BasisCurves;
+see <a href="volumes.html">geometry</a>. Primvar readers such as
+<code>ND_geompropvalue_color3</code> and <code>UsdPrimvarReader_float</code> read named USD primvars.
+The primvar's name, type and interpolation must match the authored data.</p>
+<p>Unsupported nodes can produce a magenta diagnostic material and a log naming
+the node. Replace the unsupported operation or use a supported native graph;
+changing the base color does not repair a failed shader translation.</p>
+<p>For disk textures, use paths that resolve on the rendering machine. <code>&lt;UDIM&gt;</code>,
+<code>%04d</code> and <code>.rat</code> paths pass through the single-file <code>.tx</code> conversion policy.
+Optional automatic mipmapped caching is enabled with:</p>
+<pre><code class="language-powershell">$env:CYCLES_TX_CACHE_ENABLE = '1'
+$env:CYCLES_TX_CACHE_DIR = 'D:/cache/cycles-tx'
+</code></pre>
+<p>Live <code>op:</code> textures require the originating Houdini/Copernicus graph in the
+renderer process. A USD file containing only <code>op:/img/...</code> does not carry that
+graph to a separate worker. Keep the HIP available and use a supported in-process
+workflow; the gallery preload probe (<code>gallery/production/README.md</code> in the source repository)
+checks graph loading, while actual image evaluation and live edits require
+separate native proof. Do not silently replace a live graph with a disk texture
+when live updates are required.</p>
+<p>Source: shader translation (<code>src/mtlx_translator/src/mtlx_cycles_compiler.cpp</code> in the source repository),
+Hydra material implementation (<code>src/hdCycles/material.cpp</code> in the source repository),
+texture cache (<code>src/common/src/tx_cache.cpp</code> in the source repository).</p></main></body></html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Troubleshooting and support</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="troubleshooting-and-support">Troubleshooting and support</h1>
+<p><a href="index.html">Manual</a> · <a href="install.html">Installation</a></p>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Check and action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cycles missing from the renderer menu</td>
+<td>Check exact Houdini version, package-root layout and version guard. Inspect package loading errors before editing PATH.</td>
+</tr>
+<tr>
+<td>Renderer listed as unsupported or DLL load failure</td>
+<td>Use one complete matching package. Check its ABI/dependency receipts; do not copy random DLLs into <code>$HFS</code>.</td>
+</tr>
+<tr>
+<td>Render uses the wrong device</td>
+<td>Enable <code>HDCYCLES_GPU_DIAGNOSTICS=1</code>, inspect actual backend/device ID and compare the requested mask. An unavailable explicit GPU should fail.</td>
+</tr>
+<tr>
+<td>Magenta material</td>
+<td>Read the unsupported-node or shader-compile diagnostic; verify material binding and terminal connections.</td>
+</tr>
+<tr>
+<td>Black volume or glowing box</td>
+<td>Verify real grid names/paths, density and temperature attribute bindings, field units, emission and lighting independently.</td>
+</tr>
+<tr>
+<td><code>op:</code> texture missing in husk</td>
+<td>Ensure the originating HIP graph is loaded in that same process. A standalone USD does not contain a Cop graph.</td>
+</tr>
+<tr>
+<td>Settings edits have no effect</td>
+<td>Check the active settings path, render-product graph and stage observed by the viewport/ROP.</td>
+</tr>
+<tr>
+<td>AOV absent or empty</td>
+<td>Verify <code>orderedVars</code>, source name/type, attached product and supported pass. Inspect EXR subimages and pixel stats.</td>
+</tr>
+<tr>
+<td>Checkpoint rejected</td>
+<td>Compare exact scene/dependency/engine identities, frame, settings, pass layout and payload budget. Keep the original checkpoint for diagnosis.</td>
+</tr>
+<tr>
+<td>Apparent VRAM limit exceeded</td>
+<td>The texture policy is not a total-allocation cap. Measure geometry/BVH/pass memory on the actual process and scene.</td>
+</tr>
+<tr>
+<td>Crash during renderer switching</td>
+<td>Restore the package's default delegate-cache policy; preserve logs and exact switch steps. Forcing a one-delegate cache has a separate SideFX teardown risk.</td>
+</tr>
+</tbody>
+</table>
+<p>Collect a small reproducible HIP/USD, exact steps, expected/observed images, Houdini
+build, OS, GPU/driver, package identity and native log. Include shader sources,
+VDBs and textures needed to reproduce the issue. Avoid sending unrelated private
+assets; minimize the scene while preserving the failure.</p>
+<p>In Houdini, open <strong>About Cycles for Houdini</strong> and choose <strong>Copy Support Report</strong>,
+or use the Python shell:</p>
+<pre><code class="language-python">from cycles_houdini.about_support import support_report
+print(support_report(hou))
+</code></pre>
+<p>The report is plain text for you to review and attach. It does not upload files.
+For a headless repro, retain the full <code>husk</code> command, relevant environment,
+stdout/stderr, source hashes and the output image information. State separately
+whether the failure occurs in Solaris IPR, standalone husk or the classic ROP.</p>
+<p>For native package qualification, use the repository's local
+<code>tests/harness/run_all_gates.py --package-dir &lt;package&gt;</code> on the assigned worker.
+Skipped checks remain missing evidence. No hosted-runner fallback is required or
+permitted by this repository's CI policy; preserve required checks and publish
+real commit-specific receipts.</p>
+<p>Source: support report (<code>houdini/python3.11libs/cycles_houdini/about_support.py</code> in the source repository),
+local gate runner (<code>tests/harness/run_all_gates.py</code> in the source repository).</p></main></body></html>

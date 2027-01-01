@@ -1,0 +1,23 @@
+{
+  "source_review": "a033c8f plus baking b7b8d45/4565fe3 and temporal owner interface",
+  "hfs_version": "21.0.440",
+  "python_markdown_version": "3.10.2",
+  "isolated_preferences": "H:/hc-manual-clean-prefs-__HVER__-20261231",
+  "native_checks": [
+    "Quickstart USD generation and camera/product/beauty RenderVar inspection",
+    "Actual standard LOP render settings, camera and light control installers; repeat-install checks",
+    "Checkpoint launcher --prepare-only with exact settings/frame and content identity",
+    "Deep RenderProduct schema authoring, camera/resolution relationships and typed settings",
+    "Bake controls from C:/workspace/hc-parity-bake: all nine real parameter names installed, repeat install preserved"
+  ],
+  "asset_staging": {
+    "function": "tools/package/stage_monorepo_package.py:stage_houdini_assets",
+    "destination": "H:/hc-manual-assets-stage-20261231",
+    "offline_manual_pages": 13,
+    "primary_help_link_present": true
+  },
+  "rendered": false,
+  "gpu_launched": false,
+  "gui_launched": false,
+  "limits": "Authoring, syntax, local links and asset copying only. No installed final-package render, advanced effect, performance or owner acceptance claim."
+}

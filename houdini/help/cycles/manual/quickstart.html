@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>First Solaris render</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="first-solaris-render">First Solaris render</h1>
+<p><a href="index.html">Manual</a> · <a href="rendering.html">Rendering controls</a></p>
+<p>In Houdini, create geometry, a camera and lights in <code>/stage</code>. Put a Material
+Library and material assignment upstream of the final render settings. Select
+<strong>Cycles</strong> in the Solaris Scene View renderer menu. Use the Cycles render setup
+tools to create the standard USD Render ROP, Render Settings, Render Product and
+Render Vars. The Python setup helper defaults to settings <code>/Render/cycles_settings</code>;
+other scenes can use <code>/Render/rendersettings</code>. Pass the path that actually exists
+in your stage.</p>
+<p>For a complete small scene that needs no downloaded assets, run the bundled
+authoring example from the repository root. This step creates USD and never
+starts a renderer:</p>
+<pre><code class="language-powershell">&amp; &quot;$env:HFS/bin/hython.exe&quot; docs/manual/examples/create_quickstart.py --output D:/shots/first/scene.usda
+</code></pre>
+<p>Then render its explicitly selected settings and camera:</p>
+<pre><code class="language-powershell">$env:CYCLES_DEVICE = 'OPTIX'
+&amp; &quot;$env:HFS/bin/husk.exe&quot; -R HdCyclesPlugin --gpu -s /Render/Settings -f 1 -r 1280 720 -o D:/shots/first/beauty.exr D:/shots/first/scene.usda
+</code></pre>
+<p>Use <code>CYCLES_DEVICE=CPU</code> and omit <code>--gpu</code> for a CPU job. The first render can
+include kernel compilation and scene preparation. Check the actual selected
+device diagnostic and output file before judging speed or success.</p>
+<p>For a sequence, set <code>-f</code> to the first frame and <code>-n</code> to the number of frames. Keep
+the <code>$F4</code> pattern literal in PowerShell:</p>
+<pre><code class="language-powershell">&amp; &quot;$env:HFS/bin/husk.exe&quot; -R HdCyclesPlugin --gpu -s /Render/Settings -f 1 -n 24 -o 'D:/shots/first/beauty.$F4.exr' D:/shots/first/scene.usda
+</code></pre>
+<p>Inspect outputs using the target Houdini's image tools:</p>
+<pre><code class="language-powershell">&amp; &quot;$env:HFS/bin/hoiiotool.exe&quot; D:/shots/first/beauty.exr --info -v --stats
+</code></pre>
+<p>A file's existence is insufficient: check dimensions, RGB content and every
+requested subimage. Keep scene-linear EXRs for compositing; apply an explicit
+OCIO display/view transform when exporting display images.</p>
+<p>Source: render setup helper (<code>houdini/python3.11libs/cycles_houdini/artist_tools.py</code> in the source repository),
+<a href="examples/create_quickstart.py">native example</a>.</p></main></body></html>

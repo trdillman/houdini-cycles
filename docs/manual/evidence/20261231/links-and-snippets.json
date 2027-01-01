@@ -1,0 +1,11 @@
+{
+  "pages": 13,
+  "local_links": 84,
+  "python_snippets": 6,
+  "powershell_snippets": 11,
+  "html_pages": 13,
+  "html_links": 84,
+  "errors": [],
+  "scope": "local Markdown/HTML links, HTML headings and snippet syntax; no renders or external links",
+  "passed": true
+}

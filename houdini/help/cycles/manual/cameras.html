@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cameras and motion blur</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="cameras-and-motion-blur">Cameras and motion blur</h1>
+<p><a href="index.html">Manual</a> · <a href="rendering.html">Rendering</a></p>
+<p>Select the camera through the RenderSettings camera relationship or the USD
+Render ROP override. Standard USD focal length, aperture, clipping range,
+f-stop and focus distance are translated. Scene units and camera aperture units
+affect the physical result: check focus with a ruler or a known-distance object.
+For a sharp diagnostic render, disable depth of field before judging geometry.</p>
+<p>Install the additional controls on a standard Camera LOP:</p>
+<pre><code class="language-python">from cycles_houdini.camera_settings_bridge import install_cycles_camera_controls
+install_cycles_camera_controls(hou.node('/stage/camera1'))
+</code></pre>
+<p>Choose <strong>Standard Perspective / Orthographic</strong> or <strong>Panorama / Fisheye</strong>. Panorama
+projection options are <code>equirectangular</code>, <code>fisheye_equidistant</code> and
+<code>fisheye_equisolid</code>. The controls author token <code>cycles:camera:type</code>, token
+<code>cycles:camera:panorama_type</code> and float <code>cycles:camera:fisheye_fov</code> in degrees.
+They must be on the camera prim, not the RenderSettings prim.</p>
+<p>Additional source-level camera attributes include float
+<code>cycles:camera:fisheye_lens</code>, <code>cycles:camera:fisheye_sensor_width</code>,
+<code>cycles:camera:latitude_min/max</code> and <code>cycles:camera:longitude_min/max</code>.
+Use a native test scene before relying on values that are not exposed by the
+standard camera-control installer.</p>
+<p>For motion blur, author camera shutter open/close and actual transform or
+deformation samples over that interval. USD shutter values are frame-relative;
+scene FPS controls time conversion. A nonzero shutter with only a single static
+sample cannot establish deformation blur. Compare the same moving object with
+blur off/on and inspect both silhouette and travel direction.</p>
+<p>Rolling-shutter source attributes are <code>cycles:camera:rolling_shutter_type</code> and
+float <code>cycles:camera:rolling_shutter_duration</code>. They are separate from the normal
+shutter interval. Validate the selected rolling mode in the final native package
+before using it on a shot.</p>
+<p>Source: camera control installer (<code>houdini/python3.11libs/cycles_houdini/camera_settings_bridge.py</code> in the source repository),
+camera translation and shutter conversion (<code>src/hdCycles/camera.cpp</code> in the source repository).</p></main></body></html>

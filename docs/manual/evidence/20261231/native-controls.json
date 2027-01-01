@@ -1,0 +1,33 @@
+{
+  "houdini_version": "21.0.440",
+  "scene": "H:\\hc-gallery-evidence-20261231\\manual-final-quickstart.usda",
+  "scene_sha256": "5a5ed056892c1c40f09201f79ab2c3b5090b90f92d9da1f53cc0535b157ef211",
+  "control_installers": [
+    {
+      "node_type": "rendersettings",
+      "parameters": [
+        "cycles_samples",
+        "cycles_device"
+      ]
+    },
+    {
+      "node_type": "camera",
+      "parameters": [
+        "cycles_camera_type",
+        "cycles_panorama_type",
+        "cycles_fisheye_fov"
+      ]
+    },
+    {
+      "node_type": "light",
+      "parameters": [
+        "cycles_light_group",
+        "cycles_light_set",
+        "cycles_light_camera_visibility"
+      ]
+    }
+  ],
+  "rendered": false,
+  "cooked": false,
+  "verdict": "native_manual_authoring_pass"
+}

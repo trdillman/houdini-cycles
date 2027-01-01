@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lights and linking</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="lights-and-linking">Lights and linking</h1>
+<p><a href="index.html">Manual</a> · <a href="aovs.html">AOVs and light groups</a></p>
+<p>Use standard Solaris lights: rectangular, disk, sphere, cylinder, distant and
+dome lights are translated by the delegate. Start with a key light, a fill or
+dome, a material and a camera. Adjust intensity/exposure on the light and keep
+the same OCIO view while evaluating changes. Dome rotation changes illumination
+orientation; rotating the camera is a different operation.</p>
+<p>Add Cycles-specific controls to a standard <code>light</code>, <code>distantlight</code> or <code>domelight</code>
+LOP in the Houdini Python shell:</p>
+<pre><code class="language-python">from cycles_houdini.light_settings_bridge import install_cycles_light_controls
+install_cycles_light_controls(hou.node('/stage/light1'))
+</code></pre>
+<p>The controls author <code>inputs:cycles:light_group</code>, <code>inputs:cycles:light_set</code> and
+<code>inputs:visibleInPrimaryRay</code>. Light Set is constrained to <code>0..63</code>; zero is the
+default all-lights selection. The <strong>Visible to Camera</strong> control affects direct
+camera visibility, independently of illumination.</p>
+<p>For a simple isolation recipe, put a light in set <code>1</code>, then author integer
+<code>primvars:cycles_receiver_light_set=1</code> on the receiver with the geometry settings
+tools. Give another receiver a different set and compare both under that light.
+Keep default memberships on other lights in mind: an unlinked dome can still
+illuminate both objects.</p>
+<p>Advanced light membership uses <code>cycles:light:light_set_membership</code> and
+<code>cycles:light:shadow_set_membership</code> (with <code>inputs:</code> aliases) as bit masks.
+Object selections use <code>cycles:object:receiver_light_set</code> and
+<code>cycles:object:blocker_shadow_set</code>. A set index and its membership mask are
+different values; use the simple set controls unless you need multiple set
+memberships. Test shadow linking independently with a visible receiver and
+occluder before applying it to a large hierarchy.</p>
+<p>The <strong>Cycles Light Mixer</strong> Python Panel discovers lights on the active stage
+and provides intensity, exposure, color, group, mute and solo controls. Confirm
+the panel is observing the intended stage. Solo/mute is useful for diagnosing
+which light contributes to a <a href="aovs.html">light-group AOV</a>.</p>
+<p>For procedural light shading, <code>cycles:light:material</code> references a compiled USD
+Material. Use a supported shader graph and compare its emitted pattern with the
+untextured light. Light intensity and the material's emission both affect the
+result.</p>
+<p>Source: light controls (<code>houdini/python3.11libs/cycles_houdini/light_settings_bridge.py</code> in the source repository),
+light implementation (<code>src/hdCycles/light.cpp</code> in the source repository),
+receiver settings (<code>src/hdCycles/geometry.inl</code> in the source repository),
+Light Mixer (<code>houdini/python3.11libs/cycles_houdini/light_mixer.py</code> in the source repository).</p></main></body></html>

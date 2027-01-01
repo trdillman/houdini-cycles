@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Classic Direct HDK rendering</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="classic-direct-hdk-rendering">Classic Direct HDK rendering</h1>
+<p><a href="index.html">Manual</a> · <a href="quickstart.html">Solaris quickstart</a></p>
+<p>The classic path renders <code>/obj</code>/SOP geometry through <code>cycles_houdini_rop.dll</code>.
+It has its own extraction, camera and IPR lifecycle. Solaris settings or
+<code>husk -s</code> do not configure this ROP.</p>
+<p>The current product graph uses <code>cycles::render_setup::3.0</code>,
+<code>cycles::render_target::2.0</code> and output <code>cycles::rop::2.0</code>. Use the package's
+Direct Render Setup tools to create linked nodes rather than wiring an arbitrary
+legacy asset. Existing <code>cycles::render_setup::2.0</code> graphs have a dedicated
+migration path; save a copy before migrating a shot.</p>
+<p>Link the source object(s), a native Cycles material, camera, render target,
+lights and the authoritative output ROP. The setup validates these links before
+applying them. It requires a non-environment light; a dome alone does not satisfy
+the current setup validation. It accepts one environment light.</p>
+<table>
+<thead>
+<tr>
+<th>ROP parameter</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>source_obj</code>, <code>source_objs</code></td>
+<td>Single or ordered multiple source objects</td>
+</tr>
+<tr>
+<td><code>camera</code>, <code>use_dof</code></td>
+<td>Camera and depth of field</td>
+</tr>
+<tr>
+<td><code>lights</code>, <code>environment</code>, <code>material</code></td>
+<td>Light paths, environment and native material</td>
+</tr>
+<tr>
+<td><code>output</code>, <code>resolution</code>, <code>samples</code></td>
+<td>Output EXR, dimensions and sampling</td>
+</tr>
+<tr>
+<td><code>device_type</code>, <code>device_id</code></td>
+<td>GPU API and exact device ID</td>
+</tr>
+<tr>
+<td><code>active_device_type</code>, <code>active_device_id</code>, <code>active_device_description</code></td>
+<td>Renderer readback of the active device</td>
+</tr>
+<tr>
+<td><code>use_adaptive_sampling</code>, <code>adaptive_threshold</code>, <code>adaptive_min_samples</code></td>
+<td>Adaptive sampling</td>
+</tr>
+<tr>
+<td><code>max_bounces</code>, <code>max_diffuse_bounces</code>, <code>max_glossy_bounces</code>, <code>max_transmission_bounces</code>, <code>max_volume_bounces</code></td>
+<td>Light-path limits</td>
+</tr>
+<tr>
+<td><code>use_denoise</code>, <code>exposure</code>, <code>transparent_background</code></td>
+<td>Beauty processing/background</td>
+</tr>
+<tr>
+<td><code>aovs</code>, <code>aov_outputs</code></td>
+<td>Pass selection and per-pass output settings</td>
+</tr>
+<tr>
+<td><code>motion_blur</code>, <code>shutter_open</code>, <code>shutter_close</code>, <code>motion_samples</code></td>
+<td>Motion sampling</td>
+</tr>
+</tbody>
+</table>
+<p>Use <strong>Start IPR</strong>, <strong>Pause IPR</strong>, <strong>Resume IPR</strong> and <strong>Cancel IPR</strong> on the linked
+workflow. After changing a device, check the renderer's active readback rather
+than only the menu selection. If an edit produces no update, verify which setup,
+target and ROP own the live session before creating another session.</p>
+<p>Keep Solaris-only checkpoint/deep/bake/guiding recipes separate unless a classic
+control is explicitly implemented. Sharing the Cycles engine does not make every
+front-end feature interchangeable.</p>
+<p>Source: ROP parameters (<code>src/hdk_bridge/cycles_rop_node.cpp</code> in the source repository),
+direct setup validation (<code>houdini/python3.11libs/cycles_houdini/direct_hdas.py</code> in the source repository),
+product graph/migration (<code>houdini/python3.11libs/cycles_houdini/direct_product_graph.py</code> in the source repository).</p></main></body></html>
