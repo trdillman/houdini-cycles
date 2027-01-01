@@ -9,7 +9,7 @@ import re
 import zipfile
 from hda_provenance import LOCK as HDA_LOCK, SHADER_MANIFEST, validate_lock
 from platform_layout import python_layout
-from hda_catalog_binding import validate_shader_definitions
+from hda_catalog_binding import validate_shader_definitions, verify_catalog_hdas
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKS = {"semantic_identity", "native_reflection", "engine_identity", "build_features", "catalog_semantics",
@@ -73,6 +73,9 @@ def artifact_errors(data: dict, directory: Path, release_zip: Path | None = None
         errors.append("retained HDA generation lock hash differs")
     validate_lock(lock, ROOT, houdini_version=data["build"]["houdini_version"], catalog=catalog)
     validate_shader_definitions(lock, catalog)
+    source_hdas = verify_catalog_hdas(ROOT, ROOT / "houdini", data["build"]["houdini_version"])
+    if lock != source_hdas:
+        errors.append("retained HDA generation lock differs from source-owned generation/assets")
     for retained, source in (("catalog.json", "cycles_node_catalog.json"), ("annotations.json", "cycles_node_ui_annotations.json")):
         expected = lock["inputs"]["src/hdCycles/resources/" + source]
         if hashlib.sha256((directory / retained).read_bytes().replace(b"\r\n", b"\n")).hexdigest() != expected:

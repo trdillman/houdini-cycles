@@ -68,6 +68,20 @@ def synthetic_hda_generation_source(tmp_path, monkeypatch):
     path = source / "tools/generate_hdcycles_node_catalog.py"
     path.write_bytes((ROOT / "tools/generate_hdcycles_node_catalog.py").read_bytes())
     monkeypatch.setattr(catalog_q, "ROOT", source)
+    # Matrix-identity controls model independent originating SDK sources. These
+    # synthetic directories are not a claim that H21 HDAs qualify for H22.
+    source22 = tmp_path / "synthetic-hda-source-h22"
+    lock22 = hda_fixture(source22, catalog)
+    lock22["houdini_version"] = "22.0.440"
+    (source22 / "houdini" / hda_q.LOCK).write_text(json.dumps(lock22))
+    verify = catalog_q.verify_catalog_hdas
+
+    def originating_source(root, hpath, version):
+        if version == "22.0.440":
+            return verify(source22, source22 / "houdini", version)
+        return verify(root, hpath, version)
+
+    monkeypatch.setattr(catalog_q, "verify_catalog_hdas", originating_source)
 
 
 @lru_cache(maxsize=1)
@@ -913,6 +927,24 @@ def test_native_catalog_rejects_stale_hda_inside_retained_zip(tmp_path):
             target.writestr(name, encoded)
     with pytest.raises(ValueError, match="Generated HDA library differs"):
         catalog_q.artifact_errors(data, directory, archive)
+    # Also reject a fully rehashed replacement: original source assets remain
+    # authoritative even if every transferred HDA/lock/manifest hash agrees.
+    lock = json.loads((directory / "hda_generation.json").read_bytes())
+    replacement = hashlib.sha256(contents["cycles/runtime_stage/houdini/otls/cycles_shader_nodes.hda"]).hexdigest()
+    lock["assets"]["cycles_shader_nodes.hda"]["sha256"] = replacement
+    lock["shader_manifest"]["hda_sha256"] = replacement
+    encoded_lock = json.dumps(lock).encode()
+    data["hda_generation_lock_sha256"] = hashlib.sha256(encoded_lock).hexdigest()
+    (directory / "hda_generation.json").write_bytes(encoded_lock)
+    encoded_manifest = json.dumps(lock["shader_manifest"]).encode()
+    (directory / "shader_hda_manifest.json").write_bytes(encoded_manifest)
+    contents["cycles/runtime_stage/houdini/" + hda_q.LOCK] = encoded_lock
+    contents["cycles/runtime_stage/houdini/" + hda_q.SHADER_MANIFEST] = encoded_manifest
+    with zipfile.ZipFile(archive, "w") as target:
+        for name, encoded in contents.items():
+            target.writestr(name, encoded)
+    assert any("source-owned generation/assets" in error for error in
+               catalog_q.artifact_errors(data, directory, archive))
 
 
 @pytest.mark.parametrize("field,value", [("houdini_version", "22.0.440"), ("houdini_version", "21.0.999"),
