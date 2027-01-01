@@ -23,6 +23,7 @@ import test_materialx_adapter_qualification as adapter_fixtures
 import test_checkpoint_qualification as checkpoint_fixtures
 import test_native_pattern_evidence as native_pattern_fixtures
 import test_checkpoint_hybrid_qualification as hybrid_fixtures
+import test_materialx_corpus_qualification as corpus_fixtures
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -355,6 +356,8 @@ def synthetic_source_corpus_locks(monkeypatch):
     _, selected, documents, scopes = adapter_fixtures.example()
     monkeypatch.setattr(q, "source_adapter_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(selected), deepcopy(documents), deepcopy(scopes), "f" * 64))
     monkeypatch.setattr(q, "source_materialx_library_lock", lambda head: adapter_fixtures.library_lock_fixture(data["corpus"]))
+    monkeypatch.setattr(q, "source_materialx_scope_lock", lambda head: {"documents": [
+        {"id": "surface.mtlx", "declarations": []}, {"id": "utility.mtlx", "declarations": []}]})
 
 
 @pytest.mark.parametrize("platform,backend", [("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])
@@ -651,6 +654,34 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name == "mtlx_corpus":
+            actual, _ = corpus_fixtures.fixture(directory / "evidence" / name, backend)
+            native = {**actual["inventory"]["renderables"][0], **data["inventory"]["renderables"][0]}
+            actual["inventory"] = {**data["inventory"], "renderables": [native]}
+            for run in actual["runs"]:
+                run.update(renderable_id=native["id"], id=native["id"] + "@" + run["backend"] + "/" + run["shading"],
+                    status="pass", checks=data["runs"][0]["checks"])
+            actual["expected_case_ids"] = actual["executed_case_ids"] = [run["id"] for run in actual["runs"]]
+            actual["authoring_processes"] = [{"document": document["id"], "command": actual["authoring_command"]}
+                for document in data["inventory"]["documents"]]
+            actual.pop("corpus")
+            actual.pop("controls")
+            data.update(actual)
+            # Actual control images/rejection log, rather than pass-only objects.
+            control_directory = directory / "evidence" / name
+            baseline = deepcopy(data["runs"][0]["actual"])
+            ablation = deepcopy(baseline)
+            ablation["image"] = str(control_directory / "control_ablation.exr")
+            ablation["image_sha256"] = retain(name + "/control_ablation.exr", adapter_fixtures.synthetic_exr((.2, .2, .3, 1.)))
+            ablation["command"]["command"][2] = ablation["image"]
+            ablation["stats"]["command"]["command"][-1] = ablation["image"]
+            data["controls"][1].update(baseline=baseline, ablation=ablation)
+            negative = data["controls"][0]["render"]
+            negative["command"]["log_path"] = str(control_directory / "invalid.log")
+            negative["log_sha256"] = retain(name + "/invalid.log", b"HDCYCLES_MATERIAL_REJECTED ND_corpus_invalid_node_definition")
+            for path in control_directory.rglob("*"):
+                if path.is_file():
+                    retain(path.relative_to(directory / "evidence").as_posix(), path.read_bytes())
         if name == "checkpoint_hybrid":
             data = hybrid_fixtures.packet(directory / "evidence" / name, backend)
             data.update(build=json.loads(contents["cycles/package_manifest.json"])["build"], package_manifest_sha256=package_sha)

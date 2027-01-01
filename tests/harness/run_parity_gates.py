@@ -25,6 +25,7 @@ from qualification import SCHEMA, digest, junit_results, materialx_execution_bud
 from graph_error_qualification import artifact_errors as graph_artifact_errors
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors
 from qualification import materialx_adapter_budget, materialx_adapter_lock_errors, adapter_artifact_errors, source_materialx_library_lock
+from qualification import materialx_contract_errors, corpus_artifact_errors
 from checkpoint_qualification import artifact_errors as checkpoint_artifact_errors
 from mx_pattern_qualification import artifact_errors as pattern_artifact_errors
 from subdivision_hituv_qualification import artifact_errors as subd_artifact_errors
@@ -299,6 +300,8 @@ def run(args) -> dict:
                 errors = result_errors(entry["name"], payload, host, report["plugins_sha256"], args.backend)
                 if entry["name"] == "mtlx_corpus":
                     errors += materialx_lock_errors(payload, head)
+                    errors += materialx_contract_errors(payload, head)
+                    errors += corpus_artifact_errors(payload, out / "mtlx_corpus", source_materialx_library_lock(head))
                 if entry["name"] == "mtlx_adapters":
                     errors += materialx_adapter_lock_errors(payload, head)
                     errors += adapter_artifact_errors(payload, out / entry["name"], source_materialx_library_lock(head))

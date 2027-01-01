@@ -20,6 +20,7 @@ from checkpoint_qualification import artifact_errors as checkpoint_artifact_erro
 from mx_pattern_qualification import receipt_errors as pattern_receipt_errors, artifact_errors as pattern_artifact_errors
 from subdivision_hituv_qualification import receipt_errors as subd_receipt_errors, artifact_errors as subd_artifact_errors
 from checkpoint_hybrid_qualification import receipt_errors as hybrid_receipt_errors, artifact_errors as hybrid_artifact_errors
+from materialx_corpus_qualification import contract_errors as corpus_contract_errors, artifact_errors as corpus_artifact_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -672,6 +673,18 @@ def source_materialx_library_lock(head: str) -> dict:
     return json.loads(process.stdout)
 
 
+def source_materialx_scope_lock(head: str) -> dict:
+    relative = "tests/fixtures/materialx/custom_scopes_1_39_3.json"
+    process = subprocess.run(["git", "-C", str(SOURCE_ROOT), "show", head + ":" + relative], capture_output=True, check=False)
+    if process.returncode:
+        raise ValueError("source commit lacks the complete original MaterialX definition scope lock")
+    return json.loads(process.stdout)
+
+
+def materialx_contract_errors(data: dict, head: str) -> list[str]:
+    return corpus_contract_errors(data, source_materialx_scope_lock(head), source_materialx_library_lock(head))
+
+
 def materialx_adapter_budget(head: str, backend: str) -> int:
     _, selected, _, _, _ = source_adapter_locks(head)
     # Three renders/stats and two image differences for each native delegate and Karma.
@@ -963,6 +976,8 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
                                plugins, parity["backend"])
         if check["name"] == "mtlx_corpus":
             errors += materialx_lock_errors(raw_payload, head)
+            errors += materialx_contract_errors(raw_payload, head)
+            errors += corpus_artifact_errors(raw_payload, root / "evidence/mtlx_corpus", source_materialx_library_lock(head))
         if check["name"] == "mtlx_adapters":
             errors += materialx_adapter_lock_errors(raw_payload, head)
             errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters", source_materialx_library_lock(head))
