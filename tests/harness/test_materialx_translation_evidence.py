@@ -25,6 +25,14 @@ class TranslationEvidenceTests(unittest.TestCase):
                        "native_reachable": "1"} for node in self.element["expected_nodes"]],
             "edges": [dict(self.element["expected_edges"][0], material="/M", phase="translation")],
             "terminals": [dict(self.element["expected_terminals"][0], material="/M", phase="translation")]}
+        origin = str(Path(__file__).resolve())
+        for expected, actual in zip(self.element["expected_nodes"], self.actual["nodes"]):
+            expected["expected_definition"] = {"name": expected["identifier"], "source_uri": origin,
+                "semantic_sha256": "a" * 64, "document_sha256": "b" * 64}
+            actual.update(resolved_identifier=expected["identifier"], identity_schema="element_v1",
+                definition_uri_hex=origin.encode().hex(), definition_sha256="a" * 64,
+                definition_document_sha256="b" * 64, implementation_kind="native_builtin", implementation="none",
+                implementation_uri_hex="none", implementation_sha256="none", implementation_document_sha256="none")
 
     def test_actual_evaluation_with_dependency_and_terminal(self):
         self.assertTrue(verify_translation(self.element, self.actual)["pass"])
@@ -50,6 +58,14 @@ class TranslationEvidenceTests(unittest.TestCase):
 
     def test_missing_original_operand_verification_is_rejected(self):
         self.element["source_contract"]["literals_verified"] = False
+        self.assertFalse(verify_translation(self.element, self.actual)["pass"])
+
+    def test_same_named_definition_from_another_document_is_rejected(self):
+        self.actual["nodes"][0]["definition_document_sha256"] = "c" * 64
+        self.assertFalse(verify_translation(self.element, self.actual)["pass"])
+
+    def test_builtin_cannot_claim_execution_of_custom_implementation(self):
+        self.element["expected_nodes"][0]["custom_implementations"] = [{"name": "NG_custom"}]
         self.assertFalse(verify_translation(self.element, self.actual)["pass"])
 
     def test_parser_requires_explicit_translation_phase(self):

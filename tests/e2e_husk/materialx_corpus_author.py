@@ -87,6 +87,7 @@ def prepare_document_scope(content, source: Path, directory: Path, root: Path) -
             if not external.is_absolute():
                 clone.setAttribute("file", (origin.parent / external).resolve().as_posix())
         declarations.append({"category": category, "name": child.getName(), "source_uri": str(origin),
+                             "source_asset": origin.relative_to(root).as_posix(),
                              "node_def": child.getAttribute("nodedef"), "target": child.getAttribute("target"),
                              "semantic_sha256": element_semantic_sha256(child)})
     search = mx.FileSearchPath(str(source.parent)); search.append(str(root)); search.append(str(root / "resources"))
@@ -795,10 +796,21 @@ def author_document(source: Path, root: Path, out: Path, library, search) -> int
     document = mx.createDocument(); mx.readFromXmlFile(document, str(source), search)
     document.setDataLibrary(library)
     scope = prepare_document_scope(document, source, out, root)
+    def source_identity(element):
+        uri = element.getActiveSourceUri()
+        path = Path(uri)
+        if not path.is_absolute():
+            path = root / path
+        if not path.is_file():
+            raise RuntimeError("Actual native library element has no pinned source document: " + uri)
+        return {"name": element.getName(), "source_uri": str(path.resolve()),
+                "semantic_sha256": element_semantic_sha256(element), "document_sha256": digest(path)}
     os.environ["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = scope["directory"]
     os.environ["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(root / "libraries")
     receipt = {"document": relative, "custom_library": scope, "materialx_version": mx.getVersionString(),
-               "isolated_process": True, "renderables": [], "status": "fail"}
+               "isolated_process": True, "author_source_sha256": digest(Path(__file__)),
+               "contract_source_sha256": digest(Path(__file__).with_name("materialx_corpus_contract.py")),
+               "renderables": [], "status": "fail"}
     halted = ""
     for element in gs.findRenderableElements(document):
         item = renderable_identity(relative, element)
@@ -822,12 +834,32 @@ def author_document(source: Path, root: Path, out: Path, library, search) -> int
                     node["custom_implementations"] = [candidate for candidate in scope["declarations"]
                         if candidate["category"] in ("nodegraph", "implementation") and
                         candidate["node_def"] == node["identifier"]]
+                    node["expected_definition"] = {"name": declaration["name"], "source_uri": scope["path"],
+                        "semantic_sha256": declaration["emitted_semantic_sha256"], "document_sha256": scope["sha256"]}
+                    node["expected_implementations"] = [{"name": candidate["name"], "source_uri": scope["path"],
+                        "semantic_sha256": candidate["emitted_semantic_sha256"], "document_sha256": scope["sha256"]}
+                        for candidate in node["custom_implementations"]]
+                else:
+                    definition = library.getNodeDef(node["identifier"])
+                    if definition is None:
+                        raise RuntimeError("Original NodeDef has no exact pinned declaration: " + node["identifier"])
+                    node["expected_definition"] = source_identity(definition)
+                    implementations = [candidate for candidate in list(library.getNodeGraphs()) + list(library.getImplementations())
+                                       if candidate.getNodeDefString() == node["identifier"]]
+                    implementations += [library.getNodeGraph(candidate.getAttribute("nodegraph")) for candidate in implementations
+                                        if candidate.getAttribute("nodegraph")]
+                    node["expected_implementations"] = [source_identity(candidate) for candidate in implementations if candidate is not None]
             item.update(custom_library=scope, authoring_process_scope_verified=True, status="pass")
         except Exception as error:
             item["error"] = str(error)
             halted = item["id"] + ": " + str(error)
             print(halted, flush=True)
         (out / "document_authoring.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    stable = (digest(Path(__file__)) == receipt["author_source_sha256"] and
+              digest(Path(__file__).with_name("materialx_corpus_contract.py")) == receipt["contract_source_sha256"])
+    receipt["source_stable"] = stable
+    if not stable:
+        halted = "Native authoring source changed during the isolated SDK process"
     receipt["status"] = "pass" if not halted else "fail"
     (out / "document_authoring.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return 0 if not halted else 1
@@ -870,7 +902,9 @@ def main() -> int:
                                       "is_default_version": nd.getAttribute("isdefaultversion"),
                                       "inherit": nd.getAttribute("inherit"),
                                       "source_uri": nd.getActiveSourceUri()} for nd in sdk_library.getNodeDefs()]},
-              "inventory": {"documents": [], "renderables": []}, "controls": [], "authoring_processes": []}
+              "inventory": {"documents": [], "renderables": []}, "controls": [], "authoring_processes": [],
+              "author_source_sha256": digest(Path(__file__)),
+              "contract_source_sha256": digest(Path(__file__).with_name("materialx_corpus_contract.py"))}
     halted_reason = ""
     for source in sorted((root / "resources/Materials/TestSuite").rglob("*.mtlx")):
         relative = source.relative_to(root).as_posix()
@@ -947,7 +981,9 @@ def main() -> int:
             record["custom_library"] = authored["custom_library"]
             if (command["returncode"] != 0 or command["timed_out"] or command["cleanup"]["errors"] or
                     authored["status"] != "pass" or authored["materialx_version"] != mx.getVersionString() or
-                    authored["isolated_process"] is not True):
+                    authored["isolated_process"] is not True or authored.get("source_stable") is not True or
+                    authored.get("author_source_sha256") != result["author_source_sha256"] or
+                    authored.get("contract_source_sha256") != result["contract_source_sha256"]):
                 raise RuntimeError("Isolated native document authoring failed: " + entry["id"])
         except Exception as error:
             entry.update(status="fail", error=str(error))
@@ -957,8 +993,12 @@ def main() -> int:
         result["fail_fast_reason"] = halted_reason
         (out / "authoring.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     result["fail_fast_reason"] = halted_reason
+    result["source_stable"] = (digest(Path(__file__)) == result["author_source_sha256"] and
+                               digest(Path(__file__).with_name("materialx_corpus_contract.py")) == result["contract_source_sha256"])
+    if not result["source_stable"]:
+        halted_reason = result["fail_fast_reason"] = "Native authoring source changed during corpus dispatch"
     (out / "authoring.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    return 0 if inventory["documents"] and all(d["status"] == "pass" for d in inventory["documents"]) and all(r["status"] == "pass" for r in inventory["renderables"]) else 1
+    return 0 if not halted_reason and inventory["documents"] and all(d["status"] == "pass" for d in inventory["documents"]) and all(r["status"] == "pass" for r in inventory["renderables"]) else 1
 
 
 if __name__ == "__main__":

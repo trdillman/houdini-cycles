@@ -45,11 +45,62 @@ def translation_records(text: str, marker: str) -> list[dict]:
             if line.startswith(marker + " ")]
 
 
+def source_identity_matches(expected: dict, actual: dict, prefix: str) -> bool:
+    try:
+        observed_path = Path(bytes.fromhex(actual[prefix + "_uri_hex"]).decode("utf-8")).resolve()
+        return (observed_path == Path(expected["source_uri"]).resolve() and
+                actual[prefix + "_sha256"] == expected["semantic_sha256"] and
+                actual[prefix + "_document_sha256"] == expected["document_sha256"])
+    except (KeyError, ValueError, UnicodeError, OSError):
+        return False
+
+
+def node_source_verified(expected: dict, actual: dict) -> bool:
+    definition = expected.get("expected_definition", {})
+    if (actual.get("identity_schema") != "element_v1" or actual.get("resolved_identifier") != definition.get("name") or
+            not source_identity_matches(definition, actual, "definition")):
+        return False
+    kind = actual.get("implementation_kind")
+    if kind == "native_builtin":
+        return (not expected.get("custom_implementations") and
+                all(actual.get(field) == "none" for field in ("implementation", "implementation_uri_hex",
+                    "implementation_sha256", "implementation_document_sha256")))
+    return kind in ("nodegraph", "inline_struct") and any(
+        actual.get("implementation") == candidate["name"] and source_identity_matches(candidate, actual, "implementation")
+        for candidate in expected.get("expected_implementations", []))
+
+
+def verify_document_scopes(authored: dict, lock: dict) -> None:
+    if (lock.get("revision") != REVISION or lock.get("identity_schema") != "element_v1" or
+            hashlib.sha256(canonical(lock["documents"])).hexdigest() != lock.get("scopes_sha256")):
+        raise RuntimeError("Independent custom declaration scope lock is invalid")
+    expected = {document["id"]: document["declarations"] for document in lock["documents"]}
+    if set(expected) != {document["id"] for document in authored["inventory"]["documents"]}:
+        raise RuntimeError("Custom declaration lock omits original corpus documents")
+    processes = authored.get("authoring_processes", [])
+    if [process["document"] for process in processes] != list(expected):
+        raise RuntimeError("Every corpus document requires its own fresh native authoring process")
+    for process in processes:
+        command = process["command"]
+        if command["returncode"] != 0 or command["timed_out"] or command["cleanup"]["errors"]:
+            raise RuntimeError("Native isolated document authoring did not finish cleanly")
+    fields = ("category", "name", "node_def", "target", "source_asset", "semantic_sha256")
+    for element in authored["inventory"]["renderables"]:
+        scope = element["custom_library"]
+        observed = [{key: declaration[key] for key in fields} for declaration in scope["declarations"]]
+        if (element.get("authoring_process_scope_verified") is not True or
+                observed != expected[element["document"]] or sha(Path(scope["path"])) != scope["sha256"]):
+            raise RuntimeError("Actual custom scope differs from independently locked source declarations: " + element["id"])
+
+
 def verify_translation(element: dict, actual: dict) -> dict:
     material = element["usd_material_path"]
     nodes = [node for node in actual.get("nodes", []) if node.get("material") == material]
     expected = {(node["path"], node["identifier"]) for node in element["expected_nodes"]}
     observed = {(node.get("node"), node.get("identifier")) for node in nodes}
+    expected_by_identity = {(node["path"], node["identifier"]): node for node in element["expected_nodes"]}
+    provenance = bool(nodes) and all(node_source_verified(
+        expected_by_identity.get((node.get("node"), node.get("identifier")), {}), node) for node in nodes)
     evaluated = bool(nodes) and all(node.get("phase") == "translation" and
         node.get("evaluation") in ("eval", "closure_composition") and
         ((node.get("representation") == "constant" and node.get("native_reachable") == "0") or
@@ -68,12 +119,13 @@ def verify_translation(element: dict, actual: dict) -> dict:
     source = element.get("source_contract", {})
     source_verified = all(source.get(field) is True for field in ("verified", "edges_verified", "literals_verified", "selections_verified"))
     result = {"source_verified": source_verified, "identities_match": bool(expected) and expected == observed,
+              "definition_provenance_verified": provenance,
               "actual_evaluation_verified": evaluated, "edges_match": expected_edges == observed_edges,
               "terminals_match": bool(expected_terminals) and expected_terminals == observed_terminals,
               "expected_edges": element.get("expected_edges", []),
               "expected_terminals": element.get("expected_terminals", [])}
     result["pass"] = all(result[field] for field in ("source_verified", "identities_match",
-        "actual_evaluation_verified", "edges_match", "terminals_match"))
+        "actual_evaluation_verified", "definition_provenance_verified", "edges_match", "terminals_match"))
     return result
 
 
@@ -243,6 +295,8 @@ def main() -> int:
         author_env["PATH"] = str(args.hython.parent) + os.pathsep + author_env.get("PATH", "")
         author_env.pop("PXR_MTLX_PLUGIN_SEARCH_PATHS", None)
         author_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
+        receipt["author_source_sha256"] = sha(Path(__file__).with_name("materialx_corpus_author.py"))
+        receipt["contract_source_sha256"] = sha(Path(__file__).with_name("materialx_corpus_contract.py"))
         inventory_lock = json.loads((ROOT / "tests/fixtures/materialx/renderables_1_39_3.json").read_text(encoding="utf-8"))
         author = command([args.hython, Path(__file__).with_name("materialx_corpus_author.py"),
                           "--corpus-dir", args.corpus_dir, "--out-dir", author_dir],
@@ -253,7 +307,8 @@ def main() -> int:
         receipt["authoring_processes"] = authored["authoring_processes"]
         receipt["native_binary_sha256"].update(authored["sdk"]["native_binary_sha256"])
         receipt["authored_sha256"] = {str(p): sha(p) for p in sorted(author_dir.rglob("*"))
-                                     if p.is_file() and p.suffix in (".usda", ".mtlx")}
+                                     if p.is_file() and (p.suffix in (".usda", ".mtlx") or
+                                        p.name in ("authoring.json", "document_authoring.json"))}
         if authored["identities"] != {k: inventory_lock[k] for k in ("documents", "renderables")} or receipt["inventory"]["inventory_sha256"] != inventory_lock["inventory_sha256"]:
             raise RuntimeError("Native discovered document/renderable denominator differs from independent lock")
         if authored["sdk"]["materialx_version"] != receipt["corpus"]["materialx_version"]:
@@ -267,9 +322,17 @@ def main() -> int:
         for element in receipt["inventory"]["renderables"]:
             receipt["expected_case_ids"].extend(element["id"] + "@" + b + "/" + s for b, s in backends)
         if (author["returncode"] != 0 or author["timed_out"] or author["cleanup"]["errors"] or
+                authored.get("source_stable") is not True or
+                authored.get("author_source_sha256") != receipt["author_source_sha256"] or
+                authored.get("contract_source_sha256") != receipt["contract_source_sha256"] or
                 any(d["status"] != "pass" for d in receipt["inventory"]["documents"]) or
                 any(r["status"] != "pass" for r in receipt["inventory"]["renderables"])):
             raise RuntimeError("Native authoring failed; render matrix was not dispatched. " + authored.get("fail_fast_reason", ""))
+        scope_lock_path = ROOT / "tests/fixtures/materialx/custom_scopes_1_39_3.json"
+        scope_lock = json.loads(scope_lock_path.read_text(encoding="utf-8"))
+        verify_document_scopes(authored, scope_lock)
+        receipt["scope_lock_sha256"] = sha(scope_lock_path)
+        receipt["scopes_sha256"] = scope_lock["scopes_sha256"]
         karma_env = make_env(args.package_dir, out / "preferences/karma", device="CPU")
         karma_env.pop("PXR_MTLX_PLUGIN_SEARCH_PATHS", None)
         karma_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
