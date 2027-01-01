@@ -197,9 +197,13 @@ def main() -> int:
                                                out / (prefix + "_difference.log"))
             previous = hashlib.sha256(film.read_bytes()).hexdigest()
             reference_hash = hashlib.sha256(reference_film.read_bytes()).hexdigest()
+            partial_hash = hashlib.sha256((out / (prefix + "_partial.film")).read_bytes()).hexdigest()
             receipt[prefix] = {"partial_samples": int(saves[-1]), "difference": difference,
+                               "partial_film_sha256": partial_hash, "partial_film_distinct": partial_hash != previous,
                                "resumed_film_sha256": previous, "reference_film_sha256": reference_hash,
                                "raw_film_identical": previous == reference_hash}
+            if partial_hash == previous:
+                raise RuntimeError(prefix + " interrupted film was already the completed accumulation")
             if previous != reference_hash:
                 raise RuntimeError(prefix + " resumed raw accumulation differs from uninterrupted rendering")
             if not difference["rms_reported"] or difference["rms_error"] > 1e-5:

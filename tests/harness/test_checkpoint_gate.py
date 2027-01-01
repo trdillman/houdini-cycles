@@ -66,7 +66,7 @@ def test_only_specific_clean_native_rejection_is_proof(code, log, timeout, error
             gate.verify_rejected_resume(process, log)
 
 
-@pytest.mark.parametrize("failure", [None, "raw_mismatch", "zero_exit", "changed_film"])
+@pytest.mark.parametrize("failure", [None, "raw_mismatch", "zero_exit", "changed_film", "completed_partial"])
 def test_gate_requires_raw_identity_and_rejection_without_overwrite(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(gate, "verify_staged_package", lambda *args: ({"build": {}}, None, b"{}"))
     monkeypatch.setattr(gate.metrics, "make_env", lambda *args, device: {"CYCLES_DEVICE": device})
@@ -81,7 +81,7 @@ def test_gate_requires_raw_identity_and_rejection_without_overwrite(tmp_path, mo
         code = 0
         log = ""
         if name.endswith("partial"):
-            film.write_bytes(b"partial accumulation")
+            film.write_bytes(b"identical full accumulation" if failure == "completed_partial" else b"partial accumulation")
             log = "HDCYCLES_CHECKPOINT saved samples=1"
         elif name.endswith("wrong_scene"):
             log = REJECTION
@@ -107,6 +107,8 @@ def test_gate_requires_raw_identity_and_rejection_without_overwrite(tmp_path, mo
     assert receipt["status"] == ("fail" if failure else "pass")
     if failure == "raw_mismatch":
         assert not receipt["uniform"]["raw_film_identical"]
+    elif failure == "completed_partial":
+        assert not receipt["uniform"]["partial_film_distinct"]
     elif failure is None:
         assert receipt["uniform"]["raw_film_identical"] and receipt["adaptive"]["raw_film_identical"]
         negatives = [run for run in receipt["runs"] if not run["expected_success"]]
