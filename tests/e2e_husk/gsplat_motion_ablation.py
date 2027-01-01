@@ -69,7 +69,8 @@ def main() -> int:
     parser.add_argument('--out-dir', type=Path, required=True)
     args = parser.parse_args()
     out = args.out_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
-    identity = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in args.package_dir.rglob('hdCycles.dll')}
+    from native_gate_artifacts import renderer_binary_hashes
+    identity = renderer_binary_hashes(args.package_dir)
     results = []
     with tempfile.TemporaryDirectory(prefix='hc_gsplat_motion_') as tmp:
         env = make_env(args.package_dir, Path(tmp), device='CPU')

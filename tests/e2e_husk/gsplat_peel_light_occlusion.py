@@ -34,7 +34,8 @@ def main() -> int:
     parser.add_argument('--package-dir', required=True, type=Path)
     parser.add_argument('--out-dir', required=True, type=Path)
     args = parser.parse_args(); out = args.out_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
-    identity = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in args.package_dir.rglob('hdCycles.dll')}
+    from native_gate_artifacts import renderer_binary_hashes
+    identity = renderer_binary_hashes(args.package_dir)
     results = {}
     with tempfile.TemporaryDirectory(prefix='hc_peel_light_') as tmp:
         env = make_env(args.package_dir, Path(tmp), device='CPU')

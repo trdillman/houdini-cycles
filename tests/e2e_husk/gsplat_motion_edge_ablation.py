@@ -48,7 +48,9 @@ def main() -> int:
     if not args.aces_config.is_file():
         parser.error("ACES OCIO config does not exist")
     out = args.out_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
-    identity = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in args.package_dir.rglob("hdCycles.dll")}
+    from native_gate_artifacts import renderer_binary_hashes
+    from houdini_runtime import executable_name
+    identity = renderer_binary_hashes(args.package_dir)
     results = {}
     with tempfile.TemporaryDirectory(prefix="hc_gsplat_edges_") as tmp:
         env = make_env(args.package_dir, Path(tmp), device="CPU")
@@ -59,7 +61,7 @@ def main() -> int:
                       "s=c.getColorSpace('scene_linear'); "
                       "print(json.dumps({'scene_linear': s.getName() if s else '', "
                       "'aces_interchange': c.hasRole('aces_interchange')}))")
-        proc = subprocess.run([str(Path(HUSK_EXE).parent / "hython.exe"), "-c", ocio_probe],
+        proc = subprocess.run([str(Path(HUSK_EXE).parent / executable_name("hython")), "-c", ocio_probe],
                               env=env, text=True, capture_output=True, timeout=60, check=False)
         if proc.returncode:
             raise RuntimeError("OCIO role probe failed: " + proc.stderr)

@@ -43,7 +43,8 @@ def main() -> int:
     ap.add_argument('--device',choices=('CPU','OPTIX'),default='CPU')
     args=ap.parse_args();out=args.out_dir.resolve();out.mkdir(parents=True,exist_ok=True)
     count=4200 if args.device=='CPU' else 1600
-    identity={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in args.package_dir.rglob('hdCycles.dll')}
+    from native_gate_artifacts import renderer_binary_hashes
+    identity = renderer_binary_hashes(args.package_dir)
     results={}
     with tempfile.TemporaryDirectory(prefix='hc_peel_stack_') as tmp:
         env=make_env(args.package_dir,Path(tmp),device=args.device)
