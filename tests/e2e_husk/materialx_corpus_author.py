@@ -903,8 +903,70 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
             "environment": "resources/Lights/san_giuseppe_bridge.hdr"}
 
 
+def author_material_reference(content, selected, source: Path, directory: Path,
+                              root: Path, library) -> dict:
+    """Expand a material-valued implementation with MaterialX's native API.
+
+    Karma cannot consume a custom material-valued USD Shader. Keep the original
+    Cycles graph, and independently bind every expanded implementation operand
+    and dependency to a second, explicitly recorded reference scene.
+    """
+    definition = selected.getNodeDef()
+    implementation = definition.getImplementation() if definition is not None else None
+    if not isinstance(implementation, mx.NodeGraph):
+        raise RuntimeError("Custom material reference requires its actual NodeGraph implementation")
+    outputs = implementation.getOutputs()
+    if len(outputs) != 1 or outputs[0].getType() != "material":
+        raise RuntimeError("Custom material reference output is ambiguous")
+    # The current official material-valued definition has no interfaces. Never
+    # silently accept a future interface expansion without an independent replay.
+    if selected.getInputs() or definition.getActiveInputs() or any(
+            port.getInterfaceName() for node in implementation.getNodes() for port in node.getInputs()):
+        raise RuntimeError("Custom material reference interface replay is not implemented")
+    body_contract = source_contract(outputs[0])
+    lowered = mx.createDocument(); lowered.copyContentFrom(content); lowered.setDataLibrary(library)
+    marker = lowered.addOutput(lowered.createValidChildName("corpus_reference_output"), "material")
+    marker.setConnectedNode(lowered.getNode(selected.getName()))
+    marker_name = marker.getName()
+    before = {node.getName() for node in lowered.getNodes()}
+    lowered.flattenSubgraphs("", lambda node: node.getNamePath() == selected.getNamePath())
+    if lowered.getNode(selected.getName()) is not None:
+        raise RuntimeError("Native MaterialX did not expand the original material node")
+    expanded = [node for node in lowered.getNodes() if node.getName() not in before]
+    mapping = {}
+    for node in implementation.getNodes():
+        descriptor = element_descriptor(node)
+        candidates = []
+        for candidate in expanded:
+            actual = element_descriptor(candidate)
+            actual["name"] = descriptor["name"]
+            if actual == descriptor:
+                candidates.append(candidate)
+        if len(candidates) != 1:
+            raise RuntimeError("Native material expansion lost or aliased an implementation node: " + node.getNamePath())
+        mapping[node.getNamePath()] = candidates[0].getName()
+    # Native expansion must retain body edges, selected output and typed values;
+    # the recursive authorer applies the same unit/CM/asset guards to the result.
+    result = author_selected_document(lowered, marker_name, source, directory, root, library,
+                                      material_reference=False)
+    authored = result["source_contract"]["authored_paths"]
+    actual_mapping = {path: authored[name].rsplit("/", 1)[-1]
+                      for path, name in mapping.items() if path in {node["logical_path"] for node in body_contract["nodes"]}}
+    checked = verify_source_contract(body_contract, result, actual_mapping)
+    result["lowering"] = {"schema": "native_material_nodegraph_v1",
+        "source_document_sha256": digest(source), "source_element_path": selected.getNamePath(),
+        "source_element": element_descriptor(selected), "selected_output": outputs[0].getName(),
+        "definition": element_descriptor(definition), "definition_sha256": element_semantic_sha256(definition),
+        "implementation": element_descriptor(implementation),
+        "implementation_sha256": element_semantic_sha256(implementation),
+        "body_to_expanded": mapping, "body_contract": checked,
+        "expanded_nodes": [element_descriptor(node) for node in expanded],
+        "native_operation": "MaterialX.GraphElement.flattenSubgraphs"}
+    return result
+
+
 def author_selected_document(content, element_path: str, source: Path, directory: Path,
-                             root: Path, library) -> dict:
+                             root: Path, library, *, material_reference: bool = True) -> dict:
     """Author one selected, possibly edited source document for native diagnosis.
 
     This returns authoring evidence, never a renderer qualification verdict.
@@ -926,6 +988,9 @@ def author_selected_document(content, element_path: str, source: Path, directory
     selected = content.getDescendant(element_path)
     if selected is None:
         raise RuntimeError("Selected source identity is absent: " + element_path)
+    reference = None
+    if material_reference and isinstance(selected, mx.Node) and selected.getType() == "material" and selected.getCategory() not in ("surfacematerial", "volumematerial"):
+        reference = author_material_reference(content, selected, source, directory / "karma_reference", root, library)
     contract = source_contract(selected)
     material_name = attach_material(content, selected)
     normalized, mapping = normalize_document(content, material_name, library)
@@ -986,6 +1051,8 @@ def author_selected_document(content, element_path: str, source: Path, directory
     stage = Usd.Stage.Open(result["scene"])
     result["asset_contract"] = {"source_assets": source_assets, "normalized_bindings": normalized_assets,
         "usd_bindings": verify_usd_assets(stage, source_assets, root, asset_lock), "verified": True}
+    if reference is not None:
+        result["karma_reference"] = reference
     return result
 
 
@@ -1054,6 +1121,8 @@ def enrich_scene_evidence(item: dict, library, scope: dict, root: Path) -> None:
                     "expected_implementations": [source_identity(candidate) for candidate in implementations if candidate is not None]}
             node.update(cache["nodes"][identifier])
     item.update(custom_library=scope, authoring_process_scope_verified=True, status="pass")
+    if "karma_reference" in item:
+        enrich_scene_evidence(item["karma_reference"], library, scope, root)
 
 
 def author_document(source: Path, root: Path, out: Path, library, search) -> int:
