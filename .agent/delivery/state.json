@@ -1,9 +1,9 @@
 {
   "goal": "Finish all remaining renderer roadmap implementation, then qualify and ship the Windows/Houdini21 release. H22, Linux HIP and macOS Metal native qualification are deferred for now by the owner; preserve their implementation work and report them as unqualified without publishing unverified assets. No hosted GitHub CI or skipped mandatory Windows requirements.",
-  "revision": 8,
+  "revision": 9,
   "owner": "MA",
-  "progress": "Prepared 1.0.0 candidate; release ZIP version now binds recorded native build. Packaging13/13 and merged qualification host checks passed. Immutable38 build completed CUDA assembly and is compiling OptiX kernels. All441 official MaterialX assets verified; seven production gallery assets freshly inspected by native H21. All four material/light error producers now preserve prior errors/cancellation. Packaged renderer qualification has not run on this candidate.",
-  "next": "Finish native38 build, integrate actual MaterialX translation trace and preserve all original adapter computations/causal controls, regenerate native catalog/HDAs. Stage clean SHA-bound Windows/H21 package; run actual same-session recovery, all original and parity CPU/CUDA/OptiX gates, native GUI and repeated seven-scene4K GPU galleries, then qualify and publish.",
+  "progress": "Native38 built and reflected171 registered nodes; genuine MX noise/flake/hextile implementations passed native SVM/OSL contracts and are frozen in verified39-layer source. Full39 Windows1.0.0 build is running. Actual MaterialX translation visits, generic nested structs and independently locked original definitions/implementations integrated. Texture resolved-path audit passed. Fresh host integration118/128 passes; four adapter fixture dependency failures and six intermediate catalog/annotation failures are being repaired. Packaged renderer qualification has not run on this candidate.",
+  "next": "Finish native39 build, repair dropped implicit defaultgeomprop UV computation and complete isolated131-document/752-renderable authoring. Regenerate actual native39 catalog and all HDAs, fix merged fixture dependencies without relaxing production validation, then stage clean SHA-bound package. Run same-session recovery, all original and parity CPU/CUDA/OptiX gates, native GUI and repeated seven-scene4K GPU galleries, then qualify and publish.",
   "evidence": [
     {
       "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_checkpoint_host_tests.log",
@@ -47,8 +47,8 @@
     },
     {
       "status": "open",
-      "owner": "engine",
-      "finding": "Existing MaterialX marker enumerates Hydra input membership; replace with actual native translator visits/graph reachability before per-node translation claims."
+      "owner": "textures",
+      "finding": "Official defaultgeomprop.mtlx normalized UV0 implicit input is absent from actual authored USD; expand the real geometry computation and require source-contract proof before comparing delegates. Actual translator visits, edges, reachable terminals and declaration/implementation identity are now integrated."
     }
   ]
 }
