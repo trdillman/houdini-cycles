@@ -31,7 +31,8 @@
         "WITH_CYCLES_USD": "ON",
         "HOUDINI_CYCLES_BUILD_HYDRA": "ON",
         "HOUDINI_CYCLES_BUILD_HDK": "ON",
-        "HOUDINI_CYCLES_BUILD_TESTS": "ON"
+        "HOUDINI_CYCLES_BUILD_TESTS": "ON",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     },
     {
@@ -69,7 +70,8 @@
         "WITH_CYCLES_DEVICE_HIP": "OFF",
         "WITH_CYCLES_DEVICE_METAL": "OFF",
         "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "21",
-        "WITH_CYCLES_EMBREE": "OFF"
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     },
     {
@@ -94,7 +96,8 @@
         "WITH_CYCLES_DEVICE_HIP": "OFF",
         "WITH_CYCLES_DEVICE_METAL": "OFF",
         "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22",
-        "WITH_CYCLES_EMBREE": "OFF"
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     },
     {
@@ -119,7 +122,8 @@
         "WITH_CYCLES_DEVICE_HIP": "ON",
         "WITH_CYCLES_DEVICE_METAL": "OFF",
         "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "21",
-        "WITH_CYCLES_EMBREE": "OFF"
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     },
     {
@@ -144,7 +148,8 @@
         "WITH_CYCLES_DEVICE_HIP": "ON",
         "WITH_CYCLES_DEVICE_METAL": "OFF",
         "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22",
-        "WITH_CYCLES_EMBREE": "OFF"
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     },
     {
@@ -169,7 +174,8 @@
         "WITH_CYCLES_DEVICE_HIP": "OFF",
         "WITH_CYCLES_DEVICE_METAL": "ON",
         "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "21",
-        "WITH_CYCLES_EMBREE": "OFF"
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     },
     {
@@ -194,7 +200,8 @@
         "WITH_CYCLES_DEVICE_HIP": "OFF",
         "WITH_CYCLES_DEVICE_METAL": "ON",
         "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22",
-        "WITH_CYCLES_EMBREE": "OFF"
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     },
     {
@@ -227,7 +234,8 @@
       "cacheVariables": {
         "HOUDINI_CYCLES_H21_OPTIX_PRESET": "OFF",
         "HOUDINI_CYCLES_PRODUCTION_PRESET": "ON",
-        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22"
+        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     }
   ],

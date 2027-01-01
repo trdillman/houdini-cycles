@@ -85,3 +85,10 @@ Their respective licenses and attributions are summarized below:
 21. Intel Embree 4.3.2 (static CPU ray-tracing kernel library, no SYCL)
     License: Apache License, Version 2.0
     Source: https://github.com/RenderKit/embree
+
+Open Path Guiding Library (OpenPGL) 0.6.0
+Official source: https://github.com/OpenPathGuidingLibrary/openpgl
+Pinned commit: bf1ed3608001b7066d6168942ff81bfe3aefccaa
+Copyright Intel Corporation; Apache-2.0 and embedded third-party notices.
+Built as a static library against the selected Houdini SDK oneTBB runtime.
+See cycles/licenses/openpgl/ for the complete license and notices.
