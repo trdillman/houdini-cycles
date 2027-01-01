@@ -39,6 +39,20 @@ add_executable(lpe_output_tests lpe_output_tests.cpp)
 target_include_directories(lpe_output_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
 add_test(NAME lpe_output_tests COMMAND lpe_output_tests)
 
+add_executable(aov_pass_cache_tests aov_pass_cache_tests.cpp)
+target_include_directories(aov_pass_cache_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+add_test(NAME aov_pass_cache_tests COMMAND aov_pass_cache_tests)
+
+if(TARGET Houdini::Dep::pxr_hd AND TARGET Houdini::Dep::pxr_js)
+  add_executable(aov_denoise_tests aov_denoise_tests.cpp)
+  target_include_directories(aov_denoise_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+  target_link_libraries(aov_denoise_tests PRIVATE Houdini Houdini::Dep::pxr_hd Houdini::Dep::pxr_js
+                                               Houdini::Dep::pxr_tf Houdini::Dep::pxr_vt
+                                               Houdini::Dep::pxr_sdf Houdini::Dep::pxr_python
+                                               ${HOUDINI_CYCLES_PYTHON_TARGET})
+  add_test(NAME aov_denoise_tests COMMAND aov_denoise_tests)
+endif()
+
 if(TARGET cycles_scene AND WITH_CYCLES_OSL)
   add_executable(lpe_engine_contract_tests lpe_engine_contract_tests.cpp)
   target_include_directories(lpe_engine_contract_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
@@ -207,4 +221,13 @@ if(HOUDINI_CYCLES_HAS_HDK AND TARGET cycles_hydra)
     set_tests_properties(geometry_light_scene_index_tests PROPERTIES
       ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${HOUDINI_ROOT}/bin")
   endif()
+endif()
+
+if(TARGET cycles_session AND TARGET cycles_scene)
+  add_executable(aov_engine_contract_tests aov_engine_contract_tests.cpp)
+  target_include_directories(aov_engine_contract_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
+  target_compile_features(aov_engine_contract_tests PRIVATE cxx_std_20)
+  target_compile_definitions(aov_engine_contract_tests PRIVATE "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+  target_link_libraries(aov_engine_contract_tests PRIVATE cycles_session cycles_scene)
+  add_test(NAME aov_engine_contract_tests COMMAND aov_engine_contract_tests)
 endif()

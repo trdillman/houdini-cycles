@@ -19,6 +19,7 @@
 #include "render_pass.h"
 #include "session.h"
 #include "temporal_denoise.h"
+#include "aov_denoise.h"
 #include "volume.h"
 #include "bvh/params.h"
 #include "scene/film.h"
@@ -1577,6 +1578,8 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Reflective Caustics", TfToken("cycles:caustics_reflective"), VtValue(scene->integrator->get_caustics_reflective())});
   descriptors.push_back({"Refractive Caustics", TfToken("cycles:caustics_refractive"), VtValue(scene->integrator->get_caustics_refractive())});
   descriptors.push_back({"Use Denoising", TfToken("cycles:use_denoising"), VtValue(scene->integrator->get_use_denoise())});
+  descriptors.push_back({"Denoise AOVs", TfToken("cycles:denoise_aovs"), VtValue(VtStringArray())});
+  descriptors.push_back({"Karma Image Filters", TfToken("karma:global:imagefilter"), VtValue(std::string("[]"))});
   const DenoiserType currentDenoiser = scene->integrator->get_denoiser_type();
   descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"), VtValue(TfToken(currentDenoiser == DENOISER_OPTIX ? "OPTIX" : "OIDN"))});
   descriptors.push_back({"Denoising Input Passes", TfToken("cycles:denoising_input_passes"), VtValue(TfToken("RGB_ALBEDO_NORMAL"))});
@@ -1698,6 +1701,18 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
     _renderParam->SetBakeSettings(bake);
     HdRenderDelegate::SetRenderSetting(key, value);
+    ++_settingsVersion;
+    return;
+  }
+  if (key == TfToken("karma:global:imagefilter") || key == TfToken("cycles:denoise_aovs")) {
+    if (HdRenderDelegate::GetRenderSetting(key) == value) return;
+    HdRenderDelegate::SetRenderSetting(key, value);
+    const VtValue filters = HdRenderDelegate::GetRenderSetting(TfToken("karma:global:imagefilter"));
+    std::vector<std::string> names = ParseKarmaDenoiseAovs(
+        VtValue::Cast<std::string>(filters).GetWithDefault(std::string("[]")));
+    const auto authored = DenoiseAovNames(HdRenderDelegate::GetRenderSetting(TfToken("cycles:denoise_aovs")));
+    names.insert(names.end(), authored.begin(), authored.end());
+    _renderParam->SetDenoiseAovs(std::move(names));
     ++_settingsVersion;
     return;
   }
@@ -2018,6 +2033,9 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     return GetRenderSetting(TfToken(key == TfToken("cycles:use_guiding") ?
                                       "cycles:integrator:use_guiding" :
                                       "cycles:integrator:guiding_training_samples"));
+  }
+  if (key == TfToken("karma:global:imagefilter") || key == TfToken("cycles:denoise_aovs")) {
+    return HdRenderDelegate::GetRenderSetting(key);
   }
   if (key == TfToken("cycles:scene_frame") || key == TfToken("cycles:scene_fps") ||
       key == TfToken("houdini:frame") || key == TfToken("houdini:fps")) {

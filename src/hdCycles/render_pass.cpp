@@ -343,7 +343,7 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
       session->progress.set_error(temporalError);
       TF_RUNTIME_ERROR("%s", temporalError.c_str());
       scene->mutex.unlock();
-      return;
+      return false;
     }
     RenderPassDiag("render_pass_scene_lock_acquired");
     const unsigned int settingsVersion = renderDelegate->GetRenderSettingsVersion();
@@ -351,7 +351,8 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
 
     // Update requested AOV bindings
     const BakeSettings bake = _renderParam->GetBakeSettings();
-    if (aovBindingsChanged || !_renderParam->GetAovBindingsError().empty() ||
+    if (aovBindingsChanged || _renderParam->denoiseAovsChanged.exchange(false) ||
+        !_renderParam->GetAovBindingsError().empty() ||
         (settingsVersion != _lastSettingsVersion &&
          (!bake.object.empty() || scene->bake_manager->get_baking())) ||
         // Need to resync passes when denoising is enabled or disabled to update the pass mode

@@ -19,6 +19,8 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include <pxr/imaging/hd/renderDelegate.h>
 
@@ -188,6 +190,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   const std::string &GetAovBindingsError() const { return _aovBindingsError; }
 
+  bool SetDenoiseAovs(std::vector<std::string> names);
+  std::vector<std::string> GetDenoiseAovs() const;
+  std::string GetAovPassName(const std::string &name) const;
+  std::atomic<bool> denoiseAovsChanged{false};
+
   void SyncAovBindings(const PXR_NS::HdRenderPassAovBindingVector &aovBindings);
 
   void RemoveAovBinding(PXR_NS::HdRenderBuffer *renderBuffer);
@@ -248,6 +255,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<uint64_t> _sceneContentVersion{0};
   std::atomic_bool _oslRaytraceWarned{false};
   std::string _aovBindingsError;
+  mutable CCL_NS::thread_mutex _aovSourcesMutex;
+  std::unordered_map<std::string, std::string> _aovPassNames;
+  std::vector<std::string> _denoiseAovs;
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   mutable CCL_NS::thread_mutex _displayAovBindingMutex;
   PXR_NS::HdRenderPassAovBinding _displayAovBinding;

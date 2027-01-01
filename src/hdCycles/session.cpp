@@ -8,6 +8,8 @@
 #include "instancer.h"
 #include "material.h"
 #include "output_driver.h"
+#include "aov_denoise.h"
+#include "aov_pass_cache.h"
 #include "deep_output.h"
 #include "temporal_denoise.h"
 #include "cycles_houdini/render_checkpoint.h"
@@ -16,6 +18,7 @@
 #endif
 #include "scene/object.h"
 #include "scene/film.h"
+#include "scene/integrator.h"
 #include "scene/shader.h"
 // Have to include shader.h before background.h so that 'set_shader' uses the correct 'set'
 // overload taking a 'Node *', rather than the one taking a 'bool'
@@ -223,6 +226,28 @@ bool ResolveAovBindingPassMapping(const HdRenderPassAovBinding &aovBinding,
   return ResolveCyclesPassMapping(aovBinding.aovName, out);
 }
 
+bool HdCyclesSession::SetDenoiseAovs(std::vector<std::string> names)
+{
+  const thread_scoped_lock lock(_aovSourcesMutex);
+  if (_denoiseAovs == names) return false;
+  _denoiseAovs = std::move(names);
+  denoiseAovsChanged = true;
+  return true;
+}
+
+std::vector<std::string> HdCyclesSession::GetDenoiseAovs() const
+{
+  const thread_scoped_lock lock(_aovSourcesMutex);
+  return _denoiseAovs;
+}
+
+std::string HdCyclesSession::GetAovPassName(const std::string &name) const
+{
+  const thread_scoped_lock lock(_aovSourcesMutex);
+  const auto it = _aovPassNames.find(name);
+  return it == _aovPassNames.end() ? name : it->second;
+}
+
 SceneLock::SceneLock(const HdRenderParam *renderParam)
     : scene(nullptr),
       renderSession(static_cast<const HdCyclesSession *>(renderParam)),
@@ -424,6 +449,7 @@ bool HdCyclesSession::ReplaceOwnedSession(const SessionParams &params, std::stri
   _sampleTarget.store(params.samples, std::memory_order_relaxed);
   _checkpointConfiguration.clear();
   materialOverride.Reset();
+  lightLinks.Reset();
   InstallRenderDrivers();
   _sessionReplaced = true;
   reason.clear();
@@ -508,6 +534,7 @@ ViewportHudState HdCyclesSession::GetViewportHudState() const
   // The session's allocator total may include GPU-mapped host memory. It is
   // useful as a Cycles allocation count, but is not a resident VRAM reading.
   state.memory_bytes = atomic_fetch_and_add_z(&session->stats.mem_used, 0);
+  PopulateViewportGpuMemory(state, session->device.get());
   state.tx_cache_hits = GetHdCyclesTxCacheHits();
   state.tx_cache_misses = GetHdCyclesTxCacheMisses();
   {
@@ -675,19 +702,33 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   // Update passes with requested AOV bindings
   _aovBindings = aovBindings;
 
-  const auto addPass = [scene](const TfToken &name, const CyclesPassMapping &mapping) {
-    Pass *pass = scene->create_node<Pass>();
-    pass->set_type(mapping.type);
-    pass->set_mode(mapping.isLightgroup ? PassMode::NOISY : mapping.mode);
-    pass->set_name(ustring(name.GetString()));
-    pass->set_include_albedo(mapping.includeAlbedo);
-    if (mapping.type == PASS_LPE) {
-      pass->set_lpe(ustring(mapping.lpe));
+  hdcycles::AovPassCache passCache;
+  std::unordered_map<std::string, std::string> passNames;
+  const auto addPass = [&](const TfToken &name, const CyclesPassMapping &mapping) {
+    const auto create = [&] {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(mapping.type);
+      pass->set_mode(mapping.mode);
+      pass->set_name(ustring(name.GetString()));
+      pass->set_include_albedo(mapping.includeAlbedo);
+      if (mapping.type == PASS_LPE) pass->set_lpe(ustring(mapping.lpe));
+      if (mapping.isLightgroup) pass->set_lightgroup(ustring(mapping.lightgroup));
+    };
+    std::string source = name.GetString();
+    if (mapping.type == PASS_COMBINED ||
+        Pass::is_denoised_on_request(mapping.type, mapping.isLightgroup)) {
+      source = passCache.Acquire({int(mapping.type), int(mapping.mode), mapping.includeAlbedo,
+                                 mapping.lightgroup, mapping.lpe}, source, create);
     }
-    if (mapping.isLightgroup) {
-      pass->set_lightgroup(ustring(mapping.lightgroup));
+    else {
+      create();
     }
+    passNames[name.GetString()] = source;
+    return source;
   };
+  const bool useDenoise = scene->integrator->get_use_denoise();
+  const bool lightPassDenoise = useDenoise && Film::use_lightgroup_denoise(scene->integrator);
+  const std::vector<std::string> denoiseAovs = GetDenoiseAovs();
 
   if (!GetBakeSettings().object.empty()) {
     for (const auto &[type, name] : {std::pair{PASS_BAKE_PRIMITIVE, kBakePrimitivePass},
@@ -728,6 +769,19 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       continue;
     }
 
+    const bool requested = useDenoise && AovWantsDenoise(aovBinding, denoiseAovs);
+    const bool onRequest = Pass::is_denoised_on_request(mapping.type, mapping.isLightgroup);
+    const bool supports = Pass::get_info(mapping.type).support_denoise;
+    const bool noisyBeauty = mapping.type == PASS_COMBINED && !requested &&
+                             DenoiseAovNamed(aovBinding, denoiseAovs, "_denoise");
+    const bool denoise = supports && useDenoise && !noisyBeauty &&
+                         (!onRequest || (requested && lightPassDenoise));
+    mapping.mode = denoise ? PassMode::DENOISED : PassMode::NOISY;
+    if (requested && (!supports || (onRequest && !lightPassDenoise))) {
+      TF_WARN("AOV '%s' is written noisy: denoising requires a supported light pass and a "
+              "spatial denoiser without upscaling", aovBinding.aovName.GetText());
+    }
+
     if (!mapping.isLpe && (aovBinding.aovName == kCryptomatteObjectAov ||
         aovBinding.aovName == kCryptomatteObject01Aov))
     {
@@ -756,7 +810,7 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     if (!mapping.unoccluded.empty()) {
       CyclesPassMapping companion;
       companion.type = PASS_LPE;
-      companion.mode = PassMode::NOISY;
+      companion.mode = mapping.mode;
       companion.lpe = mapping.unoccluded;
       addPass(TfToken(LpeUnoccludedPassName(aovBinding.aovName.GetString())), companion);
     }
@@ -836,9 +890,14 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
     _deepBeautyPass = kDeepBeautyPass;
     mapping.type = PASS_COMBINED;
-    addPass(TfToken(_deepBeautyPass), mapping);
+    _deepBeautyPass = addPass(TfToken(_deepBeautyPass), mapping);
   }
   SyncTemporalDenoisePass(scene);
+  {
+    const thread_scoped_lock lock(_aovSourcesMutex);
+    _aovPassNames = std::move(passNames);
+  }
+  denoiseAovsChanged = false;
 }
 
 bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
