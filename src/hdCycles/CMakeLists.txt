@@ -56,6 +56,7 @@ set(SRC_HD_CYCLES_HEADERS
   light_normal_map.h
   light_triangulate.h
   material.h
+  houdini_shader_builder.h
   material_override.h
   mesh.h
   mesh_face_values.h
@@ -101,6 +102,7 @@ set(SRC_HD_CYCLES
   light_materialx.cpp
   light_normal_map.cpp
   material.cpp
+  houdini_shader_builder.cpp
   material_override.cpp
   mesh.cpp
   mesh_face_values.cpp

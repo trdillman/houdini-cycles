@@ -1,0 +1,96 @@
+/* SPDX-FileCopyrightText: 2026 Houdini Cycles contributors
+ * SPDX-License-Identifier: Apache-2.0 */
+#include "houdini_shader_builder.h"
+#include "scene/shader_graph.h"
+#include "scene/shader_nodes.h"
+#include <pxr/imaging/hd/materialConnectionSchema.h>
+#include <pxr/imaging/hd/materialNodeParameterSchema.h>
+#include <pxr/imaging/hd/materialNodeSchema.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/usd/sdf/assetPath.h>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+PXR_NAMESPACE_USING_DIRECTIVE
+using namespace ccl;
+
+namespace {
+void Require(bool value, const char *message)
+{
+  if (!value) throw std::runtime_error(message);
+}
+
+HdMaterialNetworkSchema Network(const char *id,
+    const std::vector<std::pair<TfToken, VtValue>> &values = {},
+    const char *source = nullptr, const char *output = "out")
+{
+  std::vector<TfToken> names;
+  std::vector<HdDataSourceBaseHandle> parameters;
+  for (const auto &[name, value] : values) {
+    names.push_back(name);
+    parameters.push_back(HdMaterialNodeParameterSchema::Builder()
+        .SetValue(HdRetainedSampledDataSource::New(value)).Build());
+  }
+  HdContainerDataSourceHandle typeInfo;
+  if (source) typeInfo = HdRetainedContainerDataSource::New(TfToken("sourceAsset"),
+      HdRetainedTypedSampledDataSource<SdfAssetPath>::New(SdfAssetPath(source)));
+  const auto node = HdMaterialNodeSchema::Builder()
+      .SetNodeIdentifier(HdRetainedTypedSampledDataSource<TfToken>::New(TfToken(id)))
+      .SetParameters(HdRetainedContainerDataSource::New(names.size(), names.data(), parameters.data()))
+      .SetNodeTypeInfo(typeInfo).Build();
+  const auto terminal = HdMaterialConnectionSchema::Builder()
+      .SetUpstreamNodePath(HdRetainedTypedSampledDataSource<TfToken>::New(TfToken("root")))
+      .SetUpstreamNodeOutputName(HdRetainedTypedSampledDataSource<TfToken>::New(TfToken(output))).Build();
+  return HdMaterialNetworkSchema(HdMaterialNetworkSchema::Builder()
+      .SetNodes(HdRetainedContainerDataSource::New(TfToken("root"), node))
+      .SetTerminals(HdRetainedContainerDataSource::New(TfToken("surface"), terminal)).Build());
+}
+
+template<typename Node> Node *Find(ShaderGraph *graph)
+{
+  for (ShaderNode *node : graph->nodes) {
+    if (node->type == Node::get_node_type()) return static_cast<Node *>(node);
+  }
+  throw std::runtime_error("Expected native closure missing from translated graph");
+}
+}
+
+int main()
+{
+  try {
+    auto hair = HdCycles::BuildHoudiniShaderGraph(SdfPath("/hair"), Network("kma_hair", {
+        {TfToken("melanin"), VtValue(0.7f)}, {TfToken("roughness"), VtValue(0.4f)}}), nullptr);
+    auto *hairNode = Find<PrincipledHairBsdfNode>(hair.get());
+    Require(hairNode->get_model() == NODE_PRINCIPLED_HAIR_CHIANG, "Hair uses the Chiang closure");
+    Require(std::abs(hairNode->get_melanin() - 0.7f) < 1e-5f, "Hair melanin is not retained");
+    Require(hair->output()->input("Surface")->link != nullptr, "Hair terminal is disconnected");
+    auto principled = HdCycles::BuildHoudiniShaderGraph(SdfPath("/principled"), Network("", {
+        {TfToken("metallic"), VtValue(0.6f)}, {TfToken("rough"), VtValue(0.2f)},
+        {TfToken("transparency"), VtValue(0.35f)}, {TfToken("emitint"), VtValue(3.0f)}},
+        "opdef:/Vop/principledshader::2.0?SurfaceVexCode"), nullptr);
+    auto *bsdf = Find<PrincipledBsdfNode>(principled.get());
+    Require(bsdf->get_metallic() == 0.6f && bsdf->get_roughness() == 0.2f,
+            "VEX Principled source asset did not select the full builder");
+    Require(bsdf->get_transmission_weight() == 0.35f && bsdf->get_emission_strength() == 3.0f,
+            "VEX Principled transmission or emission was dropped");
+    auto classic = HdCycles::BuildHoudiniShaderGraph(SdfPath("/classic"), Network("", {
+        {TfToken("refr_enable"), VtValue(1)}, {TfToken("refr_model"), VtValue(std::string("ggx"))},
+        {TfToken("refr_rough"), VtValue(0.65f)}},
+        "opdef:/Vop/classicshader?SurfaceVexCode"), nullptr);
+    Require(Find<PrincipledBsdfNode>(classic.get())->get_transmission_roughness() == 0.65f,
+            "Classic independent refraction roughness was dropped");
+    bool rejected = false;
+    try {
+      HdCycles::BuildHoudiniShaderGraph(SdfPath("/bad"), Network("kma_hair", {}, nullptr, "typo"), nullptr);
+    }
+    catch (const std::runtime_error &) { rejected = true; }
+    Require(rejected, "Unknown authored Houdini terminal output was accepted");
+    std::cout << "Houdini Hair, VEX Principled and Classic native graph contracts passed\n";
+    return 0;
+  }
+  catch (const std::exception &error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

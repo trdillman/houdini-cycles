@@ -6,6 +6,7 @@
 
 #include "material.h"
 #include "light_materialx.h"
+#include "houdini_shader_builder.h"
 #include "light_color_space.h"
 #include "light_graph_support.h"
 #include <pxr/imaging/hd/materialSchema.h>
@@ -1570,11 +1571,15 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     auto materialSchema = HdMaterialSchema::GetFromParent(materialPrim.dataSource);
     const auto cyclesNetwork = materialSchema.GetMaterialNetwork(TfTokenVector{TfToken("cycles")});
     const auto materialXNetwork = materialSchema.GetMaterialNetwork(MaterialXRenderContexts());
-    if (!cyclesNetwork && materialXNetwork && IsMaterialXNetwork(materialXNetwork)) {
+    const auto houdiniNetwork = materialSchema.GetMaterialNetwork(
+        TfTokenVector{TfToken("vex"), TfToken("kma"), TfToken()});
+    const bool houdiniShader = !cyclesNetwork && IsHoudiniShaderNetwork(houdiniNetwork);
+    if (houdiniShader || (!cyclesNetwork && materialXNetwork && IsMaterialXNetwork(materialXNetwork))) {
       _nodes.clear();
       try {
-        const auto linearNetwork = SceneLinearColors(materialXNetwork, id);
-        auto graph = BuildMaterialXShaderGraph(id, linearNetwork, materialPrim.dataSource);
+        const auto linearNetwork = SceneLinearColors(houdiniShader ? houdiniNetwork : materialXNetwork, id);
+        auto graph = houdiniShader ? BuildHoudiniShaderGraph(id, linearNetwork, materialPrim.dataSource) :
+            BuildMaterialXShaderGraph(id, linearNetwork, materialPrim.dataSource);
         if (!graph) throw std::runtime_error("MaterialX graph translation produced no terminal");
         for (const TfToken &terminal : linearNetwork.GetTerminals().GetNames()) {
           const char *input = terminal == TfToken("surface") ? "Surface" :
@@ -1591,11 +1596,12 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         _shader->tag_update(lock.scene);
         static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
         if (std::getenv("HDCYCLES_MATERIAL_DIAGNOSTICS"))
-          std::fprintf(stderr, "HDCYCLES_MATERIAL_GRAPH material=%s translator=MaterialX nodes=%zu\n",
-                       id.GetText(), _shader->graph->nodes.size());
+          std::fprintf(stderr, "HDCYCLES_MATERIAL_GRAPH material=%s translator=%s nodes=%zu\n",
+                       id.GetText(), houdiniShader ? "Houdini" : "MaterialX", _shader->graph->nodes.size());
       }
       catch (const std::exception &exception) {
-        const std::string message = "MaterialX material " + id.GetString() + ": " + exception.what();
+        const std::string message = std::string(houdiniShader ? "Houdini" : "MaterialX") +
+            " material " + id.GetString() + ": " + exception.what();
         _shader->set_graph(make_unique<ShaderGraph>());
         _shader->tag_update(lock.scene);
         static_cast<HdCyclesSession *>(renderParam)->session->progress.set_error(message);
