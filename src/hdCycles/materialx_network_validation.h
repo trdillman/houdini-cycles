@@ -42,7 +42,7 @@ inline void ValidateMaterialXConnections(PXR_NS::HdMaterialNetworkInterface &net
     if (state[name] == 2) return;
     state[name] = 1;
     for (const TfToken &input : network.GetNodeInputConnectionNames(name)) {
-      if (!def->getActiveInput(input.GetString()) && !input.GetString().starts_with("aov:"))
+      if (!def->getActiveInput(input.GetString()) && input.GetString().rfind("aov:", 0) != 0)
         reject("missing input " + input.GetString() + " of " + name.GetString());
       const auto connections = network.GetNodeInputConnection(name, input);
       if (connections.size() != 1) reject("input requires one connection: " + name.GetString() + "." + input.GetString());
