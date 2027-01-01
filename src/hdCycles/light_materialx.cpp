@@ -6124,7 +6124,7 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
   }
   try {
     const auto networkLibrary = NetworkLibrary(networkInterface, libraries);
-    if (auxiliaryDefinition) networkLibrary->addNodeDef(auxiliaryDefinition->getName())
+    if (auxiliaryDefinition) networkLibrary->addNodeDef(auxiliaryDefinition->getName(), "")
         ->copyContentFrom(auxiliaryDefinition);
     doc = HdMtlxCreateMtlxDocumentFromHdMaterialNetworkInterface(
         &networkInterface,
