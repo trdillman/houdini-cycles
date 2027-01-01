@@ -12,6 +12,9 @@ from pathlib import Path
 import sys
 import traceback
 
+AUTHOR_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+CONTRACT_SOURCE_SHA256 = hashlib.sha256(Path(__file__).with_name("materialx_corpus_contract.py").read_bytes()).hexdigest()
+
 import MaterialX as mx
 from MaterialX import PyMaterialXGenShader as gs
 from pxr import Gf, Sdf, Sdr, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, Vt
@@ -58,6 +61,10 @@ def prepare_document_scope(content, source: Path, directory: Path, root: Path) -
     """Export only this source document's custom library into an isolated scope."""
     scope = directory / "libraries"
     scope.mkdir(parents=True, exist_ok=True)
+    from materialx_asset_contract import capture_materialx_assets, verify_materialx_assets
+    asset_lock = Path(__file__).resolve().parents[1] / "fixtures/materialx/official_1_39_3_manifest.json"
+    original_search = mx.FileSearchPath(str(source.parent)); original_search.append(str(root)); original_search.append(str(root / "resources"))
+    source_assets = capture_materialx_assets(content, original_search, root, asset_lock)
     library = mx.createDocument()
     for name in content.getAttributeNames():
         library.setAttribute(name, content.getAttribute(name))
@@ -96,9 +103,12 @@ def prepare_document_scope(content, source: Path, directory: Path, root: Path) -
         declaration["emitted_semantic_sha256"] = element_semantic_sha256(library.getChild(declaration["name"]))
     path = scope / "corpus_definitions.mtlx"
     mx.writeToXmlFile(library, str(path))
+    emitted = mx.createDocument(); mx.readFromXmlFile(emitted, str(path))
+    bindings = verify_materialx_assets(emitted, mx.FileSearchPath(str(scope)), source_assets, root, asset_lock)
     return {"directory": str(scope), "path": str(path), "sha256": digest(path),
             "source_document": str(source), "source_document_sha256": digest(source),
             "declarations": declarations,
+            "asset_contract": {"source_assets": source_assets, "bindings": bindings, "verified": True},
             "declarations_sha256": hashlib.sha256(canonical(declarations)).hexdigest()}
 
 
@@ -606,7 +616,8 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
 
 
 def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path,
-                        literal_repairs: list | None = None, document=None) -> dict:
+                        literal_repairs: list | None = None, document=None,
+                        missing_assets: list | None = None) -> dict:
     layer = Sdf.Layer.FindOrOpen(str(mtlx))
     if not layer:
         raise RuntimeError("Native USD MaterialX file format rejected the document")
@@ -680,6 +691,21 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
         settings.GetPrim().CreateAttribute(name, kind).Set(value)
     stage.GetRootLayer().Save()
     flattened = stage.Flatten()
+    missing_repairs = []
+    if missing_assets:
+        frozen = Usd.Stage.Open(flattened)
+        for repair in missing_assets:
+            matches = [prim for prim in frozen.Traverse() if prim.IsA(UsdShade.Shader) and
+                       prim.GetName() == repair["node"]]
+            for prim in matches:
+                attribute = prim.GetAttribute("inputs:" + repair["input"])
+                if not attribute or attribute.GetTypeName() != Sdf.ValueTypeNames.Asset:
+                    raise RuntimeError("Original missing filename lost its native asset type")
+                # Flatten may anchor an unresolved '../' reference at the new
+                # graph directory. Preserve the exact original SDK-resolved
+                # missing reference; its default semantics remain renderer work.
+                attribute.Set(Sdf.AssetPath(repair["canonical_value"]))
+                missing_repairs.append(dict(repair, usd_path=str(attribute.GetPath())))
     if not flattened.Export(str(output)):
         raise RuntimeError("Failed to freeze the exact same USD scene for both delegates")
     reopened = Usd.Stage.Open(str(output))
@@ -755,6 +781,7 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
             "expected_literals": expected_literals,
             "expected_terminals": expected_terminals,
             "native_import_repairs": repaired,
+            "native_missing_asset_repairs": missing_repairs,
             "native_conversion": conversion,
             "geometry": "resources/Geometry/sphere.obj",
             "environment": "resources/Lights/san_giuseppe_bridge.hdr"}
@@ -769,6 +796,8 @@ def author_selected_document(content, element_path: str, source: Path, directory
     """
     directory.mkdir(parents=True, exist_ok=True)
     content.setDataLibrary(library)
+    from materialx_asset_contract import capture_materialx_assets, verify_materialx_assets, verify_usd_assets
+    asset_lock = Path(__file__).resolve().parents[1] / "fixtures/materialx/official_1_39_3_manifest.json"
     paths = mx.FileSearchPath(str(source.parent))
     paths.append(str(root))
     paths.append(str(root / "resources"))
@@ -776,6 +805,7 @@ def author_selected_document(content, element_path: str, source: Path, directory
         uri = child.getSourceUri()
         if uri and not Path(uri).is_absolute():
             child.setSourceUri((source.parent / uri).resolve().as_posix())
+    source_assets = capture_materialx_assets(content, paths, root, asset_lock)
     mx.flattenFilenames(content, paths)
     selected = content.getDescendant(element_path)
     if selected is None:
@@ -783,6 +813,12 @@ def author_selected_document(content, element_path: str, source: Path, directory
     contract = source_contract(selected)
     material_name = attach_material(content, selected)
     normalized, mapping = normalize_document(content, material_name, library)
+    normalized_assets = verify_materialx_assets(normalized, mx.FileSearchPath(str(directory)),
+                                                source_assets, root, asset_lock)
+    original_missing = {asset["canonical_value"] for asset in source_assets if asset["original_missing"]}
+    missing_repairs = [{"node": node.getName(), "input": port.getName(), "canonical_value": port.getValueString()}
+                       for node in normalized.getNodes() for port in node.getInputs()
+                       if port.getType() == "filename" and port.hasValueString() and port.getValueString() in original_missing]
     native = directory / "graph.mtlx"
     mx.writeToXmlFile(normalized, str(native))
     # UsdMtlx 25.05 maps custom types to token but passes their encoded value as
@@ -802,7 +838,7 @@ def author_selected_document(content, element_path: str, source: Path, directory
     if repairs:
         imported = directory / "native_import.mtlx"
         mx.writeToXmlFile(normalized, str(imported))
-    result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs, normalized)
+    result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs, normalized, missing_repairs)
     try:
         result["source_contract"] = verify_source_contract(contract, result, mapping)
     except RuntimeError as error:
@@ -818,7 +854,7 @@ def author_selected_document(content, element_path: str, source: Path, directory
         # Keep the failed conversion and its SDK layer cache as evidence. Use a
         # distinct final layer identifier so Usd's live layer registry stays valid.
         result_scene = directory / "scene_typed.usda"
-        result = scene_from_material(typed, material_name, result_scene, root)
+        result = scene_from_material(typed, material_name, result_scene, root, missing_assets=missing_repairs)
         result["source_contract"] = verify_source_contract(contract, result, mapping)
         result["native_conversion"] = "UsdShade_Sdr_typed_graph"
         result["native_import_diagnostic"] = diagnostic
@@ -828,6 +864,9 @@ def author_selected_document(content, element_path: str, source: Path, directory
         from materialx_adapter_causality import tessellate_displacement_scene
         result["geometry_refinement"] = tessellate_displacement_scene(Path(result["scene"]), steps=2)
         result["scene_sha256"] = result["geometry_refinement"]["scene_sha256"]
+    stage = Usd.Stage.Open(result["scene"])
+    result["asset_contract"] = {"source_assets": source_assets, "normalized_bindings": normalized_assets,
+        "usd_bindings": verify_usd_assets(stage, source_assets, root, asset_lock), "verified": True}
     return result
 
 
@@ -906,8 +945,8 @@ def author_document(source: Path, root: Path, out: Path, library, search) -> int
     os.environ["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = scope["directory"]
     os.environ["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(root / "libraries")
     receipt = {"document": relative, "custom_library": scope, "materialx_version": mx.getVersionString(),
-               "isolated_process": True, "author_source_sha256": digest(Path(__file__)),
-               "contract_source_sha256": digest(Path(__file__).with_name("materialx_corpus_contract.py")),
+               "isolated_process": True, "author_source_sha256": AUTHOR_SOURCE_SHA256,
+               "contract_source_sha256": CONTRACT_SOURCE_SHA256,
                "renderables": [], "status": "fail"}
     halted = ""
     for element in gs.findRenderableElements(document):
@@ -975,8 +1014,8 @@ def main() -> int:
                                       "inherit": nd.getAttribute("inherit"),
                                       "source_uri": nd.getActiveSourceUri()} for nd in sdk_library.getNodeDefs()]},
               "inventory": {"documents": [], "renderables": []}, "controls": [], "authoring_processes": [],
-              "author_source_sha256": digest(Path(__file__)),
-              "contract_source_sha256": digest(Path(__file__).with_name("materialx_corpus_contract.py"))}
+              "author_source_sha256": AUTHOR_SOURCE_SHA256,
+              "contract_source_sha256": CONTRACT_SOURCE_SHA256}
     halted_reason = ""
     for source in sorted((root / "resources/Materials/TestSuite").rglob("*.mtlx")):
         relative = source.relative_to(root).as_posix()

@@ -118,14 +118,17 @@ def verify_translation(element: dict, actual: dict) -> dict:
                           terminal.get("phase") == "translation"}
     source = element.get("source_contract", {})
     source_verified = all(source.get(field) is True for field in ("verified", "edges_verified", "literals_verified", "selections_verified", "geometric_defaults_verified"))
+    assets_verified = (element.get("asset_contract", {}).get("verified") is True and
+                       element.get("custom_library", {}).get("asset_contract", {}).get("verified") is True)
     result = {"source_verified": source_verified, "identities_match": bool(expected) and expected == observed,
+              "asset_bindings_verified": assets_verified,
               "definition_provenance_verified": provenance,
               "actual_evaluation_verified": evaluated, "edges_match": expected_edges == observed_edges,
               "terminals_match": bool(expected_terminals) and expected_terminals == observed_terminals,
               "expected_edges": element.get("expected_edges", []),
               "expected_terminals": element.get("expected_terminals", [])}
     result["pass"] = all(result[field] for field in ("source_verified", "identities_match",
-        "actual_evaluation_verified", "definition_provenance_verified", "edges_match", "terminals_match"))
+        "actual_evaluation_verified", "definition_provenance_verified", "asset_bindings_verified", "edges_match", "terminals_match"))
     return result
 
 
