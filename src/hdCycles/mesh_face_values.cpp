@@ -6,6 +6,8 @@
 #include "attribute.h"
 #include "scene/mesh.h"
 #include <GEO/GEO_Convex.h>
+#include <GU/GU_Detail.h>
+#include <GU/GU_PrimPoly.h>
 
 #include <cmath>
 #include <limits>
@@ -115,7 +117,37 @@ std::vector<PolygonCorner> PolygonCorners(int count,
       result.clear();
   }
   else if (count == 4) {
-    quad(0, 1, 2, 3);
+    bool split = false;
+    if (ValidPolygonPoints(topology, offset, count, points)) {
+      const NativePolygon polygon{topology, offset, count, *points};
+      UT_Array<GEO_TriOrQuad> patches;
+      // Retain the inexpensive native diagonal test for ordinary quads.
+      // Concave quads need GU's actual convex operation: its second triangle
+      // can be cyclically ordered differently from GEOconvexPoly, changing
+      // ray:hituv even when both cover the same geometric triangle.
+      if (GEOconvexPoly(polygon, patches, false, false)) {
+        GU_Detail detail;
+        auto *native = GU_PrimPoly::build(&detail, 4);
+        for (int i = 0; i < 4; ++i)
+          detail.setPos3(native->getPointOffset(i), polygon.getPos3(i));
+        detail.convex(4, nullptr, nullptr, false, false);
+        for (GA_Iterator it(detail.getPrimitiveRange()); !it.atEnd(); ++it) {
+          const auto *patch = detail.getGEOPrimitive(*it);
+          if (patch->getVertexCount() == 3)
+            triangle({int(patch->getPointIndex(0)), GfVec2f(0, 0)},
+                     {int(patch->getPointIndex(1)), GfVec2f(1, 0)},
+                     {int(patch->getPointIndex(2)), GfVec2f(0, 1)});
+          else if (patch->getVertexCount() == 4)
+            quad(int(patch->getPointIndex(0)), int(patch->getPointIndex(1)),
+                 int(patch->getPointIndex(2)), int(patch->getPointIndex(3)));
+        }
+        split = true;
+        if (result.size() != 6)
+          result.clear();
+      }
+    }
+    if (!split)
+      quad(0, 1, 2, 3);
   }
   else if (count == 3) {
     triangle({0, GfVec2f(0, 0)}, {1, GfVec2f(1, 0)}, {2, GfVec2f(0, 1)});

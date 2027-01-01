@@ -18,6 +18,7 @@ from pathlib import Path
 
 from gate2_causal_ablations import HUSK_EXE, make_env, oiio_diff_metrics, oiio_stats, render
 from hituv_runtime import make_scene as make_quad_scene
+from native_gate_artifacts import renderer_binary_hashes
 
 
 def cases() -> dict[str, list[tuple[float, float, float]]]:
@@ -27,12 +28,15 @@ def cases() -> dict[str, list[tuple[float, float, float]]]:
                 for i in range(count)]
     heptagon = [(-1, -1, 0), (1, -1, 0), (1.3, -.2, 0), (.9, .8, 0),
                 (.1, 1.2, 0), (-1, 1, 0), (-1.3, 0, 0)]
+    concave_quad = [(-1, -1, 0), (1, -1, 0), (-.3, 0, 0), (-1, 1, 0)]
     return {
         "pentagon": regular(5),
         "hexagon": regular(6),
         "heptagon_cyclic": heptagon[2:] + heptagon[:2],
         "octagon_affine": [(1.05 * x + .2 * y, .85 * y, 0) for x, y, _ in regular(8)],
         "nonagon": regular(9),
+        "concave4": concave_quad,
+        "concave4_cyclic": concave_quad[1:] + concave_quad[:1],
         "concave5": [(-1, -1, 0), (1, -1, 0), (-.3, 0, 0), (1, 1, 0), (-1, 1, 0)],
         "concave7": [(-1, -1, 0), (1, -1, 0), (.3, -.25, 0), (1, 1, 0),
                      (.1, .6, 0), (-1, 1, 0), (-.7, 0, 0)],
@@ -64,6 +68,8 @@ def case_triangles(name: str, count: int) -> list[tuple[tuple[int, int, int], tu
     # Divide/GU convex(maxpts=4, flipedges=false) operation. Concave faces do
     # not use the convex fixed strip. The renderer adapter owns decomposition.
     patches = {
+        "concave4": [(0, 1, 2), (2, 3, 0)],
+        "concave4_cyclic": [(0, 1, 3), (1, 2, 3)],
         "concave5": [(2, 3, 4), (0, 2, 4), (0, 1, 2)],
         "concave7": [(4, 5, 6), (0, 1, 2, 6), (2, 3, 4, 6)],
     }.get(name)
@@ -221,15 +227,23 @@ def main() -> int:
             witnesses[name] = values
             checks[name + ":native_coordinates"] = max(value["error"] for value in values) < .025
             checks[name + ":native_surface_position"] = max(value["position_error"] for value in values) < .025
+            if name.startswith("concave4"):
+                # This point is inside the former retained 1-3 quad but outside
+                # the authored concave boundary. Checking alpha catches excess
+                # geometry independently of the two interior UV witnesses.
+                pixel = resolution // 2
+                notch = oiio_stats(images[name + "_uv"], f"1x1+{pixel}+{pixel}")["mean"]
+                witnesses[name + ":notch"] = dict(pixel=[pixel, pixel], rgba=notch)
+                checks[name + ":notch_has_no_surface"] = len(notch) == 4 and notch[3] < .001
             if args.renderer == "cycles":
                 metrics[name] = oiio_diff_metrics(images[name + "_uv"], args.reference_dir / (name + "_uv.exr"))
     receipt = dict(source_sha=args.source_sha, renderer=args.renderer, device="CPU",
-                   binary_sha256={str(path.relative_to(package)): sha256(path) for path in package.rglob("hdCycles.dll")},
+                   binary_sha256=renderer_binary_hashes(package),
                    fixture_sha256=sha256(Path(__file__)), husk_sha256=sha256(Path(HUSK_EXE)),
                    image_sha256={key: sha256(path) for key, path in images.items()},
                    scene_sha256=scene_hashes, resolutions=resolutions, checks=checks, metrics=metrics, witnesses=witnesses,
                    errors=errors, stats=stats, generated_only=args.generate_only,
-                   limits="Measured convex5-9, concave5/7 and nonplanarquad fixtures; other degeneracies, holes and subdivision unqualified",
+                   limits="Measured convex5-9, concave4/cyclic/5/7 and nonplanarquad fixtures; other degeneracies, holes and subdivision unqualified",
                    passed=not args.generate_only and not errors and bool(checks) and all(checks.values()))
     (out / ("ngon_hituv_" + args.renderer + "_receipt.json")).write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     return 0 if args.generate_only or receipt["passed"] else 1

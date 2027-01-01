@@ -291,6 +291,81 @@ void CheckConcave(int count, bool reversed)
   Require(triangles == original, "missing actual points cannot silently authorize a convex strip");
 }
 
+void CheckConcaveQuad(int shift, bool reversed, bool hole)
+{
+  const GfVec3f original[] = {
+      GfVec3f(-1, -1, 0), GfVec3f(1, -1, 0), GfVec3f(-.3, 0, 0), GfVec3f(-1, 1, 0)};
+  VtVec3fArray points{GfVec3f(-2, -2, 0), GfVec3f(-1, -2, 0), GfVec3f(-2, -1, 0)};
+  for (int i = 0; i < 4; ++i)
+    points.push_back(original[(i + shift) % 4]);
+  HdMeshTopology topology(PxOsdOpenSubdivTokens->none,
+                          reversed ? HdTokens->leftHanded : HdTokens->rightHanded,
+                          VtIntArray{3, 4}, VtIntArray{0, 1, 2, 3, 4, 5, 6},
+                          hole ? VtIntArray{0} : VtIntArray{});
+  HdMeshUtil util(&topology, SdfPath("/ConcaveQuad"));
+  VtVec3iArray triangles;
+  VtIntArray params;
+  util.ComputeTriangleIndices(&triangles, &params);
+  HdCycles::RemapMeshQuadTriangles(topology, params, triangles, &points);
+  // Independent Divide SOP and GU native operation agree for all cyclic
+  // shifts. Karma CPU UV and hitP renders establish these canonical domains.
+  VtVec3iArray expected = shift % 2 ?
+      VtVec3iArray{GfVec3i(3, 4, 6), GfVec3i(4, 5, 6)} :
+      VtVec3iArray{GfVec3i(3, 4, 5), GfVec3i(5, 6, 3)};
+  if (!hole) {
+    VtVec3iArray withTriangle{GfVec3i(0, 1, 2)};
+    for (const auto &triangle : expected)
+      withTriangle.push_back(triangle);
+    expected = withTriangle;
+  }
+  if (reversed)
+    for (auto &triangle : expected)
+      std::swap(triangle[1], triangle[2]);
+  Require(triangles == expected, "concave quad uses exact native corner order without filling its notch");
+  Mesh mesh;
+  mesh.resize_mesh(points.size(), triangles.size());
+  HdCycles::PopulateMeshFaceValues(&mesh, topology, util, params, {}, {}, true, true, &points);
+  const auto *uv = mesh.attributes.find(ustring("hdcycles:hituv"));
+  const GfVec2f canonical[] = {GfVec2f(0, 0), GfVec2f(1, 0), GfVec2f(0, 1)};
+  for (size_t i = 0; i < triangles.size(); ++i)
+    for (int j = 0; j < 3; ++j) {
+      const auto value = uv->data<float2>()[3 * i + j];
+      const auto want = canonical[reversed && j ? 3 - j : j];
+      Require(value.x == want[0] && value.y == want[1],
+              "each concave quad triangle resets its actual canonical UV domain");
+    }
+  VtFloatArray scalar;
+  VtIntArray integer;
+  VtVec2fArray vector2;
+  VtVec3fArray vector3;
+  VtVec4fArray vector4;
+  for (int i = 0; i < 7; ++i) {
+    scalar.push_back(.25f + i);
+    integer.push_back(100 + i);
+    vector2.push_back(GfVec2f(i, -i));
+    vector3.push_back(GfVec3f(i, -i, .25f + i));
+    vector4.push_back(GfVec4f(i, -i, .25f + i, 10 + i));
+  }
+  CheckCorners(topology, util, params, triangles, scalar, HdTypeFloat, &points);
+  CheckCorners(topology, util, params, triangles, integer, HdTypeInt32, &points);
+  CheckCorners(topology, util, params, triangles, vector2, HdTypeFloatVec2, &points);
+  CheckCorners(topology, util, params, triangles, vector3, HdTypeFloatVec3, &points);
+  CheckCorners(topology, util, params, triangles, vector4, HdTypeFloatVec4, &points);
+
+  // A points-only edit can switch the same authored quad to a retained native
+  // quad. Re-evaluating the corner map must then restore the 1-3 diagonal.
+  points[3] = GfVec3f(-1, -1, 0);
+  points[4] = GfVec3f(1, -1, 0);
+  points[5] = GfVec3f(1, 1, 0);
+  points[6] = GfVec3f(-1, 1, 0);
+  util.ComputeTriangleIndices(&triangles, &params);
+  HdCycles::RemapMeshQuadTriangles(topology, params, triangles, &points);
+  const size_t first = hole ? 0 : 1;
+  Require(triangles[first] == (reversed ? GfVec3i(3, 6, 4) : GfVec3i(3, 4, 6)) &&
+              triangles[first + 1] == (reversed ? GfVec3i(5, 4, 6) : GfVec3i(5, 6, 4)),
+          "deforming concave into convex restores the retained native quad and its corner streams");
+}
+
 void CheckLateMaterialDemand()
 {
   Stats statistics;
@@ -352,6 +427,9 @@ int main()
     for (bool reversed : {false, true}) {
       CheckConcave(5, reversed);
       CheckConcave(7, reversed);
+      for (bool hole : {false, true})
+        for (int shift = 0; shift < 4; ++shift)
+          CheckConcaveQuad(shift, reversed, hole);
     }
     CheckLateMaterialDemand();
     std::cout << "mesh_face_values_tests: actual quad/n-gon strip, typed corner streams, indexed "

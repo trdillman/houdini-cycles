@@ -412,8 +412,8 @@ HdDirtyBits HdCyclesMesh::_PropagateDirtyBits(HdDirtyBits bits) const
   if ((bits & HdChangeTracker::DirtyPoints) && _geom &&
       _geom->get_subdivision_type() == Mesh::SUBDIVISION_NONE &&
       std::any_of(_topology.GetFaceVertexCounts().begin(), _topology.GetFaceVertexCounts().end(),
-                  [](int count) { return count > 4; })) {
-    // Shape-aware n-gon convexing can change its corner map as points deform.
+                  [](int count) { return count >= 4; })) {
+    // Shape-aware quad/n-gon convexing can change its corner map as points deform.
     bits |= HdChangeTracker::DirtyTopology;
   }
   if (bits & (HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyNormals)) {
