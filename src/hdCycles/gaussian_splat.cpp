@@ -177,6 +177,19 @@ bool PopulateGaussianSplatMotion(PointCloud *cloud, HdSceneDelegate *delegate, c
   }
   const auto &centerCoeff = values[1][4].UncheckedGet<VtVec3fArray>();
   const size_t coefficientCount = centerCoeff.size() / n;
+  // Inspect all source keys as well as the three resampled shutter values. A
+  // higher-order coefficient can vary between those values and return to them.
+  for (size_t key = 0; key < samples[4].count; ++key) {
+    if (!samples[4].values[key].IsHolding<VtVec3fArray>()) return false;
+    const auto &coeff = samples[4].values[key].UncheckedGet<VtVec3fArray>();
+    if (coeff.size() != centerCoeff.size()) return false;
+    for (size_t i = 0; i < n; ++i)
+      for (size_t k = 1; k < coefficientCount; ++k)
+        if (coeff[i*coefficientCount+k] != centerCoeff[i*coefficientCount+k]) {
+          TF_WARN("Animated higher-order Gaussian spherical harmonics are unsupported on %s", id.GetText());
+          return false;
+        }
+  }
   for (int t : {0, 2}) {
     const auto &coeff = values[t][4].UncheckedGet<VtVec3fArray>();
     if (coeff.size() != centerCoeff.size()) return false;
