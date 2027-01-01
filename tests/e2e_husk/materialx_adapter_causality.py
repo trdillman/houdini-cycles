@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,7 +81,9 @@ def tessellate_displacement_scene(scene, steps=2):
     from pxr import Usd, UsdGeom, Sdf, Vt, Gf
     if steps < 2:
         raise ValueError('Displacement witness requires at least two geometry steps')
-    stage = Usd.Stage.Open(str(scene))
+    layer = Sdf.Layer.FindOrOpen(str(scene))
+    layer.Reload(True)
+    stage = Usd.Stage.Open(layer)
     mesh = UsdGeom.Mesh(stage.GetPrimAtPath('/World/TestGeometry'))
     if not mesh:
         raise RuntimeError('Expected native displacement test mesh')
@@ -131,6 +135,80 @@ def tessellate_displacement_scene(scene, steps=2):
             'points': len(points_out), 'scene_sha256': digest(scene)}
 
 
+def check_scene(scene, selected, authored_paths, perturbation):
+    """Independently traverse actual USD connectivity and the selected value."""
+    from pxr import Usd, UsdShade, Sdf
+    layer = Sdf.Layer.FindOrOpen(str(scene))
+    layer.Reload(True)
+    stage = Usd.Stage.Open(layer)
+    material = UsdShade.Material.Get(stage, '/MaterialX/Materials/corpus_material')
+    roots = []
+    for source in (material.ComputeSurfaceSource('mtlx'), material.ComputeDisplacementSource('mtlx')):
+        if source and source[0]:
+            roots.append(source[0].GetPrim())
+    seen = set()
+    def visit(prim):
+        if not prim or str(prim.GetPath()) in seen:
+            return
+        seen.add(str(prim.GetPath()))
+        for attribute in prim.GetAttributes():
+            for path in attribute.GetConnections():
+                visit(stage.GetPrimAtPath(path.GetPrimPath()))
+    for root in roots:
+        visit(root)
+    checked, visited = {}, set()
+    def original(node):
+        if not node or node.getNamePath() in visited:
+            return
+        logical = node.getNamePath()
+        visited.add(logical)
+        path = authored_paths.get(logical)
+        prim = stage.GetPrimAtPath(path) if path else None
+        shader = UsdShade.Shader(prim) if prim else None
+        definition = node.getNodeDef()
+        if not shader or path not in seen or not definition or str(shader.GetIdAttr().Get()) != definition.getName():
+            raise RuntimeError('Original node not reachable with its NodeDef: ' + logical)
+        checked[logical] = path
+        for port in node.getInputs():
+            upstream = port.getConnectedNode()
+            output = port.getConnectedOutput()
+            if not upstream and output:
+                upstream = output.getConnectedNode()
+            if upstream:
+                original(upstream)
+                attr = shader.GetInput(port.getName())
+                connections = attr.GetAttr().GetConnections() if attr else []
+                if not any(str(target.GetPrimPath()) == authored_paths.get(upstream.getNamePath()) for target in connections):
+                    raise RuntimeError('Original input dependency lost: ' + logical + '/' + port.getName())
+    original(selected.getConnectedNode())
+    if not checked:
+        raise RuntimeError('Original source traversal found no selected nodes')
+    target = UsdShade.Shader(stage.GetPrimAtPath(checked[perturbation['node']])).GetInput(perturbation['input'])
+    if not target:
+        raise RuntimeError('Ablated original input is missing')
+    attr = target.GetAttr()
+    visited_attrs = set()
+    while attr.GetConnections():
+        if str(attr.GetPath()) in visited_attrs or len(attr.GetConnections()) != 1:
+            raise RuntimeError('Selected literal interface chain is cyclic or ambiguous')
+        visited_attrs.add(str(attr.GetPath()))
+        attr = stage.GetAttributeAtPath(attr.GetConnections()[0])
+        if not attr:
+            raise RuntimeError('Selected literal interface target is missing')
+    value = attr.Get()
+    if value is None:
+        raise RuntimeError('Ablated original input has no USD value')
+    def flatten(x):
+        if isinstance(x, (float, int)):
+            return [float(x)]
+        return [v for child in x for v in flatten(child)]
+    values = flatten(value)
+    wanted = [float(v.strip()) for v in perturbation['after'].split(',')]
+    if len(values) != len(wanted) or any(abs(a-b) > 1e-6 for a, b in zip(values, wanted)):
+        raise RuntimeError('Imported original input value differs from authored value')
+    return {'reachable_original_nodes': checked, 'selected_value': values}
+
+
 def author(args):
     import MaterialX as mx
     out = args.out_dir.resolve()
@@ -138,6 +216,16 @@ def author(args):
     search = mx.FileSearchPath(str(args.corpus_dir.resolve()))
     lock = json.loads((ROOT / 'tests/fixtures/materialx/renderables_1_39_3.json').read_text())
     document_hashes = {item['id']: item['sha256'] for item in lock['documents']}
+    producer = None
+    if args.producer:
+        spec = importlib.util.spec_from_file_location('native_corpus_producer', str(args.producer))
+        producer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(producer)
+        os.environ['PXR_MTLX_STDLIB_SEARCH_PATHS'] = str(args.corpus_dir / 'libraries')
+        os.environ['PXR_MTLX_PLUGIN_SEARCH_PATHS'] = os.pathsep.join(sorted({str(p.parent) for p in
+            (args.corpus_dir / 'resources/Materials/TestSuite').rglob('*.mtlx')}))
+        library = mx.createDocument()
+        mx.loadLibraries(['libraries'], search, library)
     results = []
     for item in selected_cases():
         source = args.corpus_dir / item['document']
@@ -162,6 +250,27 @@ def author(args):
         results.append({'id': item['id'], 'type': item['type'], 'source': str(source),
                         'source_sha256': digest(source), 'selected_output': item['element_path'],
                         'perturbation': change, 'variants': paths})
+        if producer:
+            case_result = results[-1]
+            for variant in ('baseline', 'ablation'):
+                doc = mx.createDocument()
+                mx.readFromXmlFile(doc, str(source), search)
+                doc.setDataLibrary(library)
+                selected = doc.getDescendant(item['element_path'])
+                expectation = dict(change)
+                if variant == 'ablation':
+                    perturb(selected.getConnectedNode(), item['type'])
+                else:
+                    expectation['after'] = change['before']
+                scene_info = producer.author_selected_document(doc, item['element_path'], source,
+                                                                 case / variant, args.corpus_dir, library)
+                scene = Path(scene_info['scene'])
+                scene_info['independent_check'] = check_scene(scene, selected,
+                    scene_info['source_contract']['authored_paths'], expectation)
+                if item['type'] == 'displacementshader':
+                    scene_info['tessellation'] = tessellate_displacement_scene(scene)
+                scene_info['scene_sha256'] = digest(scene)
+                case_result['variants'][variant]['native'] = scene_info
     receipt = {'status': 'prepared_not_rendered', 'cases': results,
                'qualification': 'Requires connected native USD, tessellated displacement geometry, and both native renderers.'}
     (out / 'ablation_authoring.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
@@ -172,6 +281,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--corpus-dir', type=Path, required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
+    parser.add_argument('--producer', type=Path, help='Native normalized corpus author module')
     return author(parser.parse_args())
 
 

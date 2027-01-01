@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Render paired, independently authored adapter scenes on both delegates.
+
+Authoring and independent source-to-USD checks run inside this gate.  This is
+not a substitute for the full corpus identity and graph-closure gates.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+
+from gate2_causal_ablations import make_env
+from materialx_adapter_causality import selected_cases, digest
+from materialx_corpus_runtime import command, image_diff, read_log, render, verified_corpus
+from texture_runtime import identities, sha
+
+
+def translated_original_graph(run, native):
+    contract = native['source_contract']
+    paths = contract['authored_paths']
+    nodes = {(entry['path'], entry['identifier']) for entry in run['nodes']}
+    expected = {(paths[node['logical_path']], node['identifier']) for node in contract['nodes']}
+    if not expected or not expected.issubset(nodes):
+        return False
+    log = read_log(Path(run['command']['log_path']))
+    edges = {(a, output, b, port) for a, output, b, port in re.findall(
+        r'HDCYCLES_MATERIAL_EDGE material=\S+ from=(\S+) output=(\S+) to=(\S+) input=(\S+)', log)}
+    for edge in contract['edges']:
+        if edge['from'] in paths and edge['to'] in paths and not any(
+                a == paths[edge['from']] and b == paths[edge['to']] and port == edge['input']
+                and (output == edge['output'] or edge['output'] == 'out' and output in ('surface', 'displacement'))
+                for a, output, b, port in edges):
+            return False
+    return True
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ('package-dir', 'corpus-dir', 'hython', 'husk', 'oiiotool', 'out-dir'):
+        p.add_argument('--' + name, type=Path, required=True)
+    p.add_argument('--device', choices=('CPU', 'CUDA', 'OPTIX', 'HIP', 'METAL'), required=True)
+    p.add_argument('--timeout-seconds', type=int, default=300)
+    args = p.parse_args()
+    if not 1 <= args.timeout_seconds <= 600:
+        p.error('timeout must be between 1 and 600 seconds')
+    out = args.out_dir.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    receipt = {'status': 'fail', 'device': args.device, 'cases': [], 'errors': [],
+               'renderer_sha256': identities(args.package_dir),
+               'kernel_sha256': identities(args.package_dir, True),
+               'husk_sha256': sha(args.husk), 'gate_sha256': sha(Path(__file__))}
+    try:
+        if not receipt['renderer_sha256'] or not receipt['kernel_sha256']:
+            raise RuntimeError('Packaged renderer/kernel provenance is missing')
+        receipt['corpus'] = verified_corpus(args)
+        env = make_env(args.package_dir, out / 'prefs_author', device='CPU')
+        author = Path(__file__).with_name('materialx_adapter_causality.py')
+        producer = Path(__file__).with_name('materialx_corpus_author.py')
+        author_dir = out / 'authoring'
+        run = command([args.hython, author, '--corpus-dir', args.corpus_dir, '--out-dir', author_dir,
+                       '--producer', producer], out / 'authoring.log', 1800, env)
+        receipt['authoring'] = run
+        if run['returncode'] != 0 or run['timed_out'] or run['cleanup']['errors']:
+            raise RuntimeError('Native paired scene authoring or independent USD verification failed')
+        manifest = json.loads((author_dir / 'ablation_authoring.json').read_text(encoding='utf-8'))
+        locked = {case['id']: case for case in selected_cases()}
+        cases = manifest['cases']
+        if len(cases) != len(locked) or {c['id'] for c in cases} != set(locked):
+            raise RuntimeError('Scene manifest does not contain exactly the 19 locked cases')
+        for case in cases:
+            scenes = {}
+            for variant in ('baseline', 'ablation'):
+                entry = case['variants'][variant]['native']
+                path = Path(entry['scene'])
+                if not path.is_file() or digest(path) != entry['scene_sha256']:
+                    raise RuntimeError('Scene is missing or changed: ' + case['id'])
+                if not entry['independent_check']['reachable_original_nodes']:
+                    raise RuntimeError('Source graph traversal did not visit the selected computation')
+                if locked[case['id']]['type'] == 'displacementshader' and entry['tessellation']['steps'] < 2:
+                    raise RuntimeError('Displacement geometry was not refined')
+                scenes[variant] = path
+            if digest(scenes['baseline']) == digest(scenes['ablation']):
+                raise RuntimeError('Ablated scene is identical to baseline: ' + case['id'])
+            case_out = out / hashlib.sha256(case['id'].encode()).hexdigest()[:20]
+            case_out.mkdir()
+            result = {'id': case['id'], 'status': 'fail', 'source': case, 'delegates': {}}
+            receipt['cases'].append(result)
+            delegates = [('karma', 'CPU', 'SVM'), ('cycles_CPU_SVM', 'CPU', 'SVM'),
+                         ('cycles_CPU_OSL', 'CPU', 'OSL')]
+            if args.device != 'CPU':
+                delegates.append(('cycles_' + args.device + '_SVM', args.device, 'SVM'))
+            if args.device == 'OPTIX':
+                delegates.append(('cycles_OPTIX_OSL', 'OPTIX', 'OSL'))
+            for delegate, backend, shading in delegates:
+                env = make_env(args.package_dir, case_out / ('prefs_' + delegate), device=backend)
+                env['CYCLES_USE_OSL'] = '1' if shading == 'OSL' else '0'
+                env['HDCYCLES_MATERIAL_DIAGNOSTICS'] = '1'
+                env['PXR_MTLX_STDLIB_SEARCH_PATHS'] = str(args.corpus_dir / 'libraries')
+                env['PXR_MTLX_PLUGIN_SEARCH_PATHS'] = os.pathsep.join(sorted({str(p.parent) for p in
+                    (args.corpus_dir / 'resources/Materials/TestSuite').rglob('*.mtlx')}))
+                runs = {}
+                for variant, scene_name in (('baseline', 'baseline'), ('repeat', 'baseline'), ('ablation', 'ablation')):
+                    runs[variant] = render(args, scenes[scene_name], case_out / (delegate + '_' + variant + '.exr'),
+                                           env, backend, shading, karma=(delegate == 'karma'))
+                    if not runs[variant]['pass'] or (delegate != 'karma' and not runs[variant]['translated']):
+                        raise RuntimeError('Native render failed: ' + case['id'] + ' ' + delegate + ' ' + variant)
+                    if delegate != 'karma' and not translated_original_graph(
+                            runs[variant], case['variants'][scene_name]['native']):
+                        raise RuntimeError('Original nodes or dependencies not consumed by translator: ' +
+                                           case['id'] + ' ' + delegate + ' ' + variant)
+                noise = image_diff(args, Path(runs['baseline']['image']), Path(runs['repeat']['image']),
+                                   case_out / (delegate + '_noise.log'))
+                signal = image_diff(args, Path(runs['baseline']['image']), Path(runs['ablation']['image']),
+                                    case_out / (delegate + '_signal.log'))
+                threshold = max(.005, 3.0 * noise.get('rms', float('inf')))
+                passed = bool(noise.get('valid') and signal.get('valid') and signal['rms'] > threshold)
+                result['delegates'][delegate] = {'backend': backend, 'shading': shading,
+                                                 'runs': runs, 'noise': noise, 'signal': signal,
+                                                 'minimum_rms': threshold, 'pass': passed}
+                if not passed:
+                    raise RuntimeError('No causal image difference above repeat noise: ' + case['id'] + ' ' + delegate)
+            result['status'] = 'pass'
+        receipt['status'] = 'pass'
+    except Exception as error:
+        receipt['errors'].append(str(error))
+    (out / 'adapter_causality_receipt.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+    return 0 if receipt['status'] == 'pass' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
