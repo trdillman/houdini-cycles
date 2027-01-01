@@ -6,27 +6,79 @@
 #include "attribute.h"
 #include "scene/mesh.h"
 
+#include <limits>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/gf/vec4f.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
+struct PolygonCorner {
+  int index;
+  GfVec2f uv;
+};
+
+std::vector<PolygonCorner> PolygonCorners(int count, bool reversed)
+{
+  std::vector<PolygonCorner> result;
+  auto triangle = [&](PolygonCorner a, PolygonCorner b, PolygonCorner c) {
+    result.push_back(a);
+    result.push_back(reversed ? c : b);
+    result.push_back(reversed ? b : c);
+  };
+  auto quad = [&](int a, int b, int c, int d) {
+    const PolygonCorner corners[] = {
+        {a, GfVec2f(0, 0)}, {b, GfVec2f(1, 0)}, {c, GfVec2f(1, 1)}, {d, GfVec2f(0, 1)}};
+    triangle(corners[0], corners[1], corners[3]);
+    triangle(corners[2], corners[3], corners[1]);
+  };
+  if (count >= 4) {
+    // Native Karma's index strip starts at corner zero and alternates its
+    // two sides inward. Every quad uses diagonal 1-3 and its own UV domain.
+    quad(0, 1, 2, count - 1);
+    int low = 2, high = count - 1;
+    while (high - low + 1 >= 4) {
+      quad(low, low + 1, high - 1, high);
+      ++low;
+      --high;
+    }
+    if (high - low + 1 == 3)
+      triangle({low, GfVec2f(0, 0)}, {low + 1, GfVec2f(1, 0)}, {high, GfVec2f(0, 1)});
+  }
+  else if (count == 3) {
+    triangle({0, GfVec2f(0, 0)}, {1, GfVec2f(1, 0)}, {2, GfVec2f(0, 1)});
+  }
+  return result;
+}
+
 template<typename Function>
-void ForEachQuad(const HdMeshTopology &topology, const VtIntArray &params, Function function)
+void ForEachPolygon(const HdMeshTopology &topology, const VtIntArray &params, Function function)
 {
   const auto &counts = topology.GetFaceVertexCounts();
-  for (size_t i = 0; i < params.size(); ++i) {
+  std::vector<size_t> offsets(counts.size());
+  size_t offset = 0;
+  for (size_t i = 0; i < counts.size(); ++i) {
+    offsets[i] = offset;
+    offset += counts[i];
+  }
+  for (size_t i = 0; i < params.size();) {
     const int face = HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(params[i]);
-    if (face >= 0 && size_t(face) < counts.size() && counts[face] == 4 && i + 1 < params.size() &&
-        HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(params[i + 1]) == face)
+    size_t end = i + 1;
+    while (end < params.size() &&
+           HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(params[end]) == face)
+      ++end;
+    if (face >= 0 && size_t(face) < counts.size() && counts[face] >= 3 &&
+        end - i == size_t(counts[face] - 2))
     {
-      function(i);
-      ++i;
+      function(i,
+               offsets[face],
+               PolygonCorners(counts[face], topology.GetOrientation() == HdTokens->leftHanded));
     }
+    i = end;
   }
 }
 
@@ -36,20 +88,34 @@ VtValue RemapCorners(const HdMeshTopology &topology, const VtIntArray &params, c
   if (source.size() != params.size() * 3)
     return VtValue();
   Array output = source;
-  const bool reversed = topology.GetOrientation() == HdTokens->leftHanded;
-  // HdMeshUtil's right-handed quad is [0,1,2],[0,2,3]. Native Karma's
-  // quad has diagonal 1-3: [0,1,3],[2,3,1]. Reverse each triangle for
-  // left-handed topology. Apply the identical permutation to every corner
-  // stream, including normals and texture coordinates.
-  const int right[6] = {0, 1, 5, 2, 5, 1};
-  // H21 emits left-handed quads [2,1,0],[2,0,3], preserving its
-  // hidden diagonal edge convention, rather than swapping the last corners
-  // of each right-handed triangle.
-  const int left[6] = {2, 5, 1, 0, 1, 5};
-  ForEachQuad(topology, params, [&](size_t triangle) {
-    const size_t start = triangle * 3;
-    for (int j = 0; j < 6; ++j)
-      output[start + j] = source[start + (reversed ? left[j] : right[j])];
+  // Ask the actual Hydra utility where each authored corner landed. Unique
+  // split 16-bit IDs also preserve repeated point indices and indexed seams;
+  // deriving this map from vertex IDs would merge distinct authored corners.
+  VtVec2fArray ids;
+  for (int count : topology.GetFaceVertexCounts())
+    for (int corner = 0; corner < count; ++corner) {
+      const size_t id = ids.size();
+      ids.push_back(GfVec2f(float(id & 65535), float(id >> 16)));
+    }
+  VtValue raw;
+  HdMeshUtil util(&topology, SdfPath());
+  if (!util.ComputeTriangulatedFaceVaryingPrimvar(
+          ids.cdata(), ids.size(), HdTypeFloatVec2, &raw) ||
+      !raw.IsHolding<VtVec2fArray>() || raw.GetArraySize() != source.size())
+    return VtValue();
+  std::vector<size_t> lookup(ids.size(), std::numeric_limits<size_t>::max());
+  const auto &mapped = raw.UncheckedGet<VtVec2fArray>();
+  for (size_t i = 0; i < mapped.size(); ++i) {
+    const size_t id = size_t(mapped[i][0]) + (size_t(mapped[i][1]) << 16);
+    if (id < lookup.size())
+      lookup[id] = i;
+  }
+  ForEachPolygon(topology, params, [&](size_t triangle, size_t offset, const auto &corners) {
+    for (size_t j = 0; j < corners.size(); ++j) {
+      const size_t index = lookup[offset + corners[j].index];
+      if (index < source.size())
+        output[triangle * 3 + j] = source[index];
+    }
   });
   return VtValue(output);
 }
@@ -62,13 +128,10 @@ void RemapMeshQuadTriangles(const HdMeshTopology &topology,
 {
   if (triangles.size() != params.size())
     return;
-  const bool reversed = topology.GetOrientation() == HdTokens->leftHanded;
-  ForEachQuad(topology, params, [&](size_t i) {
-    const GfVec3i first = triangles[i], second = triangles[i + 1];
-    const int v0 = reversed ? first[2] : first[0], v1 = first[1],
-              v2 = reversed ? first[0] : first[2], v3 = second[2];
-    triangles[i] = reversed ? GfVec3i(v0, v3, v1) : GfVec3i(v0, v1, v3);
-    triangles[i + 1] = reversed ? GfVec3i(v2, v1, v3) : GfVec3i(v2, v3, v1);
+  const auto &indices = topology.GetFaceVertexIndices();
+  ForEachPolygon(topology, params, [&](size_t i, size_t offset, const auto &corners) {
+    for (size_t j = 0; j < corners.size(); ++j)
+      triangles[i + j / 3][j % 3] = indices[offset + corners[j].index];
   });
 }
 
@@ -128,24 +191,11 @@ void PopulateMeshFaceValues(Mesh *mesh,
       uv.push_back(corners[corner]);
   }
   else {
-    VtValue result;
-    if (!meshUtil.ComputeTriangulatedFaceVaryingPrimvar(
-            corners.cdata(), corners.size(), HdTypeFloatVec2, &result))
-      return;
-    result = RemapMeshQuadCorners(topology, params, result);
-    if (!result.IsHolding<VtVec2fArray>())
-      return;
-    uv = result.UncheckedGet<VtVec2fArray>();
-    for (size_t i = 0; i < params.size(); ++i) {
-      const int face = HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(params[i]);
-      if (topology.GetFaceVertexCounts()[face] > 4) {
-        // Expose the real emitted triangle domain; native Karma's n-gon
-        // decomposition requires an independent reference before equivalence.
-        uv[3 * i] = GfVec2f(0);
-        uv[3 * i + 1] = GfVec2f(1, 0);
-        uv[3 * i + 2] = GfVec2f(0, 1);
-      }
-    }
+    uv.resize(params.size() * 3);
+    ForEachPolygon(topology, params, [&](size_t i, size_t, const auto &patchCorners) {
+      for (size_t j = 0; j < patchCorners.size(); ++j)
+        uv[3 * i + j] = patchCorners[j].uv;
+    });
   }
   ApplyPrimvars(attributes, uvName, VtValue(uv), ATTR_ELEMENT_CORNER, ATTR_STD_NONE);
 }

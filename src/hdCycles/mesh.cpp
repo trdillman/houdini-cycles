@@ -442,11 +442,11 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate,
 
   if (HdChangeTracker::IsTopologyDirty(dirtyBits, GetId()) ||
       (dirtyBits & HdChangeTracker::DirtyPrimvar) || pointsChanged) {
-    Scene *scene = const_cast<Scene *>(static_cast<const Scene *>(_geom->get_owner()));
+    // Material graph edits can start requesting these names without dirtying
+    // this Rprim. Keep geometry facts available before shader demand changes;
+    // Cycles uploads requested attributes when the shader attribute map changes.
     PopulateMeshFaceValues(_geom, _topology, _util, _primitiveParams, _visibleFaces,
-                           _visibleCorners,
-                           _geom->need_attribute(scene, ustring("hdcycles:face_index")),
-                           _geom->need_attribute(scene, ustring("hdcycles:hituv")));
+                           _visibleCorners, true, true);
   }
 
 #ifdef WITH_PTEX
