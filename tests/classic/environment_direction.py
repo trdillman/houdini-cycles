@@ -68,16 +68,13 @@ def main() -> None:
     subject.createNode("box")
     subject.parmTuple("t").set((0, -500, 0))
     camera = obj.createNode("cam", "camera")
-    # The ROP requires one ordinary light; this one is too weak to matter.
-    key = obj.createNode("hlight", "key")
-    key.parm("light_intensity").set(1e-6)
     material = hou.node("/mat").createNode("cycles::material_builder::1.0", "subject_mat")
     rop = hou.node("/out").createNode("cycles::rop::2.0", "classic_environment")
     rop.setParms(
         {
             "source_obj": subject.path(),
             "camera": camera.path(),
-            "light": key.path(),
+            "light": "",
             "material": material.path(),
             "samples": 16,
             "use_denoise": 0,

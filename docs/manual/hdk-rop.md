@@ -14,8 +14,8 @@ migration path; save a copy before migrating a shot.
 
 Link the source object(s), a native Cycles material, camera, render target,
 lights and the authoritative output ROP. The setup validates these links before
-applying them. It requires a non-environment light; a dome alone does not satisfy
-the current setup validation. It accepts one environment light.
+applying them. Lights are optional: use a dome alone, emissive geometry, or no
+illumination for an intentionally black scene. It accepts one environment light.
 
 | ROP parameter | Meaning |
 | --- | --- |

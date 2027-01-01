@@ -1332,13 +1332,6 @@ def apply_setup_to_rop(
             raise ValueError("Direct Cycles accepts one environment light; remove the duplicate dome")
         environment_path = reference.facade_path
 
-    if not links.light_paths:
-        raise missing_setup_link("light")
-    if not resolved_lights:
-        raise DirectSetupIncomplete(
-            "Cycles needs at least one light that is not a dome or environment light. "
-            "Add a Cycles Light and link it in the Setup's Lights, then try again."
-        )
     if linked_target is not None and target_settings is not None:
         apply_target_settings_to_rop(
             linked_target, rop, include_output=include_target_output
@@ -1349,7 +1342,7 @@ def apply_setup_to_rop(
         ("camera", links.camera_path),
         ("use_dof", bool(links.use_depth_of_field)),
         ("lights", " ".join(resolved_lights)),
-        ("light", resolved_lights[0]),
+        ("light", resolved_lights[0] if resolved_lights else ""),
         ("environment", environment_path),
         ("material", material_path),
         ("device_type", backend_index),

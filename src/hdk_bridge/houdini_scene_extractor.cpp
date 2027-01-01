@@ -1843,9 +1843,6 @@ HoudiniSceneSnapshot extract_houdini_scene(const HoudiniSceneExtractionRequest &
   if (light_paths.empty() && !request.light_path.empty()) {
     light_paths.push_back(request.light_path);
   }
-  if (light_paths.empty() && !request.allow_missing_source_objects) {
-    throw std::invalid_argument("Direct Cycles requires at least one standard OBJ light");
-  }
   for (const std::string &light_path : light_paths) {
     if (request.allow_missing_source_objects &&
         !find_optional_node(light_path, "light"))
