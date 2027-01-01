@@ -49,6 +49,9 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
+// Allocation identity, rather than a pointer which an allocator can reuse.
+std::atomic<uint64_t> nextOwnedSessionGeneration{1};
+
 const TfToken kEmissionAov("emission");
 const TfToken kPositionAov("position");
 const TfToken kVolumeAov("volume");
@@ -354,6 +357,7 @@ HdCyclesSession::HdCyclesSession(const SessionParams &params,
       _allowSceneDeviceReplacement(allowSceneDeviceReplacement),
       _sampleTarget(params.samples)
 {
+  _sessionGeneration.store(nextOwnedSessionGeneration.fetch_add(1));
   Scene *const scene = session->scene.get();
 
   // Create background with ambient light
@@ -452,6 +456,9 @@ bool HdCyclesSession::ReplaceOwnedSession(const SessionParams &params, std::stri
     HdCyclesSession replacement(params);
     replacement.session->scene->params.texture_limit = session->scene->params.texture_limit;
     std::swap(session, replacement.session);
+    const uint64_t previousGeneration = _sessionGeneration.exchange(
+        replacement._sessionGeneration.load());
+    replacement._sessionGeneration.store(previousGeneration);
   }
   _sampleTarget.store(params.samples, std::memory_order_relaxed);
   _checkpointConfiguration.clear();

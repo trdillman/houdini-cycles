@@ -95,6 +95,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   ~HdCyclesSession() override;
 
   bool ReplaceOwnedSession(const CCL_NS::SessionParams &params, std::string &reason);
+  // Zero denotes an externally borrowed Session whose allocation we do not own.
+  uint64_t GetSessionGeneration() const { return _sessionGeneration.load(); }
+  bool OwnsCyclesSession() const { return _ownCyclesSession; }
 
   void ConfigureRenderDrivers(PXR_NS::Hgi *hgi, bool displaySupported);
 
@@ -241,6 +244,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   const bool _ownCyclesSession;
   const bool _allowSceneDeviceReplacement;
+  std::atomic<uint64_t> _sessionGeneration{0};
   std::atomic_bool _viewportHudEnabled{true};
   std::shared_ptr<ViewportWireframeStore> _viewportWireframe = std::make_shared<ViewportWireframeStore>();
   std::atomic_int _sampleTarget;

@@ -1398,6 +1398,7 @@ TfTokenVector HdCyclesDelegate::GetMaterialRenderContexts() const
 
 VtDictionary HdCyclesDelegate::GetRenderStats() const
 {
+  const SessionLifecycleLock lifecycleLock(_renderParam.get());
   const Stats &stats = _renderParam->session->stats;
   const Progress &progress = _renderParam->session->progress;
 
@@ -1420,6 +1421,10 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
           // SideFX's native fatal-delegate contract. USD diagnostics alone are
           // suppressed by default in husk and cannot set its process exit code.
           {"huskErrorStatus", VtValue(progress.get_error() ? 1 : 0)},
+          {"cycles:session_generation", VtValue(_renderParam->GetSessionGeneration())},
+          {"cycles:session_owned", VtValue(_renderParam->OwnsCyclesSession())},
+          {"cycles:device_type", VtValue(Device::string_from_type(
+               _renderParam->session->device->info.type))},
           {"percentDone", VtValue(floor_to_int(fractionDone * 100))},
           {"fractionDone", VtValue(fractionDone)},
           {"loadClockTime", VtValue(totalTime - renderTime)},

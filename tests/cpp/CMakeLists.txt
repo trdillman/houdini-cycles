@@ -326,6 +326,22 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
 endif()
 
 if(HOUDINI_CYCLES_HAS_HDK AND TARGET cycles_hydra)
+  # Public API runtime harness, deliberately not linked to cycles_hydra or any
+  # private renderer helper. Execution requires a staged candidate and fixture;
+  # run_parity_gates owns it rather than claiming a no-render CTest pass.
+  add_executable(graph_error_recovery_runner ../e2e_husk/graph_error_recovery_runner.cpp)
+  find_library(_graph_recovery_hdx NAMES libpxr_hdx pxr_hdx hdx
+    PATHS "${HOUDINI_DSOLIB_DIR}" "${HOUDINI_ROOT}/custom/houdini/dsolib" "${HOUDINI_ROOT}/dsolib"
+    NO_DEFAULT_PATH REQUIRED)
+  target_compile_features(graph_error_recovery_runner PRIVATE cxx_std_20)
+  target_link_libraries(graph_error_recovery_runner PRIVATE Houdini
+    Houdini::Dep::pxr_hd "${_graph_recovery_hdx}" Houdini::Dep::pxr_usdImaging
+    Houdini::Dep::pxr_usd Houdini::Dep::pxr_usdShade Houdini::Dep::pxr_sdf
+    Houdini::Dep::pxr_tf Houdini::Dep::pxr_vt Houdini::Dep::pxr_gf
+    Houdini::Dep::pxr_plug Houdini::Dep::pxr_js Houdini::Dep::pxr_python
+    ${HOUDINI_CYCLES_PYTHON_TARGET})
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/generated/qualification/$<CONFIG>/graph_error_recovery_runner.path"
+    CONTENT "$<TARGET_FILE:graph_error_recovery_runner>\n")
   add_executable(light_emitter_weights_tests light_emitter_weights_tests.cpp)
   get_target_property(emitter_kernel_source cycles_kernel SOURCE_DIR)
   target_include_directories(light_emitter_weights_tests PRIVATE "${emitter_kernel_source}/..")
