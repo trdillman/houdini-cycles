@@ -44,7 +44,8 @@ int main()
     const auto &defaults_socket = *defaults_node->type->find_input(ustring("ob_tfm"));
     std::string diagnostic;
     if (!TrySetNodeValue(defaults_node, defaults_socket, defaults, &diagnostic)) throw std::runtime_error(diagnostic);
-    RequirePoint(transform_point(&defaults_node->get_transform(defaults_socket), make_float3(2, 1, -1)), make_float3(2, 6, 4));
+    const auto defaults_transform = defaults_node->get_transform(defaults_socket);
+    RequirePoint(transform_point(&defaults_transform, make_float3(2, 1, -1)), make_float3(2, 6, 4));
     TransformSnapshot translated = TransformSnapshot::identity();
     translated.matrix[12] = 3; translated.matrix[13] = 4; translated.matrix[14] = 5;
     const TransformSnapshot rotated{{0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
