@@ -60,3 +60,22 @@ packaged Houdini image qualification. Final acceptance still requires actual
 updated native reflection, the complete MaterialX translator corpus, packaged
 SVM/OSL images, and the mandatory GPU build/runtime gates. No GPU runtime was
 used for these CPU results.
+
+The packaged image gate is executable as:
+
+```powershell
+python tests/e2e_husk/gate_mx_patterns.py --package-dir <staged-package-config-dir> `
+  --renderer-library <actual-cycles_hydra.dll> --catalog <matching-native-catalog.json> `
+  --out-dir <qualification-output>
+```
+
+It authors 16 real graphs, renders both CPU SVM and CPU OSL, and requires noise
+dimension/octave/jitter changes, exact empty/full flake coverage, flake-size and
+hex-seed changes. The same images are compared across backends. A separate
+native Karma CPU render of an ordinary MaterialX noise graph supplies an
+independent spatial distribution and numeric image witness; Cycles' direct
+native graph and its MaterialX translation must both agree with that witness.
+The full gate requires 32 Cycles renders, one native Karma render and 40 image
+checks. Its receipt is `gate_mx_patterns.json`. Merely authoring these scenes
+does not pass the gate; an explicitly selected single backend is reported as
+partial.
