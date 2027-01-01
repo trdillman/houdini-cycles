@@ -60,7 +60,7 @@ TF_DEFINE_PRIVATE_TOKENS(MaterialXTokens,
 /* What a MaterialX value is in the Cycles graph. Vector2 values are 3D vectors with Z = 0, the
  * fourth component of color4 and vector4 values is a separate float. Matrices are rows of Vec3
  * (matrix33) or Vec4 (matrix44) values. */
-enum class Kind { None, Float, Vec3, Vec4, Mat3, Mat4, Closure, String };
+enum class Kind { None, Float, Vec3, Vec4, Mat3, Mat4, Closure, String, Struct };
 
 bool IsMatrix(const Kind kind)
 {
@@ -98,6 +98,8 @@ Kind KindOf(const std::string &type)
 /* A translated MaterialX value: a Cycles node output or a constant. */
 struct Val {
   Kind kind = Kind::None;
+  std::string structType;
+  std::map<std::string, Val> members;
   /* Float, Vec3 or Closure output, or the color of a Vec4. */
   ShaderOutput *out = nullptr;
   /* Fourth component of a Vec4. */
@@ -395,6 +397,7 @@ class Translator {
   /* The evaluations in progress, one per level of the graph. */
   std::set<std::tuple<const Scope *, const mx::Element *, std::string, bool>> _evaluating;
   unsigned int _resolveDepth = 0;
+  unsigned int _structLiteralDepth = 0, _structLiteralValues = 0;
   bool _thin = false;
   std::map<ShaderOutput *, ShaderNode *> _separated;
   std::optional<TangentFrame> _uvFrame;
@@ -623,6 +626,7 @@ class Translator {
     if (!in || v.kind == Kind::None) {
       return;
     }
+    if (v.kind == Kind::Struct) Reject("a structured value must select a typed member before linking a native socket");
     if (IsMatrix(v.kind)) {
       Warn("matrix linked to the Cycles input " + in->name().string() + ": ignored");
       return;
@@ -735,6 +739,8 @@ class Translator {
 
   Val Cast(Val v, const Kind kind)
   {
+    if ((v.kind == Kind::Struct || kind == Kind::Struct) && v.kind != kind && kind != Kind::None)
+      Reject("structured values cannot be converted implicitly to a native scalar or vector");
     if (kind == Kind::None || v.kind == kind || v.kind == Kind::None || v.kind == Kind::Closure ||
         v.kind == Kind::String || IsMatrix(v.kind) || IsMatrix(kind))
     {
@@ -1335,10 +1341,114 @@ class Translator {
 
   /* MaterialX graph helpers. */
 
+
+  mx::TypeDefPtr StructType(const std::string &type) const
+  {
+    auto definition = _doc->getTypeDef(type);
+    if (!definition && _doc->hasDataLibrary()) definition = _doc->getDataLibrary()->getTypeDef(type);
+    return definition && !definition->getMembers().empty() ? definition : nullptr;
+  }
+
+  Kind TypeKind(const std::string &type) const
+  {
+    const Kind primitive = KindOf(type);
+    return primitive == Kind::None && StructType(type) ? Kind::Struct : primitive;
+  }
+
+  // Use MaterialX's aggregate tokenizer and primitive parser, preserving its
+  // literal grammar. Validate declaration order and bound recursive conversion.
+  Val StructuredValue(const std::string &type, const std::string &literal)
+  {
+    if (_structLiteralDepth == 0) _structLiteralValues = 0;
+    if (_structLiteralDepth >= 32 || literal.size() > 1024 * 1024)
+      Reject("structured literal exceeds the nesting or size limit for " + type);
+    ++_structLiteralDepth;
+    struct DepthGuard { unsigned int &depth; ~DepthGuard() { --depth; } } guard{_structLiteralDepth};
+    const auto definition = StructType(type);
+    if (!definition) Reject("missing structured type definition " + type);
+    const auto members = definition->getMembers();
+    const std::string text = TfStringTrim(literal);
+    std::vector<std::string> fields;
+    if (!text.empty()) {
+      if (text.size() < 2 || text.front() != '{' || text.back() != '}')
+        Reject("invalid structured literal for " + type + ": expected enclosing braces");
+      try { fields = mx::parseStructValueString(text); }
+      catch (const mx::Exception &error) { Reject("invalid structured literal for " + type + ": " + error.what()); }
+      if (fields.size() != members.size()) Reject("structured member count mismatch for " + type);
+    }
+    Val result;
+    result.kind = Kind::Struct;
+    result.structType = type;
+    for (size_t i = 0; i < members.size(); ++i) {
+      if (++_structLiteralValues > 4096) Reject("structured literal exceeds the member limit");
+      const auto &member = members[i];
+      const auto &memberType = member->getType();
+      if (TypeKind(memberType) == Kind::None) Reject("unknown member type " + memberType + " in " + type);
+      std::string value = fields.empty() ? member->getValueString() : fields[i];
+      if (value.empty()) Reject("missing value of structured member " + type + "." + member->getName());
+      // Reuse the real MaterialX primitive parser and the translator's typed
+      // conversion for every leaf. A scratch document never alters the source.
+      auto scratch = mx::createDocument();
+      auto input = scratch->addNode("constant", "literal")->addInput("value", memberType);
+      input->setValueString(value);
+      result.members.emplace(member->getName(), ValueOf(input, memberType));
+    }
+    return result;
+  }
+
+  template<typename InputFn>
+  std::optional<Val> InlineStructured(const mx::NodeDefPtr &definition,
+                                       const std::string &outType, const InputFn &input)
+  {
+    bool structured = TypeKind(outType) == Kind::Struct;
+    for (const auto &in : definition->getActiveInputs()) structured |= TypeKind(in->getType()) == Kind::Struct;
+    if (!structured) return std::nullopt;
+    mx::InterfaceElementPtr implementation = definition->getImplementation("genosl");
+    if (!implementation) implementation = definition->getImplementation();
+    if (!implementation || !implementation->hasAttribute("sourcecode")) return std::nullopt;
+    const std::string code = TfStringTrim(implementation->getAttribute("sourcecode"));
+    if (code.size() > 4096 || !TfStringStartsWith(code, "{{"))
+      Reject("unsupported inline structured implementation of " + definition->getName());
+    const auto end = code.find("}}", 2);
+    if (end == std::string::npos) Reject("invalid inline structured implementation of " + definition->getName());
+    const std::string parameter = TfStringTrim(code.substr(2, end - 2));
+    const auto argument = definition->getActiveInput(parameter);
+    if (!argument || TypeKind(argument->getType()) != Kind::Struct)
+      Reject("inline structured expression references an undeclared structured input " + parameter);
+    Val value = input(parameter.c_str());
+    std::string selectedType = argument->getType();
+    size_t at = end + 2;
+    unsigned int depth = 0;
+    while (at < code.size()) {
+      while (at < code.size() && std::isspace(static_cast<unsigned char>(code[at]))) ++at;
+      if (at == code.size()) break;
+      if (code[at++] != '.' || ++depth > 32)
+        Reject("unsupported inline structured member expression of " + definition->getName());
+      while (at < code.size() && std::isspace(static_cast<unsigned char>(code[at]))) ++at;
+      const size_t start = at;
+      if (at == code.size() || !(std::isalpha(static_cast<unsigned char>(code[at])) || code[at] == '_'))
+        Reject("invalid inline structured member name of " + definition->getName());
+      while (at < code.size() && (std::isalnum(static_cast<unsigned char>(code[at])) || code[at] == '_')) ++at;
+      const std::string member = code.substr(start, at - start);
+      const auto type = StructType(selectedType);
+      const auto declared = type ? type->getMember(member) : nullptr;
+      const auto found = value.members.find(member);
+      if (value.kind != Kind::Struct || !declared || found == value.members.end())
+        Reject("missing structured member " + selectedType + "." + member);
+      selectedType = declared->getType();
+      // Copy before assigning: the selected value lives inside the old aggregate.
+      Val selected = found->second;
+      value = std::move(selected);
+    }
+    if (selectedType != outType) Reject("inline structured member result type does not match " + outType);
+    return value;
+  }
+
   Val ValueOf(const mx::ValueElementPtr &element, const std::string &type)
   {
     Val v;
-    v.kind = KindOf(type);
+    v.kind = TypeKind(type);
+    if (v.kind == Kind::Struct) return StructuredValue(type, element->getValueString());
     if (v.kind == Kind::String) {
       v.str = type == "filename" ? element->getResolvedValueString() : element->getValueString();
       v.colorspace = element->getActiveColorSpace();
@@ -1422,7 +1532,9 @@ class Translator {
     if (input) {
       const Val v = Resolve(input, scope, type);
       if (v.kind != Kind::None) {
-        return Cast(ConvertUnit(v, input, def), KindOf(type));
+        if (TypeKind(type) == Kind::Struct && (v.kind != Kind::Struct || v.structType != type))
+          Reject("structured connection type mismatch at " + input->getNamePath());
+        return Cast(ConvertUnit(v, input, def), TypeKind(type));
       }
       if (input->hasNodeName() || input->hasNodeGraphString() || input->hasInterfaceName()) {
         Reject("unresolved authored connection " + input->getNamePath());
@@ -1432,7 +1544,7 @@ class Translator {
       return Val();
     }
     if (def->hasDefaultGeomPropString()) {
-      return GeomProp(def->getDefaultGeomProp(), KindOf(type));
+      return GeomProp(def->getDefaultGeomProp(), TypeKind(type));
     }
     return ValueOf(def, type);
   }
@@ -1510,7 +1622,7 @@ class Translator {
       }
       return Eval(upstream, port->hasOutputString() ? port->getOutputString() : "out", scope);
     }
-    if (input && (input->hasValueString() || KindOf(type) == Kind::String)) {
+    if (input && (input->hasValueString() || TypeKind(type) == Kind::String)) {
       return ValueOf(input, type);
     }
     return Val();
@@ -1560,7 +1672,7 @@ class Translator {
     }
     if (!defOutput) Reject("missing output " + output + " of " + nodeDef->getName());
     const std::string outType = defOutput ? defOutput->getType() : node->getType();
-    const Kind kind = KindOf(outType);
+    const Kind kind = TypeKind(outType);
 
     /* Every read of an input goes through here: authored inputs never read warn (_authored). */
     const auto input = [&](const char *name) {
@@ -1568,6 +1680,7 @@ class Translator {
       return Input(node, name, scope);
     };
     NoteAuthored(node, nodeDef, scope);
+    if (std::optional<Val> structured = InlineStructured(nodeDef, outType, input)) return *structured;
 
     /* Surface shaders map to the Principled BSDF, even when MaterialX defines them as node
      * graphs of its own BSDFs: Cycles has no layering of BSDFs. OpenPBR has a node of its own,
@@ -5930,8 +6043,7 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
         NetworkLibrary(networkInterface, libraries));
   }
   catch (const mx::Exception &e) {
-    TF_WARN("Could not create a MaterialX document for %s: %s", materialId.GetText(), e.what());
-    return nullptr;
+    throw std::runtime_error("MaterialX document conversion " + materialId.GetString() + ": " + e.what());
   }
   if (!doc) {
     return nullptr;

@@ -209,12 +209,16 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_include_directories(shader_expansion_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
     target_link_libraries(shader_expansion_tests PRIVATE cycles_hydra)
     add_test(NAME shader_expansion_tests COMMAND shader_expansion_tests)
+    add_executable(materialx_struct_tests materialx_struct_tests.cpp)
+    target_include_directories(materialx_struct_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+    target_link_libraries(materialx_struct_tests PRIVATE cycles_hydra)
+    add_test(NAME materialx_struct_tests COMMAND materialx_struct_tests)
     add_executable(materialx_translation_evidence_tests materialx_translation_evidence_tests.cpp)
     target_include_directories(materialx_translation_evidence_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
     target_link_libraries(materialx_translation_evidence_tests PRIVATE cycles_hydra)
     add_test(NAME materialx_translation_evidence_tests COMMAND materialx_translation_evidence_tests)
     if(EXISTS "${HOUDINI_ROOT}/houdini/materialx/libraries")
-      set_tests_properties(materialx_translation_evidence_tests PROPERTIES ENVIRONMENT
+      set_tests_properties(materialx_translation_evidence_tests materialx_struct_tests PROPERTIES ENVIRONMENT
         "PXR_MTLX_STDLIB_SEARCH_PATHS=${HOUDINI_ROOT}/houdini/materialx/libraries;PXR_MTLX_PLUGIN_SEARCH_PATHS=${PROJECT_SOURCE_DIR}/tests/fixtures/materialx_trace")
     endif()
     add_executable(houdini_shader_builder_tests houdini_shader_builder_tests.cpp)
@@ -276,7 +280,7 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
 
     list(APPEND _native_image_tests dielectric_setting_tests deep_products_tests constant_primvar_tests mesh_face_values_tests
       deep_writer_tests deep_exr_verify houdini_rat_image_tests
-      shader_expansion_tests houdini_shader_builder_tests materialx_translation_evidence_tests gsplat_peeling_policy_tests denoiser_setting_tests lightgroup_aov_tests
+      shader_expansion_tests houdini_shader_builder_tests materialx_translation_evidence_tests materialx_struct_tests gsplat_peeling_policy_tests denoiser_setting_tests lightgroup_aov_tests
       glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests
       hair_kernel_tests principled_transmission_kernel_tests)
   endif()
