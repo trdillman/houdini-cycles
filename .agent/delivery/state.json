@@ -1,9 +1,9 @@
 {
   "goal": "Finish all remaining renderer roadmap implementation, then qualify and ship the Windows/Houdini21 release. H22, Linux HIP and macOS Metal native qualification are deferred for now by the owner; preserve their implementation work and report them as unqualified without publishing unverified assets. No hosted GitHub CI or skipped mandatory Windows requirements.",
-  "revision": 7,
+  "revision": 8,
   "owner": "MA",
-  "progress": "Verified immutable Cycles38 patch snapshot. Integrated real CPU DLSS same-device recovery, actual native Progress scene-error ownership/recovery, shape-aware concave quad domains and native Karma18-render subdivision domain correction. Current combined36 native SDK build compiling OptiX OSL kernels; final38 rebuild, native catalog/HDA generation and packaged CPU/CUDA/OptiX runtime qualification remain open. Qualification harness rejects foreign SDK/ABI packets and requires complete Hair/VEX control cases.",
-  "next": "Finish native38 build and actual catalog/HDA regeneration; stage clean SHA-bound Windows/Houdini21 candidate, fix every causal runtime failure, complete official MaterialX corpus, native GUI and seven-scene repeated4K GPU galleries. Qualify and publish only after all mandatory Windows CPU/CUDA/OptiX and original release gates pass; preserve explicit owner deferral for other native platforms.",
+  "progress": "Prepared 1.0.0 candidate; release ZIP version now binds recorded native build. Packaging13/13 and merged qualification host checks passed. Immutable38 build completed CUDA assembly and is compiling OptiX kernels. All441 official MaterialX assets verified; seven production gallery assets freshly inspected by native H21. All four material/light error producers now preserve prior errors/cancellation. Packaged renderer qualification has not run on this candidate.",
+  "next": "Finish native38 build, integrate actual MaterialX translation trace and preserve all original adapter computations/causal controls, regenerate native catalog/HDAs. Stage clean SHA-bound Windows/H21 package; run actual same-session recovery, all original and parity CPU/CUDA/OptiX gates, native GUI and repeated seven-scene4K GPU galleries, then qualify and publish.",
   "evidence": [
     {
       "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_checkpoint_host_tests.log",
@@ -16,6 +16,18 @@
     {
       "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_host_current.log",
       "sha256": "d5b384a1213adada3d9dc31c707bc438ea1e5b83b9990067fbab6ebbab45782b"
+    },
+    {
+      "path": "H:\\hc-gallery-final-production-20261231\\native_assets_current.json",
+      "sha256": "d484d7bd5f1137e26981ee598e3f2a421a327328d1a3a5c7dcab9c554dcff4cb"
+    },
+    {
+      "path": "H:\\hc-gallery-final-production-20261231\\native_assets_current.process.json",
+      "sha256": "add3be79b77aa9c61f4aa734e78d2e76044170f7bef3ed9e5e669ab523b73a81"
+    },
+    {
+      "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_complete36_hair_transmission.log",
+      "sha256": "5c00dd22cee4e3b2e2d00d6b8505a715b8d03463d31c7bd381994740f4021e59"
     }
   ],
   "holds": [],
@@ -27,5 +39,16 @@
       "effect": "Other platforms remain unqualified and are not release assets; all applicable mandatory Windows CPU/CUDA/OptiX gates remain required."
     }
   ],
-  "findings": []
+  "findings": [
+    {
+      "status": "open",
+      "owner": "textures/devices",
+      "finding": "Independent native authoring found all19 matrix/displacement adapter scenes dropping original source computations. Preserve original reachable source closure, typed values/edges and causal image controls before corpus acceptance."
+    },
+    {
+      "status": "open",
+      "owner": "engine",
+      "finding": "Existing MaterialX marker enumerates Hydra input membership; replace with actual native translator visits/graph reachability before per-node translation claims."
+    }
+  ]
 }
