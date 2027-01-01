@@ -36,6 +36,17 @@ derivatives. With `HDCYCLES_TEST_OSL_RUNTIME`, the same executable also runs the
 actual compiled node shaders in the provider's OSL CPU JIT. Production OSL
 Geometry supplies the varying input for hex coordinates.
 
+The CTest shader setup uses `tools/run_native_mx_pattern_contracts.py
+--compile-only --engine-src <engine>/src --oslc <selected-oslc> --out-dir
+<compiled-shader-dir>`, with selected provider `--dependency-dir` arguments.
+It compiles all three pattern shaders and production Geometry, records source
+and compiled shader hashes, and fails if a current compilation does not produce
+its output. The OSL test takes that directory as its single argument. Omitting
+`--compile-only` and supplying `--svm-exe` and `--osl-exe` also executes both
+native contracts and requires all eleven SVM/OSL comparison metrics. Each owned
+compiler or test process tree has a bounded timeout; cleanup never targets a
+process by image name.
+
 The executed CPU contracts compare 64 positions per condition. Eight noise
 type/dimension cases agree between SVM and OSL within `2.4e-7`. Flake IDs match
 exactly, with normals/random/presence within `1.7e-8`. Karma hex mode agrees
