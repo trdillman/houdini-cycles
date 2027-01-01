@@ -1589,7 +1589,9 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Denoise AOVs", TfToken("cycles:denoise_aovs"), VtValue(VtStringArray())});
   descriptors.push_back({"Karma Image Filters", TfToken("karma:global:imagefilter"), VtValue(std::string("[]"))});
   const DenoiserType currentDenoiser = scene->integrator->get_denoiser_type();
-  descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"), VtValue(TfToken(currentDenoiser == DENOISER_OPTIX ? "OPTIX" : "OIDN"))});
+  descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"),
+      VtValue(TfToken(currentDenoiser == DENOISER_DLSS ? "DLSS" :
+                     currentDenoiser == DENOISER_OPTIX ? "OPTIX" : "OIDN"))});
   descriptors.push_back({"Denoising Input Passes", TfToken("cycles:denoising_input_passes"), VtValue(TfToken("RGB_ALBEDO_NORMAL"))});
   descriptors.push_back({"Denoising Start Sample", TfToken("cycles:denoising_start_sample"), VtValue(scene->integrator->get_denoise_start_sample())});
   descriptors.push_back({"Temporal Denoising", TfToken("cycles:denoising_temporal"), VtValue(false)});
@@ -1986,6 +1988,14 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       std::transform(mode.begin(), mode.end(), mode.begin(), ::toupper);
       if (mode == "OPTIX") {
         scene->integrator->set_denoiser_type(DENOISER_OPTIX);
+        scene->integrator->set_denoise_use_gpu(true);
+        scene->integrator->tag_modified();
+        ++_settingsVersion;
+      }
+      else if (mode == "DLSS") {
+        // The optional engine provider validates support at render time. Keep
+        // the explicit selection intact so an unavailable provider fails visibly.
+        scene->integrator->set_denoiser_type(DENOISER_DLSS);
         scene->integrator->set_denoise_use_gpu(true);
         scene->integrator->tag_modified();
         ++_settingsVersion;

@@ -47,3 +47,10 @@ cmake --build --preset win-h21-optix --parallel 2
 ```
 
 The standard release configuration keeps `WITH_CYCLES_DLSS=OFF`. A developer must separately qualify any enabled build with actual device discovery, rendered inputs and image results, and complete the SDK's release requirements. The public package must not acquire SDK feature DLLs merely because a developer ran the header bootstrap.
+
+In an enabled developer build, author `cycles:denoiser = "DLSS"` and
+`cycles:use_denoising = true` on the USD RenderSettings prim. The delegate preserves
+the explicit native DLSS selection. An unavailable provider or unsupported device
+must produce an ordinary render error; it must not substitute CPU OIDN. The public
+release HDA retains its standard denoiser choices. This authoring route and the
+discovery probe do not constitute rendered DLSS qualification.
