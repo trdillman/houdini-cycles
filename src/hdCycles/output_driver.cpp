@@ -217,6 +217,16 @@ bool GetLpePixels(const HdCyclesSession *renderParam, const OutputDriver::Tile &
   const size_t count = size_t(tile.size.x) * size_t(tile.size.y);
   const size_t readChannels = std::max(channels, size_t(Pass::get_info(
       mapping.type, mapping.mode, mapping.includeAlbedo, mapping.isLightgroup).num_components));
+  if (DenoiseDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_AOV_SOURCE authored=%s source=%s unoccluded=%s coverage=%s\n",
+                 binding.aovName.GetText(),
+                 renderParam->GetAovPassName(binding.aovName.GetString()).c_str(),
+                 mapping.unoccluded.empty() ? "-" : renderParam->GetAovPassName(
+                     LpeUnoccludedPassName(binding.aovName.GetString())).c_str(),
+                 mapping.lpeHoldout ? renderParam->GetAovPassName(kLpeHoldoutCoveragePass).c_str() : "-");
+    std::fflush(stderr);
+  }
   std::vector<float> light(count * readChannels);
   if (!tile.get_pass_pixels(renderParam->GetAovPassName(binding.aovName.GetString()),
                             int(readChannels), light.data())) {
