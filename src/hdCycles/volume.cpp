@@ -167,7 +167,7 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate,
           Attribute *const attr = (std != ATTR_STD_NONE) ?
                                       _geom->attributes.add(std) :
                                       _geom->attributes.add(name, TypeFloat, ATTR_ELEMENT_VOXEL);
-          attr->data_voxel() = openvdbAsset->GetImageHandle();
+          attr->data_voxel_for_write() = openvdbAsset->GetImageHandle();
           if (VolumeDiagnosticsEnabled()) {
             std::fprintf(stderr,
                          "HDCYCLES_VOLUME_DIAGNOSTICS volume=%s voxel_attached=%s std=%d attrHandleEmpty=%s\n",
