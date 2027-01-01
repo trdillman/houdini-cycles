@@ -1,0 +1,5 @@
+OptiX temporal denoising of frame sequences, Copyright 2026 Devanshu Tak.
+Apache-2.0; original Blender Foundation SPDX notices retained.
+Selective port to official Cycles 5.3 from:
+https://github.com/devanshutak25/hcycles-cycles/commit/ddbf7b6f342b1f4af35287cfafa1b1ca46ea2d55
+https://github.com/devanshutak25/hcycles-cycles/commit/be52742235219d8edfdcf030453144b3d5c0a5fd

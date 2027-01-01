@@ -1,0 +1,5 @@
+Per-pixel bake source object, Copyright 2026 Devanshu Tak, Apache-2.0.
+Original Blender Foundation SPDX notices retained.
+Selective port to official Cycles 5.3 with checked primitive offset arithmetic:
+https://github.com/devanshutak25/hcycles-cycles/commit/18a42cfbe5761f862ee72c9801e3784ade749f8b
+https://github.com/devanshutak25/hcycles-cycles/commit/fcfa70f9189e25bfd603870c22bfb177bf72e288
