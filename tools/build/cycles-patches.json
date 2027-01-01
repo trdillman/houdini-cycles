@@ -26,5 +26,8 @@
   "cmake/patches/cycles-lpe-final-interactions.patch",
   "cmake/patches/cycles-dielectric-priority.patch",
   "cmake/patches/cycles-light-graph-dependencies.patch",
-  "cmake/patches/cycles-dlss-provider-headers.patch"
+  "cmake/patches/cycles-dlss-provider-headers.patch",
+  "cmake/patches/cycles-face-values.patch",
+  "cmake/patches/cycles-startup-diagnostics.patch",
+  "cmake/patches/cycles-gsplat-peeling.patch"
 ]
