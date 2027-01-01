@@ -5,6 +5,7 @@
 
 #include "render_delegate.h"
 #include "deep_products.h"
+#include "dielectric_priority_setting.h"
 #include "device_selection_util.h"
 #include "camera.h"
 #include "curves.h"
@@ -867,6 +868,10 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
     }
     };
     applyDeviceSettings();
+    auto dielectricPriority = settings.find("cycles:integrator:dielectric_default_priority");
+    if (dielectricPriority == settings.end()) dielectricPriority = settings.find("cycles:dielectric_default_priority");
+    delegate->SetRenderSetting(TfToken("cycles:integrator:dielectric_default_priority"),
+        dielectricPriority != settings.end() ? dielectricPriority->second : VtValue(0));
     const auto temporalSeed = settings.find("cycles:seed");
     if (temporalSeed != settings.end()) {
       delegate->SetRenderSetting(TfToken("cycles:seed"), temporalSeed->second);
@@ -1608,12 +1613,34 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Path Guiding Training Samples", TfToken("cycles:guiding_training_samples"), VtValue(128)});
   descriptors.push_back({"Navigation Pixel Size (1 Disables)", TfToken("cycles:viewport:navigation_pixel_size"), VtValue(4)});
   descriptors.push_back({"Wireframe Overlay (Mesh Cage, X-Ray)", TfToken("cycles:viewport:wireframe_overlay"), VtValue(false)});
+  descriptors.push_back({"Default Dielectric Priority", TfToken("cycles:integrator:dielectric_default_priority"), VtValue(0)});
 
   return descriptors;
 }
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
+  if (key == TfToken("cycles:integrator:dielectric_default_priority") ||
+      key == TfToken("cycles:dielectric_default_priority")) {
+    int priority = 0;
+    const SceneLock lock(_renderParam.get());
+    if (!DecodeDielectricDefaultPriority(value, priority)) {
+      _renderParam->session->progress.set_error("Cycles default dielectric priority requires a nonnegative integer");
+      TF_RUNTIME_ERROR("Cycles default dielectric priority requires a nonnegative integer");
+      return;
+    }
+    if (lock.scene->integrator->get_dielectric_default_priority() != priority) {
+      lock.scene->integrator->set_dielectric_default_priority(priority);
+      lock.scene->integrator->tag_modified();
+      _renderParam->TagSceneContentChanged();
+      ++_settingsVersion;
+    }
+    if (std::getenv("HDCYCLES_NATIVE_NODE_DIAGNOSTICS")) {
+      std::fprintf(stderr, "HDCYCLES_DIELECTRIC_PRIORITY value=%d\n", priority);
+      std::fflush(stderr);
+    }
+    return;
+  }
   if (key == TfToken("cycles:integrator:guiding_training_samples")) {
     const int samples = VtValue::Cast<int>(value).GetWithDefault(0);
     const SceneLock lock(_renderParam.get());
@@ -2029,6 +2056,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
 {
+  if (key == TfToken("cycles:integrator:dielectric_default_priority") ||
+      key == TfToken("cycles:dielectric_default_priority")) {
+    const SessionLifecycleLock lock(_renderParam.get());
+    return VtValue(lock.session->scene->integrator->get_dielectric_default_priority());
+  }
   if (key == TfToken("cycles:use_guiding") || key == TfToken("cycles:guiding_training_samples")) {
     return GetRenderSetting(TfToken(key == TfToken("cycles:use_guiding") ?
                                       "cycles:integrator:use_guiding" :
