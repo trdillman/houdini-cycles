@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: 2022 NVIDIA Corporation
  * SPDX-FileCopyrightText: 2022 Blender Foundation
+ * SPDX-FileCopyrightText: 2026 Devanshu Tak
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
@@ -1408,6 +1409,32 @@ bool RefreshHdCyclesOpTextures(Scene *scene)
 
 HdCyclesMaterial::HdCyclesMaterial(const SdfPath &sprimId) : HdMaterial(sprimId) {}
 
+/* Native material settings from hcycles-cycles ApplyMaterialSettings, adapted from
+ * HdMaterialNetworkSchema data sources to Houdini 21's HdMaterialNetwork2 config. */
+static bool ApplyMaterialSettings(Shader *shader, const HdMaterialNetwork2 &network)
+{
+  static const char *const settings[] = {
+      "pass_id", "volume_stack_priority", "displacement_method", "emission_sampling_method",
+      "use_transparent_shadow", "use_bump_map_correction", "use_cryptomatte_pass_through",
+      "volume_sampling_method", "volume_interpolation_method", "volume_step_rate"};
+  for (const char *name : settings) {
+    const SocketType *socket = shader->type->find_input(ustring(name));
+    if (!socket) continue;
+    const auto value = network.config.find(std::string("cycles:") + name);
+    if (value == network.config.end()) {
+      /* Displacement defaults are derived from the authored displacement terminal. */
+      if (std::string(name) != "displacement_method") shader->set_default_value(*socket);
+      continue;
+    }
+    std::string diagnostic;
+    if (!TrySetNodeValue(shader, *socket, value->second, &diagnostic)) {
+      TF_RUNTIME_ERROR("Invalid native Cycles material setting %s: %s", name, diagnostic.c_str());
+      return false;
+    }
+  }
+  return true;
+}
+
 HdCyclesMaterial::~HdCyclesMaterial() = default;
 
 HdDirtyBits HdCyclesMaterial::GetInitialDirtyBitsMask() const
@@ -1715,6 +1742,10 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       }
       if (!_nodes.empty() && !dirtyResource && !dome_material_has_texture(_shader)) {
         UpdateParameters(*network);
+        if (!ApplyMaterialSettings(_shader, *network)) {
+          _nodes.clear();
+          _shader->set_graph(make_unique<ShaderGraph>());
+        }
         _shader->tag_modified();
       }
       else {
@@ -2949,6 +2980,7 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
   }
 
   _shader->set_displacement_method(enable_true_displacement ? DISPLACE_TRUE : DISPLACE_BUMP);
+  if (!ApplyMaterialSettings(_shader, networkMap)) return reject_graph("invalid_native_material_setting");
   expand_parallax_occlusion(graph.get());
   if (!expand_outline(graph.get(), _scene)) {
     return reject_graph("outline_requires_raycast_supported_device");
