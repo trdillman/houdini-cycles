@@ -90,8 +90,12 @@ def pixel_checks(images: dict) -> dict[str, bool]:
         "full_uint32_extraction_and_trace": constant("mask_zero", (1., 1., 1.)) and
                                            constant("mask_hex_full", (0., 0., 0.)) and
                                            constant("mask_decimal_full", (0., 0., 0.)),
-        "matrix_translation": relation("transform_translate", lambda p: (p[0] + .1, p[1] - .05, p[2] + .15)),
-        "matrix_rotation": relation("transform_rotate", lambda p: (1. - p[1], p[0], p[2])),
+        # ob_tfm describes the coordinate object's object-to-world placement.
+        # TextureCoordinateNode's SVM and OSL compilers both invert it, then
+        # sample world-space P in that object's coordinates. With C=.2*P+.5,
+        # inverse translation subtracts .2*T and inverse Rz90 maps (R,G)->(G,1-R).
+        "matrix_translation": relation("transform_translate", lambda p: (p[0] - .1, p[1] + .05, p[2] - .15)),
+        "matrix_rotation": relation("transform_rotate", lambda p: (p[1], 1. - p[0], p[2])),
         "matrix_disabled": relation("transform_disabled", lambda p: p),
         "spatial_coordinate_control": images["transform_identity"].stats()["StdDev"][0] > .05 and
                                       images["transform_identity"].stats()["StdDev"][1] > .05,

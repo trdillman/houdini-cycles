@@ -80,8 +80,8 @@ def authored_record(case):
 def pixels(case, x, y):
     if case.startswith("transform_"):
         p = (.5 + .4 * (x / 63 - .5), .5 + .4 * (y / 63 - .5), .5)
-        if case == "transform_translate": p = (p[0] + .1, p[1] - .05, p[2] + .15)
-        elif case == "transform_rotate": p = (1. - p[1], p[0], p[2])
+        if case == "transform_translate": p = (p[0] - .1, p[1] + .05, p[2] - .15)
+        elif case == "transform_rotate": p = (p[1], 1. - p[0], p[2])
     elif case.startswith("mask_"):
         p = (1.,) * 3 if case == "mask_zero" else (0.,) * 3
     elif case.startswith("udim_"):
@@ -148,6 +148,25 @@ def test_classic_consumer_recomputes_all_seventeen_images(tmp_path):
     data = packet(tmp_path)
     assert gate.receipt_errors(data, LIBRARY_SHA) == []
     assert gate.artifact_errors(data, tmp_path) == []
+
+
+@pytest.mark.parametrize("case", ["transform_translate", "transform_rotate"])
+def test_matrix_sampling_rejects_forward_object_to_world_transform(tmp_path, case):
+    data = packet(tmp_path)
+    path = tmp_path / case / "image.exr"
+
+    def forward(x, y):
+        r, g, b, alpha = pixels("transform_identity", x, y)
+        if case == "transform_translate":
+            return r + .1, g - .05, b + .15, alpha
+        return 1. - g, r, b, alpha
+
+    write_exr(path, 64, 64, forward, 2)
+    rewrite_record(data, tmp_path, case, lambda record: record.update(image_sha256=sha(path)))
+    images = {name: read_exr(tmp_path / name / "image.exr", layer="Combined") for name in gate.CASES}
+    key = "matrix_translation" if case == "transform_translate" else "matrix_rotation"
+    assert gate.pixel_checks(images)[key] is False
+    assert gate.artifact_errors(data, tmp_path)
 
 
 @pytest.mark.parametrize("mutation", ["flat", "middle", "alpha", "udim", "matrix", "mask_bits", "source", "device", "module", "catalog", "hda", "crash",

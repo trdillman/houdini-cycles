@@ -34,6 +34,27 @@ There are seventeen render cases and ten independent pixel checks:
 | UINT trace mask | zero, hexadecimal full range, decimal full range | Global raycast hits; nonempty trace-set queries miss without members; parsed values remain exact |
 | Coordinate transform | identity, translation, rotation, disabled | Row-major affine translation/rotation affect actual position shading; disabling restores object coordinates |
 
+The coordinate node's `ob_tfm` is the coordinate object's **object-to-world**
+placement, authored as a Houdini row-major matrix with translation in its last
+row. Both `TextureCoordinateNode::compile(SVMCompiler&)` and
+`TextureCoordinateNode::compile(OSLCompiler&)` in the native engine's
+`src/scene/shader_nodes.cpp` invert this matrix. The SVM
+`svm_node_tex_coord_eval` implementation in `src/kernel/svm/tex_coord.h` applies
+the compiled inverse to the world-space shading position. Moving a coordinate
+object therefore moves its coordinate origin; it subtracts that translation
+from sampled positions. The frontend transpose preserves the authored matrix
+and does not perform this sampling inversion itself.
+
+The witness emits `C = 0.2 * P + 0.5`. The authored translation
+`(0.5, -0.25, 0.75)` must change color by `(-0.1, +0.05, -0.15)`.
+The authored positive 90-degree Z rotation must map color `(R,G,B)` to
+`(G,1-R,B)`. The consumer checks all interior pixels with its existing `0.004`
+absolute tolerance. Separate negative controls reject the opposite, forward
+transform relationships. The native transform test also inspects the actual
+SVM compiler's packed transform for identity, translation, rotation and their
+composition. With `use_transform` disabled, the compiler selects ordinary
+object coordinates and the rendered image must match the identity control.
+
 The native trace implementation provides 31 physical membership bits and reserves
 the high bit. Image hit/miss cannot prove preservation of that reserved bit, so
 the UINT cases additionally require `HDCYCLES_CLASSIC_SOCKET` diagnostics emitted

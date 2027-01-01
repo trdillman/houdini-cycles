@@ -6,9 +6,18 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/transform.h"
+#include "device/device.h"
+#include "scene/scene.h"
+#include "scene/shader.h"
+#include "scene/svm.h"
+#include "kernel/svm/node_types.h"
+#include "util/profiling.h"
+#include "util/progress.h"
+#include "util/stats.h"
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/js/json.h>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -24,6 +33,50 @@ void RequirePoint(float3 actual, float3 expected)
   if (std::abs(actual.x - expected.x) > 1e-6f || std::abs(actual.y - expected.y) > 1e-6f ||
       std::abs(actual.z - expected.z) > 1e-6f) {
     throw std::runtime_error("Native texture-coordinate transform changed matrix convention");
+  }
+}
+
+void CheckCompiledObjectCoordinates(Scene &scene, const Transform &authored, float3 expected)
+{
+  for (const bool enabled : {true, false}) {
+    auto graph = make_unique<ShaderGraph>();
+    auto *coordinates = graph->create_node<TextureCoordinateNode>();
+    coordinates->set_ob_tfm(authored);
+    coordinates->set_use_transform(enabled);
+    auto *emission = graph->create_node<EmissionNode>();
+    graph->connect(coordinates->output("Object"), emission->input("Color"));
+    graph->connect(emission->output("Emission"), graph->output()->input("Surface"));
+    graph->finalize(&scene);
+    auto *shader = scene.create_node<Shader>();
+    shader->set_graph(std::move(graph));
+    shader->reference();
+    shader->tag_update(&scene);
+    Progress progress;
+    SVMCompiler compiler(&scene, progress);
+    array<int> bytecode;
+    compiler.compile(shader, bytecode, 0);
+    if (progress.get_error()) throw std::runtime_error(progress.get_error_message());
+    size_t matches = 0;
+    for (size_t offset = 0; offset + 1 + sizeof(SVMNodeTexCoord) / sizeof(int) <= bytecode.size(); ++offset) {
+      if (bytecode[offset] != NODE_TEX_COORD) continue;
+      SVMNodeTexCoord instruction;
+      std::memcpy(&instruction, bytecode.data() + offset + 1, sizeof(instruction));
+      if (instruction.texco_type != (enabled ? NODE_TEXCO_OBJECT_WITH_TRANSFORM : NODE_TEXCO_OBJECT)) continue;
+      ++matches;
+      if (enabled) {
+        const size_t payload = offset + 1 + sizeof(instruction) / sizeof(int);
+        if (payload + sizeof(PackedTransform) / sizeof(int) > bytecode.size()) {
+          throw std::runtime_error("Compiled object coordinate matrix is truncated");
+        }
+        PackedTransform packed;
+        std::memcpy(&packed, bytecode.data() + payload, sizeof(packed));
+        const Transform inverse = make_transform(packed);
+        // This checks the actual compiler payload against explicit analytic
+        // world-to-object points, rather than calling transform_inverse here.
+        RequirePoint(transform_point(&inverse, make_float3(2, 1, -1)), expected);
+      }
+    }
+    if (matches != 1) throw std::runtime_error("SVM did not compile exactly one expected object coordinate instruction");
   }
 }
 }
@@ -54,6 +107,17 @@ int main()
     const TransformSnapshot cases[] = {TransformSnapshot::identity(), translated, rotated, combined};
     const float3 expected[] = {make_float3(2, 1, -1), make_float3(5, 5, 4),
                               make_float3(-1, 2, -1), make_float3(2, 6, 4)};
+    const float3 inverse_expected[] = {make_float3(2, 1, -1), make_float3(-1, -3, -6),
+                                      make_float3(1, -2, -1), make_float3(-3, 1, -6)};
+    Stats statistics;
+    Profiler profiler;
+    const auto devices = Device::available_devices(DEVICE_MASK_CPU);
+    if (devices.empty()) throw std::runtime_error("Native coordinate compiler requires a CPU device");
+    auto device = Device::create(devices.front(), statistics, profiler, true);
+    if (!device || device->info.type != DEVICE_CPU) throw std::runtime_error("Coordinate compiler selected a non-CPU device");
+    SceneParams parameters;
+    parameters.shadingsystem = SHADINGSYSTEM_SVM;
+    Scene scene(parameters, device.get());
     for (size_t index = 0; index < 4; ++index) {
       MaterialSnapshot source;
       source.graph.emplace();
@@ -79,6 +143,8 @@ int main()
       if (!TrySetNodeValue(hydra, socket, VtValue(matrix), &diagnostic)) throw std::runtime_error(diagnostic);
       const auto &usd = hydra->get_transform(socket);
       RequirePoint(transform_point(&usd, make_float3(2, 1, -1)), expected[index]);
+      CheckCompiledObjectCoordinates(scene, native, inverse_expected[index]);
+      CheckCompiledObjectCoordinates(scene, usd, inverse_expected[index]);
     }
     auto invalid = combined;
     invalid.matrix[12] = std::numeric_limits<float>::quiet_NaN();
@@ -86,7 +152,7 @@ int main()
     try { (void)make_catalog_material_input(catalog, "ob_tfm", invalid); }
     catch (const std::invalid_argument &) { rejected = true; }
     if (!rejected) throw std::runtime_error("Nonfinite transform was accepted");
-    std::cout << "Actual classic/Hydra texture-coordinate identity, translation, rotation and composition passed\n";
+    std::cout << "Actual classic/Hydra matrix storage and compiled SVM inverse coordinate sampling passed\n";
     return 0;
   }
   catch (const std::exception &error) {
