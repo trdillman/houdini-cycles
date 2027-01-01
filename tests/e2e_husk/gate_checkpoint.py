@@ -19,6 +19,16 @@ sys.path.insert(0, str(ROOT / "tests" / "harness"))
 from runtime_command import run_logged_command
 
 
+def verify_rejected_resume(process, log: str) -> None:
+    """A crash, launch failure, timeout or rc=0 black image is not rejection proof."""
+    expected = ("HDCYCLES_RENDER_ERROR status=1 message=Checkpoint restore failed: "
+                "Checkpoint belongs to a different scene, build, or film layout")
+    if process.timed_out or process.cleanup["errors"] or process.returncode != 1 or expected not in log:
+        raise RuntimeError("Incompatible checkpoint did not report its specific native error with exit status 1")
+    if "HDCYCLES_CHECKPOINT resumed samples=" in log:
+        raise RuntimeError("Incompatible checkpoint was restored before reporting rejection")
+
+
 def scene(adaptive: bool) -> str:
     return '''#usda 1.0
 (
@@ -95,6 +105,7 @@ def main() -> int:
 
         def run(source: Path, checkpoint: Path, name: str, *, resume=False, limit=0, expect=True):
             image = out / (name + ".exr")
+            checkpoint_before = hashlib.sha256(checkpoint.read_bytes()).hexdigest() if not expect else None
             command = [str(args.hython), str(launcher), str(source), "--settings", "/Render/Settings",
                        "--checkpoint", str(checkpoint), "--husk", str(args.husk), "--interval", "0",
                        "--time-limit", str(limit), "--output", str(image)]
@@ -102,15 +113,24 @@ def main() -> int:
                 command.append("--resume")
             process = run_logged_command(command, out / (name + ".log"), env=env, timeout=240)
             log = Path(process.log_path).read_text(encoding="utf-8", errors="replace")
-            failed = process.timed_out or process.returncode != 0 or bool(process.cleanup["errors"]) or "Cycles checkpoint:" in log
-            receipt["runs"].append({**process.receipt(), "name": name,
-                                    "expected_success": expect, "failed": failed})
+            failed = (process.timed_out or process.returncode != 0 or bool(process.cleanup["errors"]) or
+                      "Cycles checkpoint:" in log or "HDCYCLES_RENDER_ERROR" in log or
+                      "Checkpoint restore failed:" in log)
+            record = {**process.receipt(), "name": name, "expected_success": expect, "failed": failed}
+            if not expect:
+                checkpoint_after = hashlib.sha256(checkpoint.read_bytes()).hexdigest() if checkpoint.is_file() else None
+                record.update(checkpoint_sha256_before=checkpoint_before, checkpoint_sha256_after=checkpoint_after,
+                              checkpoint_unchanged=checkpoint_before == checkpoint_after, rejection_verified=False)
+            receipt["runs"].append(record)
             if process.timed_out or process.cleanup["errors"]:
                 raise RuntimeError(name + " timed out or failed cleanup; inspect " + process.log_path)
             if expect and (failed or not image.is_file()):
                 raise RuntimeError(name + " did not render successfully")
-            if not expect and not failed:
-                raise RuntimeError(name + " accepted an incompatible checkpoint")
+            if not expect:
+                verify_rejected_resume(process, log)
+                if not record["checkpoint_unchanged"]:
+                    raise RuntimeError("Rejected resume modified the existing checkpoint")
+                record["rejection_verified"] = True
             return image, log
 
         for adaptive in (False, True):
@@ -127,12 +147,18 @@ def main() -> int:
             resumed, resume_log = run(source, film, prefix + "_resumed", resume=True)
             if "HDCYCLES_CHECKPOINT resumed samples=" not in resume_log:
                 raise RuntimeError(prefix + " restarted instead of restoring raw film")
-            reference, _ = run(source, out / (prefix + "_reference.film"), prefix + "_reference")
+            reference_film = out / (prefix + "_reference.film")
+            reference, _ = run(source, reference_film, prefix + "_reference")
             difference = metrics.oiio_diff_metrics(resumed, reference)
-            receipt[prefix] = {"partial_samples": int(saves[-1]), "difference": difference}
+            previous = hashlib.sha256(film.read_bytes()).hexdigest()
+            reference_hash = hashlib.sha256(reference_film.read_bytes()).hexdigest()
+            receipt[prefix] = {"partial_samples": int(saves[-1]), "difference": difference,
+                               "resumed_film_sha256": previous, "reference_film_sha256": reference_hash,
+                               "raw_film_identical": previous == reference_hash}
+            if previous != reference_hash:
+                raise RuntimeError(prefix + " resumed raw accumulation differs from uninterrupted rendering")
             if not difference["rms_reported"] or difference["rms_error"] > 1e-5:
                 raise RuntimeError(prefix + " resumed image differs from uninterrupted rendering")
-            previous = hashlib.sha256(film.read_bytes()).hexdigest()
             changed = out / (prefix + "_changed.usda")
             changed.write_text(scene(adaptive).replace("double radius = 1", "double radius = 0.5"),
                                encoding="utf-8")

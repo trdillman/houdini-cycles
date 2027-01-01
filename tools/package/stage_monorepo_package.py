@@ -41,6 +41,14 @@ def copy_file(source: Path, target: Path) -> None:
     shutil.copy2(source, target)
 
 
+def reject_ngx_runtime(paths) -> None:
+    """Public packages use the installed driver; SDK/NGX binaries are not approved."""
+    for path in paths:
+        name = path.name.lower()
+        if "nvngx" in name or name.startswith("libnvidia-ngx"):
+            raise ProvenanceError(f"NGX runtime redistribution is not approved for this package: {path}")
+
+
 def cmake_paths(build_dir: Path) -> dict[str, Path]:
     paths = {}
     for line in (build_dir / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
@@ -83,6 +91,7 @@ def stage_runtime(
     patterns = {"windows": ("*.dll",), "linux": ("*.so", "*.so.*"),
                 "macos": ("*.dylib",)}[platform]
     runtime_libraries = sorted({path for pattern in patterns for path in runtime_bin_source.glob(pattern)})
+    reject_ngx_runtime(runtime_libraries)
     if not runtime_libraries:
         raise ProvenanceError(f"Runtime dependency directory contains no {platform} shared libraries: {runtime_bin_source}")
     for library in runtime_libraries:
@@ -228,7 +237,9 @@ def stage(
                 if source.is_file():
                     copy_file(source, payload / "cycles/licenses" / source.relative_to(repo_root / "docs/licenses"))
 
-        files = {relative: file_identity(path) for relative, path in staged_paths(payload).items()}
+        payload_files = staged_paths(payload)
+        reject_ngx_runtime(payload_files.values())
+        files = {relative: file_identity(path) for relative, path in payload_files.items()}
         manifest = {
             "schema_version": SCHEMA_VERSION,
             "build": build,

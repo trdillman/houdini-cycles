@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise rejection proof rules without launching Houdini or any renderer."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/e2e_husk"))
+spec = importlib.util.spec_from_file_location("checkpoint_gate_review", ROOT / "tests/e2e_husk/gate_checkpoint.py")
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+REJECTION = ("HDCYCLES_RENDER_ERROR status=1 message=Checkpoint restore failed: "
+             "Checkpoint belongs to a different scene, build, or film layout\n")
+
+
+@pytest.mark.parametrize(("code", "log", "timeout", "errors", "valid"), [
+    (1, REJECTION, False, [], True),
+    (0, REJECTION, False, [], False),  # Historical zero-exit black EXR regression.
+    (1, "unrelated dependency failed", False, [], False),
+    (-11, REJECTION, False, [], False),
+    (3221225477, REJECTION, False, [], False),
+    (1, REJECTION, True, [], False),
+    (1, REJECTION, False, ["owned child did not exit"], False),
+    (1, REJECTION + "HDCYCLES_CHECKPOINT resumed samples=512", False, [], False),
+])
+def test_only_specific_clean_native_rejection_is_proof(code, log, timeout, errors, valid):
+    process = SimpleNamespace(returncode=code, timed_out=timeout, cleanup={"errors": errors})
+    if valid:
+        gate.verify_rejected_resume(process, log)
+    else:
+        with pytest.raises(RuntimeError):
+            gate.verify_rejected_resume(process, log)
+
+
+@pytest.mark.parametrize("failure", [None, "raw_mismatch", "zero_exit", "changed_film"])
+def test_gate_requires_raw_identity_and_rejection_without_overwrite(tmp_path, monkeypatch, failure):
+    monkeypatch.setattr(gate, "verify_staged_package", lambda *args: ({"build": {}}, None, b"{}"))
+    monkeypatch.setattr(gate.metrics, "make_env", lambda *args, device: {"CYCLES_DEVICE": device})
+    monkeypatch.setattr(gate.metrics, "oiio_diff_metrics", lambda *args: {"rms_reported": True, "rms_error": 0})
+
+    def run(command, log_path, **kwargs):
+        assert kwargs["env"]["CYCLES_DEVICE"] == "CPU"
+        film = Path(command[command.index("--checkpoint") + 1])
+        image = Path(command[command.index("--output") + 1])
+        name = Path(log_path).stem
+        code = 0
+        log = ""
+        if name.endswith("partial"):
+            film.write_bytes(b"partial accumulation")
+            log = "HDCYCLES_CHECKPOINT saved samples=1"
+        elif name.endswith("wrong_scene"):
+            log = REJECTION
+            code = 0 if failure == "zero_exit" else 1
+            if failure == "changed_film":
+                film.write_bytes(b"overwritten rejected film")
+        else:
+            film.write_bytes(b"different accumulation" if failure == "raw_mismatch" and name.endswith("reference")
+                             else b"identical full accumulation")
+            if name.endswith("resumed"):
+                log = "HDCYCLES_CHECKPOINT resumed samples=1"
+        Path(log_path).write_text(log, encoding="utf-8")
+        image.write_bytes(b"native image is not needed for this host regression")
+        process = SimpleNamespace(returncode=code, timed_out=False, cleanup={"errors": []}, log_path=str(log_path))
+        process.receipt = lambda: {"returncode": code, "timed_out": False, "log_path": str(log_path)}
+        return process
+
+    monkeypatch.setattr(gate, "run_logged_command", run)
+    monkeypatch.setattr(sys, "argv", ["gate_checkpoint", "--package-dir", str(tmp_path), "--out-dir", str(tmp_path),
+                                    "--hython", sys.executable, "--husk", sys.executable, "--oiiotool", sys.executable])
+    assert gate.main() == (1 if failure else 0)
+    receipt = json.loads((tmp_path / "gate_checkpoint.json").read_text())
+    assert receipt["status"] == ("fail" if failure else "pass")
+    if failure == "raw_mismatch":
+        assert not receipt["uniform"]["raw_film_identical"]
+    elif failure is None:
+        assert receipt["uniform"]["raw_film_identical"] and receipt["adaptive"]["raw_film_identical"]
+        negatives = [run for run in receipt["runs"] if not run["expected_success"]]
+        assert len(negatives) == 2
+        assert all(run["rejection_verified"] and run["checkpoint_unchanged"] and
+                   run["checkpoint_sha256_before"] == run["checkpoint_sha256_after"] for run in negatives)
+    elif failure == "changed_film":
+        assert receipt["runs"][-1]["checkpoint_unchanged"] is False
+        assert receipt["runs"][-1]["rejection_verified"] is False
