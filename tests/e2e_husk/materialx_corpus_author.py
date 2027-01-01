@@ -76,7 +76,12 @@ def resolve_source(port, seen=None):
         return resolve_source(output, seen)
     node = port.getConnectedNode()
     if node is not None:
-        return node, port.getOutputString() or "out", None
+        selected = port.getOutputString()
+        if not selected:
+            definition = node.getNodeDef()
+            outputs = definition.getActiveOutputs() if definition is not None else []
+            selected = outputs[0].getName() if len(outputs) == 1 else "out"
+        return node, selected, None
     if port.getInterfaceName():
         parent = port.getParent()
         graph = parent if isinstance(parent, mx.NodeGraph) else parent.getParent()
@@ -125,7 +130,74 @@ def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = 
         matched[source["logical_path"]] = candidates[0]["path"]
     if not matched:
         raise RuntimeError("The selected original renderable has no verified source computation")
-    return dict(contract, authored_paths=matched, verified=True)
+    actual_edges = actual.get("expected_edges", [])
+    for edge in contract["edges"]:
+        if edge["from"] not in matched or edge["to"] not in matched:
+            continue
+        choices = [candidate for candidate in actual_edges if candidate["from"] == matched[edge["from"]] and
+                   candidate["to"] == matched[edge["to"]] and candidate["input"] == edge["input"]]
+        if len(choices) != 1:
+            raise RuntimeError("Original source dependency was lost or rewired: " + json.dumps(edge))
+        if choices[0]["output"] != edge["output"] and not (edge["output"] == "out" and choices[0]["output"] in ("surface", "displacement")):
+            raise RuntimeError("Original source output selection changed: " + json.dumps(edge))
+    return dict(contract, authored_paths=matched, verified=True, edges_verified=True)
+
+
+def normalize_document(content, material_name: str, library):
+    """Resolve scope/interface edges into one real MaterialX document graph.
+
+    UsdMtlx 25.05 can silently drop a cross-nodegraph edge feeding an adapter.
+    Cloning the selected upstream graph into a single scope removes that importer
+    ambiguity while retaining each original node, NodeDef, input and typed value.
+    """
+    content.setDataLibrary(library)
+    material = content.getNode(material_name)
+    if material is None:
+        raise RuntimeError("Selected material is absent before graph normalization")
+    output = mx.createDocument()
+    output.setDataLibrary(library)
+    for name in content.getAttributeNames():
+        output.setAttribute(name, content.getAttribute(name))
+    # Inline declaration metadata only. Implementations continue to come from
+    # the pinned libraries/custom paths; unused content graphs are not emitted.
+    for child in content.getChildren():
+        if child.getCategory() in ("nodedef", "typedef", "unitdef", "unittypedef", "targetdef", "geompropdef"):
+            cloned = output.addChildOfCategory(child.getCategory(), child.getName())
+            cloned.copyContentFrom(child)
+            cloned.setSourceUri("")
+    mapping, nodes, visiting = {}, {}, set()
+    def clone(node, *, terminal=False):
+        path = node.getNamePath()
+        if path in visiting:
+            raise RuntimeError("Cyclic original graph: " + path)
+        if path in nodes:
+            return nodes[path]
+        visiting.add(path)
+        name = material_name if terminal else "source_" + hashlib.sha256(path.encode()).hexdigest()[:20]
+        target = output.addNode(node.getCategory(), name, node.getType())
+        target.copyContentFrom(node)
+        target.setSourceUri("")
+        definition = node.getNodeDef()
+        if definition is not None:
+            target.setNodeDefString(definition.getName())
+        nodes[path], mapping[path] = target, name
+        for original in node.getInputs():
+            port = target.getInput(original.getName())
+            source, source_output, literal = resolve_source(original)
+            if literal is not None and literal is not original:
+                port.copyContentFrom(literal)
+            for attribute in ("nodename", "nodegraph", "output", "interfacename"):
+                port.removeAttribute(attribute)
+            if source is not None:
+                port.removeAttribute("value")
+                port.setConnectedNode(clone(source))
+                if source.getType() == "multioutput" or source_output != "out":
+                    port.setOutputString(source_output)
+            port.setSourceUri("")
+        visiting.remove(path)
+        return target
+    clone(material, terminal=True)
+    return output, mapping
 
 
 def attach_material(doc, element) -> str:
@@ -297,8 +369,22 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
         source = material.ComputeSurfaceSource("")
     if not source or not source[0]:
         raise RuntimeError("Imported MaterialX material has no connected native surface")
-    expected, visited = [], set()
+    expected, visited, expected_edges = [], set(), []
     registry = Sdr.Registry()
+    def shader_sources(attribute, seen=None):
+        seen = set() if seen is None else seen
+        key = str(attribute.GetPath())
+        if key in seen:
+            raise RuntimeError("Cyclic USD input connection: " + key)
+        seen.add(key)
+        if attribute.GetName().startswith("outputs:") and attribute.GetPrim().IsA(UsdShade.Shader):
+            return [(str(attribute.GetPrimPath()), attribute.GetBaseName())]
+        result = []
+        for path in attribute.GetConnections():
+            source_attr = reopened.GetAttributeAtPath(path)
+            if source_attr:
+                result.extend(shader_sources(source_attr, seen.copy()))
+        return result
     def visit(prim) -> None:
         if str(prim.GetPath()) in visited:
             return
@@ -312,6 +398,10 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
                                  "sdr_found": bool(node),
                                  "sdr_source_uri": str(node.GetResolvedDefinitionURI()) if node else ""})
         for attr in prim.GetAttributes():
+            if shader and attr.GetName().startswith("inputs:"):
+                for path, output in shader_sources(attr):
+                    expected_edges.append({"from": path, "output": output,
+                                           "to": str(prim.GetPath()), "input": attr.GetBaseName()})
             for connection in attr.GetConnections():
                 target = reopened.GetPrimAtPath(connection.GetPrimPath())
                 if target:
@@ -323,9 +413,41 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
     if not expected:
         raise RuntimeError("Native USD conversion produced no reachable authored shader nodes")
     return {"scene": str(output), "scene_sha256": digest(output),
-            "usd_material_path": str(material_path), "expected_nodes": expected,
+            "usd_material_path": str(material_path), "expected_nodes": expected, "expected_edges": expected_edges,
             "geometry": "resources/Geometry/sphere.obj",
             "environment": "resources/Lights/san_giuseppe_bridge.hdr"}
+
+
+def author_selected_document(content, element_path: str, source: Path, directory: Path,
+                             root: Path, library) -> dict:
+    """Author one selected, possibly edited source document for native diagnosis.
+
+    This returns authoring evidence, never a renderer qualification verdict.
+    The complete corpus producer independently enforces its entire locked matrix.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    content.setDataLibrary(library)
+    paths = mx.FileSearchPath(str(source.parent))
+    paths.append(str(root))
+    paths.append(str(root / "resources"))
+    for child in content.traverseTree():
+        uri = child.getSourceUri()
+        if uri and not Path(uri).is_absolute():
+            child.setSourceUri((source.parent / uri).resolve().as_posix())
+    mx.flattenFilenames(content, paths)
+    selected = content.getDescendant(element_path)
+    if selected is None:
+        raise RuntimeError("Selected source identity is absent: " + element_path)
+    contract = source_contract(selected)
+    material_name = attach_material(content, selected)
+    normalized, mapping = normalize_document(content, material_name, library)
+    native = directory / "graph.mtlx"
+    mx.writeToXmlFile(normalized, str(native))
+    result = scene_from_material(native, material_name, directory / "scene.usda", root)
+    result["source_contract"] = verify_source_contract(contract, result, mapping)
+    result["mtlx_sha256"] = digest(native)
+    result["normalization"] = "resolved_single_document_graph"
+    return result
 
 
 def main() -> int:
@@ -402,7 +524,6 @@ def main() -> int:
                     item["error"] = "Not attempted after first authoring failure: " + halted_reason
                     continue
                 try:
-                    contract = source_contract(element)
                     directory = out / hashlib.sha256(identifier.encode()).hexdigest()[:20]
                     directory.mkdir(exist_ok=True)
                     copy = mx.createDocument()
@@ -411,23 +532,7 @@ def main() -> int:
                     # document XIncludes; preserve the actual content document
                     # and its own custom definitions instead.
                     mx.readFromXmlFile(copy, str(source), search)
-                    for child in copy.traverseTree():
-                        uri = child.getSourceUri()
-                        if uri and not Path(uri).is_absolute():
-                            child.setSourceUri((source.parent / uri).resolve().as_posix())
-                    selected = copy.getDescendant(element.getNamePath())
-                    material_name = attach_material(copy, selected)
-                    # Resolve from the original source directory before moving
-                    # the document. Relative texture paths must not follow out/.
-                    paths = mx.FileSearchPath(str(source.parent))
-                    paths.append(str(root))
-                    paths.append(str(root / "resources"))
-                    mx.flattenFilenames(copy, paths)
-                    native = directory / "graph.mtlx"
-                    mx.writeToXmlFile(copy, str(native))
-                    item.update(scene_from_material(native, material_name, directory / "scene.usda", root))
-                    item["source_contract"] = verify_source_contract(contract, item)
-                    item["mtlx_sha256"] = digest(native)
+                    item.update(author_selected_document(copy, element.getNamePath(), source, directory, root, library))
                     item["status"] = "pass"
                 except Exception as error:
                     item["error"] = str(error)
