@@ -14,14 +14,15 @@ import math
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 from gate2_causal_ablations import make_env
 from gate_temporal_denoise import mean_square, rgb_pixels
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
+sys.path.insert(0, str(ROOT / "tests/harness"))
 from package_provenance import verify_staged_package  # noqa: E402
+from runtime_command import run_logged_command  # noqa: E402
 
 
 def main() -> int:
@@ -48,11 +49,13 @@ def main() -> int:
         manifest, _, encoded = verify_staged_package(ROOT, args.package_dir)
         receipt.update(build=manifest["build"], package_manifest_sha256=hashlib.sha256(encoded).hexdigest())
         fixtures = out / "fixtures"
-        prepared = subprocess.run([str(args.hython), str(ROOT / "tests/e2e_husk/houdini_shader_fixtures.py"),
-                                  "--out-dir", str(fixtures), "--samples", str(args.samples)],
-                                 capture_output=True, text=True, timeout=120)
-        (out / "prepare.log").write_text(prepared.stdout + prepared.stderr, encoding="utf-8")
-        if prepared.returncode:
+        prepare_env = make_env(args.package_dir, out / "author", device="CPU")
+        prepare_env.update(TEMP=str(out), TMP=str(out))
+        prepared = run_logged_command([str(args.hython), str(ROOT / "tests/e2e_husk/houdini_shader_fixtures.py"),
+                                      "--out-dir", str(fixtures), "--samples", str(args.samples)],
+                                     out / "prepare.log", env=prepare_env, timeout=120)
+        receipt["prepare"] = prepared.receipt()
+        if prepared.timed_out or prepared.returncode:
             raise RuntimeError("Houdini shader fixture authoring or save/reopen failed")
         cases = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
         backends = list(dict.fromkeys(args.backend or ("SVM", "OSL")))
@@ -66,17 +69,14 @@ def main() -> int:
             images = {}
             for case in cases["cases"]:
                 image = target / (case["id"] + ".exr")
-                started = time.perf_counter()
-                result = subprocess.run([str(args.husk), "-R", "HdCyclesPlugin", "-s", "/Render/Settings",
-                                         "-o", str(image), case["path"]],
-                                        env=env, capture_output=True, text=True, timeout=args.timeout_seconds)
-                log = result.stdout + "\n" + result.stderr
-                (target / (case["id"] + ".log")).write_text(log, encoding="utf-8")
-                record = {"id": case["id"], "backend": backend, "returncode": result.returncode,
-                          "elapsed_seconds": time.perf_counter() - started,
+                result = run_logged_command([str(args.husk), "-R", "HdCyclesPlugin", "-s", "/Render/Settings",
+                                             "-o", str(image), case["path"]], target / (case["id"] + ".log"),
+                                            env=env, timeout=args.timeout_seconds)
+                log = Path(result.log_path).read_text(encoding="utf-8", errors="replace")
+                record = {**result.receipt(), "id": case["id"], "backend": backend,
                           "fixture_sha256": hashlib.sha256(Path(case["path"]).read_bytes()).hexdigest()}
                 receipt["renders"].append(record)
-                if result.returncode or not image.is_file():
+                if result.timed_out or result.returncode or not image.is_file():
                     raise RuntimeError(case["id"] + ": packaged render failed")
                 if "HDCYCLES_ACTIVE_RENDER backend=CPU shading=" + backend not in log:
                     raise RuntimeError(case["id"] + ": actual requested CPU shading system was not constructed")
