@@ -15,7 +15,7 @@ import zipfile
 from platform_layout import normalize_platform, plugin_paths
 from graph_error_qualification import artifact_errors as graph_artifact_errors, material_errors_valid, recovery_valid
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors, receipt_valid as catalog_receipt_valid
-from materialx_adapter_qualification import artifact_errors as adapter_artifact_errors, receipt_errors as adapter_receipt_errors, lock_errors as adapter_source_errors
+from materialx_adapter_qualification import artifact_errors as adapter_artifact_errors, receipt_errors as adapter_receipt_errors, lock_errors as adapter_source_errors, library_lock_errors as adapter_library_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -636,11 +636,20 @@ def materialx_adapter_lock_errors(data: dict, head: str) -> list[str]:
     observed = data["corpus"]
     projection = lambda entries: [{key: item[key] for key in ("path", "git_blob_sha1", "bytes")} for item in entries]
     errors = adapter_source_errors(data, selected, documents, scopes, scope_sha)
+    errors += adapter_library_errors(data, source_materialx_library_lock(head))
     if (any(observed.get(key) != official.get(key) for key in ("repository", "revision", "materialx_version", "tree_sha256")) or
             projection(observed["assets"]) != projection(official["assets"]) or
             not all(re.fullmatch(r"[0-9a-fA-F]{64}", item["sha256"]) for item in observed["assets"])):
         errors.append("adapter source corpus bytes differ from the complete independent official asset lock")
     return errors
+
+
+def source_materialx_library_lock(head: str) -> dict:
+    relative = "tests/fixtures/materialx/library_declarations_1_39_3.json"
+    process = subprocess.run(["git", "-C", str(SOURCE_ROOT), "show", head + ":" + relative], capture_output=True, check=False)
+    if process.returncode:
+        raise ValueError("source commit lacks the mandatory official standard-library declaration lock")
+    return json.loads(process.stdout)
 
 
 def materialx_adapter_budget(head: str, backend: str) -> int:
@@ -935,7 +944,7 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
             errors += materialx_lock_errors(raw_payload, head)
         if check["name"] == "mtlx_adapters":
             errors += materialx_adapter_lock_errors(raw_payload, head)
-            errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters")
+            errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters", source_materialx_library_lock(head))
         if check["name"] in {"native_material_errors", "graph_error_recovery"}:
             errors += graph_artifact_errors(check["name"], raw_payload, root / "evidence" / check["name"])
         if check["name"].startswith("splats"):

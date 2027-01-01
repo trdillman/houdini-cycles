@@ -291,6 +291,11 @@ def payloads(platform, backend, plugins):
                 command.update(device_requested=backend, active_render=[[backend, "SVM"]])
                 command["log_path"] = command["log_path"].replace("/" + base + "/", "/" + name + "/")
             values[name] = data
+    corpus = values["mtlx_corpus"]["corpus"]
+    corpus["assets"].append(adapter_fixtures.library_asset_fixture()[1])
+    corpus["assets"].sort(key=lambda item: item["path"])
+    descriptors = [{key: item[key] for key in ("path", "git_blob_sha1", "bytes")} for item in corpus["assets"]]
+    corpus["tree_sha256"] = hashlib.sha256(json.dumps(descriptors, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     values["mtlx_adapters"] = adapter_fixtures.example(backend)[0]
     values["mtlx_adapters"].update(renderer_sha256=plugins, corpus=deepcopy(values["mtlx_corpus"]["corpus"]))
     return values
@@ -306,6 +311,7 @@ def synthetic_source_corpus_locks(monkeypatch):
     monkeypatch.setattr(q, "source_materialx_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(data["inventory"])))
     _, selected, documents, scopes = adapter_fixtures.example()
     monkeypatch.setattr(q, "source_adapter_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(selected), deepcopy(documents), deepcopy(scopes), "f" * 64))
+    monkeypatch.setattr(q, "source_materialx_library_lock", lambda head: adapter_fixtures.library_lock_fixture(data["corpus"]))
 
 
 @pytest.mark.parametrize("platform,backend", [("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])

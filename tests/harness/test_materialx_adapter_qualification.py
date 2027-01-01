@@ -2,6 +2,7 @@
 """Synthetic controls for complete original-operand native adapter receipts."""
 from copy import deepcopy
 import hashlib
+import json
 import importlib.util
 from pathlib import Path
 import sys
@@ -14,21 +15,45 @@ sys.path.insert(0, str(ROOT / "tools/package"))
 import materialx_adapter_qualification as adapter
 
 
-def synthetic_exr(values):
-    """An explicit 1x1 FLOAT RGBA scanline EXR for pure decoder controls."""
+def library_asset_fixture():
+    content = b'<materialx><nodedef name="ND_original" type="color3"/></materialx>'
+    return content, {"path": "libraries/synthetic.mtlx", "bytes": len(content), "sha256": hashlib.sha256(content).hexdigest(),
+                     "git_blob_sha1": hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()}
+
+
+def library_lock_fixture(corpus):
+    _, asset = library_asset_fixture()
+    declarations = [{"category": "nodedef", "name": "ND_original", "node_def": "", "target": "",
+                     "source_asset": asset["path"], "semantic_sha256": "a" * 64}]
+    digest = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return {"identity_schema": "element_v1", "revision": corpus["revision"], "materialx_version": corpus["materialx_version"],
+            "corpus_tree_sha256": corpus["tree_sha256"], "assets": [asset], "declarations": declarations,
+            "assets_sha256": digest([asset]), "declarations_sha256": digest(declarations)}
+
+
+def original_xml(value):
+    return ('<materialx><ifgreater name="original"><input name="in1" value="' + value + '"/></ifgreater></materialx>').encode()
+
+
+def synthetic_exr(values, width=1, height=1):
+    """An explicit constant FLOAT RGBA scanline EXR for pure decoder controls."""
     def attribute(name, kind, value):
         return name.encode() + b"\0" + kind.encode() + b"\0" + struct.pack("<I", len(value)) + value
     channel_list = b"".join(name.encode() + b"\0" + struct.pack("<iB3xii", 2, 0, 1, 1) for name in ("R", "G", "B", "A")) + b"\0"
     header = struct.pack("<II", 20000630, 2) + attribute("channels", "chlist", channel_list)
-    header += attribute("compression", "compression", b"\0") + attribute("dataWindow", "box2i", struct.pack("<4i", 0, 0, 0, 0)) + b"\0"
-    return header + struct.pack("<Q", len(header) + 8) + struct.pack("<iI4f", 0, 16, *values)
+    header += attribute("compression", "compression", b"\0") + attribute("dataWindow", "box2i", struct.pack("<4i", 0, 0, width - 1, height - 1)) + b"\0"
+    chunk_size = 8 + width * 16
+    offsets = struct.pack("<" + "Q" * height, *(len(header) + height * 8 + row * chunk_size for row in range(height)))
+    pixels = b"".join(struct.pack("<" + "f" * width, *([value] * width)) for value in values)
+    return header + offsets + b"".join(struct.pack("<iI", row, len(pixels)) + pixels for row in range(height))
 
 
 def example(backend="OPTIX"):
     clean = {"returncode": 0, "timed_out": False, "cleanup": {"errors": []}, "log_path": "/synthetic/native.log"}
     identifier = "original.mtlx#matrix"
     selected = [{"id": identifier, "document": "original.mtlx", "element_path": "matrix", "type": "matrix33"}]
-    documents = {"original.mtlx": {"sha256": "a" * 64}}
+    original_sha = hashlib.sha256(original_xml(",".join(["1"] * 9))).hexdigest()
+    documents = {"original.mtlx": {"sha256": original_sha}}
     scope = {"original.mtlx": []}
     variants = {}
     for variant, value, sha in (("baseline", 1., "b"), ("ablation", .25, "c")):
@@ -38,11 +63,11 @@ def example(backend="OPTIX"):
             "independent_check": {"reachable_original_nodes": {"original": "/M/original"}, "selected_value": [value] * 9},
             "authoring_process_scope_verified": True,
             "asset_contract": {"verified": True},
-            "custom_library": {"declarations": [], "sha256": "d" * 64, "source_document_sha256": "a" * 64,
+            "custom_library": {"declarations": [], "sha256": "d" * 64, "source_document_sha256": original_sha,
                 "declarations_sha256": hashlib.sha256(b"[]").hexdigest(), "asset_contract": {"verified": True}},
             "authoring_scope": {"mode": "identical_empty_custom_scope_batch", "document": "original.mtlx", "source_pid": 42,
                 "scope_lock_sha256": "f" * 64, "declarations_sha256": hashlib.sha256(b"[]").hexdigest()}}}
-    source = {"id": identifier, "type": "matrix33", "source_sha256": "a" * 64, "selected_output": "matrix",
+    source = {"id": identifier, "type": "matrix33", "source_sha256": original_sha, "selected_output": "matrix",
         "perturbation": {"node": "original", "category": "ifgreater", "input": "in1", "before": ",".join(["1"] * 9),
                          "after": ",".join([".25"] * 9)}, "variants": variants}
     results = {}
@@ -120,19 +145,23 @@ def retained_fixture(directory, backend="OPTIX"):
         native = entry["native"]
         entry["document"] = str(base / (variant + ".mtlx"))
         value = case["source"]["perturbation"]["before" if variant == "baseline" else "after"]
-        entry["sha256"] = write(Path(entry["document"]), ('<materialx><ifgreater name="original"><input name="in1" value="' + value + '"/></ifgreater></materialx>').encode())
+        entry["sha256"] = write(Path(entry["document"]), original_xml(value))
         native["scene"] = str(base / variant / "scene.usda")
         native["scene_sha256"] = write(Path(native["scene"]), (variant + " USD").encode())
         native["custom_library"]["path"] = str(base / variant / "libraries/corpus_definitions.mtlx")
         native["custom_library"]["sha256"] = write(Path(native["custom_library"]["path"]), b"empty scope")
-        origin = str(base / "original_definitions.mtlx")
+        library_content, library_asset = library_asset_fixture()
+        origin = str(base / "official" / library_asset["path"])
         native["expected_nodes"] = [{"path": "/M/original", "identifier": "ND_original", "expected_definition": {
-            "name": "ND_original", "source_uri": origin, "semantic_sha256": "a" * 64, "document_sha256": "b" * 64}}]
+            "name": "ND_original", "source_uri": origin, "semantic_sha256": "a" * 64, "document_sha256": library_asset["sha256"]}}]
         native["expected_edges"] = []
         native["expected_terminals"] = [{"terminal": "surface", "node": "/M/original", "output": "out"}]
     original = directory / "authoring" / prefix / "original_source.mtlx"
     case["source"]["source_sha256"] = write(original, Path(case["source"]["variants"]["baseline"]["document"]).read_bytes())
     case["source"]["original_source_artifact"] = str(original)
+    library_path = directory / "authoring" / prefix / "definition_sources" / library_asset["path"]
+    write(library_path, library_content)
+    case["source"]["definition_source_artifacts"] = [dict(library_asset, source_asset=library_asset["path"], path=str(library_path))]
     for name, result in case["delegates"].items():
         for variant, run in result["runs"].items():
             native = case["source"]["variants"]["baseline" if variant == "repeat" else variant]["native"]
@@ -140,7 +169,7 @@ def retained_fixture(directory, backend="OPTIX"):
             actual = {"nodes": [{"material": "/M", "node": "/M/original", "identifier": "ND_original",
                 "phase": "translation", "evaluation": "eval", "representation": "native", "native_reachable": "1",
                 "resolved_identifier": "ND_original", "identity_schema": "element_v1", "definition_uri_hex": origin.encode().hex(),
-                "definition_sha256": "a" * 64, "definition_document_sha256": "b" * 64,
+                "definition_sha256": "a" * 64, "definition_document_sha256": library_asset["sha256"],
                 "implementation_kind": "native_builtin", "implementation": "none", "implementation_uri_hex": "none",
                 "implementation_sha256": "none", "implementation_document_sha256": "none"}], "edges": [],
                 "terminals": [dict(native["expected_terminals"][0], material="/M", phase="translation")]}
@@ -241,3 +270,29 @@ def test_wrong_perturbed_operation_cannot_qualify_with_only_its_own_causal_signa
     Path(result["signal"]["command"]["log_path"]).write_text("RMS error = " + str(signal))
     assert not adapter.receipt_errors(data, "OPTIX")
     assert any("independent Karma" in error for error in adapter.artifact_errors(data, tmp_path))
+
+
+def test_self_consistent_foreign_library_hashes_cannot_replace_source_owned_definitions(tmp_path):
+    data = retained_fixture(tmp_path)
+    data["corpus"] = {"revision": "1" * 40, "materialx_version": "1.39.3", "tree_sha256": "2" * 64,
+                      "assets": [library_asset_fixture()[1]]}
+    lock = library_lock_fixture(data["corpus"])
+    assert not adapter.library_lock_errors(data, lock)
+    assert not adapter.artifact_errors(data, tmp_path, lock)
+    node = data["cases"][0]["source"]["variants"]["baseline"]["native"]["expected_nodes"][0]
+    node["expected_definition"]["semantic_sha256"] = "e" * 64
+    assert adapter.library_lock_errors(data, lock)
+
+
+def test_rehashed_foreign_library_document_is_rejected_by_independent_git_bytes(tmp_path):
+    data = retained_fixture(tmp_path)
+    data["corpus"] = {"revision": "1" * 40, "materialx_version": "1.39.3", "tree_sha256": "2" * 64,
+                      "assets": [library_asset_fixture()[1]]}
+    lock = library_lock_fixture(data["corpus"])
+    entry = data["cases"][0]["source"]["definition_source_artifacts"][0]
+    path = Path(entry["path"])
+    path.write_bytes(b"foreign library with the same declared NodeDef name")
+    content = path.read_bytes()
+    entry.update(bytes=len(content), sha256=hashlib.sha256(content).hexdigest(),
+                 git_blob_sha1=hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest())
+    assert adapter.artifact_errors(data, tmp_path, lock)

@@ -168,14 +168,41 @@ def translation_checker():
     return namespace["verify_translation"]
 
 
-def artifact_errors(data, directory):
+def library_lock_errors(data, lock):
+    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    corpus = data["corpus"]
+    if (lock.get("identity_schema") != "element_v1" or lock.get("revision") != corpus["revision"] or
+            lock.get("materialx_version") != corpus["materialx_version"] or lock.get("corpus_tree_sha256") != corpus["tree_sha256"] or
+            hashlib.sha256(canonical(lock["assets"])).hexdigest() != lock["assets_sha256"] or
+            hashlib.sha256(canonical(lock["declarations"])).hexdigest() != lock["declarations_sha256"]):
+        return ["independent standard-library declaration lock is inconsistent"]
+    observed = {asset["path"]: asset for asset in corpus["assets"]}
+    assets = {asset["path"]: asset for asset in lock["assets"]}
+    if any(observed.get(path) != asset for path, asset in assets.items()):
+        return ["adapter actual official library assets differ from independently pinned bytes"]
+    errors = []
+    for case in data["cases"]:
+        for variant in case["source"]["variants"].values():
+            for node in variant["native"]["expected_nodes"]:
+                identities = [(node["expected_definition"], {"nodedef"})] + [(identity, {"nodegraph", "implementation"}) for identity in node.get("expected_implementations", [])]
+                for identity, categories in identities:
+                    matching = [declaration for declaration in lock["declarations"] if declaration["category"] in categories and
+                        declaration["name"] == identity["name"] and declaration["semantic_sha256"] == identity["semantic_sha256"] and
+                        normalized_path(identity["source_uri"]).endswith("/" + normalized_path(declaration["source_asset"])) and
+                        assets[declaration["source_asset"]]["sha256"] == identity["document_sha256"]]
+                    if len(matching) != 1 or node.get("custom_definition"):
+                        errors.append("adapter expected standard definition/implementation is not the independently locked official body: " + case["id"])
+    return errors
+
+
+def artifact_errors(data, directory, library_lock=None):
     try:
-        return _artifact_errors(data, directory)
+        return _artifact_errors(data, directory, library_lock)
     except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, ET.ParseError) as error:
         return ["adapter retained native artifact is malformed or missing: " + str(error)]
 
 
-def _artifact_errors(data, directory):
+def _artifact_errors(data, directory, library_lock):
     errors = []
     verify = translation_checker()
     def retained(recorded, expected):
@@ -187,6 +214,30 @@ def _artifact_errors(data, directory):
     for case in data["cases"]:
         source = case["source"]
         prefix = hashlib.sha256(case["id"].encode()).hexdigest()[:20]
+        if library_lock is not None:
+            assets = {asset["path"]: asset for asset in library_lock["assets"]}
+            required = set()
+            for variant in source["variants"].values():
+                for node in variant["native"]["expected_nodes"]:
+                    for identity in [node["expected_definition"]] + node.get("expected_implementations", []):
+                        matches = [path for path in assets if normalized_path(identity["source_uri"]).endswith("/" + normalized_path(path))]
+                        if len(matches) != 1:
+                            raise ValueError("resolved standard library identity has no unique official asset")
+                        required.add(matches[0])
+            retained_sources = source["definition_source_artifacts"]
+            if len(retained_sources) != len(required) or {entry["source_asset"] for entry in retained_sources} != required:
+                raise ValueError("retained official definition documents omit a resolved identity")
+            for entry in retained_sources:
+                path = directory / "authoring" / prefix / "definition_sources" / entry["source_asset"]
+                if not path.resolve().is_relative_to(directory.resolve()):
+                    raise ValueError("retained library document escaped packet directory")
+                content = path.read_bytes()
+                pinned = assets[entry["source_asset"]]
+                observed_sha = hashlib.sha256(content).hexdigest()
+                observed_git = hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+                if (len(content) != pinned["bytes"] or observed_git != pinned["git_blob_sha1"] or observed_sha != pinned["sha256"] or
+                        any(entry[key] != value for key, value in (("bytes", len(content)), ("git_blob_sha1", observed_git), ("sha256", observed_sha)))):
+                    errors.append("adapter retained official definition document bytes differ from the source-owned Git asset: " + case["id"])
         original = directory / "authoring" / prefix / "original_source.mtlx"
         if hashlib.sha256(original.read_bytes()).hexdigest() != source["source_sha256"]:
             errors.append("adapter retained original official source bytes differ: " + case["id"])
