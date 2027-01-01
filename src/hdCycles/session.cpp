@@ -891,6 +891,7 @@ bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
     const std::string boundIdentity = identity + "\n" + HoudiniCyclesBuildIdentity;
     const uint64_t limit = uint64_t(maxPayloadMb) << 20;
     session->checkpoint_interval = interval;
+    session->checkpoint_max_payload_bytes = size_t(limit);
     session->checkpoint_written_cb =
         [path, boundIdentity, limit](const SessionCheckpoint &snapshot, std::string &error) {
           try {
@@ -908,6 +909,17 @@ bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
             stored.adaptive_sampling_threshold = snapshot.adaptive_sampling_threshold;
             stored.path_trace_finished = snapshot.path_trace_finished;
             stored.pixels.assign(snapshot.pixels.begin(), snapshot.pixels.end());
+            uint64_t used = uint64_t(stored.pixels.size()) * sizeof(float);
+            for (const auto &chunk : snapshot.states) {
+              if (chunk.bytes.size() > limit - used)
+                throw cycles_houdini::CheckpointError("required state exceeds checkpoint memory budget");
+              used += chunk.bytes.size();
+              cycles_houdini::RenderCheckpointState state;
+              state.type = chunk.type;
+              state.version = chunk.version;
+              state.bytes.assign(chunk.bytes.begin(), chunk.bytes.end());
+              stored.states.push_back(std::move(state));
+            }
             cycles_houdini::WriteRenderCheckpoint(path, stored);
             std::fprintf(stderr, "HDCYCLES_CHECKPOINT saved samples=%d offset=%d path=%s\n",
                          snapshot.rendered_samples, snapshot.sample_offset, path.c_str());
@@ -932,6 +944,13 @@ bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
               snapshot.sample_offset = static_cast<int>(stored.sample_offset);
               snapshot.adaptive_sampling_threshold = stored.adaptive_sampling_threshold;
               snapshot.path_trace_finished = stored.path_trace_finished;
+              for (const auto &chunk : stored.states) {
+                CheckpointState state;
+                state.type = chunk.type;
+                state.version = chunk.version;
+                state.bytes.assign(chunk.bytes.begin(), chunk.bytes.end());
+                snapshot.states.push_back(std::move(state));
+              }
               std::fprintf(stderr, "HDCYCLES_CHECKPOINT resumed samples=%d offset=%d path=%s\n",
                            snapshot.rendered_samples, snapshot.sample_offset, path.c_str());
               return true;

@@ -9,6 +9,12 @@
 
 namespace cycles_houdini {
 
+struct RenderCheckpointState {
+  std::string type;
+  uint32_t version = 1;
+  std::vector<unsigned char> bytes;
+};
+
 struct RenderCheckpoint {
   std::string identity;
   std::string layout;
@@ -21,6 +27,8 @@ struct RenderCheckpoint {
   bool path_trace_finished = false;
   // Unprocessed film, including adaptive per-pixel counts and Cryptomatte ranks.
   std::vector<float> pixels;
+  // Required engine state; unknown types/versions are rejected on read.
+  std::vector<RenderCheckpointState> states;
 };
 
 class CheckpointError : public std::runtime_error {

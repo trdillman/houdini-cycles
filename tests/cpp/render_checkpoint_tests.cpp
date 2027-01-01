@@ -76,6 +76,8 @@ int main()
   fs::create_directory(directory);
   const fs::path path = directory / "frame-0001.checkpoint";
   auto checkpoint = Snapshot();
+  checkpoint.states.push_back({"openpgl.field", 1, {0, 255, 17, 42, 0}});
+  checkpoint.states.push_back({"optix.temporal", 1, {127, 1, 0, 0, 0, 128}});
   WriteRenderCheckpoint(path, checkpoint);
   const auto restored = ReadRenderCheckpoint(path, checkpoint.identity, checkpoint.layout);
   Expect(restored.width == checkpoint.width && restored.height == checkpoint.height &&
@@ -87,6 +89,13 @@ int main()
              std::memcmp(restored.pixels.data(), checkpoint.pixels.data(),
                          checkpoint.pixels.size() * sizeof(float)) == 0,
          "unprocessed accumulation, counts and Cryptomatte ids are bit-exact");
+  Expect(restored.states.size() == 2 && restored.states[0].type == "openpgl.field" &&
+             restored.states[0].bytes == checkpoint.states[0].bytes &&
+             restored.states[1].bytes == checkpoint.states[1].bytes,
+         "required engine-state chunks survive bit-exactly");
+  ExpectRejected([&] { ReadRenderCheckpoint(path, checkpoint.identity, checkpoint.layout,
+                                           checkpoint.pixels.size() * sizeof(float) + 10); },
+                 "all state chunks share the film memory budget");
 
   ExpectRejected([&] { ReadRenderCheckpoint(path, "edited-scene", checkpoint.layout); },
                  "edited scene must fail closed");
@@ -96,6 +105,15 @@ int main()
                  "payload allocation respects caller memory budget");
 
   auto invalid = checkpoint;
+  invalid.states.push_back(invalid.states.front());
+  ExpectRejected([&] { WriteRenderCheckpoint(path, invalid); }, "duplicate state tags are rejected");
+  invalid = checkpoint;
+  invalid.states[0].type = "unknown.required.state";
+  ExpectRejected([&] { WriteRenderCheckpoint(path, invalid); }, "unknown required state is rejected");
+  invalid = checkpoint;
+  invalid.states[0].version = 2;
+  ExpectRejected([&] { WriteRenderCheckpoint(path, invalid); }, "unknown state version is rejected");
+  invalid = checkpoint;
   invalid.pixels.pop_back();
   ExpectRejected([&] { WriteRenderCheckpoint(path, invalid); }, "invalid replacement is rejected");
   Expect(ReadRenderCheckpoint(path, checkpoint.identity, checkpoint.layout).rendered_samples == 16,
@@ -110,9 +128,13 @@ int main()
   Expect(std::distance(fs::directory_iterator(directory), fs::directory_iterator()) == 1,
          "successful checkpoint leaves no temporary files or directories");
 
-  AlterByte(path, 64 + checkpoint.identity.size() + checkpoint.layout.size());
+  AlterByte(path, 68 + checkpoint.identity.size() + checkpoint.layout.size());
   ExpectRejected([&] { ReadRenderCheckpoint(path, checkpoint.identity, checkpoint.layout); },
                  "accumulation bit corruption is detected");
+  WriteRenderCheckpoint(path, checkpoint);
+  AlterByte(path, fs::file_size(path) - 17);
+  ExpectRejected([&] { ReadRenderCheckpoint(path, checkpoint.identity, checkpoint.layout); },
+                 "required state payload corruption is detected");
   WriteRenderCheckpoint(path, checkpoint);
   fs::resize_file(path, fs::file_size(path) - 1);
   ExpectRejected([&] { ReadRenderCheckpoint(path, checkpoint.identity, checkpoint.layout); },

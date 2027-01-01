@@ -8,6 +8,7 @@
 #include <fstream>
 #include <limits>
 #include <random>
+#include <set>
 
 #ifdef _WIN32
 #  define NOMINMAX
@@ -17,8 +18,8 @@
 namespace cycles_houdini {
 namespace {
 
-constexpr char kMagic[8] = {'H', 'C', 'Y', 'C', 'C', 'P', '0', '1'};
-constexpr uint64_t kFixedBytes = 72;  // Header (64) and trailing checksum (8).
+constexpr char kMagic[8] = {'H', 'C', 'Y', 'C', 'C', 'P', '0', '2'};
+constexpr uint64_t kFixedBytes = 76;  // Header (68) and trailing checksum (8).
 constexpr uint32_t kMaxTextBytes = 1024 * 1024;
 constexpr uint64_t kFnvOffset = 14695981039346656037ull;
 constexpr uint64_t kFnvPrime = 1099511628211ull;
@@ -67,6 +68,17 @@ void Validate(const RenderCheckpoint &checkpoint)
   if (PixelCount(checkpoint) != checkpoint.pixels.size()) {
     throw CheckpointError("Checkpoint payload does not match its film layout");
   }
+  if (checkpoint.states.size() > 16) {
+    throw CheckpointError("Checkpoint has too many required state chunks");
+  }
+  std::set<std::string> types;
+  for (const auto &state : checkpoint.states) {
+    if ((state.type != "openpgl.field" && state.type != "openpgl.samples" &&
+         state.type != "openpgl.metadata" && state.type != "optix.temporal") ||
+        state.version != 1 || state.bytes.empty() || !types.insert(state.type).second) {
+      throw CheckpointError("Unknown, duplicate or invalid required checkpoint state");
+    }
+  }
 }
 
 struct Writer {
@@ -102,6 +114,7 @@ struct Writer {
 struct Reader {
   std::ifstream stream;
   uint64_t checksum = kFnvOffset;
+  uint64_t bytes_read = 0;
 
   explicit Reader(const std::filesystem::path &path) : stream(path, std::ios::binary)
   {
@@ -117,6 +130,7 @@ struct Reader {
       throw CheckpointError("Checkpoint is truncated or unreadable");
     }
     HashBytes(checksum, data, size);
+    bytes_read += size;
   }
 
   uint64_t Word(const size_t size)
@@ -174,7 +188,7 @@ void WriteRenderCheckpoint(const std::filesystem::path &path, const RenderCheckp
   Scratch scratch(absolute.parent_path());
   Writer writer(scratch.file);
   writer.Bytes(kMagic, sizeof(kMagic));
-  writer.Word(1, 4);
+  writer.Word(2, 4);
   writer.Word(checkpoint.width, 4);
   writer.Word(checkpoint.height, 4);
   writer.Word(checkpoint.pass_stride, 4);
@@ -187,6 +201,7 @@ void WriteRenderCheckpoint(const std::filesystem::path &path, const RenderCheckp
   writer.Word(checkpoint.identity.size(), 4);
   writer.Word(checkpoint.layout.size(), 4);
   writer.Word(checkpoint.pixels.size(), 8);
+  writer.Word(checkpoint.states.size(), 4);
   writer.Bytes(checkpoint.identity.data(), checkpoint.identity.size());
   writer.Bytes(checkpoint.layout.data(), checkpoint.layout.size());
   if (IsLittleEndian()) {
@@ -198,6 +213,16 @@ void WriteRenderCheckpoint(const std::filesystem::path &path, const RenderCheckp
       std::memcpy(&bits, &pixel, 4);
       writer.Word(bits, 4);
     }
+  }
+  for (const auto &state : checkpoint.states) {
+    writer.Word(state.type.size(), 4);
+    writer.Word(state.version, 4);
+    writer.Word(state.bytes.size(), 8);
+    writer.Bytes(state.type.data(), state.type.size());
+    writer.Bytes(state.bytes.data(), state.bytes.size());
+    uint64_t state_checksum = kFnvOffset;
+    HashBytes(state_checksum, state.bytes.data(), state.bytes.size());
+    writer.Word(state_checksum, 8);
   }
   const uint64_t checksum = writer.checksum;
   writer.Word(checksum, 8);
@@ -231,7 +256,7 @@ RenderCheckpoint ReadRenderCheckpoint(const std::filesystem::path &path,
   Reader reader(path);
   char magic[8];
   reader.Bytes(magic, 8);
-  if (std::memcmp(magic, kMagic, 8) != 0 || reader.Word(4) != 1) {
+  if (std::memcmp(magic, kMagic, 8) != 0 || reader.Word(4) != 2) {
     throw CheckpointError("Unsupported checkpoint format");
   }
   RenderCheckpoint checkpoint;
@@ -250,11 +275,13 @@ RenderCheckpoint ReadRenderCheckpoint(const std::filesystem::path &path,
   const uint64_t identity_size = reader.Word(4);
   const uint64_t layout_size = reader.Word(4);
   const uint64_t count = reader.Word(8);
+  const uint64_t state_count = reader.Word(4);
   if (identity_size > kMaxTextBytes || layout_size > kMaxTextBytes ||
       count > max_payload_bytes / sizeof(float) || count > std::numeric_limits<size_t>::max() / sizeof(float) ||
       count != PixelCount(checkpoint) ||
       count > (std::numeric_limits<uint64_t>::max() - kFixedBytes - identity_size - layout_size) / sizeof(float) ||
-      file_size != kFixedBytes + identity_size + layout_size + count * sizeof(float)) {
+      state_count > 16 ||
+      file_size < kFixedBytes + identity_size + layout_size + count * sizeof(float)) {
     throw CheckpointError("Checkpoint payload size or film layout is invalid");
   }
   checkpoint.identity.resize(static_cast<size_t>(identity_size));
@@ -275,9 +302,47 @@ RenderCheckpoint ReadRenderCheckpoint(const std::filesystem::path &path,
       std::memcpy(&pixel, &bits, 4);
     }
   }
+  uint64_t payload_bytes = count * sizeof(float);
+  std::set<std::string> state_types;
+  for (uint64_t i = 0; i < state_count; ++i) {
+    if (reader.bytes_read > file_size - 8 || file_size - 8 - reader.bytes_read < 24) {
+      throw CheckpointError("Checkpoint state header is truncated");
+    }
+    const uint64_t type_size = reader.Word(4);
+    RenderCheckpointState state;
+    state.version = static_cast<uint32_t>(reader.Word(4));
+    const uint64_t size = reader.Word(8);
+    if (type_size == 0 || type_size > 128 || size == 0 ||
+        size > std::numeric_limits<size_t>::max() ||
+        size > max_payload_bytes - payload_bytes ||
+        reader.bytes_read > file_size - 16 ||
+        type_size > file_size - 16 - reader.bytes_read ||
+        size > file_size - 16 - reader.bytes_read - type_size) {
+      throw CheckpointError("Checkpoint state size exceeds the file or memory budget");
+    }
+    state.type.resize(static_cast<size_t>(type_size));
+    reader.Bytes(state.type.data(), state.type.size());
+    if ((state.type != "openpgl.field" && state.type != "openpgl.samples" &&
+         state.type != "openpgl.metadata" && state.type != "optix.temporal") ||
+        state.version != 1 || !state_types.insert(state.type).second) {
+      throw CheckpointError("Unknown or duplicate required checkpoint state");
+    }
+    state.bytes.resize(static_cast<size_t>(size));
+    reader.Bytes(state.bytes.data(), state.bytes.size());
+    uint64_t state_checksum = kFnvOffset;
+    HashBytes(state_checksum, state.bytes.data(), state.bytes.size());
+    if (reader.Word(8) != state_checksum) {
+      throw CheckpointError("Checkpoint state checksum does not match its contents");
+    }
+    payload_bytes += size;
+    checkpoint.states.push_back(std::move(state));
+  }
   const uint64_t checksum = reader.checksum;
   if (reader.Word(8) != checksum) {
     throw CheckpointError("Checkpoint checksum does not match its contents");
+  }
+  if (reader.bytes_read != file_size) {
+    throw CheckpointError("Checkpoint contains trailing data");
   }
   Validate(checkpoint);
   return checkpoint;
