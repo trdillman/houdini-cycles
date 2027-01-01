@@ -25,6 +25,8 @@ from materialx_library_contract import verify_library_declarations
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/harness"))
 from runtime_command import run_logged_command
+sys.path.insert(0, str(ROOT / "tools/package"))
+from materialx_source_evidence import retain_sources
 
 CHECKS = ("native_renderer", "finite_image", "materialx_translation", "node_identity", "karma_comparison")
 REVISION = "3b79bd735036dc96942836a9d076b6af3bd8fbdf"
@@ -326,6 +328,7 @@ def main() -> int:
             "materialx_corpus_author.py", "materialx_corpus_contract.py", "materialx_asset_contract.py",
             "materialx_numeric_contract.py", "materialx_adapter_causality.py")) + ("tests/harness/runtime_command.py",)
         receipt["source_file_sha256"] = {name: sha(ROOT / name) for name in dependencies}
+        receipt["source_dependency_artifacts"] = retain_sources(ROOT, out, receipt["source_file_sha256"])
         inventory_lock = json.loads((ROOT / "tests/fixtures/materialx/renderables_1_39_3.json").read_text(encoding="utf-8"))
         author = command([args.hython, Path(__file__).with_name("materialx_corpus_author.py"),
                           "--corpus-dir", args.corpus_dir, "--out-dir", author_dir],
