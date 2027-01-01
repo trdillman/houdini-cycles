@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "config.h"
-
 #include <cstdint>
 #include <string>
 #include <vector>
 
-HDCYCLES_NAMESPACE_OPEN_SCOPE
+namespace ccl { class Device; }
+namespace HdCycles {
 
 struct ViewportHudState {
   std::string backend;
@@ -17,10 +16,21 @@ struct ViewportHudState {
   double elapsed_s = 0.0;
   std::string status_banner;
   uint64_t memory_bytes = 0;
+  bool resident_memory_available = false;
+  uint64_t process_resident_bytes = 0;
+  std::string resident_memory_source;
+  bool device_allocations_available = false;
+  uint64_t device_allocation_bytes = 0;
+  bool mapped_host_available = false;
+  uint64_t mapped_host_bytes = 0;
   uint64_t tx_cache_hits = 0;
   uint64_t tx_cache_misses = 0;
   std::string active_aov;
 };
+
+// Backend allocations and process residency have different scopes. OS queries
+// run asynchronously, so provider enumeration never stalls the viewport thread.
+void PopulateViewportGpuMemory(ViewportHudState &state, ccl::Device *device);
 
 inline constexpr int kViewportHudInset = 12;
 inline constexpr int kViewportHudMinWidth = 320;
@@ -36,4 +46,4 @@ void RasterizeViewportHudRgba8(const std::vector<std::string> &lines,
                                int &out_h,
                                std::vector<uint8_t> &out_rgba);
 
-HDCYCLES_NAMESPACE_CLOSE_SCOPE
+}  // namespace HdCycles

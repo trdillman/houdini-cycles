@@ -85,6 +85,7 @@ set(SRC_HD_CYCLES
   render_pass.cpp
   session.cpp
   viewport_hud.cpp
+  viewport_memory.cpp
   volume.cpp
 )
 

@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstdio>
 
-HDCYCLES_NAMESPACE_OPEN_SCOPE
+namespace HdCycles {
 
 namespace {
 
@@ -96,6 +96,27 @@ std::vector<std::string> FormatViewportHudLines(const ViewportHudState &state,
   std::snprintf(buffer, sizeof(buffer), "Cycles memory %.1f MiB",
                 static_cast<double>(state.memory_bytes) / (1024 * 1024));
   lines.emplace_back(buffer);
+  if (state.device_allocations_available) {
+    std::snprintf(buffer, sizeof(buffer), "Cycles GPU allocation %.1f MiB",
+                  static_cast<double>(state.device_allocation_bytes) / (1024 * 1024));
+    lines.emplace_back(buffer);
+  }
+  if (state.mapped_host_available) {
+    std::snprintf(buffer, sizeof(buffer), "Out-of-core mapped host %.1f MiB",
+                  static_cast<double>(state.mapped_host_bytes) / (1024 * 1024));
+    lines.emplace_back(buffer);
+  }
+  else if (state.device_allocations_available) {
+    lines.emplace_back("Out-of-core mapped host unavailable");
+  }
+  if (state.resident_memory_available) {
+    std::snprintf(buffer, sizeof(buffer), "Process GPU resident %.1f MiB",
+                  static_cast<double>(state.process_resident_bytes) / (1024 * 1024));
+    lines.emplace_back(buffer);
+  }
+  else {
+    lines.emplace_back("Process GPU resident unavailable");
+  }
   std::snprintf(buffer, sizeof(buffer), "Process TX cache %llu hit / %llu miss",
                 static_cast<unsigned long long>(state.tx_cache_hits),
                 static_cast<unsigned long long>(state.tx_cache_misses));
@@ -169,4 +190,4 @@ void RasterizeViewportHudRgba8(const std::vector<std::string> &lines,
   }
 }
 
-HDCYCLES_NAMESPACE_CLOSE_SCOPE
+}  // namespace HdCycles

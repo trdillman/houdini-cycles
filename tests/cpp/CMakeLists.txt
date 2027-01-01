@@ -47,6 +47,14 @@ if(TARGET cycles_scene AND WITH_CYCLES_OSL)
   target_link_libraries(lpe_engine_contract_tests PRIVATE cycles_scene)
   add_test(NAME lpe_engine_contract_tests COMMAND lpe_engine_contract_tests)
 endif()
+add_executable(gpu_memory_tests gpu_memory_tests.cpp)
+target_link_libraries(gpu_memory_tests PRIVATE cycles_common)
+add_test(NAME gpu_memory_tests COMMAND gpu_memory_tests)
+
+add_executable(viewport_hud_tests viewport_hud_tests.cpp "${PROJECT_SOURCE_DIR}/src/hdCycles/viewport_hud.cpp")
+target_include_directories(viewport_hud_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+add_test(NAME viewport_hud_tests COMMAND viewport_hud_tests)
+
 # SDK/engine tests use real files and native libraries. They are absent from the
 # host-only preset and remain ordinary failing CTests when enabled.
 if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
