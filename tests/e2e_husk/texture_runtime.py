@@ -39,8 +39,16 @@ def sha(path: Path) -> str:
 def identities(root: Path, kernels: bool = False) -> dict[str, str]:
     def selected(path: Path) -> bool:
         if kernels:
-            return path.suffix.lower() in {".cubin", ".ptx", ".oso", ".metallib", ".hipfb"}
-        return path.name.lower() in {"hdcycles.dll", "libhdcycles.so", "libhdcycles.dylib"}
+            name = path.name.lower()
+            # The release stager compresses CUDA/OptiX/HIP kernels. Metal
+            # compiles its shipped source and include tree on the target host.
+            return (any(name.endswith(suffix) for suffix in
+                        (".cubin", ".cubin.zst", ".ptx", ".ptx.zst", ".oso",
+                         ".metallib", ".hipfb", ".hipfb.zst", ".fatbin", ".fatbin.zst")) or
+                    ("kernel" in {part.lower() for part in path.parts} and
+                     path.suffix.lower() in {".metal", ".h"}))
+        return path.name.lower() in {"hdcycles.dll", "hdcycles.so", "hdcycles.dylib",
+                                     "libhdcycles.so", "libhdcycles.dylib"}
     return {p.relative_to(root).as_posix(): sha(p) for p in sorted(root.rglob("*"))
             if p.is_file() and selected(p)}
 
