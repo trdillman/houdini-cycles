@@ -148,15 +148,25 @@ def payloads(platform, backend, plugins):
                   for device, shading in runs]
     values["mtlx_corpus"] = {"schema": 1, "gate": "materialx_official_corpus", "status": "pass", "artifact_stable": True,
         "corpus": {"repository": "https://github.com/AcademySoftwareFoundation/MaterialX", "revision": "c" * 40, "tree_sha256": "d" * 64,
-                   "assets": [{"path": "surface.mtlx", "sha256": "a" * 64}, {"path": "utility.mtlx", "sha256": "b" * 64}]},
+                   "materialx_version": "1.39.3", "assets": [
+                       {"path": "surface.mtlx", "git_blob_sha1": "a" * 40, "bytes": 17, "sha256": "a" * 64},
+                       {"path": "utility.mtlx", "git_blob_sha1": "b" * 40, "bytes": 19, "sha256": "b" * 64}]},
         "sdk": {"node_defs": [{"name": "synthetic"}], "library_sha256": "e" * 64, "materialx_version": "1.39.3"},
         "inventory": {"document_count": 2, "renderable_count": 1, "inventory_sha256": "f" * 64,
             "documents": [{"id": "surface.mtlx", "status": "pass", "sha256": "a" * 64, "renderable_ids": ["surface.mtlx#material"]},
                           {"id": "utility.mtlx", "status": "pass", "sha256": "b" * 64, "renderable_ids": []}],
-            "renderables": [{"id": "surface.mtlx#material", "document": "surface.mtlx", "status": "pass"}]},
+            "renderables": [{"id": "surface.mtlx#material", "document": "surface.mtlx", "status": "pass",
+                             "element_path": "material", "category": "surfacematerial", "type": "material", "node_def": "ND_surfacematerial"}]},
         "runs": corpus_runs, "expected_case_ids": [run["id"] for run in corpus_runs], "executed_case_ids": [run["id"] for run in corpus_runs],
-        "controls": [{"name": name, "status": "pass"} for name in ("invalid_nodedef_rejected", "parameter_causality")],
+        "controls": [{"name": "invalid_nodedef_rejected", "status": "pass", "rejection_verified": True,
+            "render": {"pass": False, "command": {"returncode": 1, "timed_out": False, "cleanup": {"errors": []}}}},
+            {"name": "parameter_causality", "status": "pass", "difference": {"valid": True, "rms": .01},
+             **{key: {"pass": True, "translated": True, "attested": True, "image_sha256": "b" * 64,
+                 "stats": {"finite": True}, "command": {"returncode": 0, "timed_out": False, "cleanup": {"errors": []}}}
+                for key in ("baseline", "ablation")}}],
         "renderer_sha256": plugins, "kernel_sha256": {"kernel": "b" * 64}, "native_binary_sha256": {"husk": "c" * 64}}
+    descriptors = [{key: item[key] for key in ("path", "git_blob_sha1", "bytes")} for item in values["mtlx_corpus"]["corpus"]["assets"]]
+    values["mtlx_corpus"]["corpus"]["tree_sha256"] = hashlib.sha256(json.dumps(descriptors, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     values["textures"] = {"schema": 1, "status": "pass", "device_requested": backend,
         "renderer_sha256": plugins, "kernel_sha256": {"kernel": "3" * 64}, "coverage": sorted(q.TEXTURE_CASES), "artifact_stable": True,
         "fixture_generator_sha256": "5" * 64, "runs": [{"backend": device, "shading": shading, "attested": True, "status": "pass",
@@ -215,6 +225,7 @@ def synthetic_source_corpus_locks(monkeypatch):
     # The production loader reads the complete source-owned locks from Git HEAD.
     plugins = {key: "a" * 64 for key in plugin_paths().values()}
     data = payloads("windows", "OPTIX", plugins)["mtlx_corpus"]
+    data["inventory"].update(revision=data["corpus"]["revision"], materialx_version="1.39.3")
     monkeypatch.setattr(q, "source_materialx_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(data["inventory"])))
 
 
@@ -328,6 +339,13 @@ def test_corpus_accounts_for_utility_documents_and_all_native_runs():
         data = deepcopy(source)
         change(data)
         assert q.result_errors("mtlx_corpus", data, "windows", plugins, "OPTIX")
+    for mutation in (lambda data: data["controls"][0]["render"]["command"].update(timed_out=True),
+                     lambda data: data["controls"][0]["render"]["command"].update(returncode=None),
+                     lambda data: data["controls"][0]["render"]["command"].update(cleanup={"errors": ["orphan"]}),
+                     lambda data: data["controls"][1]["difference"].update(rms=0)):
+        data = deepcopy(source)
+        mutation(data)
+        assert q.result_errors("mtlx_corpus", data, "windows", plugins, "OPTIX")
 
 
 def test_corpus_is_bound_to_an_independent_source_owned_lock():
@@ -336,6 +354,25 @@ def test_corpus_is_bound_to_an_independent_source_owned_lock():
     assert not q.materialx_lock_errors(data, HEAD)
     data["corpus"]["assets"].pop()
     assert q.materialx_lock_errors(data, HEAD)
+    for mutation in (lambda data: data["corpus"]["assets"][0].update(git_blob_sha1="f" * 40),
+                     lambda data: data["corpus"]["assets"][0].update(bytes=0),
+                     lambda data: data["corpus"]["assets"][0].pop("sha256"),
+                     lambda data: data["inventory"]["renderables"][0].update(node_def="foreign")):
+        data = payloads("windows", "OPTIX", plugins)["mtlx_corpus"]
+        mutation(data)
+        try:
+            errors = q.materialx_lock_errors(data, HEAD)
+        except KeyError:
+            errors = ["missing required source identity"]
+        assert errors
+
+
+def test_corpus_execution_budget_counts_every_native_and_karma_process():
+    budget = q.materialx_execution_budget(HEAD, "OPTIX")
+    assert budget["renderables"] == 1
+    assert budget["render_invocations"] == 8  # Four native + Karma + three controls.
+    assert budget["image_diff_invocations"] == 5
+    assert budget["timeout_seconds"] == 1800 + 10 + 8 * (300 + 60 + 20) + 5 * (60 + 10) + 600
 
 
 def test_newly_registered_native_tests_cannot_disappear_from_execution():

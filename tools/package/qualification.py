@@ -352,6 +352,22 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
             valid = valid and run.get("status") == "pass" and {"native_renderer", "finite_image", "materialx_translation", "node_identity", "karma_comparison"} <= {item.get("name") for item in checks} and all(item.get("status") == "pass" for item in checks)
         controls = data.get("controls", [])
         valid = valid and {"invalid_nodedef_rejected", "parameter_causality"} <= {item.get("name") for item in controls} and all(item.get("status") == "pass" for item in controls)
+        by_name = {item.get("name"): item for item in controls}
+        rejected = by_name.get("invalid_nodedef_rejected", {})
+        invalid = rejected.get("render", {})
+        command = invalid.get("command", {})
+        valid = valid and rejected.get("rejection_verified") is True and invalid.get("pass") is False
+        valid = valid and type(command.get("returncode")) is int and 1 <= command["returncode"] <= 127
+        valid = valid and command.get("timed_out") is False and command.get("cleanup", {}).get("errors") == []
+        causal = by_name.get("parameter_causality", {})
+        for key in ("baseline", "ablation"):
+            render = causal.get(key, {})
+            command = render.get("command", {})
+            valid = valid and render.get("pass") is True and render.get("translated") is True and render.get("attested") is True
+            valid = valid and bool(render.get("image_sha256")) and render.get("stats", {}).get("finite") is True
+            valid = valid and command.get("returncode") == 0 and command.get("timed_out") is False and command.get("cleanup", {}).get("errors") == []
+        difference = causal.get("difference", {})
+        valid = valid and difference.get("valid") is True and math.isfinite(difference.get("rms", math.inf)) and difference.get("rms", 0) > .005
     elif name == "lpe_denoise":
         runs, checks = data.get("runs", []), data.get("checks", [])
         expected = {"requested", "off", "reference_a", "reference_b", "holdout_on", "holdout_off",
@@ -530,16 +546,49 @@ def source_materialx_locks(head: str) -> tuple[dict, dict]:
     return locks[0], locks[1]
 
 
+def materialx_execution_budget(head: str, backend: str) -> dict:
+    """Bound the complete native corpus, including Karma, image tools and cleanup."""
+    official, native = source_materialx_locks(head)
+    count = len(native["renderables"])
+    if not count or len({item["id"] for item in native["renderables"]}) != count:
+        raise ValueError("official MaterialX native denominator is empty or duplicated")
+    shading_count = 4 if backend == "OPTIX" else 3
+    render_count = count * (shading_count + 1) + 3  # One Karma per identity and three controls.
+    difference_count = count * shading_count + 1
+    cleanup_seconds, render_seconds, image_tool_seconds, author_seconds = 10, 300, 60, 1800
+    timeout = (author_seconds + cleanup_seconds + render_count * (render_seconds + image_tool_seconds + 2 * cleanup_seconds)
+               + difference_count * (image_tool_seconds + cleanup_seconds) + 600)
+    return {"renderables": count, "native_shadings": shading_count, "render_invocations": render_count,
+            "image_stat_invocations": render_count, "image_diff_invocations": difference_count,
+            "per_render_seconds": render_seconds, "per_image_tool_seconds": image_tool_seconds,
+            "authoring_seconds": author_seconds, "per_process_cleanup_seconds": cleanup_seconds,
+            "bookkeeping_seconds": 600, "timeout_seconds": timeout, "inventory_sha256": native["inventory_sha256"],
+            "asset_tree_sha256": official["tree_sha256"]}
+
+
 def materialx_lock_errors(data: dict, head: str) -> list[str]:
     official, native = source_materialx_locks(head)
     corpus, inventory = data["corpus"], data["inventory"]
-    assets = lambda entries: {item["path"]: item["sha256"].lower() for item in entries}
+    asset_fields = ("path", "git_blob_sha1", "bytes")
+    assets = lambda entries: [{key: item[key] for key in asset_fields} for item in entries]
+    descriptors = assets(official["assets"])
+    canonical = lambda value: json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
     documents = lambda entries: {item["id"]: (item["sha256"].lower(), sorted(item["renderable_ids"])) for item in entries}
+    renderable_fields = ("id", "document", "element_path", "category", "type", "node_def")
+    renderables = lambda entries: {item["id"]: {key: item[key] for key in renderable_fields} for item in entries}
     if (corpus["revision"] != official["revision"] or corpus["tree_sha256"] != official["tree_sha256"] or
-            assets(corpus["assets"]) != assets(official["assets"]) or len(corpus["assets"]) != len(official["assets"]) or
+            native["revision"] != official["revision"] or
+            corpus["materialx_version"] != official["materialx_version"] or
+            data["sdk"]["materialx_version"] != native["materialx_version"] or native["materialx_version"] != official["materialx_version"] or
+            descriptors != sorted(descriptors, key=lambda item: item["path"]) or
+            len({item["path"] for item in descriptors}) != len(descriptors) or
+            hashlib.sha256(canonical(descriptors)).hexdigest() != official["tree_sha256"] or
+            assets(corpus["assets"]) != descriptors or not all(
+                re.fullmatch(r"[0-9a-fA-F]{64}", item["sha256"]) and re.fullmatch(r"[0-9a-fA-F]{40}", item["git_blob_sha1"])
+                and type(item["bytes"]) is int and item["bytes"] >= 0 for item in corpus["assets"]) or
             inventory["inventory_sha256"] != native["inventory_sha256"] or
             documents(inventory["documents"]) != documents(native["documents"]) or
-            {item["id"] for item in inventory["renderables"]} != {item["id"] for item in native["renderables"]}):
+            renderables(inventory["renderables"]) != renderables(native["renderables"])):
         return ["official MaterialX corpus or full native inventory differs from the source-owned locks"]
     return []
 

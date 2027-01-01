@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
 from package_provenance import verify_build, verify_staged_package
 from platform_layout import normalize_platform, plugin_paths
-from qualification import SCHEMA, digest, junit_results, materialx_lock_errors, required_gates, required_native_tests, result_errors
+from qualification import SCHEMA, digest, junit_results, materialx_execution_budget, materialx_lock_errors, required_gates, required_native_tests, result_errors
 from houdini_runtime import executable_name, houdini_executable
 
 
@@ -71,9 +71,12 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
     add("mtlx", python, scripts / "karma_mtlx_parity.py", base + ["--out-dir", str(out / "mtlx")], "mtlx.json")
     add("mtlx_full_graph", python, scripts / "gate_materialx_full_graph.py", base + ["--out-dir", str(out / "mtlx_full_graph"),
         "--husk", husk, "--oiiotool", oiio], "mtlx_full_graph/gate_materialx_full_graph.json")
+    corpus_budget = materialx_execution_budget(head, args.backend)
     add("mtlx_corpus", python, scripts / "materialx_corpus_runtime.py", base + ["--out-dir", str(out / "mtlx_corpus"),
         "--corpus-dir", str(args.materialx_corpus_dir), "--hython", hython, "--husk", husk, "--oiiotool", oiio,
-        "--device", args.backend], "mtlx_corpus/materialx_corpus_runtime.json")
+        "--device", args.backend, "--timeout-seconds", str(corpus_budget["per_render_seconds"])],
+        "mtlx_corpus/materialx_corpus_runtime.json", corpus_budget["timeout_seconds"])
+    entries[-1]["execution_budget"] = corpus_budget
     for name, script in (("light_filters", "light_filters_runtime.py"), ("lighting_semantics", "lighting_semantics_runtime.py"),
                          ("instanced_lights", "instanced_lights_runtime.py"), ("geometry_lights", "geometry_lights_runtime.py"),
                          ("material_override", "material_override_runtime.py")):
@@ -198,7 +201,9 @@ def run(args) -> dict:
         plan = command_plan(args, host, renderer, verifier, generator, head)
         for entry in plan:
             check = {"name": entry["name"], "status": "fail", "returncode": None, "skipped_count": 0,
-                     "command": entry["command"], "receipt": entry["receipt"]}
+                     "command": entry["command"], "receipt": entry["receipt"], "timeout_seconds": entry["timeout"]}
+            if "execution_budget" in entry:
+                check["execution_budget"] = entry["execution_budget"]
             report["checks"].append(check)
             try:
                 process = execute(entry["command"], entry["name"], entry["timeout"])
@@ -273,9 +278,10 @@ def main() -> int:
     os.environ.update(HFS=str(args.hfs), HOUDINI_ROOT=str(args.hfs))
     if args.plan:
         host = normalize_platform(sys.platform)
+        head = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
         print(json.dumps({"status": "not_run", "mandatory_ctests": sorted(required_native_tests(host, args.backend)),
             "commands": command_plan(args, host, args.package_dir / plugin_paths(host)["hdCycles"],
-                                     Path("<cmake-exported-deep-verifier>"), Path("<cmake-exported-texture-generator>"), "<candidate-commit>")}, indent=2))
+                                     Path("<cmake-exported-deep-verifier>"), Path("<cmake-exported-texture-generator>"), head)}, indent=2))
         return 0
     report = run(args)
     print(json.dumps({key: value for key, value in report.items() if key not in {"evidence_files", "checks"}}, indent=2))
