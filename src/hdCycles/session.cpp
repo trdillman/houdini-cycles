@@ -572,6 +572,7 @@ bool HdCyclesSession::ReplaceOwnedSession(const SessionParams &params, std::stri
   }
   _sampleTarget.store(params.samples, std::memory_order_relaxed);
   _checkpointConfiguration.clear();
+  materialOverride.Reset();
   InstallRenderDrivers();
   _sessionReplaced = true;
   reason.clear();
