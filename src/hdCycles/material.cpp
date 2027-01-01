@@ -2766,11 +2766,12 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
       {
         std::fprintf(stderr,
                      "HDCYCLES_NATIVE_NODE_DIAGNOSTICS event=ingested material=%s node=%s "
-                     "nodeTypeId=%s cyclesType=%s\n",
+                     "nodeTypeId=%s cyclesType=%s backend=%s\n",
                      GetId().GetText(),
                      nodePath.GetText(),
                      nodeTypeId.c_str(),
-                     cyclesType.c_str());
+                     cyclesType.c_str(),
+                     _scene && _scene->shader_manager->use_osl() ? "OSL" : "SVM");
         std::fflush(stderr);
       }
     }
