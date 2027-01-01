@@ -297,6 +297,7 @@ def main() -> int:
                                       "inherit": nd.getAttribute("inherit"),
                                       "source_uri": nd.getActiveSourceUri()} for nd in sdk_library.getNodeDefs()]},
               "inventory": {"documents": [], "renderables": []}, "controls": []}
+    halted_reason = ""
     for source in sorted((root / "resources/Materials/TestSuite").rglob("*.mtlx")):
         relative = source.relative_to(root).as_posix()
         entry = {"id": relative, "path": relative, "sha256": digest(source),
@@ -319,6 +320,8 @@ def main() -> int:
                 output.getActiveSourceUri() == doc.getActiveSourceUri()]
             entry["selection_api"] = "MaterialX.PyMaterialXGenShader.findRenderableElements"
             entry["validation"] = list(doc.validate())
+            if not entry["validation"][0] and not halted_reason:
+                halted_reason = relative + ": native document validation failed"
             for element in elements:
                 identifier = relative + "#" + element.getNamePath()
                 nd = element.getNodeDef() if isinstance(element, mx.Node) else None
@@ -330,6 +333,10 @@ def main() -> int:
                                             "native_surface" if element.getType() in ("surfaceshader", "material") else "emission_color")}
                 entry["renderable_ids"].append(identifier)
                 result["inventory"]["renderables"].append(item)
+                item["attempted"] = not bool(halted_reason)
+                if halted_reason:
+                    item["error"] = "Not attempted after first authoring failure: " + halted_reason
+                    continue
                 try:
                     directory = out / hashlib.sha256(identifier.encode()).hexdigest()[:20]
                     directory.mkdir(exist_ok=True)
@@ -358,12 +365,15 @@ def main() -> int:
                     item["status"] = "pass"
                 except Exception as error:
                     item["error"] = str(error)
+                    halted_reason = identifier + ": " + str(error)
                     print(identifier + ": AUTHORING FAILED " + str(error), flush=True)
             entry["status"] = "pass" if entry["validation"][0] else "fail"
             if not entry["validation"][0]:
                 entry["error"] = entry["validation"][1]
         except Exception as error:
             entry["error"] = str(error)
+            if not halted_reason:
+                halted_reason = relative + ": " + str(error)
         print(relative + ": " + str(len(entry["renderable_ids"])) + " renderables", flush=True)
     inventory = result["inventory"]
     inventory["document_count"] = len(inventory["documents"])
@@ -374,6 +384,7 @@ def main() -> int:
                                   for r in inventory["renderables"]]}
     inventory["inventory_sha256"] = hashlib.sha256(canonical(identities)).hexdigest()
     result["identities"] = identities
+    result["fail_fast_reason"] = halted_reason
     (out / "authoring.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return 0 if inventory["documents"] and all(d["status"] == "pass" for d in inventory["documents"]) and all(r["status"] == "pass" for r in inventory["renderables"]) else 1
 

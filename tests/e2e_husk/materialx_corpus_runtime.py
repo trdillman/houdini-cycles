@@ -134,19 +134,29 @@ def verified_corpus(args) -> dict:
 def controls(args, out: Path, env: dict) -> list:
     from gate_materialx_full_graph import scene as procedural_scene
     images, results = {}, []
-    for name, frequency in (("baseline", 2), ("ablation", 9), ("invalid", 2)):
+    def control(name, frequency):
         source = procedural_scene("mtlx", frequency)
         if name == "invalid":
             source = source.replace("ND_noise3d_float", "ND_corpus_invalid_node_definition")
         scene = out / ("control_" + name + ".usda")
         scene.write_text(source, encoding="utf-8")
-        images[name] = render(args, scene, out / ("control_" + name + ".exr"), env, "CPU", "SVM")
-    baseline, ablation, invalid = (images[n] for n in ("baseline", "ablation", "invalid"))
+        return render(args, scene, out / ("control_" + name + ".exr"), env, "CPU", "SVM")
+    for name, frequency in (("baseline", 2), ("ablation", 9)):
+        images[name] = control(name, frequency)
+        if not images[name]["pass"] or not images[name]["translated"]:
+            return [{"name": "parameter_causality", "status": "fail", "failed_render": images[name]},
+                    {"name": "invalid_nodedef_rejected", "status": "fail", "attempted": False,
+                     "rejection_verified": False, "error": "Not attempted after procedural control failure"}]
+    baseline, ablation = (images[n] for n in ("baseline", "ablation"))
     difference = image_diff(args, Path(baseline["image"]), Path(ablation["image"]), out / "control_parameter.diff.log") if baseline["pass"] and ablation["pass"] else {}
     results.append({"name": "parameter_causality", "status": "pass" if
                     baseline["pass"] and ablation["pass"] and baseline["translated"] and ablation["translated"] and
                     difference.get("valid") and difference.get("rms", 0) > .005 else "fail",
                     "baseline": baseline, "ablation": ablation, "difference": difference})
+    if results[-1]["status"] != "pass":
+        return results + [{"name": "invalid_nodedef_rejected", "status": "fail", "attempted": False,
+                           "rejection_verified": False, "error": "Not attempted after parameter causality failure"}]
+    invalid = control("invalid", 2)
     rejection_log = read_log(Path(invalid["command"]["log_path"]))
     invalid_command = invalid["command"]
     rejected = (isinstance(invalid_command["returncode"], int) and 1 <= invalid_command["returncode"] <= 127 and
@@ -216,6 +226,10 @@ def main() -> int:
         receipt["backends"] = [{"backend": b, "shading": s} for b, s in backends]
         for element in receipt["inventory"]["renderables"]:
             receipt["expected_case_ids"].extend(element["id"] + "@" + b + "/" + s for b, s in backends)
+        if (author["returncode"] != 0 or author["timed_out"] or author["cleanup"]["errors"] or
+                any(d["status"] != "pass" for d in receipt["inventory"]["documents"]) or
+                any(r["status"] != "pass" for r in receipt["inventory"]["renderables"])):
+            raise RuntimeError("Native authoring failed; render matrix was not dispatched. " + authored.get("fail_fast_reason", ""))
         karma_env = make_env(args.package_dir, out / "preferences/karma", device="CPU")
         karma_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
         karma_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
@@ -224,12 +238,17 @@ def main() -> int:
         cpu_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
         cpu_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
         receipt["controls"] = controls(args, out, cpu_env)
+        if any(control["status"] != "pass" for control in receipt["controls"]):
+            raise RuntimeError("Native causal/rejection control failed; corpus renders were not dispatched")
         for element in receipt["inventory"]["renderables"]:
             case_dir = out / "renders" / hashlib.sha256(element["id"].encode()).hexdigest()[:20]
             case_dir.mkdir(parents=True, exist_ok=True)
             karma = None
             if element["status"] == "pass":
                 karma = render(args, Path(element["scene"]), case_dir / "karma.exr", karma_env, "CPU", "SVM", karma=True)
+                if not karma["pass"]:
+                    receipt["failed_reference"] = {"renderable_id": element["id"], "karma": karma}
+                    raise RuntimeError("Karma reference failed: " + element["id"])
             for backend, shading in backends:
                 identifier = element["id"] + "@" + backend + "/" + shading
                 run = {"id": identifier, "renderable_id": element["id"], "backend": backend,
@@ -267,6 +286,8 @@ def main() -> int:
                 run["status"] = "pass" if all(values.values()) else "fail"
                 (out / "materialx_corpus_runtime.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
                 print(identifier + ": " + run["status"], flush=True)
+                if run["status"] != "pass":
+                    raise RuntimeError("Native corpus case failed: " + identifier)
         complete = (author["returncode"] == 0 and not author["timed_out"] and
                     receipt["expected_case_ids"] and sorted(receipt["executed_case_ids"]) == sorted(receipt["expected_case_ids"]) and
                     all(d["status"] == "pass" for d in receipt["inventory"]["documents"]) and
