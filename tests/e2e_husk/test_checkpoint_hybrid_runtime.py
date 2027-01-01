@@ -62,3 +62,13 @@ def test_reference_image_must_be_finite_and_nonblack(tmp_path, monkeypatch):
         monkeypatch.setattr(gate, 'run_logged_command', fake(maximum, nan))
         with pytest.raises(RuntimeError):
             gate.image_witness('oiio', tmp_path / 'image.exr', log)
+
+
+def test_sampling_requires_actual_pixel_change_and_matching_layout():
+    base = {'width': 10, 'height': 8, 'pass_stride': 4, 'sample_offset': 0, 'pixel_count': 320,
+            'rendered_samples': 20, 'raw_pixels_sha256': 'partial'}
+    final = dict(base, rendered_samples=1024, raw_pixels_sha256='final')
+    assert gate.sampling_advanced(base, final, final, 20)
+    assert not gate.sampling_advanced(base, final, dict(final, raw_pixels_sha256='partial'), 20)
+    assert not gate.sampling_advanced(base, final, dict(final, pass_stride=5), 20)
+    assert not gate.sampling_advanced(base, final, final, 19)

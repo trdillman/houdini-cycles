@@ -12,12 +12,14 @@ import json
 import math
 from pathlib import Path
 import re
+import shutil
 import sys
 
 import gate2_causal_ablations as metrics
 from gate_checkpoint import ROOT, scene, verify_rejected_resume
 from runtime_command import run_logged_command
 from package_provenance import verify_staged_package
+from checkpoint_film_evidence import film_evidence
 
 
 def active_members(log, expected, mask):
@@ -85,6 +87,15 @@ def image_witness(oiiotool, image, log):
     return {'max': maximum, 'nan_count': nans, 'inf_count': infs, 'command': run.receipt()}
 
 
+def sampling_advanced(partial, resumed, reference, saved_samples):
+    keys = ('width', 'height', 'pass_stride', 'sample_offset', 'pixel_count')
+    return (partial['rendered_samples'] == saved_samples and
+            partial['rendered_samples'] < reference['rendered_samples'] and
+            resumed['rendered_samples'] == reference['rendered_samples'] and
+            partial['raw_pixels_sha256'] != reference['raw_pixels_sha256'] and
+            all(partial[key] == reference[key] == resumed[key] for key in keys))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('package-dir', 'out-dir', 'hython', 'husk', 'oiiotool'):
@@ -136,7 +147,9 @@ def main():
                 result['runs'].append(record)
                 if reject:
                     verify_rejected_resume(process, log)
-                    record['checkpoint_unchanged'] = before == hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+                    after = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+                    record.update(checkpoint_sha256_before=before, checkpoint_sha256_after=after,
+                                  checkpoint_unchanged=before == after)
                     if not record['checkpoint_unchanged']:
                         raise RuntimeError('Rejected resume modified checkpoint')
                     return image, log, None
@@ -146,6 +159,11 @@ def main():
                 devices = active_members(log, expected, mask)
                 record['active_devices'] = devices
                 record['image_sha256'] = hashlib.sha256(image.read_bytes()).hexdigest()
+                retained = case_dir / (run_name + '_retained.film')
+                shutil.copyfile(checkpoint, retained)
+                record.update(checkpoint_file=retained.name,
+                              checkpoint_sha256=hashlib.sha256(retained.read_bytes()).hexdigest(),
+                              film=film_evidence(retained))
                 return image, log, devices
             _, partial_log, partial_devices = render('partial', film, limit=.01)
             samples = re.findall(r'HDCYCLES_CHECKPOINT saved samples=(\d+)', partial_log)
@@ -166,6 +184,11 @@ def main():
                           image_witness=witness,
                           resumed_film_sha256=hashlib.sha256(film.read_bytes()).hexdigest(),
                           reference_film_sha256=hashlib.sha256(reference_film.read_bytes()).hexdigest())
+            films = {run['name']: run['film'] for run in result['runs'] if 'film' in run}
+            partial, resumed_film, reference_data = (films[key] for key in ('partial', 'resumed', 'reference'))
+            result['sampling_advanced'] = sampling_advanced(partial, resumed_film, reference_data, int(samples[-1]))
+            if not result['sampling_advanced']:
+                raise RuntimeError('Checkpoint did not advance the actual raw sampling and pixel payload')
             if not diff.get('rms_reported') or diff.get('rms_error', 1) > 1e-5:
                 raise RuntimeError('Resumed result differs from uninterrupted render')
             changed = case_dir / 'changed.usda'
@@ -184,6 +207,7 @@ def main():
                     'out of range' in log.lower() and not invalid_film.exists() and not invalid_image.exists() and
                     'HDCYCLES_ACTIVE_RENDER backend=' not in log)
         receipt['unavailable_device'] = {**process.receipt(), 'rejection_verified': rejected,
+                                         'log_sha256': hashlib.sha256(Path(process.log_path).read_bytes()).hexdigest(),
                                          'film_created': invalid_film.exists(), 'image_created': invalid_image.exists()}
         if not rejected:
             raise RuntimeError('Unavailable physical GPU index did not fail closed')
