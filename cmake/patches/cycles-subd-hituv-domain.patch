@@ -1,0 +1,117 @@
+diff --git a/src/subd/dice.cpp b/src/subd/dice.cpp
+index 47530f4..8f1c838 100644
+--- a/src/subd/dice.cpp
++++ b/src/subd/dice.cpp
+@@ -8,4 +8,5 @@
+ #include "subd/dice.h"
++#include "subd/face_value.h"
+ #include "subd/interpolation.h"
+ #include "subd/patch.h"
+ #include "subd/split.h"
+@@ -168,21 +169,10 @@ void EdgeDice::set_triangle(const SubPatch &sub,
+     attr.interp(sub.patch->patch_index, sub.face_index, sub.corner, &triangle_index, uv, 1);
+   }
+   if (mesh_hit_uv) {
+-    const int count = params.mesh->get_subd_num_corners()[sub.face_index];
+-    const int corner = reversed ? (count - sub.corner) % count : sub.corner;
++    float2 hit_uv[3];
++    subd_triangle_hit_uv(sub, reversed, uv, hit_uv);
+     for (int i = 0; i < 3; ++i) {
+-      const float2 st = reversed ? make_float2(uv[i].y, uv[i].x) : uv[i];
+-      float2 result = st;
+-      if (count == 3) {
+-        // A triangle is diced as three corner quads. Return the authored
+-        // triangle's barycentric coordinates, not those of its corner patch.
+-        const float2 p = make_float2(float(corner == 1), float(corner == 2));
+-        const float2 a = make_float2(float(corner == 0), float(corner == 1)) - p;
+-        const float2 b = make_float2(float(corner == 2), float(corner == 0)) - p;
+-        result = p + 0.5f * (st.x * a + st.y * b) - st.x * st.y * (a + b) / 6.0f;
+-      }
+-      // Quads and n-gon corner patches expose their actual dicing domain.
+-      mesh_hit_uv[triangle_index * 3 + i] = result;
++      mesh_hit_uv[triangle_index * 3 + i] = hit_uv[i];
+     }
+   }
+ }
+diff --git a/src/subd/face_value.h b/src/subd/face_value.h
+new file mode 100644
+index 0000000..8d978eb
+--- /dev/null
++++ b/src/subd/face_value.h
+@@ -0,0 +1,76 @@
++/* SPDX-FileCopyrightText: 2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include "subd/subpatch.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* Coordinates of the actual diced primitive. A regular grid cell is a quad,
++ * even though the accelerator stores its two triangles. Crack stitching and
++ * triangular subpatches can instead produce independent triangle primitives.
++ * Never substitute the coarse face/Ptex chart for either local domain. */
++inline bool subd_triangle_hit_uv(const SubPatch &sub,
++                                 const bool reversed,
++                                 const float2 patch_uv[3],
++                                 float2 hit_uv[3])
++{
++  hit_uv[0] = zero_float2();
++  hit_uv[1] = make_float2(1.0f, 0.0f);
++  hit_uv[2] = make_float2(0.0f, 1.0f);
++  bool quad = false;
++
++  if (sub.shape == SubPatch::QUAD) {
++    const int Mu = max(sub.edges[0].edge->T, sub.edges[2].edge->T);
++    const int Mv = max(sub.edges[3].edge->T, sub.edges[1].edge->T);
++    const float2 a = sub.uvs[1] - sub.uvs[0];
++    const float2 b = sub.uvs[3] - sub.uvs[0];
++    const float det = a.x * b.y - a.y * b.x;
++    constexpr float epsilon = 2.0e-4f;
++    const float2 diagonal_error = sub.uvs[2] - (sub.uvs[0] + a + b);
++    if (Mu > 0 && Mv > 0 && fabsf(det) > 1.0e-20f &&
++        fabsf(diagonal_error.x) < epsilon && fabsf(diagonal_error.y) < epsilon)
++    {
++      float2 grid[3];
++      bool on_grid = true;
++      for (int i = 0; i < 3; ++i) {
++        const float2 q = patch_uv[i] - sub.uvs[0];
++        grid[i] = make_float2((q.x * b.y - q.y * b.x) * Mu / det,
++                             (a.x * q.y - a.y * q.x) * Mv / det);
++        on_grid &= fabsf(grid[i].x - roundf(grid[i].x)) < epsilon &&
++                   fabsf(grid[i].y - roundf(grid[i].y)) < epsilon;
++      }
++      const float2 center = (grid[0] + grid[1] + grid[2]) / 3.0f;
++      const int x = clamp(int(floorf(center.x)), 0, Mu - 1);
++      const int y = clamp(int(floorf(center.y)), 0, Mv - 1);
++      /* An unequal outer edge has no matching grid quad at that boundary.
++       * Its stitch triangles retain their own triangle domains. */
++      quad = on_grid && (x != 0 || sub.edges[3].edge->T == Mv) &&
++             (x != Mu - 1 || sub.edges[1].edge->T == Mv) &&
++             (y != 0 || sub.edges[0].edge->T == Mu) &&
++             (y != Mv - 1 || sub.edges[2].edge->T == Mu);
++      const float2 origin = make_float2(float(x), float(y));
++      for (int i = 0; i < 3; ++i) {
++        grid[i] = grid[i] - origin;
++        quad &= grid[i].x >= -epsilon && grid[i].x <= 1.0f + epsilon &&
++                grid[i].y >= -epsilon && grid[i].y <= 1.0f + epsilon;
++      }
++      if (quad) {
++        for (int i = 0; i < 3; ++i) {
++          hit_uv[i] = clamp(grid[i], zero_float2(), one_float2());
++        }
++      }
++    }
++  }
++  if (reversed) {
++    for (int i = 0; i < 3; ++i) {
++      hit_uv[i] = make_float2(hit_uv[i].y, hit_uv[i].x);
++    }
++  }
++  return quad;
++}
++
++CCL_NAMESPACE_END
++
