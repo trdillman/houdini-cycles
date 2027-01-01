@@ -29,6 +29,9 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   void Finalize(PXR_NS::HdRenderParam *renderParam) override;
 
  private:
+  void SyncImpl(PXR_NS::HdSceneDelegate *sceneDelegate,
+                 PXR_NS::HdRenderParam *renderParam,
+                 PXR_NS::HdDirtyBits *dirtyBits);
   void Initialize(PXR_NS::HdRenderParam *renderParam);
 
   void PopulateShaderGraph(PXR_NS::HdSceneDelegate *sceneDelegate);

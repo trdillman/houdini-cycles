@@ -25,6 +25,13 @@ class GeometryLight {
                  const PXR_NS::SdfPath &id);
 
  private:
+  void SyncImpl(HdCyclesSession *session,
+                 CCL_NS::Scene *scene,
+                 PXR_NS::HdSceneDelegate *delegate,
+                 const PXR_NS::SdfPath &id,
+                 const PXR_NS::HdContainerDataSourceHandle &prim,
+                 CCL_NS::Geometry *geometry,
+                 const std::vector<CCL_NS::Object *> &instances);
   CCL_NS::Shader *_shader = nullptr;
   bool _isLight = false;
 };

@@ -15,6 +15,24 @@ from instanced_lights_runtime import make_scene
 
 def make_material_scene(path: Path, case: str) -> None:
     from pxr import Sdf, Usd, UsdShade
+    if case.startswith("filter_"):
+        from light_filters_runtime import make_filter_scene
+        make_filter_scene(path, "connected_one", path.parent)
+        stage = Usd.Stage.Open(str(path))
+        node = UsdShade.Shader(stage.GetPrimAtPath("/lightFilters/Multiplier"))
+        if case == "filter_missing_node":
+            UsdShade.Shader(stage.GetPrimAtPath("/lightFilters/Filter")).GetInput("intensity").GetAttr().SetConnections(
+                [Sdf.Path("/lightFilters/Missing.outputs:out")])
+        elif case == "filter_missing_output":
+            UsdShade.Shader(stage.GetPrimAtPath("/lightFilters/Filter")).GetInput("intensity").GetAttr().SetConnections(
+                [Sdf.Path("/lightFilters/Multiplier.outputs:NoSuchOutput")])
+        else:
+            node.GetIdAttr().Set("ND_add_float")
+            node.GetPrim().RemoveProperty("inputs:value")
+            node.CreateInput("in1", Sdf.ValueTypeNames.Float).ConnectToSource(node.GetOutput("out"))
+            node.CreateInput("in2", Sdf.ValueTypeNames.Float).Set(1)
+        stage.GetRootLayer().Save()
+        return
     make_scene(path, "sphere", False, count=1)
     stage = Usd.Stage.Open(str(path))
     material = UsdShade.Material.Define(stage, "/Looks/NativeValidation")
@@ -47,7 +65,8 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     env = make_env(args.package_dir.resolve(), out / "prefs")
     env["CYCLES_DEVICE"] = "CPU"
-    cases = ("valid", "wrong_type", "unknown_input", "unknown_output", "unknown_node", "invalid_color_space")
+    cases = ("valid", "wrong_type", "unknown_input", "unknown_output", "unknown_node", "invalid_color_space",
+             "filter_missing_node", "filter_missing_output", "filter_cycle")
     results, checks = {}, {}
     for case in cases:
         scene, image, log = (out / (case + suffix) for suffix in (".usda", ".exr", ".log"))

@@ -11,6 +11,7 @@
 #include "lpe_tags.h"
 #include "material.h"
 #include "session.h"
+#include "session/session.h"
 #include "kernel/svm/math_util.h"
 #include "scene/scene.h"
 #include "scene/geometry.h"
@@ -24,6 +25,7 @@
 #include <pxr/imaging/hd/meshSchema.h>
 #include <pxr/imaging/hd/meshTopologySchema.h>
 #include <algorithm>
+#include <exception>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -131,6 +133,29 @@ ShaderNode *CloneLightAov(ShaderNode *source, ShaderGraph *graph,
 void GeometryLight::Sync(HdCyclesSession *session, Scene *scene, HdSceneDelegate *delegate,
                           const SdfPath &id, const HdContainerDataSourceHandle &prim,
                           Geometry *geometry, const std::vector<Object *> &instances)
+{
+  auto originalShaders = geometry->get_used_shaders();
+  try {
+    SyncImpl(session, scene, delegate, id, prim, geometry, instances);
+  }
+  catch (const std::exception &exception) {
+    // Geometry Sync owns SceneLock throughout this call. Restore the source
+    // bindings captured before filter construction, never a partial graph.
+    geometry->set_used_shaders(originalShaders);
+    geometry->tag_update(scene, false);
+    if (_shader) {
+      _shader->set_graph(make_unique<ShaderGraph>());
+      _shader->tag_update(scene);
+    }
+    const std::string message = "Geometry light " + id.GetString() + ": " + exception.what();
+    session->session->progress.set_error(message);
+    TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
+  }
+}
+
+void GeometryLight::SyncImpl(HdCyclesSession *session, Scene *scene, HdSceneDelegate *delegate,
+                              const SdfPath &id, const HdContainerDataSourceHandle &prim,
+                              Geometry *geometry, const std::vector<Object *> &instances)
 {
   auto light = HdLightSchema::GetFromParent(prim).GetContainer();
   if (light) {

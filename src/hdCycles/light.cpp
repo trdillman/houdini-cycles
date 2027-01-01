@@ -12,6 +12,7 @@
 #include "dome_texture.h"
 #include "session.h"
 #include "lpe_tags.h"
+#include "session/session.h"
 #include "kernel/types.h"
 #include "kernel/svm/math_util.h"
 #include "scene/light.h"
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <exception>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -328,6 +330,32 @@ HdDirtyBits HdCyclesLight::GetInitialDirtyBitsMask() const
 void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                          HdRenderParam *renderParam,
                          HdDirtyBits *dirtyBits)
+{
+  try {
+    SyncImpl(sceneDelegate, renderParam, dirtyBits);
+  }
+  catch (const std::exception &exception) {
+    const SceneLock lock(renderParam);
+    auto *session = static_cast<HdCyclesSession *>(renderParam);
+    const std::string message = "Light " + GetId().GetString() + ": " + exception.what();
+    if (_defaultShader) {
+      _defaultShader->set_graph(make_unique<ShaderGraph>());
+      _defaultShader->tag_update(lock.scene);
+    }
+    if (_light) {
+      _light->set_strength(zero_float3());
+      _light->set_is_enabled(false);
+      _light->tag_update(lock.scene);
+    }
+    session->session->progress.set_error(message);
+    TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
+    *dirtyBits = DirtyBits::Clean;
+  }
+}
+
+void HdCyclesLight::SyncImpl(HdSceneDelegate *sceneDelegate,
+                             HdRenderParam *renderParam,
+                             HdDirtyBits *dirtyBits)
 {
   if (*dirtyBits == DirtyBits::Clean) {
     return;
