@@ -12,31 +12,24 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 
 from gate2_causal_ablations import make_env
 from materialx_adapter_causality import selected_cases, digest
-from materialx_corpus_runtime import command, image_diff, read_log, render, verified_corpus
+from materialx_corpus_runtime import command, image_diff, render, verified_corpus, verify_translation
 from texture_runtime import identities, sha
 
 
 def translated_original_graph(run, native):
+    proof = verify_translation(native, run)
+    run['translation_evidence'] = proof
     contract = native['source_contract']
     paths = contract['authored_paths']
-    nodes = {(entry['path'], entry['identifier']) for entry in run['nodes']}
+    nodes = {(entry['node'], entry['identifier']) for entry in run['nodes']
+             if entry.get('material') == native['usd_material_path']}
     expected = {(paths[node['logical_path']], node['identifier']) for node in contract['nodes']}
-    if not expected or not expected.issubset(nodes):
-        return False
-    log = read_log(Path(run['command']['log_path']))
-    edges = {(a, output, b, port) for a, output, b, port in re.findall(
-        r'HDCYCLES_MATERIAL_EDGE material=\S+ from=(\S+) output=(\S+) to=(\S+) input=(\S+)', log)}
-    for edge in contract['edges']:
-        if edge['from'] in paths and edge['to'] in paths and not any(
-                a == paths[edge['from']] and b == paths[edge['to']] and port == edge['input']
-                and (output == edge['output'] or edge['output'] == 'out' and output in ('surface', 'displacement'))
-                for a, output, b, port in edges):
-            return False
-    return True
+    verified = bool(proof['pass'] and expected and expected.issubset(nodes))
+    run['original_source_verified'] = verified
+    return verified
 
 
 def main():
@@ -99,6 +92,7 @@ def main():
             for delegate, backend, shading in delegates:
                 env = make_env(args.package_dir, case_out / ('prefs_' + delegate), device=backend)
                 env['CYCLES_USE_OSL'] = '1' if shading == 'OSL' else '0'
+                env['CYCLES_OPTIX_OSL'] = '1' if backend == 'OPTIX' and shading == 'OSL' else '0'
                 env['HDCYCLES_MATERIAL_DIAGNOSTICS'] = '1'
                 env['PXR_MTLX_STDLIB_SEARCH_PATHS'] = str(args.corpus_dir / 'libraries')
                 env['PXR_MTLX_PLUGIN_SEARCH_PATHS'] = os.pathsep.join(sorted({str(p.parent) for p in
