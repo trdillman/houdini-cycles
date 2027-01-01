@@ -1631,6 +1631,8 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Scene Frames Per Second", TfToken("cycles:scene_fps"), VtValue(24.0)});
   descriptors.push_back({"Houdini Frame", TfToken("houdini:frame"), VtValue(1.0)});
   descriptors.push_back({"Houdini Frames Per Second", TfToken("houdini:fps"), VtValue(24.0)});
+  descriptors.push_back({"CPU Path Guiding", TfToken("cycles:use_guiding"), VtValue(false)});
+  descriptors.push_back({"Path Guiding Training Samples", TfToken("cycles:guiding_training_samples"), VtValue(128)});
 
   return descriptors;
 }
