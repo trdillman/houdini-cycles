@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ import pytest
 
 import mx_pattern_qualification as pattern
 import subdivision_hituv_qualification as subd
-from native_image_evidence import Image, read_exr, rms, sha
+from native_image_evidence import MAX_EXR_BYTES, Image, read_exr, rms, sha
 
 PLUGIN = "C:/unit-fixture/cycles_hydra.dll"
 BINARY = "a" * 64
@@ -178,6 +179,24 @@ def test_exr_rejects_unreadable_and_nonfinite_pixels(tmp_path):
     with pytest.raises(ValueError): read_exr(path)
     write_exr(path, 2, 2, lambda x, y: (float("nan"), 0, 0, 1), 2)
     with pytest.raises(ValueError): read_exr(path)
+
+
+def test_exr_bounds_stream_read_before_allocating_transferred_file(tmp_path, monkeypatch):
+    path = tmp_path / "pixels.exr"
+    write_exr(path, 2, 2, lambda x, y: (.5, .5, .5, 1), 2)
+    actual_bytes = path.read_bytes()
+    reads = []
+
+    class BoundCheckedStream(io.BytesIO):
+        def read(self, size=-1):
+            reads.append(size)
+            if not 0 <= size <= MAX_EXR_BYTES + 1:
+                raise AssertionError("unbounded transferred-artifact stream read")
+            return super().read(size)
+
+    monkeypatch.setattr(Path, "open", lambda self, mode: BoundCheckedStream(actual_bytes))
+    assert read_exr(path).pixel(0, 0) == [.5, .5, .5, 1]
+    assert reads == [MAX_EXR_BYTES + 1]
 
 
 def test_pattern_consumer_reopens_all_actual_images(tmp_path):

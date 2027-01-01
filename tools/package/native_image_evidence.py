@@ -14,6 +14,8 @@ import re
 import struct
 import zlib
 
+MAX_EXR_BYTES = 128 * 1024 * 1024
+
 
 def sha(path: Path) -> str:
     digest = hashlib.sha256()
@@ -77,8 +79,11 @@ def rms(first: Image, second: Image) -> float:
 
 
 def _read_exr(path: Path) -> Image:
-    raw = path.read_bytes()
-    if len(raw) > 128 * 1024 * 1024 or len(raw) < 16:
+    # Bound the read itself: a transferred file may be arbitrarily large or grow
+    # between a size check and the read. Never allocate its entire contents.
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_EXR_BYTES + 1)
+    if len(raw) > MAX_EXR_BYTES or len(raw) < 16:
         raise ValueError("retained EXR is truncated or exceeds the qualification bound")
     magic, version = struct.unpack_from("<II", raw)
     if magic != 20000630 or version != 2:
