@@ -176,7 +176,9 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_compile_definitions(constant_primvar_tests PRIVATE
       "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
     target_link_libraries(constant_primvar_tests PRIVATE ${_native_image_libraries} Houdini
-      Houdini::Dep::pxr_hd Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
+      Houdini::Dep::pxr_hd Houdini::Dep::pxr_vt Houdini::Dep::pxr_gf
+      Houdini::Dep::pxr_tf Houdini::Dep::pxr_sdf Houdini::Dep::pxr_arch
+      Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
     add_test(NAME constant_primvar_tests COMMAND constant_primvar_tests)
     add_executable(mesh_face_values_tests mesh_face_values_tests.cpp
       "${PROJECT_SOURCE_DIR}/src/hdCycles/attribute.cpp" "${PROJECT_SOURCE_DIR}/src/hdCycles/mesh_face_values.cpp")
@@ -185,7 +187,9 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_compile_definitions(mesh_face_values_tests PRIVATE
       "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
     target_link_libraries(mesh_face_values_tests PRIVATE ${_native_image_libraries} Houdini
-      Houdini::Dep::pxr_hd Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
+      Houdini::Dep::pxr_hd Houdini::Dep::pxr_vt Houdini::Dep::pxr_gf
+      Houdini::Dep::pxr_tf Houdini::Dep::pxr_sdf Houdini::Dep::pxr_arch
+      Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
     add_test(NAME mesh_face_values_tests COMMAND mesh_face_values_tests)
 
     if(WITH_CYCLES_OPENSUBDIV)
