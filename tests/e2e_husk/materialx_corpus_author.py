@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -20,6 +21,7 @@ from MaterialX import PyMaterialXGenShader as gs
 from pxr import Gf, Sdf, Sdr, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, Vt
 
 from materialx_corpus_contract import AUTHOR_DOCUMENT_TIMEOUT_SECONDS
+from materialx_numeric_contract import POLICY as NUMERIC_POLICY, numeric_values, verify_numeric_interpretation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 from runtime_command import run_logged_command
@@ -226,6 +228,13 @@ def source_contract(element) -> dict:
                 if conversion:
                     operand.update(source_value=literal.getValueString(), unit_conversion=conversion,
                                    value=canonical_unit_value(literal.getValueString(), conversion))
+                if literal.getType() in ("float", "integer", "color3", "color4", "vector2", "vector3", "vector4", "matrix33", "matrix44"):
+                    try:
+                        [float(value) for value in re.split(r"[\s,]+", operand["value"].strip()) if value]
+                    except ValueError:
+                        operand["numeric_interpretation"] = {"policy": NUMERIC_POLICY,
+                            "raw_value": operand["value"],
+                            "native_values": native_numeric_values(operand["value"], literal.getType())}
                 literals.append(operand)
     if isinstance(element, mx.Node):
         visit(element)
@@ -320,6 +329,22 @@ def portable_value(value):
         raise RuntimeError("Unrepresentable native USD literal type: " + type(value).__name__)
 
 
+def native_numeric_values(raw: str, kind: str) -> list[float]:
+    value = mx.createValueFromStrings(raw, kind)
+    if kind in ("matrix33", "matrix44"):
+        size = int(kind[-1])
+        values = [float(value[row, column]) for row in range(size) for column in range(size)]
+    elif kind in ("float", "integer"):
+        values = [float(value)]
+    else:
+        size = int(kind[-1])
+        values = [float(value[index]) for index in range(size)]
+    replayed = numeric_values(raw, kind)
+    if len(values) != len(replayed) or any(not math.isfinite(a) or abs(a - b) > 2e-6 * max(1, abs(a), abs(b)) for a, b in zip(values, replayed)):
+        raise RuntimeError("Native MaterialX numeric interpretation differs from independent replay")
+    return values
+
+
 def verify_literal(source: dict, actual: dict) -> None:
     kind, raw = source["type"], source["value"]
     value = actual["value"]
@@ -333,7 +358,7 @@ def verify_literal(source: dict, actual: dict) -> None:
         numeric = ("float", "integer", "color", "vector", "matrix")
         if not kind.startswith(numeric):
             raise RuntimeError("No typed USD literal verifier for source type " + kind)
-        expected = [float(item) for item in re.split(r"[\s,;{}]+", raw.strip()) if item]
+        expected = verify_numeric_interpretation(source)
         def flatten(item):
             if isinstance(item, list):
                 return [number for child in item for number in flatten(child)]
@@ -658,7 +683,7 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
             return Sdf.AssetPath(raw)
         if kind == "boolean":
             return raw.lower() == "true"
-        numbers = [float(item) for item in re.split(r"[\s,;{}]+", raw.strip()) if item]
+        numbers = native_numeric_values(raw, kind)
         constructors = {"float": lambda *v: v[0], "integer": lambda *v: int(v[0]),
                         "color3": Gf.Vec3f, "color4": Gf.Vec4f, "vector2": Gf.Vec2f,
                         "vector3": Gf.Vec3f, "vector4": Gf.Vec4f,
