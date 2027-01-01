@@ -64,7 +64,7 @@ def Scope "Render" {
         token dataType = "color4f"
         token sourceType = "raw"
         string sourceName = "color"
-        custom token driver:parameters:aov:husk:name = "C"
+        custom string driver:parameters:aov:husk:name = "C"
     }
     def RenderProduct "Beauty" {
         token productName = "checkpoint.exr"
