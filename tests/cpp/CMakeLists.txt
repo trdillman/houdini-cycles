@@ -47,3 +47,52 @@ if(TARGET cycles_scene AND WITH_CYCLES_OSL)
   target_link_libraries(lpe_engine_contract_tests PRIVATE cycles_scene)
   add_test(NAME lpe_engine_contract_tests COMMAND lpe_engine_contract_tests)
 endif()
+# SDK/engine tests use real files and native libraries. They are absent from the
+# host-only preset and remain ordinary failing CTests when enabled.
+if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
+  set(_native_image_libraries cycles_scene cycles_util cycles_bridge)
+  cycles_external_libraries_append(_native_image_libraries)
+  if(TARGET cycles_hydra)
+    add_executable(deep_writer_tests deep_writer_tests.cpp)
+    target_include_directories(deep_writer_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
+    target_link_libraries(deep_writer_tests PRIVATE cycles_hydra)
+    add_test(NAME deep_writer_tests COMMAND deep_writer_tests "${CMAKE_CURRENT_BINARY_DIR}/deep_writer")
+
+    add_executable(deep_exr_verify ../e2e_husk/deep_exr_verify.cpp)
+    target_link_libraries(deep_exr_verify PRIVATE bf::dependencies::openimageio)
+    add_test(NAME deep_exr_verify COMMAND deep_exr_verify
+      "${CMAKE_CURRENT_BINARY_DIR}/deep_writer/native_slots.exr"
+      "${CMAKE_CURRENT_BINARY_DIR}/deep_writer/native_beauty.exr")
+    set_tests_properties(deep_writer_tests PROPERTIES FIXTURES_SETUP native_deep_files)
+    set_tests_properties(deep_exr_verify PROPERTIES FIXTURES_REQUIRED native_deep_files)
+
+    add_executable(houdini_rat_image_tests houdini_rat_image_tests.cpp
+      "${PROJECT_SOURCE_DIR}/src/hdCycles/houdini_image.cpp")
+    target_include_directories(houdini_rat_image_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+    target_compile_definitions(houdini_rat_image_tests PRIVATE HDCYCLES_WITH_HOUDINI_IMG_TEXTURES)
+    target_link_libraries(houdini_rat_image_tests PRIVATE cycles_common Houdini)
+    add_test(NAME houdini_rat_image_tests COMMAND houdini_rat_image_tests
+      "${CMAKE_CURRENT_BINARY_DIR}/rat_images")
+    list(APPEND _native_image_tests deep_writer_tests deep_exr_verify houdini_rat_image_tests)
+  endif()
+  if(WITH_CYCLES_PTEX)
+    add_executable(ptex_image_loader_tests ptex_image_loader_tests.cpp)
+    target_compile_definitions(ptex_image_loader_tests PRIVATE WITH_PTEX)
+    target_include_directories(ptex_image_loader_tests PRIVATE
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" "${PTEX_INCLUDE_DIR}")
+    target_link_libraries(ptex_image_loader_tests PRIVATE ${_native_image_libraries} "${PTEX_LIBRARY}" Houdini)
+    add_test(NAME ptex_image_loader_tests COMMAND ptex_image_loader_tests
+      "${CMAKE_CURRENT_BINARY_DIR}/ptex_images")
+    list(APPEND _native_image_tests ptex_image_loader_tests)
+  endif()
+  foreach(_native_test IN LISTS _native_image_tests)
+    target_compile_features(${_native_test} PRIVATE cxx_std_20)
+    target_compile_definitions(${_native_test} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:NOMINMAX>)
+    target_compile_options(${_native_test} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    if(WIN32)
+      set_tests_properties(${_native_test} PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:${HOUDINI_ROOT}/bin;PATH=path_list_prepend:${HOUDINI_CYCLES_RUNTIME_BIN_DIR}")
+    endif()
+    set_tests_properties(${_native_test} PROPERTIES LABELS "native;files")
+  endforeach()
+endif()
