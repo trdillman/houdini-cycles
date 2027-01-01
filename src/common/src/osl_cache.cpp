@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "cycles_houdini/osl_cache.h"
+#include "cycles_houdini/sha256.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -221,23 +222,17 @@ bool RunCompiler(const fs::path &compiler,
 std::string CacheKey(const fs::path &compiler, const fs::path &preprocessed)
 {
   std::ostringstream identity;
-  identity << "osl-cache-v2 -q -O2 -DSTDOSL_H\n" << compiler.generic_string() << "\n";
-  for (const fs::path &path : {compiler, compiler.parent_path() / "oslcomp.dll"}) {
+  identity << "osl-cache-v3-sha256 -q -O2 -DSTDOSL_H\n" << compiler.generic_string() << "\n";
+  for (const fs::path &path : {compiler, compiler.parent_path() / "oslcomp.dll",
+                              compiler.parent_path() / "liboslcomp.so",
+                              compiler.parent_path() / "liboslcomp.dylib"}) {
     if (fs::is_regular_file(path)) {
-      identity << fs::file_size(path) << ":" << fs::last_write_time(path).time_since_epoch().count()
-               << "\n";
+      identity << path.filename().generic_string() << ":" << Sha256(ReadFile(path)) << "\n";
     }
   }
   identity << ReadFile(preprocessed);
 
-  uint64_t hash = 14695981039346656037ULL;
-  for (const unsigned char byte : identity.str()) {
-    hash ^= byte;
-    hash *= 1099511628211ULL;
-  }
-  std::ostringstream hex;
-  hex << std::hex << std::setfill('0') << std::setw(16) << hash;
-  return hex.str();
+  return Sha256(identity.str());
 }
 }  // namespace
 
@@ -250,6 +245,30 @@ OslCompileResult CompileOslCached(const fs::path &source)
       return result;
     }
     const fs::path src = fs::canonical(source);
+    if (src.extension() == ".oso") {
+      const std::string bytes = ReadFile(src);
+      if (bytes.rfind("OpenShadingLanguage ", 0) != 0) {
+        result.error = "invalid_oso_header:" + src.string();
+        return result;
+      }
+      const fs::path cache = fs::absolute(CacheDir());
+      fs::create_directories(cache);
+      const fs::path target = cache / (src.stem().string() + "_" + Sha256(bytes) + ".oso");
+      if (!NonemptyFile(target)) {
+        const ScratchDir scratch(cache);
+        const fs::path snapshot = scratch.path / "shader.oso";
+        std::ofstream(snapshot, std::ios::binary) << bytes;
+        std::error_code ec;
+        fs::rename(snapshot, target, ec);
+        if (ec && !NonemptyFile(target)) {
+          result.error = "osl_cache_rename_failed:" + ec.message();
+          return result;
+        }
+      }
+      result.oso_path = target;
+      result.cache_hit = true;
+      return result;
+    }
     const fs::path compiler = FindCompiler();
     if (compiler.empty()) {
       result.error = "oslc_not_found";

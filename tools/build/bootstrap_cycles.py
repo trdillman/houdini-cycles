@@ -11,8 +11,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-CYCLES_REPO = "https://github.com/trdillman/cycles_houdini_renderer.git"
-CYCLES_REVISION = "550a31c8c7b1028ecc880b349a1ada61b86935ad"
+CYCLES_REPO = "https://github.com/blender/cycles.git"
+CYCLES_REVISION = "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981"
 PATCH = Path(__file__).resolve().with_name("cycles-h21.patch")
 
 
@@ -52,7 +52,7 @@ def bootstrap(checkout: Path, repository: str) -> None:
         git(temporary, "remote", "add", "origin", repository)
         git(temporary, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", CYCLES_REVISION)
         git(temporary, "checkout", "--quiet", "--detach", CYCLES_REVISION)
-        git(temporary, "apply", "--", str(PATCH))
+        git(temporary, "apply", "--intent-to-add", "--", str(PATCH))
         verify(temporary)
         if checkout.exists():
             raise RuntimeError(f"{checkout} was created during bootstrap. Verify it before retrying.")

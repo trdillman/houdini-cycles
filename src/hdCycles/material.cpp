@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "material.h"
+#include "houdini_image.h"
 #include "cycles_houdini/tx_cache.h"
 #include "material_catalog_util.h"
 #include "node_util.h"
@@ -1736,6 +1737,8 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
                                         const std::map<TfToken, VtValue> &parameters,
                                         const SdfPath &nodePath)
 {
+  std::string ratWrap;
+  bool authoredExtension = false;
   for (const auto &param : parameters) {
     // OpenUSD 25.05 synthesizes `typeName:<param>` metadata entries inside
     // HdMaterialNode2.parameters during HdMaterialNetworkMap conversion; they
@@ -1760,6 +1763,8 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
                        param.first.GetText());
       return false;
     }
+
+    authoredExtension |= inputName == "extension" || inputName == "wrapS" || inputName == "wrapT";
 
     // Find the input to write the parameter value to
     const SocketType *input = nullptr;
@@ -1879,6 +1884,12 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
         cyclesFilename = materializedFilename;
         nodeDesc.node->set(*input, ustring(cyclesFilename));
       }
+      ratWrap = HoudiniRatImageWrap(cyclesFilename);
+      const std::string decodedFilename = ResolveHoudiniRatImage(cyclesFilename);
+      if (decodedFilename != cyclesFilename) {
+        cyclesFilename = decodedFilename;
+        nodeDesc.node->set(*input, ustring(cyclesFilename));
+      }
       if ((TfGetenvBool("CYCLES_TX_CACHE_ENABLE", std::getenv("CYCLES_TX_CACHE_DIR") != nullptr)) &&
           cyclesFilename.find("<UDIM>") == std::string::npos)
       {
@@ -1953,6 +1964,12 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
   }
   if (nodeDesc.node->type == ImageTextureNode::get_node_type()) {
     auto *texture = static_cast<ImageTextureNode *>(nodeDesc.node);
+    if (!authoredExtension && !ratWrap.empty()) {
+      if (ratWrap == "black") texture->set_extension(EXTENSION_CLIP);
+      else if (ratWrap == "clamp") texture->set_extension(EXTENSION_EXTEND);
+      else if (ratWrap == "periodic") texture->set_extension(EXTENSION_REPEAT);
+      else if (ratWrap == "mirror") texture->set_extension(EXTENSION_MIRROR);
+    }
     if (StartsWithCaseInsensitive(texture->get_filename().string(), "op:")) {
       SetHoudiniOpImageHandle(_scene, texture);
     }

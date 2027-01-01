@@ -12,6 +12,10 @@ add_executable(common_tx_cache_tests
 target_link_libraries(common_tx_cache_tests PRIVATE cycles_common)
 add_test(NAME common_tx_cache_tests COMMAND common_tx_cache_tests)
 
+add_executable(osl_cache_tests osl_cache_tests.cpp)
+target_link_libraries(osl_cache_tests PRIVATE cycles_common)
+add_test(NAME osl_cache_tests COMMAND osl_cache_tests)
+
 add_executable(mtlx_translator_tests
   mtlx_translator_tests.cpp
 )
