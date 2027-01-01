@@ -261,6 +261,10 @@ def test_houdini_controls_require_every_native_case_and_causal_pair():
     data = deepcopy(original)
     data["renders"][0]["timed_out"] = True
     assert q.result_errors("houdini_shader_controls", data, "windows", plugins, "OPTIX")
+    for field, value in (("backend_verified", False), ("translator_verified", False), ("finite_components", 0), ("cleanup", {})):
+        data = deepcopy(original)
+        data["renders"][0][field] = value
+        assert q.result_errors("houdini_shader_controls", data, "windows", plugins, "OPTIX")
 
 
 def test_lpe_and_temporal_require_native_invocation_and_causal_checks():

@@ -284,7 +284,7 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
             checks = [item for item in data.get("comparisons", []) if item.get("backend") == shading]
             valid = valid and len(renders) == len(cases) and {item["id"] for item in renders} == HOUDINI_CONTROL_CASES
             valid = valid and all(item.get("returncode") == 0 and item.get("timed_out") is False
-                and not item.get("cleanup", {}).get("errors") and bool(item.get("fixture_sha256"))
+                and item.get("cleanup", {}).get("errors") == [] and bool(item.get("fixture_sha256"))
                 and item.get("backend_verified") is True and item.get("translator_verified") is True
                 and item.get("finite_components", 0) > 0 and bool(item.get("image_sha256")) for item in renders)
             valid = valid and len(checks) == len(comparisons) and {(item["a"], item["b"], item["minimum_rms"]) for item in checks} == pairs
