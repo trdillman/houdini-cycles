@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -14,7 +15,7 @@ import xml.etree.ElementTree as ET
 from native_image_evidence import read_exr, rms
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE_FLAGS = ("verified", "edges_verified", "literals_verified", "selections_verified", "geometric_defaults_verified")
+SOURCE_FLAGS = ("verified", "edges_verified", "literals_verified", "selections_verified", "geometric_defaults_verified", "units_verified", "colorspaces_verified")
 TRANSLATION_FLAGS = ("pass", "source_verified", "identities_match", "actual_evaluation_verified",
                      "definition_provenance_verified", "asset_bindings_verified", "edges_match", "terminals_match")
 
@@ -194,6 +195,15 @@ def library_lock_errors(data, lock):
                         assets[declaration["source_asset"]]["sha256"] == identity["document_sha256"]]
                     if len(matching) != 1 or node.get("custom_definition"):
                         errors.append("adapter expected standard definition/implementation is not the independently locked official body: " + case["id"])
+    source = ROOT / "tests/e2e_husk/materialx_library_contract.py"
+    spec = importlib.util.spec_from_file_location("qualification_materialx_library_contract", source)
+    contract = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(contract)  # Reviewed source, never packet-supplied Python.
+    elements = [variant["native"] for case in data["cases"] for variant in case["source"]["variants"].values()]
+    try:
+        contract.verify_library_declarations(elements, corpus, lock)
+    except (RuntimeError, KeyError, ValueError, TypeError) as error:
+        errors.append("adapter official unit/definition contract differs: " + str(error))
     return errors
 
 
@@ -220,12 +230,16 @@ def _artifact_errors(data, directory, library_lock):
             assets = {asset["path"]: asset for asset in library_lock["assets"]}
             required = set()
             for variant in source["variants"].values():
+                identities = []
                 for node in variant["native"]["expected_nodes"]:
-                    for identity in [node["expected_definition"]] + node.get("expected_implementations", []):
-                        matches = [path for path in assets if normalized_path(identity["source_uri"]).endswith("/" + normalized_path(path))]
-                        if len(matches) != 1:
-                            raise ValueError("resolved standard library identity has no unique official asset")
-                        required.add(matches[0])
+                    identities += [node["expected_definition"]] + node.get("expected_implementations", [])
+                for operand in variant["native"]["source_contract"].get("literals", []):
+                    identities += (operand.get("unit_conversion") or {}).get("definitions", [])
+                for identity in identities:
+                    matches = [path for path in assets if normalized_path(identity["source_uri"]).endswith("/" + normalized_path(path))]
+                    if len(matches) != 1:
+                        raise ValueError("resolved standard library identity has no unique official asset")
+                    required.add(matches[0])
             retained_sources = source["definition_source_artifacts"]
             if len(retained_sources) != len(required) or {entry["source_asset"] for entry in retained_sources} != required:
                 raise ValueError("retained official definition documents omit a resolved identity")

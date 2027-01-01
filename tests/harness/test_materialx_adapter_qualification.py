@@ -28,7 +28,8 @@ def library_lock_fixture(corpus):
     digest = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {"identity_schema": "element_v1", "revision": corpus["revision"], "materialx_version": corpus["materialx_version"],
             "corpus_tree_sha256": corpus["tree_sha256"], "assets": [asset], "declarations": declarations,
-            "assets_sha256": digest([asset]), "declarations_sha256": digest(declarations)}
+            "assets_sha256": digest([asset]), "declarations_sha256": digest(declarations),
+            "unit_scales": [], "node_units": [], "unit_scales_sha256": digest([]), "node_units_sha256": digest([])}
 
 
 def original_xml(value):
@@ -121,6 +122,8 @@ def test_backend_timeout_nonfinite_provenance_and_noise_only_controls_fail(mutat
     lambda source: source["variants"]["ablation"]["native"]["independent_check"].update(selected_value=[1.] * 9),
     lambda source: source["variants"]["baseline"]["native"]["source_contract"].update(selections_verified=False),
     lambda source: source["variants"]["baseline"]["native"]["source_contract"].update(geometric_defaults_verified=False),
+    lambda source: source["variants"]["baseline"]["native"]["source_contract"].update(units_verified=False),
+    lambda source: source["variants"]["baseline"]["native"]["source_contract"].update(colorspaces_verified=False),
     lambda source: source["variants"]["baseline"]["native"]["asset_contract"].update(verified=False),
     lambda source: source["variants"]["baseline"]["native"]["custom_library"].update(declarations=[dict.fromkeys(
         ("category", "name", "node_def", "target", "source_asset", "semantic_sha256"), "wrong_scope")]),
