@@ -16,6 +16,7 @@
 #include "render_buffer.h"
 #include "session.h"
 #include "viewport_hud.h"
+#include "viewport_resolution.h"
 
 #include <epoxy/gl.h>
 #include <pxr/imaging/hd/tokens.h>
@@ -62,6 +63,34 @@ bool SkipDisplayTextureDestroy()
 {
   const char *value = std::getenv("HDCYCLES_IPR_SKIP_DISPLAY_TEXTURE_DESTROY");
   return value && std::strcmp(value, "1") == 0;
+}
+
+bool UpscaleDisplayTexture(GLuint source, GLuint destination, const ViewportUploadLayout &layout)
+{
+  GLint previousRead = 0, previousDraw = 0;
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousRead);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDraw);
+  const GLboolean scissor = glIsEnabledi(GL_SCISSOR_TEST, 0);
+  glDisablei(GL_SCISSOR_TEST, 0);
+  GLuint framebuffers[2] = {};
+  glGenFramebuffers(2, framebuffers);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[0]);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, source, 0);
+  glReadBuffer(GL_COLOR_ATTACHMENT0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffers[1]);
+  glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, destination, 0);
+  glDrawBuffer(GL_COLOR_ATTACHMENT0);
+  const bool complete = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE &&
+                        glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  if (complete) {
+    glBlitFramebuffer(0, 0, layout.effective_width, layout.effective_height,
+                      0, 0, layout.width, layout.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  }
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, previousRead);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDraw);
+  glDeleteFramebuffers(2, framebuffers);
+  if (scissor) glEnablei(GL_SCISSOR_TEST, 0);
+  return complete;
 }
 
 bool IsViewportHudAllowed()
@@ -161,7 +190,7 @@ HdCyclesDisplayDriver::HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *
 HdCyclesDisplayDriver::~HdCyclesDisplayDriver()
 {
   DisplayDriverDiag("display_driver_dtor");
-  const bool hasGlResources = bool(texture_) || gl_pbo_id_ || gl_render_sync_ || gl_upload_sync_ ||
+  const bool hasGlResources = bool(texture_) || bool(low_resolution_texture_) || gl_pbo_id_ || gl_render_sync_ || gl_upload_sync_ ||
                               hud_program_ || hud_texture_;
   const bool glContextEnabled = hasGlResources && gl_context_enable();
 
@@ -174,6 +203,10 @@ HdCyclesDisplayDriver::~HdCyclesDisplayDriver()
       _hgi->DestroyTexture(&texture_);
       DisplayDriverDiag("display_driver_dtor_destroy_texture_return");
     }
+  }
+
+  if (low_resolution_texture_ && !SkipDisplayTextureDestroy()) {
+    _hgi->DestroyTexture(&low_resolution_texture_);
   }
 
   if (gl_pbo_id_ || gl_render_sync_ || gl_upload_sync_) {
@@ -361,8 +394,8 @@ void HdCyclesDisplayDriver::gl_context_dispose()
 void HdCyclesDisplayDriver::next_tile_begin() {}
 
 bool HdCyclesDisplayDriver::update_begin(const Params &params,
-                                         int /*texture_width*/,
-                                         int /*texture_height*/)
+                                         int texture_width,
+                                         int texture_height)
 {
   DisplayDriverDiag("display_driver_update_begin_enter");
 #ifdef _WIN32
@@ -378,6 +411,14 @@ bool HdCyclesDisplayDriver::update_begin(const Params &params,
     return true;
   }
 
+  const ViewportUploadLayout layout = MakeViewportUploadLayout(
+      params.size.x, params.size.y, texture_width, texture_height);
+  if (!layout.valid) {
+    update_active_ = false;
+    gl_context_disable();
+    DisplayDriverDiag("display_driver_update_invalid_effective_dimensions");
+    return true;
+  }
   gl_pbo_create();
   if (!gl_pbo_id_) {
     if (!warned_unready_update_.exchange(true)) {
@@ -397,19 +438,20 @@ bool HdCyclesDisplayDriver::update_begin(const Params &params,
     gl_render_sync_ = nullptr;
   }
 
-  if (pbo_size_.x != params.full_size.x || pbo_size_.y != params.full_size.y) {
+  if (pbo_size_.x != params.size.x || pbo_size_.y != params.size.y) {
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, gl_pbo_id_);
     glBufferData(GL_PIXEL_UNPACK_BUFFER,
-                 sizeof(half4) * params.full_size.x * params.full_size.y,
+                 static_cast<GLsizeiptr>(layout.storage_bytes),
                  nullptr,
                  GL_DYNAMIC_DRAW);
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 
-    pbo_size_ = params.full_size;
+    pbo_size_ = params.size;
     beauty_pixels_ready_ = false;
     graphics_interop_buffer_.clear();
   }
 
+  effective_size_ = make_int2(texture_width, texture_height);
   need_update_ = true;
   update_active_ = true;
 
@@ -732,7 +774,7 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   }
   DisplayDriverDiag("display_driver_draw_binding_snapshot_released");
 
-  if (!gl_context_create(false) || !gl_context_ || !gl_pbo_id_) {
+  if (!gl_context_create(false) || !gl_pbo_id_) {
     if (!warned_context_failure_.exchange(true)) {
       TF_WARN("HdCycles display driver could not initialize the shared OpenGL context for draw.");
     }
@@ -817,6 +859,27 @@ void HdCyclesDisplayDriver::draw(const Params &params)
     DisplayDriverDiag("display_driver_upload_failure_non_gl_texture");
     return;
   }
+  const ViewportUploadLayout uploadLayout = MakeViewportUploadLayout(
+      pbo_size_.x, pbo_size_.y, isBeauty ? effective_size_.x : pbo_size_.x,
+      isBeauty ? effective_size_.y : pbo_size_.y);
+  if (!uploadLayout.valid) {
+    DisplayDriverDiag("display_driver_draw_invalid_effective_dimensions");
+    return;
+  }
+  HgiGLTexture *uploadTexture = texture;
+  if (isBeauty && uploadLayout.NeedsUpscale()) {
+    if (!low_resolution_texture_ || low_resolution_texture_->GetDescriptor().dimensions != dimensions ||
+        low_resolution_texture_->GetDescriptor().format != textureFormat) {
+      if (low_resolution_texture_) _hgi->DestroyTexture(&low_resolution_texture_);
+      HgiTextureDesc desc = texture_->GetDescriptor();
+      low_resolution_texture_ = _hgi->CreateTexture(desc);
+    }
+    uploadTexture = dynamic_cast<HgiGLTexture *>(low_resolution_texture_.Get());
+    if (!uploadTexture) {
+      DisplayDriverDiag("display_driver_upload_failure_non_gl_scaling_texture");
+      return;
+    }
+  }
   if (gl_upload_sync_) {
     glWaitSync((GLsync)gl_upload_sync_, 0, GL_TIMEOUT_IGNORED);
     glDeleteSync((GLsync)gl_upload_sync_);
@@ -859,7 +922,7 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &previousSkipPixels);
   glGetIntegerv(GL_UNPACK_SKIP_ROWS, &previousSkipRows);
   glGetIntegerv(GL_UNPACK_SWAP_BYTES, &previousSwapBytes);
-  glBindTexture(GL_TEXTURE_2D, texture->GetTextureId());
+  glBindTexture(GL_TEXTURE_2D, uploadTexture->GetTextureId());
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, isBeauty ? gl_pbo_id_ : 0);
   if (isBeauty) {
     // The Cycles display PBO is always RGBA16F. OpenGL performs the
@@ -879,14 +942,23 @@ void HdCyclesDisplayDriver::draw(const Params &params)
                   0,
                   0,
                   0,
-                  pbo_size_.x,
-                  pbo_size_.y,
+                  uploadLayout.effective_width,
+                  uploadLayout.effective_height,
                   uploadPixelFormat,
                   uploadPixelType,
                   uploadPixels);
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+  const bool displayReady = !uploadLayout.NeedsUpscale() ||
+      UpscaleDisplayTexture(uploadTexture->GetTextureId(), texture->GetTextureId(), uploadLayout);
+  if (uploadLayout.NeedsUpscale() && displayReady) {
+    char info[160];
+    std::snprintf(info, sizeof(info), "source_width=%d source_height=%d display_width=%d display_height=%d",
+                  uploadLayout.effective_width, uploadLayout.effective_height,
+                  uploadLayout.width, uploadLayout.height);
+    DisplayDriverDiag("display_driver_progressive_upscale", info);
+  }
   const bool wasHudVisible = hud_visible_;
-  hud_visible_ = drawHud && composite_hud(texture->GetTextureId(), hudState, hudLines, hudPercent);
+  hud_visible_ = displayReady && drawHud && composite_hud(texture->GetTextureId(), hudState, hudLines, hudPercent);
   if (wasHudVisible && !hud_visible_) {
     DisplayDriverDiag("viewport_hud_hidden");
   }
@@ -897,6 +969,10 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previousPbo);
   glBindTexture(GL_TEXTURE_2D, previousTexture);
+  if (!displayReady) {
+    DisplayDriverDiag("display_driver_progressive_upscale_failed");
+    return;
+  }
 
   if (gl_render_sync_) {
     glDeleteSync((GLsync)gl_render_sync_);

@@ -1647,6 +1647,7 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Houdini Frames Per Second", TfToken("houdini:fps"), VtValue(24.0)});
   descriptors.push_back({"CPU Path Guiding", TfToken("cycles:use_guiding"), VtValue(false)});
   descriptors.push_back({"Path Guiding Training Samples", TfToken("cycles:guiding_training_samples"), VtValue(128)});
+  descriptors.push_back({"Navigation Pixel Size (1 Disables)", TfToken("cycles:viewport:navigation_pixel_size"), VtValue(4)});
 
   return descriptors;
 }
@@ -1743,6 +1744,14 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
     HdRenderDelegate::SetRenderSetting(key, value);
+    return;
+  }
+  if (key == TfToken("cycles:viewport:navigation_pixel_size")) {
+    const int pixelSize = std::clamp(VtValue::Cast<int>(value).GetWithDefault(4), 1, 8);
+    const VtValue normalized(pixelSize);
+    if (HdRenderDelegate::GetRenderSetting(key) != normalized) {
+      HdRenderDelegate::SetRenderSetting(key, normalized);
+    }
     return;
   }
   Scene *const scene = _renderParam->session->scene.get();
@@ -1920,11 +1929,13 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       _renderParam->SetViewportHudEnabled(hudOn);
     }
     else if (keyString == "cycles:viewport:pixel_size") {
-      const int pixelSize = std::min(
-          std::max(1, VtValue::Cast<int>(value).GetWithDefault(session->params.pixel_size)), 4);
-      if (session->params.pixel_size != pixelSize) {
+      const int pixelSize = std::clamp(VtValue::Cast<int>(value).GetWithDefault(1), 1, 4);
+      const VtValue normalized(pixelSize);
+      // Keep the user's baseline separate from render-pass navigation changes.
+      // Reapplying the same authored value must not cancel an active reduction.
+      if (HdRenderDelegate::GetRenderSetting(key) != normalized) {
+        HdRenderDelegate::SetRenderSetting(key, normalized);
         session->params.pixel_size = pixelSize;
-        ++_settingsVersion;
       }
     }
     else if (keyString == "cycles:denoiser") {
@@ -2025,6 +2036,9 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
     return HdRenderDelegate::GetRenderSetting(key);
   }
+  if (key == TfToken("cycles:viewport:navigation_pixel_size")) {
+    return VtValue(std::clamp(VtValue::Cast<int>(HdRenderDelegate::GetRenderSetting(key)).GetWithDefault(4), 1, 8));
+  }
   Scene *const scene = _renderParam->session->scene.get();
   Session *const session = _renderParam->session;
 
@@ -2077,7 +2091,7 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     return VtValue(_renderParam->IsViewportHudEnabled());
   }
   if (key == TfToken("cycles:viewport:pixel_size")) {
-    return VtValue(session->params.pixel_size);
+    return VtValue(std::clamp(VtValue::Cast<int>(HdRenderDelegate::GetRenderSetting(key)).GetWithDefault(1), 1, 4));
   }
 
   const std::string &keyString = key.GetString();

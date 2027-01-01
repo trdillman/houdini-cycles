@@ -68,8 +68,10 @@ class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
   CCL_NS::thread_mutex mutex_;
 
   PXR_NS::HgiTextureHandle texture_;
+  PXR_NS::HgiTextureHandle low_resolution_texture_;
   unsigned int gl_pbo_id_ = 0;
   CCL_NS::int2 pbo_size_ = CCL_NS::make_int2(0, 0);
+  CCL_NS::int2 effective_size_ = CCL_NS::make_int2(0, 0);
   bool need_update_ = false;
   bool beauty_pixels_ready_ = false;
   bool update_active_ = false;

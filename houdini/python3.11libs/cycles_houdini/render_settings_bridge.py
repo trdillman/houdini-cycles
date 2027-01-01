@@ -87,13 +87,8 @@ SUPPORTED_PAYLOAD_CONTROLS = {
     "ipr_display_aov",
 }
 
-<<<<<<< HEAD
 CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI")
-CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "10"
-=======
-CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX")
 CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "11"
->>>>>>> 795d8fe (fix: compose denoise AOV settings as string arrays)
 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER = "cycles_render_settings_controls_version"
 CYCLES_RENDER_SETTINGS_CONTROLS_FOLDER = "cycles_render_settings_controls"
 CYCLES_RENDER_SETTINGS_RAY_DEPTH_FOLDER = "cycles_render_settings_ray_depth"
@@ -666,10 +661,7 @@ def install_cycles_render_settings_controls(
         changed = marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION
         if changed:
             node.setParmTemplateGroup(parm_group)
-<<<<<<< HEAD
         if changed:
-=======
->>>>>>> 795d8fe (fix: compose denoise AOV settings as string arrays)
             node.setUserData(
                 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER,
                 CYCLES_RENDER_SETTINGS_CONTROLS_VERSION,
