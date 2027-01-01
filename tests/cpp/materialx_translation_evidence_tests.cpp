@@ -221,6 +221,29 @@ int main(int argc, char **argv)
     NativeFoldAccess::Fold(expanded.get());
     Require(std::abs(BaseColor(expanded.get()) - 0.3f) < 1e-5f,
             "Actual expanded native graph does not retain source operand after production folding");
+    const auto materialOutput = [&](float color) {
+      return HdCycles::BuildMaterialXShaderGraph(SdfPath("/World/Material"), Network({
+          {"surface", SourceNode("ND_hdcycles_material_output", {}, {{TfToken("color"), "operand"}})},
+          {"operand", SourceNode("ND_constant_color3", {{TfToken("value"), VtValue(GfVec3f(color))}})}}),
+          nullptr, &trace);
+    };
+    auto material = materialOutput(0.2f);
+    const auto *materialSource = Find(trace, "/World/Material/surface");
+    Require(materialSource && materialSource->identifier == "ND_hdcycles_material_output" &&
+            materialSource->implementation_kind == "nodegraph" && materialSource->native_reachable &&
+            Edge(trace, "/World/Material/operand", "/World/Material/surface", "color") &&
+            trace.terminals.size() == 1 && trace.terminals.front().node == "/World/Material/surface",
+            "Material-valued custom output lost the actual source, interface edge or terminal");
+    auto materialChanged = materialOutput(0.8f);
+    auto materialDefault = HdCycles::BuildMaterialXShaderGraph(SdfPath("/World/Material"),
+        Network({{"surface", SourceNode("ND_hdcycles_material_output")}}), nullptr);
+    NativeFoldAccess::Fold(material.get());
+    NativeFoldAccess::Fold(materialChanged.get());
+    NativeFoldAccess::Fold(materialDefault.get());
+    Require(std::abs(BaseColor(material.get()) - 0.2f) < 1e-5f &&
+            std::abs(BaseColor(materialChanged.get()) - 0.8f) < 1e-5f &&
+            std::abs(BaseColor(materialDefault.get()) - 0.264575f) < 1e-5f,
+            "Material-valued custom graph did not compose its surface or retain the source operand");
     std::cout << "MaterialX evaluation identity, consumed edges, terminal reachability and native value ablation passed\n";
     return 0;
   }

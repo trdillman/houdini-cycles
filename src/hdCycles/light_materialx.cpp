@@ -6128,6 +6128,33 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
                            const mx::NodeDefPtr &auxiliaryDefinition = nullptr)
 {
   static const bool debug = TfGetenvBool("HD_CYCLES_MTLX_DEBUG", false);
+  TfToken conversionTerminal = terminalNode;
+  mx::NodeDefPtr materialWrapper;
+  const auto terminalDefinition = libraries->getNodeDef(networkInterface.GetNodeType(terminalNode));
+  if (terminalDefinition) {
+    const auto outputs = terminalDefinition->getActiveOutputs();
+    if (outputs.size() == 1 && outputs.front()->getType() == "material") {
+      // HdMtlx 25.05 always declares its selected terminal as surfaceshader.
+      // Put a typed conversion-only boundary after a material-valued source,
+      // so HdMtlx gathers that original source as a correctly typed upstream
+      // node. The wrapper is never passed to the shader translator.
+      const auto names = networkInterface.GetNodeNames();
+      std::string name = "hdcycles_material_terminal";
+      for (int suffix = 1; std::find(names.begin(), names.end(), TfToken(name)) != names.end(); ++suffix)
+        name = "hdcycles_material_terminal_" + std::to_string(suffix);
+      conversionTerminal = TfToken(name);
+      auto definitionDocument = mx::createDocument();
+      std::string identifier = "ND_hdcycles_material_terminal";
+      for (int suffix = 1; libraries->getNodeDef(identifier); ++suffix)
+        identifier = "ND_hdcycles_material_terminal_" + std::to_string(suffix);
+      materialWrapper = definitionDocument->addNodeDef(identifier, "", identifier);
+      materialWrapper->addOutput("out", "surfaceshader");
+      materialWrapper->addInput("in", "material");
+      networkInterface.SetNodeType(conversionTerminal, TfToken(identifier));
+      networkInterface.SetNodeInputConnection(conversionTerminal, TfToken("in"),
+          {{terminalNode, TfToken(outputs.front()->getName())}});
+    }
+  }
   /* Karma Material Properties (karma:<property>, read from the network, see
    * GetKarmaMaterialSettings()) are no inputs of the node definitions: HdMtlx would add them to
    * the document, and its validation warns about the ones it declares otherwise. */
@@ -6172,13 +6199,17 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
     const auto networkLibrary = NetworkLibrary(networkInterface, libraries);
     if (auxiliaryDefinition) networkLibrary->addNodeDef(auxiliaryDefinition->getName(), "")
         ->copyContentFrom(auxiliaryDefinition);
+    if (materialWrapper) networkLibrary->addNodeDef(materialWrapper->getName(), "")
+        ->copyContentFrom(materialWrapper);
     doc = HdMtlxCreateMtlxDocumentFromHdMaterialNetworkInterface(
         &networkInterface,
-        terminalNode,
-        networkInterface.GetNodeInputConnectionNames(terminalNode),
+        conversionTerminal,
+        networkInterface.GetNodeInputConnectionNames(conversionTerminal),
         networkLibrary);
+    if (materialWrapper) networkInterface.DeleteNode(conversionTerminal);
   }
   catch (const mx::Exception &e) {
+    if (materialWrapper) networkInterface.DeleteNode(conversionTerminal);
     throw std::runtime_error("MaterialX document conversion " + materialId.GetString() + ": " + e.what());
   }
   if (!doc) {
@@ -6216,7 +6247,19 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
             mx::writeToXmlString(doc, &options).c_str());
   }
 
-  const mx::NodePtr node = FindTerminalNode(doc, HdMtlxCreateNameFromPath(SdfPath(terminalNode)));
+  mx::NodePtr node;
+  if (materialWrapper) {
+    for (const auto &element : doc->traverseTree()) {
+      const auto candidate = element->asA<mx::Node>();
+      if (!candidate || candidate->getName() != SdfPath(terminalNode).GetName()) continue;
+      const auto definition = NodeDef(candidate);
+      if (definition && definition->getName() == terminalDefinition->getName()) {
+        node = candidate;
+        break;
+      }
+    }
+  }
+  else node = FindTerminalNode(doc, HdMtlxCreateNameFromPath(SdfPath(terminalNode)));
   if (!node) {
     TF_WARN("No MaterialX terminal node for %s %s", materialId.GetText(), terminalName.GetText());
   }
