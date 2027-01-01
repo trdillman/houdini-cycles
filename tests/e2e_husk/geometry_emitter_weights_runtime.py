@@ -6,17 +6,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
+import subprocess
 import sys
+import time
 from pathlib import Path
 
-from gate2_causal_ablations import make_env, oiio_diff_metrics, oiio_stats, render
+from gate2_causal_ablations import HUSK_EXE, make_env, oiio_diff_metrics, oiio_stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 from native_gate_artifacts import renderer_binary_hashes
 
 
 def make_scene(path: Path, lobe: str, use_mis: bool, weight: float,
-               other_weight: float = 1, bound_material: bool = False) -> dict[str, bool]:
+               other_weight: float = 1, bound_material: bool = False,
+               device: str = "CPU") -> dict[str, bool]:
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 
     stage = Usd.Stage.CreateNew(str(path))
@@ -72,6 +76,8 @@ def make_scene(path: Path, lobe: str, use_mis: bool, weight: float,
     UsdLux.DomeLight.Define(stage, "/World/Black").CreateIntensityAttr(0)
     settings = stage.DefinePrim("/Render/Settings", "RenderSettings")
     settings.CreateRelationship("camera").SetTargets([camera.GetPath()])
+    settings.CreateAttribute("cycles:device_type", Sdf.ValueTypeNames.Token).Set(device)
+    settings.CreateAttribute("cycles:use_osl", Sdf.ValueTypeNames.Bool).Set(False)
     for name, value in (("samples", 1024), ("seed", 13), ("max_bounces", 1)):
         settings.CreateAttribute("cycles:" + name, Sdf.ValueTypeNames.Int).Set(value)
     for name, value in (("use_denoising", False), ("use_adaptive_sampling", False)):
@@ -85,8 +91,41 @@ def make_scene(path: Path, lobe: str, use_mis: bool, weight: float,
     return dict(real_mesh_light=bool(authored) and reopened.GetPrimAtPath("/World/Emitter").IsA(UsdGeom.Mesh),
                 diffuse=authored.GetDiffuseAttr().Get() == (weight if lobe == "diffuse" else other_weight),
                 specular=authored.GetSpecularAttr().Get() == (weight if lobe == "glossy" else other_weight),
+                device=reopened.GetPrimAtPath("/Render/Settings").GetAttribute("cycles:device_type").Get() == device,
                 sampling_mode=reopened.GetPrimAtPath("/World/Emitter").GetAttribute(
                     "inputs:cycles:light:use_mis").Get() == use_mis)
+
+
+def render_attested(scene: Path, image: Path, log: Path, env: dict[str, str],
+                    device: str) -> tuple[bool, float, str, dict]:
+    """Record actual process status and require every native active-render marker."""
+    if image.exists():
+        image.unlink()
+    command = [HUSK_EXE, "-R", "HdCyclesPlugin", "-s", "/Render/Settings",
+               "-r", "64", "48", "-o", str(image)]
+    if device != "CPU":
+        command.append("--gpu")
+    command.append(str(scene))
+    started = time.perf_counter()
+    try:
+        result = subprocess.run(command, env=env, capture_output=True, text=True,
+                                timeout=120, check=False)
+        diagnostics = result.stdout + "\n" + result.stderr
+        returncode, timed_out = result.returncode, False
+    except subprocess.TimeoutExpired as error:
+        def decoded(value: str | bytes | None) -> str:
+            return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
+        diagnostics = decoded(error.stdout) + "\n" + decoded(error.stderr)
+        returncode, timed_out = None, True
+    log.write_text(diagnostics, encoding="utf-8")
+    active = re.findall(r"HDCYCLES_ACTIVE_RENDER backend=(\w+) shading=(\w+)", diagnostics)
+    verified = bool(active) and all(pair == (device, "SVM") for pair in active)
+    run = dict(returncode=returncode, timed_out=timed_out, backend_verified=verified,
+               active_backend=active[-1][0] if active else None, active_render=active,
+               image_sha256=hashlib.sha256(image.read_bytes()).hexdigest() if image.is_file() else None)
+    ok = returncode == 0 and not timed_out and image.is_file() and verified
+    error = "" if ok else f"Renderer failed or backend was not attested: rc={returncode}, active={active}, timeout={timed_out}"
+    return ok, round((time.perf_counter() - started) * 1000, 1), error, run
 
 
 def main() -> int:
@@ -94,15 +133,16 @@ def main() -> int:
     parser.add_argument("--package-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--source-sha", required=True)
+    parser.add_argument("--device", choices=("CPU", "CUDA", "OPTIX", "HIP", "METAL"), default="CPU")
     parser.add_argument("--generate-only", action="store_true")
     parser.add_argument("--group", action="append", choices=("diffuse_nee", "diffuse_path", "glossy_nee", "glossy_path"))
     args = parser.parse_args()
     out = args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     binary_hashes = renderer_binary_hashes(args.package_dir)
-    env = make_env(args.package_dir.resolve(), out / "prefs")
-    env["CYCLES_DEVICE"] = "CPU"
+    env = make_env(args.package_dir.resolve(), out / "prefs", device=args.device)
     images, stats, errors, checks, authoring, metrics = {}, {}, {}, {}, {}, {}
+    runs = {}
     groups = args.group or ["diffuse_nee", "diffuse_path", "glossy_nee", "glossy_path"]
     jobs = []
     for group in groups:
@@ -115,10 +155,10 @@ def main() -> int:
                 jobs.append((group + "_bound_" + suffix, lobe, True, weight, 1, True))
     for case, lobe, mis, weight, other, bound in jobs:
         scene, image, log = (out / (case + suffix) for suffix in (".usda", ".exr", ".log"))
-        authoring[case] = make_scene(scene, lobe, mis, weight, other, bound)
+        authoring[case] = make_scene(scene, lobe, mis, weight, other, bound, args.device)
         if args.generate_only:
             continue
-        ok, elapsed, error = render(scene, image, env, res=(64, 48), use_gpu=False, log_path=log)
+        ok, elapsed, error, runs[case] = render_attested(scene, image, log, env, args.device)
         diagnostics = log.read_text(encoding="utf-8", errors="replace")
         if not ok or any(text in diagnostics for text in (
                 "HDCYCLES_MATERIAL_REJECTED", "HDCYCLES_SHADER_FALLBACK", "could not be translated")):
@@ -127,6 +167,8 @@ def main() -> int:
             images[case], stats[case] = image, oiio_stats(image)
         print(f"{case}: {'rendered' if case in images else 'FAILED'} ({elapsed}ms)", flush=True)
     if not args.generate_only and not errors:
+        checks["every_native_backend_attested"] = len(runs) == len(jobs) and all(
+            value["backend_verified"] for value in runs.values())
         checks["authoring_survives_reopen"] = all(all(value.values()) for value in authoring.values())
         checks["every_component_finite"] = all(value["raw_rc"] == 0 and value["mean"] and
                                                 value["finite"] == 64 * 48 * len(value["mean"])
@@ -147,9 +189,9 @@ def main() -> int:
                 metrics[group + "_bound"] = dict(mean_ratio=ratio, target=.25)
                 checks[group + ":bound_material_observable"] = bound_base > .0001
                 checks[group + ":bound_material_scales"] = abs(ratio - .25) < .03
-    receipt = dict(source_sha=args.source_sha, binary_sha256=binary_hashes, device="CPU", groups=groups,
+    receipt = dict(source_sha=args.source_sha, binary_sha256=binary_hashes, device=args.device, groups=groups,
                    fixture_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                   authoring=authoring, checks=checks, metrics=metrics, stats=stats, errors=errors,
+                   authoring=authoring, checks=checks, metrics=metrics, stats=stats, errors=errors, runs=runs,
                    generated_only=args.generate_only,
                    limits="One-bounce pure diffuse/glossy receivers; mixed-closure LPE and same-session edits need separate qualification",
                    passed=not args.generate_only and not errors and bool(checks) and all(checks.values()))
