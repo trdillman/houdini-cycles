@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mesh_face_values.h"
 #include "scene/mesh.h"
+#include "scene/scene.h"
+#include "scene/shader.h"
+#include "scene/shader_graph.h"
+#include "scene/shader_nodes.h"
+#include "device/device.h"
+#include "util/profiling.h"
+#include "util/stats.h"
 #include <cmath>
 #include <iostream>
 #include <pxr/base/gf/vec2f.h>
@@ -284,6 +291,53 @@ void CheckConcave(int count, bool reversed)
   Require(triangles == original, "missing actual points cannot silently authorize a convex strip");
 }
 
+void CheckLateMaterialDemand()
+{
+  Stats statistics;
+  Profiler profiler;
+  const auto devices = Device::available_devices(DEVICE_MASK_CPU);
+  Require(!devices.empty(), "native CPU device is available for shader attribute requests");
+  auto device = Device::create(devices.front(), statistics, profiler, true);
+  Require(device && device->info.type == DEVICE_CPU, "late-demand check uses the actual CPU device");
+  SceneParams parameters;
+  parameters.shadingsystem = SHADINGSYSTEM_SVM;
+  Scene scene(parameters, device.get());
+  Shader *shader = scene.create_node<Shader>();
+  shader->set_graph(make_unique<ShaderGraph>());
+  shader->tag_update(&scene);
+  Mesh *mesh = scene.create_node<Mesh>();
+  array<Node *> materials;
+  materials.push_back_slow(shader);
+  mesh->set_used_shaders(materials);
+  mesh->resize_mesh(3, 1);
+  HdMeshTopology topology(PxOsdOpenSubdivTokens->none, HdTokens->rightHanded,
+                          VtIntArray{3}, VtIntArray{0,1,2});
+  HdMeshUtil util(&topology, SdfPath("/LateMaterial"));
+  VtVec3iArray triangles;
+  VtIntArray params;
+  util.ComputeTriangleIndices(&triangles, &params);
+  Require(!mesh->need_attribute(&scene, ustring("hdcycles:hituv")),
+          "the initial material does not request computed face parameters");
+  HdCycles::PopulateMeshFaceValues(mesh, topology, util, params, {}, {}, true, true);
+  const auto *stored = mesh->attributes.find(ustring("hdcycles:hituv"));
+  Require(stored && stored->data<float2>()[1].x == 1,
+          "real face parameter values exist before any shader demand");
+  auto graph = make_unique<ShaderGraph>();
+  auto *attribute = graph->create_node<AttributeNode>();
+  attribute->set_attribute(ustring("hdcycles:hituv"));
+  auto *emission = graph->create_node<EmissionNode>();
+  graph->connect(attribute->output("Vector"), emission->input("Color"));
+  graph->connect(emission->output("Emission"), graph->output()->input("Surface"));
+  shader->set_graph(std::move(graph));
+  shader->need_update_attribute = false;
+  shader->tag_update(&scene);
+  Require(shader->need_update_attribute && mesh->need_attribute(&scene, ustring("hdcycles:hituv")),
+          "an actual native shader graph edit schedules its newly requested geometry attributes");
+  Require(mesh->attributes.find(ustring("hdcycles:hituv")) == stored &&
+              stored->data<float2>()[1].x == 1,
+          "the newly assigned shader finds real packed values without Rprim topology repopulation");
+}
+
 int main()
 {
   try {
@@ -299,6 +353,7 @@ int main()
       CheckConcave(5, reversed);
       CheckConcave(7, reversed);
     }
+    CheckLateMaterialDemand();
     std::cout << "mesh_face_values_tests: actual quad/n-gon strip, typed corner streams, indexed "
                  "seams, native face IDs/UV, holes and winding passed\n";
     return 0;
