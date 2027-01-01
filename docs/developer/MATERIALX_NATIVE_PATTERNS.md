@@ -79,3 +79,12 @@ The full gate requires 32 Cycles renders, one native Karma render and 40 image
 checks. Its receipt is `gate_mx_patterns.json`. Merely authoring these scenes
 does not pass the gate; an explicitly selected single backend is reported as
 partial.
+
+Transferred packets are independently checked by
+`tools/package/mx_pattern_qualification.py`. It reopens the retained producer,
+generator, native catalog, exact case sources and hashed logs. It requires the
+actual mapped plugin library and CPU/SVM/OSL dispatch markers, then decodes the
+retained RGBA EXR scanlines and recomputes all forty image checks. Receipt pass
+flags and old OIIO statistics cannot qualify unreadable or replaced images.
+The decoder supports the fixtures' ordinary HALF/FLOAT NONE/ZIPS/ZIP storage;
+other EXR storage modes fail closed. It never executes receipt-supplied paths.

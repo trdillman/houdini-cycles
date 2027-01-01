@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 
 from subdivision_hituv_reference import make_scene
 
@@ -43,13 +44,15 @@ def main() -> int:
     env = os.environ.copy(); env.pop("PXR_PLUGINPATH_NAME", None); env.pop("CYCLES_DEVICE_ID", None)
     env.update(TEMP=str(tmp), TMP=str(tmp), HOUDINI_TEMP_DIR=str(tmp),
                HOUDINI_PACKAGE_DIR=str(args.package_dir.resolve()), CYCLES_DEVICE="CPU", CYCLES_USE_OSL="0",
+               HDCYCLES_GPU_DIAGNOSTICS="1",
                HOUDINI_USER_PREF_DIR=str(out / "prefs" / "houdini__HVER__"))
     receipt = dict(status="fail", gpu_execution=False, checks={}, runs=[], witnesses={},
                    equivalence="actual local primitive domains; adaptive-grid pixel identity is not asserted")
 
     def run(name, command):
         result = RUNNER.run_owned(command, env, args.timeout)
-        (out / (name + ".log")).write_text(result["output"])
+        log = out / (name + ".log"); log.write_text(result["output"])
+        result.update(log_file=log.name, log_sha256=sha(log))
         receipt["runs"].append(dict(name=name, command=command,
                                    **{k: v for k, v in result.items() if k != "output"}))
         if result["returncode"] != 0 or result["timed_out"] or result["launch_error"]:
@@ -70,10 +73,17 @@ def main() -> int:
         if not native.get("passed") or len(native.get("files", {})) != 18 or not all(native.get("checks", {}).values()):
             raise RuntimeError("All eighteen actual native Karma reference renders are required")
         for name, hashes in native["files"].items():
+            retained = out / "native_reference"; retained.mkdir(exist_ok=True)
             for suffix, key in ((".usda", "scene_sha256"), (".exr", "image_sha256"), (".log", "log_sha256")):
                 if sha(native_root / (name + suffix)) != hashes[key]:
                     raise RuntimeError("Native reference source/image/log changed: " + name)
+                shutil.copyfile(native_root / (name + suffix), retained / (name + suffix))
+        shutil.copyfile(args.native_reference_receipt, out / "native_reference" / "native_domain_receipt.json")
+        shutil.copyfile(Path(__file__), out / "producer.py")
+        shutil.copyfile(Path(__file__).with_name("subdivision_hituv_reference.py"), out / "fixture_generator.py")
         receipt.update(renderer_sha256=sha(args.renderer_library), source_sha256=sha(Path(__file__)),
+                       renderer_library=str(args.renderer_library.resolve()),
+                       fixture_generator_sha256=sha(Path(__file__).with_name("subdivision_hituv_reference.py")),
                        native_reference_sha256=sha(args.native_reference_receipt), files={})
         shapes = dict(square=[(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)],
                       triangle=[(-1, -1, 0), (1, -1, 0), (0, 1, 0)],
@@ -87,10 +97,17 @@ def main() -> int:
                 scene, image = out / (name + ".usda"), out / (name + ".exr")
                 make_scene(scene, points, query, 2)
                 image.unlink(missing_ok=True)
-                run(name, [str(args.husk), "-R", "HdCyclesPlugin", "-j", "2", "-p", "1",
+                text = run(name, [str(args.husk), "-R", "HdCyclesPlugin", "-j", "2", "-p", "1",
                            "--lock-random", "17", "-r", "96", "96", "-o", str(image), str(scene)])
+                active = re.findall(r"HDCYCLES_ACTIVE_RENDER backend=(\S+) shading=(\S+)", text)
+                loaded = re.findall(r"HDCYCLES_GPU_DIAGNOSTICS plugin_library path=([^\r\n]+)", text)
+                if (not active or set(active) != {("CPU", "SVM")} or not loaded or
+                        any(Path(p).resolve() != args.renderer_library.resolve() for p in loaded) or
+                        re.search(r"HDCYCLES_(?:MATERIAL_REJECTED|SHADER_FALLBACK|OSL_FALLBACK|RENDER_ERROR)", text)):
+                    raise RuntimeError("Candidate plugin/CPU/SVM render attestation missing: " + name)
                 data[query] = pixels(image)
-                receipt["files"][name] = dict(scene_sha256=sha(scene), image_sha256=sha(image))
+                receipt["files"][name] = dict(scene_sha256=sha(scene), image_sha256=sha(image),
+                                             log_sha256=sha(out / (name + ".log")))
             witnesses = []
             for xy in sample_pixels:
                 uv, position = data["uv"][xy], data["position"][xy]
@@ -108,6 +125,9 @@ def main() -> int:
             receipt["witnesses"][shape] = witnesses
             receipt["checks"][shape + "_bounded_actual_local_domain"] = all(
                 -.002 <= v <= 1.002 for w in witnesses for v in w["uv"])
+            receipt["checks"][shape + "_spatially_varying_primitive_domain"] = max(
+                max(w["uv"][axis] for w in witnesses) - min(w["uv"][axis] for w in witnesses)
+                for axis in (0, 1)) > .02
             if shape in ("square", "triangle"):
                 receipt["checks"][shape + "_rejects_coarse_chart"] = max(
                     w["coarse_chart_error"] for w in witnesses) > .1
@@ -121,8 +141,11 @@ def main() -> int:
         receipt["status"] = "pass" if all(receipt["checks"].values()) else "fail"
     except Exception as error:
         receipt["error"] = str(error)
-    if "renderer_sha256" in receipt and sha(args.renderer_library) != receipt["renderer_sha256"]:
-        receipt.update(status="fail", error="Renderer library changed during qualification")
+    try:
+        if "renderer_sha256" in receipt and sha(args.renderer_library) != receipt["renderer_sha256"]:
+            receipt.update(status="fail", error="Renderer library changed during qualification")
+    except OSError as error:
+        receipt.update(status="fail", error="Renderer library became unavailable: " + str(error))
     (out / "gate_subdivision_hituv.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return 0 if receipt["status"] == "pass" else 1
 

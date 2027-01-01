@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("mx_native_runner", ROOT / "tools/run_native_mx_pattern_contracts.py")
@@ -46,15 +47,17 @@ def main() -> int:
     env.update(TEMP=str(temporary), TMP=str(temporary), HOUDINI_TEMP_DIR=str(temporary),
                HOUDINI_USER_PREF_DIR=str(out / "generator_prefs" / "houdini__HVER__"),
                HOUDINI_PACKAGE_DIR=str(args.package_dir.resolve()), CYCLES_DEVICE="CPU",
-               HDCYCLES_NATIVE_NODE_DIAGNOSTICS="1", HDCYCLES_GPU_DIAGNOSTICS="0")
+               HDCYCLES_NATIVE_NODE_DIAGNOSTICS="1", HDCYCLES_GPU_DIAGNOSTICS="1")
     env.pop("PXR_PLUGINPATH_NAME", None); env.pop("CYCLES_DEVICE_ID", None)
     receipt = dict(schema="cycles_houdini.mx_pattern_images.v1", status="fail", gpu_execution=False,
                    renders=[], checks=[], jobs=[])
 
     def run(name, command):
         result = RUNNER.run_owned(command, env, args.timeout)
-        log = out / (name + ".log"); log.write_text(result["output"], encoding="utf-8")
-        receipt["jobs"].append(dict(name=name, command=command, log=str(log),
+        log = out / (f"{len(receipt['jobs']):04d}_" + name + ".log")
+        log.write_text(result["output"], encoding="utf-8")
+        result.update(log_file=log.name, log_sha256=sha(log))
+        receipt["jobs"].append(dict(name=name, command=command,
                                    **{k: v for k, v in result.items() if k != "output"}))
         return result
 
@@ -67,6 +70,10 @@ def main() -> int:
         for label in ("Avg", "StdDev"):
             found = re.search(r"Stats " + label + r":([^\r\n]+)", result["output"])
             stats[label] = [float(v) for v in re.findall(NUMBER, found[1])] if found else []
+        for label in ("NanCount", "InfCount"):
+            found = re.search(r"Stats " + label + r":([^\r\n]+)", result["output"])
+            if not found or any(int(v) != 0 for v in re.findall(r"\d+", found[1])):
+                raise RuntimeError("Non-finite actual image pixels: " + str(path))
         if not succeeded(result) or any(len(v) < 3 or not all(math.isfinite(x) for x in v)
                                         for v in stats.values()):
             raise RuntimeError("Actual finite image statistics missing: " + str(path))
@@ -82,8 +89,13 @@ def main() -> int:
 
     try:
         receipt.update(renderer_sha256=sha(args.renderer_library), catalog_sha256=sha(args.catalog),
+                       renderer_library=str(args.renderer_library.resolve()),
                        husk_sha256=sha(args.husk), producer_sha256=sha(Path(__file__)),
                        fixture_generator_sha256=sha(Path(__file__).with_name("mx_pattern_fixtures.py")))
+        for source, name in ((Path(__file__), "producer.py"),
+                             (Path(__file__).with_name("mx_pattern_fixtures.py"), "fixture_generator.py"),
+                             (args.catalog, "catalog.json")):
+            shutil.copyfile(source, out / name)
         fixture = out / "fixtures"
         generated = run("generate", [str(args.hython), str(Path(__file__).with_name("mx_pattern_fixtures.py")),
                         "--out-dir", str(fixture), "--catalog", str(args.catalog.resolve()),
@@ -122,9 +134,14 @@ def main() -> int:
                 missing = set(case["expected_nodes"]) - observed
                 rejected = re.search(r"HDCYCLES_(?:MATERIAL_REJECTED|SHADER_FALLBACK|OSL_FALLBACK|RENDER_ERROR)|"
                                      r"Could not (?:create node|find parameter)|unsupported.*shader", text, re.I)
-                ok = succeeded(result) and image.is_file() and not missing and not rejected
+                active = re.findall(r"HDCYCLES_ACTIVE_RENDER backend=(\S+) shading=(\S+)", text)
+                loaded = re.findall(r"HDCYCLES_GPU_DIAGNOSTICS plugin_library path=([^\r\n]+)", text)
+                same_plugin = loaded and all(Path(p).resolve() == args.renderer_library.resolve() for p in loaded)
+                ok = (succeeded(result) and image.is_file() and not missing and not rejected and same_plugin and
+                      bool(active) and set(active) == {("CPU", backend)})
                 record = dict(id=case["id"], backend=backend, passed=bool(ok),
                               fixture_sha256=sha(Path(case["path"])), missing_backend_nodes=sorted(missing))
+                record.update(log_file=result["log_file"], log_sha256=result["log_sha256"])
                 if ok:
                     record.update(image_sha256=sha(image), stats=statistics(image))
                     images[backend, case["id"]] = image
@@ -160,9 +177,12 @@ def main() -> int:
         receipt["status"] = "pass" if passed and not receipt["skipped_backends"] else "partial" if passed else "fail"
     except Exception as error:
         receipt["error"] = str(error)
-    if "renderer_sha256" in receipt and (sha(args.renderer_library) != receipt["renderer_sha256"] or
-                                         sha(args.catalog) != receipt["catalog_sha256"]):
-        receipt.update(status="fail", error="Packaged renderer or actual catalog changed during qualification")
+    try:
+        if "renderer_sha256" in receipt and (sha(args.renderer_library) != receipt["renderer_sha256"] or
+                                             sha(args.catalog) != receipt["catalog_sha256"]):
+            receipt.update(status="fail", error="Packaged renderer or actual catalog changed during qualification")
+    except OSError as error:
+        receipt.update(status="fail", error="Packaged evidence became unavailable: " + str(error))
     (out / "gate_mx_patterns.json").write_text(json.dumps(receipt, indent=2) + "\n")
     return 0 if receipt["status"] in ("pass", "partial") else 1
 

@@ -76,7 +76,7 @@ def rms(first: Image, second: Image) -> float:
     return math.sqrt(sum((a - b) ** 2 for a, b in zip(first.values, second.values)) / len(first.values))
 
 
-def read_exr(path: Path) -> Image:
+def _read_exr(path: Path) -> Image:
     raw = path.read_bytes()
     if len(raw) > 128 * 1024 * 1024 or len(raw) < 16:
         raise ValueError("retained EXR is truncated or exceeds the qualification bound")
@@ -105,7 +105,7 @@ def read_exr(path: Path) -> Image:
         raise ValueError("invalid EXR data window")
     x0, y0, x1, y1 = struct.unpack("<iiii", window[1])
     width, height = x1 - x0 + 1, y1 - y0 + 1
-    if x0 or y0 or not 0 < width <= 2048 or not 0 < height <= 2048:
+    if x0 or y0 or not 0 < width <= 2048 or not 0 < height <= 2048 or width * height > 262144:
         raise ValueError("unexpected qualification EXR origin or dimensions")
     compression = attributes["compression"]
     if compression[0] != "compression" or compression[1] not in (b"\0", b"\x02", b"\x03"):
@@ -167,3 +167,10 @@ def read_exr(path: Path) -> Image:
     if len(visited) != height:
         raise ValueError("missing EXR scanlines")
     return Image(width, height, canonical, values)
+
+
+def read_exr(path: Path) -> Image:
+    try:
+        return _read_exr(Path(path))
+    except (OSError, UnicodeError, struct.error, zlib.error, OverflowError, IndexError, KeyError) as error:
+        raise ValueError("invalid retained EXR: " + str(error)) from error

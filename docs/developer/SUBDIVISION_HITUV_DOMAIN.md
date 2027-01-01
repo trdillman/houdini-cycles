@@ -99,6 +99,14 @@ pixel-equivalence threshold. The linked Mesh contract separately proves dicing
 rate causality. The packaged receipt is `gate_subdivision_hituv.json`; source
 generation and CPU unit contracts do not substitute for its six real renders.
 
+The producer retains all eighteen independent native scenes/images/logs below
+`native_reference`. `tools/package/subdivision_hituv_qualification.py` reopens
+those bytes, directly decodes every EXR and recomputes the nine native reference
+expectations. It also independently checks the six actual candidate images,
+their exact queries, actual mapped plugin/CPU/SVM markers, local-domain bounds,
+coarse-chart rejection and spatial variation. The candidate has nine semantic
+checks; its reported booleans and witness arrays are insufficient by themselves.
+
 SideFX describes `ray:hituv` as surface parametric coordinates and fixed dicing
 depths as rows/columns of `2^depth`; the exact local-domain observations above
 come from actual native images:
