@@ -1,0 +1,697 @@
+diff --git a/src/kernel/closure/bsdf_microfacet.h b/src/kernel/closure/bsdf_microfacet.h
+index 94baf04..3a0cdd3 100644
+--- a/src/kernel/closure/bsdf_microfacet.h
++++ b/src/kernel/closure/bsdf_microfacet.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2009-2010 Sony Pictures Imageworks Inc., et al. All Rights Reserved.
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+@@ -661,7 +665,11 @@ ccl_device_inline void microfacet_ggx_preserve_energy(KernelGlobals kg,
+         kg, rough, y, kernel_data.tables.ggx_E, GGX_E_RES_ROUGH, GGX_E_RES_MU);
+     E_avg = lookup_table_read(kg, rough, kernel_data.tables.ggx_Eavg, GGX_E_RES_ROUGH);
+   }
+-  else if (bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID) {
++  else if (bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID ||
++           bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID)
++  {
++    /* A refraction-only closure is the refraction lobe of a glass (the Principled glass split by
++     * its transmission roughness): compensate it as the whole glass. */
+     int ofs = kernel_data.tables.ggx_glass_E;
+     int avg_ofs = kernel_data.tables.ggx_glass_Eavg;
+     float ior = bsdf->ior;
+@@ -677,7 +685,6 @@ ccl_device_inline void microfacet_ggx_preserve_energy(KernelGlobals kg,
+         kg, rough, z, avg_ofs, GGX_GLASS_E_RES_ROUGH, GGX_GLASS_E_RES_IOR);
+   }
+   else {
+-    /* TODO(OpenPBR): use add LUT for CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID`. */
+     kernel_assert(false);
+     E = 1.0f;
+     E_avg = 1.0f;
+@@ -1238,6 +1245,64 @@ ccl_device void bsdf_microfacet_setup_fresnel_generalized_schlick(
+   }
+ }
+ 
++/* Reflection share of the albedo of a whole GGX glass (IOR > 1, generalized Schlick with the real
++ * Fresnel): the Fresnel averaged over the microfacets, times the reflection's albedo, over the
++ * glass albedo. */
++ccl_device_inline float microfacet_glass_reflection_share(
++    KernelGlobals kg,
++    const float rough,
++    const float mu,
++    const float ior,
++    const ccl_private FresnelGeneralizedSchlick *fresnel)
++{
++  const float y = mu_to_y_index(mu);
++  const float z = ior_to_z_index(ior);
++  const float s = lookup_table_read_3D(kg,
++                                       rough,
++                                       y,
++                                       z,
++                                       kernel_data.tables.ggx_gen_schlick_ior_s,
++                                       GGX_GEN_SCHLICK_IOR_S_RES_ROUGH,
++                                       GGX_GEN_SCHLICK_IOR_S_RES_MU,
++                                       GGX_GEN_SCHLICK_IOR_S_RES_IOR);
++  const float E_reflection = lookup_table_read_2D(
++      kg, rough, y, kernel_data.tables.ggx_E, GGX_E_RES_ROUGH, GGX_E_RES_MU);
++  const float E_glass = lookup_table_read_3D(kg,
++                                             rough,
++                                             y,
++                                             z,
++                                             kernel_data.tables.ggx_glass_E,
++                                             GGX_GLASS_E_RES_ROUGH,
++                                             GGX_GLASS_E_RES_MU,
++                                             GGX_GLASS_E_RES_IOR);
++  return saturatef(
++      safe_divide(average(mix(fresnel->f0, fresnel->f90, s)) * E_reflection, E_glass));
++}
++
++/* Refraction closure of a glass split into a reflection and a refraction closure with their own
++ * roughness (Principled BSDF Transmission Roughness). Each lobe is compensated as a whole glass at
++ * its own roughness, but the Fresnel shares the energy differently at each roughness: the
++ * refraction takes what the reflection leaves. Outside only, there is no Fresnel LUT for IOR < 1:
++ * the split glass is one closure at a backface. */
++ccl_device_inline void microfacet_split_glass_refraction_scale(
++    KernelGlobals kg,
++    ccl_private MicrofacetBsdf *bsdf,
++    const float3 wi,
++    const ccl_private FresnelGeneralizedSchlick *fresnel,
++    const float reflection_rough)
++{
++  if (bsdf->ior <= 1.0f) {
++    return;
++  }
++  const float mu = dot(bsdf->N, wi);
++  const float scale = safe_divide(
++      1.0f - microfacet_glass_reflection_share(kg, reflection_rough, mu, bsdf->ior, fresnel),
++      1.0f - microfacet_glass_reflection_share(
++                 kg, alpha_to_roughness_index(bsdf->alpha_x, bsdf->alpha_y), mu, bsdf->ior, fresnel));
++  bsdf->weight *= scale;
++  bsdf->sample_weight *= scale;
++}
++
+ ccl_device void bsdf_microfacet_setup_fresnel_f82_tint(KernelGlobals kg,
+                                                        ccl_private MicrofacetBsdf *bsdf,
+                                                        const float3 wi,
+@@ -1709,6 +1774,7 @@ ccl_device FresnelCoeff bsdf_thin_glass_setup(KernelGlobals kg,
+                                               const Spectrum weight,
+                                               const float3 N,
+                                               const float alpha,
++                                              const float transmission_alpha,
+                                               const float ior,
+                                               const float retroreflectivity,
+                                               const FresnelThinFilm thinfilm,
+@@ -1726,7 +1792,7 @@ ccl_device FresnelCoeff bsdf_thin_glass_setup(KernelGlobals kg,
+       sd,
+       fresnel.transmittance * weight,
+       N,
+-      alpha,
++      transmission_alpha,
+       ior,
+       retroreflectivity,
+       ray_visibility,
+diff --git a/src/kernel/osl/closures_setup.h b/src/kernel/osl/closures_setup.h
+index 053dd0f..92494ea 100644
+--- a/src/kernel/osl/closures_setup.h
++++ b/src/kernel/osl/closures_setup.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2009-2010 Sony Pictures Imageworks Inc., et al. All Rights Reserved.
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+@@ -574,6 +578,13 @@ ccl_device void osl_closure_generalized_schlick_bsdf_setup(
+     adjust_thin_film_ior_at_backface(fresnel->thin_film.ior, bsdf->ior);
+   }
+   bsdf_microfacet_setup_fresnel_generalized_schlick(kg, bsdf, sd->wi, fresnel, preserve_energy);
++  /* Refraction of a glass split by its roughness: reflection_alpha is the reflection's. */
++  if (closure->reflection_alpha > 0.0f && has_transmission && !has_reflection &&
++      closure->exponent < 0.0f)
++  {
++    microfacet_split_glass_refraction_scale(
++        kg, bsdf, sd->wi, fresnel, sqrtf(closure->reflection_alpha));
++  }
+ 
+   if (layer_albedo != nullptr) {
+     if (has_reflection && !has_transmission) {
+@@ -636,6 +647,7 @@ ccl_device void osl_closure_thin_glass_setup(KernelGlobals kg,
+                                                      rgb_to_spectrum(weight),
+                                                      valid_reflection_N,
+                                                      closure->alpha,
++                                                     closure->use_transmission_alpha ? closure->transmission_alpha : closure->alpha,
+                                                      closure->ior,
+                                                      closure->retroreflectivity,
+                                                      thinfilm,
+diff --git a/src/kernel/osl/closures_template.h b/src/kernel/osl/closures_template.h
+index 24bb6ad..9c37411 100644
+--- a/src/kernel/osl/closures_template.h
++++ b/src/kernel/osl/closures_template.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -117,6 +121,8 @@ OSL_CLOSURE_STRUCT_BEGIN(GeneralizedSchlickBSDF, generalized_schlick_bsdf)
+   OSL_CLOSURE_STRUCT_MEMBER(GeneralizedSchlickBSDF, FLOAT, float, inv_abbe, "inv_abbe")
+   OSL_CLOSURE_STRUCT_MEMBER(
+       GeneralizedSchlickBSDF, FLOAT, float, retroreflectivity, "retroreflectivity")
++  OSL_CLOSURE_STRUCT_MEMBER(
++      GeneralizedSchlickBSDF, FLOAT, float, reflection_alpha, "reflection_alpha")
+ OSL_CLOSURE_STRUCT_END(GeneralizedSchlickBSDF, generalized_schlick_bsdf)
+ 
+ OSL_CLOSURE_STRUCT_BEGIN(ThinGlass, thin_glass)
+@@ -129,6 +135,8 @@ OSL_CLOSURE_STRUCT_BEGIN(ThinGlass, thin_glass)
+   OSL_CLOSURE_STRUCT_MEMBER(ThinGlass, FLOAT, float, thinfilm_ior, nullptr)
+   OSL_CLOSURE_STRUCT_MEMBER(ThinGlass, INT, int, dielectric_tint, nullptr)
+   OSL_CLOSURE_STRUCT_MEMBER(ThinGlass, FLOAT, float, retroreflectivity, "retroreflectivity")
++  OSL_CLOSURE_STRUCT_MEMBER(ThinGlass, FLOAT, float, transmission_alpha, "transmission_alpha")
++  OSL_CLOSURE_STRUCT_MEMBER(ThinGlass, INT, int, use_transmission_alpha, "use_transmission_alpha")
+ OSL_CLOSURE_STRUCT_END(ThinGlass, thin_glass)
+ 
+ OSL_CLOSURE_STRUCT_BEGIN(ThinSubsurface, thin_subsurface)
+diff --git a/src/kernel/osl/shaders/node_principled_bsdf.osl b/src/kernel/osl/shaders/node_principled_bsdf.osl
+index e90069a..5c67dd9 100644
+--- a/src/kernel/osl/shaders/node_principled_bsdf.osl
++++ b/src/kernel/osl/shaders/node_principled_bsdf.osl
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -31,6 +35,7 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
+                             color CoatTint = color(1.0, 1.0, 1.0),
+                             float IOR = 1.45,
+                             float TransmissionWeight = 0.0,
++                            float TransmissionRoughness = -1.0,
+                             float TransmissionDispersionScale = 0.0,
+                             float TransmissionDispersionAbbeNumber = 20.0,
+                             color EmissionColor = 1.0,
+@@ -63,12 +68,16 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
+ 
+   float alpha_x = r2, alpha_y = r2;
+ 
++  /* A negative transmission roughness takes the roughness. */
++  float rt2 = (TransmissionRoughness < 0.0) ? r2 : sqr(clamp(TransmissionRoughness, 0.0, 1.0));
++
+   int is_backfacing = backfacing();
+ 
+   /* Handle anisotropy. */
+   vector T = Tangent;
++  float aspect = 1.0;
+   if (Anisotropic > 0.0) {
+-    float aspect = sqrt(1.0 - clamp(Anisotropic, 0.0, 1.0) * 0.9);
++    aspect = sqrt(1.0 - clamp(Anisotropic, 0.0, 1.0) * 0.9);
+     alpha_x /= aspect;
+     alpha_y *= aspect;
+     if (AnisotropicRotation != 0.0)
+@@ -151,7 +160,8 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
+     if (ThinWall) {
+       closure color ThinGlassBSDF = thin_glass(
+           Normal, specular_tint, clamped_base_color, eta, r2, ThinFilmThickness, ThinFilmIOR, 0,
+-          "retroreflectivity", Retroreflectivity);
++          "retroreflectivity", Retroreflectivity,
++          "transmission_alpha", rt2, "use_transmission_alpha", 1);
+       BSDF = mix(ThinGlassBSDF, BSDF, 1.0 - transmission);
+     }
+     else {
+@@ -160,24 +170,70 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
+       float dispersion_scale = clamp(TransmissionDispersionScale, 0.0, 1.0);
+       float abbe_number = max(TransmissionDispersionAbbeNumber, 0.0);
+       float inv_abbe = safe_divide(dispersion_scale, abbe_number);
+-      closure color TransmissionBSDF = generalized_schlick_bsdf(Normal,
+-                                                                T,
+-                                                                color(1.0),
+-                                                                sqrt(clamped_base_color),
+-                                                                alpha_x,
+-                                                                alpha_y,
+-                                                                F0,
+-                                                                F90,
+-                                                                -eta,
+-                                                                distribution,
+-                                                                "thinfilm_thickness",
+-                                                                ThinFilmThickness,
+-                                                                "thinfilm_ior",
+-                                                                ThinFilmIOR,
+-                                                                "inv_abbe",
+-                                                                inv_abbe,
+-                                                                "retroreflectivity",
+-                                                                Retroreflectivity);
++      closure color TransmissionBSDF = 0;
++      if (rt2 == r2 || is_backfacing) {
++        /* One closure for both lobes. Inside, both take the transmission roughness: the lobes of
++         * a split glass have no Fresnel LUT to share the energy there (as SVM). */
++        TransmissionBSDF = generalized_schlick_bsdf(Normal,
++                                                    T,
++                                                    color(1.0),
++                                                    sqrt(clamped_base_color),
++                                                    rt2 / aspect,
++                                                    rt2 * aspect,
++                                                    F0,
++                                                    F90,
++                                                    -eta,
++                                                    distribution,
++                                                    "thinfilm_thickness",
++                                                    ThinFilmThickness,
++                                                    "thinfilm_ior",
++                                                    ThinFilmIOR,
++                                                    "inv_abbe",
++                                                    inv_abbe,
++                                                    "retroreflectivity",
++                                                    Retroreflectivity);
++      }
++      else {
++        /* Reflection and refraction with their own roughness: one closure per lobe, the other
++         * lobe masked by its tint. The refraction is scaled to what the reflection at its roughness
++         * leaves (reflection_alpha, above 0 even for a smooth reflection). */
++        TransmissionBSDF = generalized_schlick_bsdf(Normal,
++                                                    T,
++                                                    color(1.0),
++                                                    color(0.0),
++                                                    alpha_x,
++                                                    alpha_y,
++                                                    F0,
++                                                    F90,
++                                                    -eta,
++                                                    distribution,
++                                                    "thinfilm_thickness",
++                                                    ThinFilmThickness,
++                                                    "thinfilm_ior",
++                                                    ThinFilmIOR,
++                                                    "inv_abbe",
++                                                    inv_abbe,
++                                                    "retroreflectivity",
++                                                    Retroreflectivity) +
++                           generalized_schlick_bsdf(Normal,
++                                                    T,
++                                                    color(0.0),
++                                                    sqrt(clamped_base_color),
++                                                    rt2 / aspect,
++                                                    rt2 * aspect,
++                                                    F0,
++                                                    F90,
++                                                    -eta,
++                                                    distribution,
++                                                    "thinfilm_thickness",
++                                                    ThinFilmThickness,
++                                                    "thinfilm_ior",
++                                                    ThinFilmIOR,
++                                                    "inv_abbe",
++                                                    inv_abbe,
++                                                    "reflection_alpha",
++                                                    max(r2, 1e-8));
++      }
+       BSDF = mix(TransmissionBSDF, BSDF, 1.0 - transmission);
+     }
+   }
+diff --git a/src/kernel/svm/closure.h b/src/kernel/svm/closure.h
+index 51061ee..b389811 100644
+--- a/src/kernel/svm/closure.h
++++ b/src/kernel/svm/closure.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -187,6 +191,77 @@ principled_bsdf_emission(KernelGlobals kg,
+   return weight;
+ }
+ 
++/* Glass closure of the Principled BSDF. When reflection and refraction have their own roughness
++ * (`split`), it is set up once per lobe, the other lobe masked by its Fresnel tint: the Fresnel
++ * still divides the energy between the two lobes. */
++ccl_device_inline void principled_bsdf_glass_setup(KernelGlobals kg,
++                                                   ccl_private ShaderData *sd,
++                                                   const Spectrum weight,
++                                                   const float3 N,
++                                                   const float3 T,
++                                                   const float alpha_x,
++                                                   const float alpha_y,
++                                                   const float ior,
++                                                   const float inv_abbe,
++                                                   const bool reflective,
++                                                   const bool refractive,
++                                                   const Spectrum reflection_tint,
++                                                   const Spectrum transmission_tint,
++                                                   const FresnelThinFilm thinfilm,
++                                                   const float retroreflectivity,
++                                                   const bool split,
++                                                   const float2 reflection_alpha,
++                                                   const bool is_multiggx)
++{
++  ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
++      sd, sizeof(MicrofacetBsdf), weight);
++  ccl_private FresnelGeneralizedSchlick *fresnel =
++      (bsdf != nullptr) ? (ccl_private FresnelGeneralizedSchlick *)closure_alloc_extra(
++                              sd, sizeof(FresnelGeneralizedSchlick)) :
++                          nullptr;
++
++  if (!bsdf || !fresnel) {
++    return;
++  }
++
++  const bool backfacing = (sd->runtime_flag & SR_BACKFACING);
++  bsdf->N = N;
++  bsdf->T = T;
++  bsdf->alpha_x = alpha_x;
++  bsdf->alpha_y = alpha_y;
++  bsdf->retroreflectivity = retroreflectivity;
++
++  bsdf->ior = backfacing ? 1.0f / ior : ior;
++  bsdf->ior = bsdf_glass_ior(sd, bsdf->ior, inv_abbe);
++  *fresnel = generalized_schlick_setup(
++      ior, reflective, refractive, reflection_tint, transmission_tint, thinfilm);
++
++  if (backfacing) {
++    adjust_thin_film_ior_at_backface(fresnel->thin_film.ior, bsdf->ior);
++  }
++
++  /* setup bsdf */
++  sd->runtime_flag |= bsdf_microfacet_ggx_glass_setup(bsdf, sd);
++
++  /* The reflection lobe of a split glass compensates the energy as the whole glass does, where
++   * the transmission tint makes up most of the color. */
++  const bool glass_energy = split && !refractive && !is_zero(transmission_tint);
++  bsdf_microfacet_setup_fresnel_generalized_schlick(
++      kg, bsdf, sd->wi, fresnel, is_multiggx && !glass_energy);
++  if (is_multiggx && glass_energy) {
++    microfacet_ggx_preserve_energy(kg, bsdf, sd->wi, transmission_tint);
++  }
++
++  if (split && refractive) {
++    microfacet_split_glass_refraction_scale(
++        kg,
++        bsdf,
++        sd->wi,
++        fresnel,
++        alpha_to_roughness_index(reflection_alpha.x, reflection_alpha.y));
++  }
++}
++
+ /* Nested dielectrics: the OpenPBR coat reflects against the medium outside, as the Principled
+  * BSDF's coat (and OSL's coat closure). At most as dense: the coat reflects nothing then. */
+ ccl_device_inline void openpbr_nested_coat_ior(const ccl_private ShaderData *sd,
+@@ -343,10 +418,11 @@ ccl_device
+ 
+       float alpha_x = sqr(roughness);
+       float alpha_y = sqr(roughness);
++      float aspect = 1.0f;
+       float3 T = zero_float3();
+       if (anisotropic > 0.0f && stack_valid(data.tangent_offset)) {
+         T = stack_load_float3(stack, data.tangent_offset);
+-        const float aspect = sqrtf(1.0f - anisotropic * 0.9f);
++        aspect = sqrtf(1.0f - anisotropic * 0.9f);
+         alpha_x /= aspect;
+         alpha_y *= aspect;
+         const float anisotropic_rotation = stack_load(stack, data.anisotropic_rotation);
+@@ -402,6 +478,11 @@ ccl_device
+       const float transmission_weight = saturatef(stack_load(stack, data.transmission_weight));
+       if (transmission_weight > CLOSURE_WEIGHT_CUTOFF) {
+         if (reflective_caustics || refractive_caustics) {
++          /* A negative Transmission Roughness takes the Roughness. */
++          const float transmission_roughness_in = stack_load(stack, data.transmission_roughness);
++          const float transmission_roughness = (transmission_roughness_in < 0.0f) ?
++                                                   roughness :
++                                                   saturatef(transmission_roughness_in);
+           if (thin_wall) {
+             bsdf_thin_glass_setup(kg,
+                                   sd,
+@@ -412,6 +493,7 @@ ccl_device
+                                   transmission_weight * weight,
+                                   valid_reflection_N,
+                                   sqr(roughness),
++                                  sqr(transmission_roughness),
+                                   ior,
+                                   retroreflectivity,
+                                   thinfilm,
+@@ -419,46 +501,85 @@ ccl_device
+                                   path_flag);
+           }
+           else {
+-            ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
+-                sd, sizeof(MicrofacetBsdf), transmission_weight * weight);
+-            ccl_private FresnelGeneralizedSchlick *fresnel =
+-                (bsdf != nullptr) ? (ccl_private FresnelGeneralizedSchlick *)closure_alloc_extra(
+-                                        sd, sizeof(FresnelGeneralizedSchlick)) :
+-                                    nullptr;
+-
+-            if (bsdf && fresnel) {
+-              const bool backfacing = (sd->runtime_flag & SR_BACKFACING);
+-              bsdf->N = valid_reflection_N;
+-              bsdf->T = T;
+-              bsdf->alpha_x = alpha_x;
+-              bsdf->alpha_y = alpha_y;
+-              bsdf->retroreflectivity = retroreflectivity;
+-
+-              const float dispersion_scale = saturatef(
+-                  stack_load(stack, data.transmission_dispersion_scale));
+-              const float abbe_number = fmaxf(
+-                  stack_load(stack, data.transmission_dispersion_abbe_number), CLOSURE_EPS);
+-              const float inv_abbe = dispersion_scale / abbe_number;
+-              bsdf->ior = backfacing ? 1.0f / ior : ior;
+-              bsdf->ior = bsdf_glass_ior(sd, bsdf->ior, inv_abbe);
+-
+-              *fresnel = generalized_schlick_setup(ior,
+-                                                   reflective_caustics,
+-                                                   refractive_caustics,
+-                                                   specular_tint,
+-                                                   sqrt(clamped_base_color),
+-                                                   thinfilm);
+-
+-              if (backfacing) {
+-                adjust_thin_film_ior_at_backface(fresnel->thin_film.ior, bsdf->ior);
+-              }
++            const float dispersion_scale = saturatef(
++                stack_load(stack, data.transmission_dispersion_scale));
++            const float abbe_number = fmaxf(
++                stack_load(stack, data.transmission_dispersion_abbe_number), 0.0f);
++            const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
++            const float transmission_alpha_x = sqr(transmission_roughness) / aspect;
++            const float transmission_alpha_y = sqr(transmission_roughness) * aspect;
++            const Spectrum transmission_tint = sqrt(clamped_base_color);
++            const Spectrum glass_weight = transmission_weight * weight;
++            const bool is_multiggx = (distribution == CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID);
+ 
+-              /* setup bsdf */
+-              sd->runtime_flag |= bsdf_microfacet_ggx_glass_setup(bsdf, sd);
+-              const bool is_multiggx = (distribution ==
+-                                        CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID);
+-              bsdf_microfacet_setup_fresnel_generalized_schlick(
+-                  kg, bsdf, sd->wi, fresnel, is_multiggx);
++            /* Inside, the lobes of a split glass have no Fresnel LUT to share the energy (IOR < 1,
++             * total internal reflection): a smooth reflection next to a rough refraction gained up
++             * to 40 % per hit near the critical angle. */
++            const bool backfacing = (sd->runtime_flag & SR_BACKFACING);
++            const bool transmission_alpha = refractive_caustics &&
++                                            (!reflective_caustics || backfacing);
++            if (transmission_roughness == roughness || !reflective_caustics ||
++                !refractive_caustics || backfacing)
++            {
++              /* One closure for both lobes. Without reflective caustics only the refraction is
++               * left, with its own roughness; inside, both take the transmission roughness. */
++              principled_bsdf_glass_setup(kg,
++                                          sd,
++                                          glass_weight,
++                                          valid_reflection_N,
++                                          T,
++                                          transmission_alpha ? transmission_alpha_x : alpha_x,
++                                          transmission_alpha ? transmission_alpha_y : alpha_y,
++                                          ior,
++                                          inv_abbe,
++                                          reflective_caustics,
++                                          refractive_caustics,
++                                          specular_tint,
++                                          transmission_tint,
++                                          thinfilm,
++                                          retroreflectivity,
++                                          false,
++                                          zero_float2(),
++                                          is_multiggx);
++            }
++            else {
++              /* Reflection and refraction with their own roughness: one closure per lobe. */
++              principled_bsdf_glass_setup(kg,
++                                          sd,
++                                          glass_weight,
++                                          valid_reflection_N,
++                                          T,
++                                          alpha_x,
++                                          alpha_y,
++                                          ior,
++                                          inv_abbe,
++                                          true,
++                                          false,
++                                          specular_tint,
++                                          transmission_tint,
++                                          thinfilm,
++                                          retroreflectivity,
++                                          true,
++                                          zero_float2(),
++                                          is_multiggx);
++              principled_bsdf_glass_setup(kg,
++                                          sd,
++                                          glass_weight,
++                                          valid_reflection_N,
++                                          T,
++                                          transmission_alpha_x,
++                                          transmission_alpha_y,
++                                          ior,
++                                          inv_abbe,
++                                          false,
++                                          true,
++                                          specular_tint,
++                                          transmission_tint,
++                                          thinfilm,
++                                          0.0f,
++                                          true,
++                                          make_float2(alpha_x, alpha_y),
++                                          is_multiggx);
+             }
+           }
+         }
+@@ -716,6 +837,7 @@ ccl_device
+                                   transmission.weight * weight,
+                                   valid_reflection_N,
+                                   sqr(specular.roughness),
++                                  sqr(specular.roughness),
+                                   specular.ior,
+                                   specular.retroreflectivity,
+                                   thin_film,
+diff --git a/src/kernel/svm/node_types.h b/src/kernel/svm/node_types.h
+index 046ccdc..cbae828 100644
+--- a/src/kernel/svm/node_types.h
++++ b/src/kernel/svm/node_types.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -1245,6 +1249,7 @@ struct SVMNodePrincipledBsdfData {
+   SVMInputFloat anisotropic_rotation;
+   SVMInputFloat retroreflectivity;
+   /* Transmission. */
++  SVMInputFloat transmission_roughness;
+   SVMInputFloat transmission_dispersion_scale;
+   SVMInputFloat transmission_dispersion_abbe_number;
+   /* Emission. */
+diff --git a/src/scene/shader_graph.cpp b/src/scene/shader_graph.cpp
+index 8e41795..78837a5 100644
+--- a/src/scene/shader_graph.cpp
++++ b/src/scene/shader_graph.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -1222,7 +1226,10 @@ int ShaderGraph::get_num_closures()
+       num_closures += 2;
+     }
+     else if (closure_type == CLOSURE_BSDF_PRINCIPLED_ID) {
+-      num_closures += 12 + (static_cast<OpenPBRBsdfNode *>(node)->has_specular_haze() ? 6 : 0);
++      /* A separate glass lobe needs its closure and extra Fresnel storage. */
++      const bool split_glass = node->input("Transmission Roughness")->link ||
++          static_cast<PrincipledBsdfNode *>(node)->get_transmission_roughness() >= 0.0f;
++      num_closures += split_glass ? 14 : 12;
+     }
+     else if (closure_type == CLOSURE_BSDF_OPEN_PBR_ID) {
+       /* Transparent: 1 (for Opacity)
+@@ -1233,7 +1240,7 @@ int ShaderGraph::get_num_closures()
+        * Specular: 2
+        * Subsurface: 2
+        * Diffuse: 1. */
+-      num_closures += 12;
++      num_closures += 12 + (static_cast<OpenPBRBsdfNode *>(node)->has_specular_haze() ? 6 : 0);
+     }
+     else if (CLOSURE_IS_VOLUME(closure_type)) {
+       /* TODO(sergey): Verify this is still needed, since we have special minimized volume
+diff --git a/src/scene/shader_nodes.cpp b/src/scene/shader_nodes.cpp
+index a504b15..a7fad8d 100644
+--- a/src/scene/shader_nodes.cpp
++++ b/src/scene/shader_nodes.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -3376,6 +3380,8 @@ NODE_DEFINE(PrincipledBsdfNode)
+   SOCKET_IN_NORMAL(tangent, "Tangent", zero_float3(), SocketType::LINK_TANGENT);
+ 
+   SOCKET_IN_FLOAT(transmission_weight, "Transmission Weight", 0.0f);
++  /* Negative: the refraction takes the Roughness of the reflection. */
++  SOCKET_IN_FLOAT(transmission_roughness, "Transmission Roughness", -1.0f);
+   SOCKET_IN_FLOAT(transmission_dispersion_scale, "Transmission Dispersion Scale", 0.0f);
+   SOCKET_IN_FLOAT(
+       transmission_dispersion_abbe_number, "Transmission Dispersion Abbe Number", 20.0f);
+@@ -3455,6 +3461,7 @@ void PrincipledBsdfNode::simplify_settings(Scene * /* scene */)
+   }
+ 
+   if (!has_nonzero_weight("Transmission Weight")) {
++    disconnect_unused_input("Transmission Roughness");
+     disconnect_unused_input("Transmission Dispersion Scale");
+     disconnect_unused_input("Transmission Dispersion Abbe Number");
+   }
+@@ -3468,11 +3475,12 @@ bool PrincipledBsdfNode::has_surface_transparent()
+ 
+   /* Smooth thin glass are treated as transparent for non-camera rays. */
+   if ((input("Thin Wall")->link || thin_wall) && has_nonzero_weight("Transmission Weight")) {
+-    if (input("Roughness")->link || input("IOR")->link) {
++    if (input("Roughness")->link || input("Transmission Roughness")->link || input("IOR")->link) {
+       return true;
+     }
+ 
+-    const float transmission_alpha = bsdf_thin_glass_transmission_alpha(sqr(roughness), ior);
++    const float refraction_roughness = (transmission_roughness < 0.0f) ? roughness : transmission_roughness;
++    const float transmission_alpha = bsdf_thin_glass_transmission_alpha(sqr(refraction_roughness), ior);
+     return alpha_is_almost_specular(transmission_alpha, transmission_alpha);
+   }
+ 
+@@ -3577,6 +3585,7 @@ void PrincipledBsdfNode::compile(SVMCompiler &compiler)
+           .anisotropic_rotation = compiler.input_float("Anisotropic Rotation"),
+           .retroreflectivity = compiler.input_float("Retroreflectivity"),
+           /* Transmission. */
++          .transmission_roughness = compiler.input_float("Transmission Roughness"),
+           .transmission_dispersion_scale = compiler.input_float("Transmission Dispersion Scale"),
+           .transmission_dispersion_abbe_number = compiler.input_float(
+               "Transmission Dispersion Abbe Number"),
+diff --git a/src/scene/shader_nodes.h b/src/scene/shader_nodes.h
+index 28b9cf7..bf79dcd 100644
+--- a/src/scene/shader_nodes.h
++++ b/src/scene/shader_nodes.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: independent Principled transmission roughness,
++ * ported from hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026.
++ * SPDX-License-Identifier: Apache-2.0 */
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -666,6 +670,7 @@ class PrincipledBsdfNode : public BsdfBaseNode {
+   NODE_SOCKET_API(float, retroreflectivity)
+   NODE_SOCKET_API(float3, tangent)
+   NODE_SOCKET_API(float, transmission_weight)
++  NODE_SOCKET_API(float, transmission_roughness)
+   NODE_SOCKET_API(float, transmission_dispersion_scale)
+   NODE_SOCKET_API(float, transmission_dispersion_abbe_number)
+   NODE_SOCKET_API(float, sheen_weight)

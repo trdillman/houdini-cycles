@@ -186,6 +186,30 @@ void DomeMaterialUsesItsOwnRadiance()
   Require(environment->output("Color")->links.size() == 1,
           "world expansion rewires the native dome source graph");
 }
+void PrincipledAndOpenPbrClosureBudgets()
+{
+  ShaderGraph principled;
+  auto *glass = principled.create_node<PrincipledBsdfNode>();
+  principled.connect(glass->output("BSDF"), principled.output()->input("Surface"));
+  Require(principled.get_num_closures() == 12,
+          "default Principled reads an unrelated OpenPBR haze field or changes its native budget");
+  glass->set_transmission_roughness(0.6f);
+  Require(principled.get_num_closures() == 14,
+          "split Principled glass does not reserve its extra closure and Fresnel storage");
+  glass->set_transmission_roughness(-1.0f);
+  auto *roughness = principled.create_node<ValueNode>();
+  principled.connect(roughness->output("Value"), glass->input("Transmission Roughness"));
+  Require(principled.get_num_closures() == 14,
+          "linked transmission roughness can exhaust the native closure budget");
+
+  ShaderGraph openpbr;
+  auto *haze = openpbr.create_node<OpenPBRBsdfNode>();
+  openpbr.connect(haze->output("BSDF"), openpbr.output()->input("Surface"));
+  Require(openpbr.get_num_closures() == 12, "inactive haze changes the OpenPBR closure budget");
+  haze->set_specular_haze(0.5f);
+  Require(openpbr.get_num_closures() == 18,
+          "actual OpenPBR haze can exhaust its native closure and Fresnel storage");
+}
 } // namespace
 
 int main()
@@ -194,7 +218,8 @@ int main()
     ParallaxDepthAndHeight();
     OutlineUsesNativeRays();
     DomeMaterialUsesItsOwnRadiance();
-    std::cout << "3 native shader expansion groups passed\n";
+    PrincipledAndOpenPbrClosureBudgets();
+    std::cout << "4 native shader expansion groups passed\n";
     return 0;
   }
   catch (const std::exception &error) {
