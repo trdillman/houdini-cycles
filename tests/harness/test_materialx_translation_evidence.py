@@ -17,7 +17,8 @@ class TranslationEvidenceTests(unittest.TestCase):
                 {"path": "/M/surface", "identifier": "ND_surface"}],
             "expected_edges": [{"from": "/M/value", "output": "out", "to": "/M/surface", "input": "color"}],
             "expected_terminals": [{"terminal": "surface", "node": "/M/surface", "output": "out"}],
-            "source_contract": {"verified": True, "edges_verified": True, "literals_verified": True}}
+            "source_contract": {"verified": True, "edges_verified": True, "literals_verified": True,
+                                "selections_verified": True}}
         self.actual = {
             "nodes": [{"material": "/M", "node": node["path"], "identifier": node["identifier"],
                        "phase": "translation", "evaluation": "eval", "representation": "native",
