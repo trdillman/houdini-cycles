@@ -779,6 +779,7 @@ void HdCyclesLight::SyncCylinder(HdSceneDelegate *sceneDelegate, Scene *scene,
   emit->set_color(strength);
   graph->connect(emit->output("Emission"), graph->output()->input("Surface"));
   const bool spatial = _filters.BuildNodes(graph.get(), emit, _lightContainer);
+  FinalizeHdCyclesShaderTextures(scene, graph.get(), id);
   _defaultShader->set_graph(std::move(graph));
   _defaultShader->has_surface_spatial_varying = spatial;
   const VtValue mis = GetLightInputValue(sceneDelegate, id, TfToken("cycles:light:use_mis"),
@@ -873,7 +874,7 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
       coordNode->set_use_transform(true);
 
       IESLightNode *iesNode = graph->create_node<IESLightNode>();
-      iesNode->set_filename(ustring(filename));
+      iesNode->set_filename(ustring(ResolveLightPackagedFile(filename)));
 
       graph->connect(coordNode->output("Normal"), iesNode->input("Vector"));
       graph->connect(iesNode->output("Fac"), outputNode->input("Strength"));
@@ -1066,6 +1067,8 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
                       transform_identity());
   }
   Shader *const shader = _defaultShader;
+  FinalizeHdCyclesShaderTextures(
+      const_cast<Scene *>(static_cast<const Scene *>(_light->get_owner())), graph.get(), id);
   shader->set_graph(std::move(graph));
   shader->tag_update((Scene *)_light->get_owner());
 

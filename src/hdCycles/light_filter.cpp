@@ -682,9 +682,12 @@ static void BuildGoboNodes(ShaderGraph *graph,
   if (filename.empty()) {
     return;
   }
-  /* A missing map would load as the magenta missing texture and tint the whole light. */
+  /* Houdini FS and COP schemes are materialized by the shared image finalizer.
+   * A missing ordinary file would tint the whole light with the missing image. */
+  const size_t colon = filename.find(':');
+  const bool scheme = colon != std::string::npos && colon != 1;
   if (filename.find("<UDIM>") != std::string::npos ||
-      filename.find("<UVTILE>") != std::string::npos || !path_exists(filename))
+      filename.find("<UVTILE>") != std::string::npos || (!scheme && !path_exists(filename)))
   {
     LightGraphWarning("Light filter " + filter.path.GetString() + ": gobo map " + filename +
                         " not found (UDIM maps are not supported), no gobo",

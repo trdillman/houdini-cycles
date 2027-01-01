@@ -9,6 +9,7 @@
 #include "light_graph_support.h"
 #include "light_triangulate.h"
 #include "lpe_tags.h"
+#include "material.h"
 #include "session.h"
 #include "kernel/svm/math_util.h"
 #include "scene/scene.h"
@@ -214,6 +215,7 @@ void GeometryLight::Sync(HdCyclesSession *session, Scene *scene, HdSceneDelegate
     const bool mis = GetLightTypedValue<bool>(light, TfToken("inputs:cycles:light:use_mis"),
         GetLightTypedValue<bool>(light, TfToken("cycles:light:use_mis"), true));
     _shader->set_emission_sampling_method(mis ? EMISSION_SAMPLING_AUTO : EMISSION_SAMPLING_NONE);
+    FinalizeHdCyclesShaderTextures(scene, graph.get(), id);
     _shader->set_graph(std::move(graph));
     _shader->has_surface_spatial_varying = spatial;
     _shader->tag_update(scene);
