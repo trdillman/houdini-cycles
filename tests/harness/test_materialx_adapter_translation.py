@@ -15,7 +15,7 @@ def function(path, name, namespace):
 
 
 def example():
-    source = {"verified": True, "edges_verified": True, "literals_verified": True, "selections_verified": True,
+    source = {"verified": True, "edges_verified": True, "literals_verified": True, "selections_verified": True, "geometric_defaults_verified": True,
         "nodes": [{"logical_path": "original", "identifier": "ND_original"}],
         "authored_paths": {"original": "/M/original"}}
     native = {"usd_material_path": "/M", "source_contract": source,
@@ -83,4 +83,10 @@ def test_same_named_original_from_a_foreign_definition_is_rejected():
 def test_native_builtin_cannot_claim_a_required_custom_implementation():
     run, native = example()
     native["expected_nodes"][0]["custom_implementations"] = [{"name": "NG_original"}]
+    assert not checker()(run, native)
+
+
+def test_unverified_geometric_defaults_cannot_qualify_original_graph():
+    run, native = example()
+    native["source_contract"]["geometric_defaults_verified"] = False
     assert not checker()(run, native)
