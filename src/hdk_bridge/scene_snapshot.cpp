@@ -299,6 +299,7 @@ void validate_material_input(const MaterialInputSnapshot &input)
       (input.type == MaterialValueType::Boolean && std::holds_alternative<bool>(input.value)) ||
       (input.type == MaterialValueType::Integer && std::holds_alternative<int>(input.value)) ||
       (input.type == MaterialValueType::UnsignedInteger && std::holds_alternative<std::uint32_t>(input.value)) ||
+      (input.type == MaterialValueType::IntegerArray && std::holds_alternative<std::vector<int>>(input.value)) ||
       (input.type == MaterialValueType::Float && std::holds_alternative<float>(input.value)) ||
       ((input.type == MaterialValueType::Color || input.type == MaterialValueType::Vector) &&
        std::holds_alternative<Float3>(input.value)) ||
@@ -306,7 +307,7 @@ void validate_material_input(const MaterialInputSnapshot &input)
        std::holds_alternative<std::string>(input.value)) ||
       (input.type == MaterialValueType::FloatArray &&
        std::holds_alternative<std::vector<float>>(input.value)) ||
-      (input.type == MaterialValueType::ColorArray &&
+      ((input.type == MaterialValueType::ColorArray || input.type == MaterialValueType::VectorArray) &&
        std::holds_alternative<std::vector<Float3>>(input.value));
   if (!type_matches) {
     throw std::invalid_argument("Direct Cycles material input value does not match its type");

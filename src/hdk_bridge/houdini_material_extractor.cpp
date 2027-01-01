@@ -129,6 +129,21 @@ MaterialValue evaluate_unconnected_value(const OP_Node &node,
       node.evalString(value, socket.authoring_name.c_str(), 0, time_seconds);
       return hdcycles::ParseUint32Socket(value.toStdString());
     }
+    case MaterialValueType::IntegerArray: {
+      const int count = int(node.evalInt(socket.authoring_name.c_str(), 0, time_seconds));
+      if (count < 0) throw std::invalid_argument("Direct Cycles integer array has a negative length");
+      std::vector<int> values;
+      values.reserve(size_t(count));
+      // Generated shader HDAs use a one-based multiparm named <socket>_item#.
+      for (int index = 0; index < count; ++index) {
+        const std::string item = socket.authoring_name + "_item" + std::to_string(index + 1);
+        if (!node.getParmPtr(item.c_str())) {
+          throw std::invalid_argument("Direct Cycles integer array item is missing: " + item);
+        }
+        values.push_back(int(node.evalInt(item.c_str(), 0, time_seconds)));
+      }
+      return values;
+    }
     case MaterialValueType::Float:
       return float(node.evalFloat(socket.authoring_name.c_str(), 0, time_seconds));
     case MaterialValueType::Color:
@@ -143,7 +158,8 @@ MaterialValue evaluate_unconnected_value(const OP_Node &node,
       return value.toStdString();
     }
     case MaterialValueType::FloatArray:
-    case MaterialValueType::ColorArray: {
+    case MaterialValueType::ColorArray:
+    case MaterialValueType::VectorArray: {
       const PRM_Parm *parm = node.getParmPtr(socket.authoring_name.c_str());
       if (!parm->isRampType()) {
         throw std::invalid_argument("Direct Cycles material input '" + socket.label +

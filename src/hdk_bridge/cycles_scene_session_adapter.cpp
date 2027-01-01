@@ -2422,6 +2422,7 @@ uint64_t non_camera_fingerprint(const HoudiniSceneSnapshot &snapshot)
             using Value = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<Value, std::string>) add_string(value);
             else if constexpr (std::is_same_v<Value, Float3>) { add(value.x); add(value.y); add(value.z); }
+            else if constexpr (std::is_same_v<Value, std::vector<int>>) { add(value.size()); for (const int item : value) add(item); }
             else if constexpr (std::is_same_v<Value, std::vector<float>>) { add(value.size()); for (const float sample : value) add(sample); }
             else if constexpr (std::is_same_v<Value, std::vector<Float3>>) { add(value.size()); for (const Float3 &sample : value) { add(sample.x); add(sample.y); add(sample.z); } }
             else add(value);

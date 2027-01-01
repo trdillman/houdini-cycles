@@ -82,6 +82,16 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
           }
           node->set(*socket, std::get<std::uint32_t>(input.value));
           break;
+        case MaterialValueType::IntegerArray: {
+          if (socket->type != SocketType::INT_ARRAY) {
+            throw std::invalid_argument("Direct Cycles material integer array socket type mismatch");
+          }
+          const std::vector<int> &items = std::get<std::vector<int>>(input.value);
+          array<int> values(items.size());
+          std::copy(items.begin(), items.end(), values.data());
+          node->set(*socket, values);
+          break;
+        }
         case MaterialValueType::Float:
           if (socket->type != SocketType::FLOAT) {
             throw std::invalid_argument("Direct Cycles material float socket type mismatch");
@@ -127,9 +137,12 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
           node->set(*socket, values);
           break;
         }
-        case MaterialValueType::ColorArray: {
-          if (socket->type != SocketType::COLOR_ARRAY) {
-            throw std::invalid_argument("Direct Cycles material colour ramp socket type mismatch");
+        case MaterialValueType::ColorArray:
+        case MaterialValueType::VectorArray: {
+          const SocketType::Type expected = input.type == MaterialValueType::ColorArray ?
+              SocketType::COLOR_ARRAY : SocketType::VECTOR_ARRAY;
+          if (socket->type != expected) {
+            throw std::invalid_argument("Direct Cycles material colour/vector table socket type mismatch");
           }
           const std::vector<Float3> &samples = std::get<std::vector<Float3>>(input.value);
           array<packed_float3> values(samples.size());

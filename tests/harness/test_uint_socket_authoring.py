@@ -56,3 +56,29 @@ def test_unsigned_defaults_are_exact_strings(unsigned_authoring, value):
     socket = node_catalog.CatalogSocket("mask", "Mask", "uint", "input", value, (), (), False)
     parm = module._parm_spec("synthetic_host_control", socket)
     assert json.loads(parm["default"]) == str(value)
+
+
+@pytest.mark.parametrize("name,socket_name,parm_type,shader_type", [
+    ("rgb_curves", "curves", "ramp_rgb", "colorarray"),
+    ("vector_curves", "curves", "ramp_rgb", "vectorarray"),
+    ("float_curve", "curve", "ramp_flt", "floatarray"),
+    ("rgb_ramp", "ramp", "ramp_rgb", "colorarray"),
+    ("rgb_ramp", "ramp_alpha", "ramp_flt", "floatarray"),
+])
+def test_native_curve_tables_keep_real_socket_types(unsigned_authoring, name, socket_name, parm_type, shader_type):
+    catalog, module = unsigned_authoring
+    node = next(item for item in catalog.exposed_nodes if item.id == name)
+    socket = next(item for item in node.inputs if item.name == socket_name)
+    parm = module._parm_spec(name, socket)
+    assert parm["parm_type"] == parm_type and parm["shader_type"] == shader_type
+    assert parm["runtime_name"] == socket_name
+
+
+def test_image_udim_tiles_keep_integer_multiparm(unsigned_authoring):
+    catalog, module = unsigned_authoring
+    node = next(item for item in catalog.exposed_nodes if item.id == "image_texture")
+    socket = next(item for item in node.inputs if item.name == "tiles")
+    parm = module._parm_spec(node.id, socket)
+    assert parm["parm_type"] == "multiparm_int" and parm["shader_type"] == "intarray"
+    block = module._parm_block(parm)
+    assert 'name "tiles_item#"' in block and 'cycles::array_type "int"' in block
