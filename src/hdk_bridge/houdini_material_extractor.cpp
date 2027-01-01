@@ -5,7 +5,7 @@
 #include "houdini/houdini_material_extractor.h"
 #include "houdini/houdini_material_terminal_contract.h"
 
-#include "hydra/cycles_node_catalog_generated.h"
+#include "../hdCycles/cycles_node_catalog_generated.h"
 
 #include <OP/OP_Node.h>
 #include <OP/OP_Operator.h>

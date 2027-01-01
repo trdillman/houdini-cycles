@@ -35,6 +35,13 @@ function(houdini_cycles_configure_hdk)
     set_property(TARGET Houdini APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS
       _HAS_DEPRECATED_SHARED_PTR_UNIQUE=1)
   endif()
+  if(Houdini_VERSION VERSION_LESS "22.0")
+    # H21's UT_IndexedHashMap returns a 32-bit hash, while its bundled oneTBB
+    # C++20 concept requires size_t. Keep the SDK's supported pre-concept path;
+    # this changes template validation only, not the container or its ABI.
+    set_property(TARGET Houdini APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS
+      __TBB_USE_CONSTRAINTS=0)
+  endif()
   file(STRINGS "${HOUDINI_ROOT}/toolkit/include/pxr/pxr.h" _hc_pxr_line REGEX "^#define PXR_VERSION [0-9]+")
   string(REGEX MATCH "[0-9]+$" _hc_pxr_version "${_hc_pxr_line}")
   if(NOT _hc_pxr_version)
