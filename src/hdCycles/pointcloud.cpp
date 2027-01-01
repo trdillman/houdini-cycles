@@ -6,6 +6,7 @@
 #include "pointcloud.h"
 #include "attribute.h"
 #include "geometry.inl"
+#include "gaussian_splat.h"
 #include "scene/pointcloud.h"
 
 #include <pxr/imaging/hd/extComputationUtils.h>
@@ -165,6 +166,9 @@ HdDirtyBits HdCyclesPoints::_PropagateDirtyBits(HdDirtyBits bits) const
   if (bits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
     bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths;
   }
+  if (bits & HdChangeTracker::DirtyMaterialId) {
+    bits |= HdChangeTracker::DirtyPrimvar;
+  }
 
   return bits;
 }
@@ -174,6 +178,39 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate,
                             HdDirtyBits dirtyBits,
                             bool &rebuild)
 {
+  // Houdini 21 predates USD's particle-field schema. An explicitly opted-in
+  // HdPoints prim carries the corresponding static arrays as vertex primvars.
+  const VtValue enabled = GetPrimvar(sceneDelegate, TfToken("cycles:gaussian_splats"));
+  const bool isSplat = enabled.IsHolding<bool>() && enabled.UncheckedGet<bool>();
+  if (isSplat) {
+    if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths |
+                     HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyMaterialId)) {
+      GaussianSplatData data;
+      data.positions = GetPrimvar(sceneDelegate, HdTokens->points);
+      data.scales = GetPrimvar(sceneDelegate, TfToken("scales"));
+      data.orientations = GetPrimvar(sceneDelegate, TfToken("orientations"));
+      data.opacities = GetPrimvar(sceneDelegate, TfToken("opacities"));
+      data.coefficients = GetPrimvar(sceneDelegate, TfToken("radiance:sphericalHarmonicsCoefficients"));
+      const VtValue degree = GetPrimvar(sceneDelegate, TfToken("radiance:sphericalHarmonicsDegree"));
+      data.degree = degree.IsHolding<int>() ? degree.UncheckedGet<int>() : -1;
+      PopulateGaussianSplats(_geom, GetId(), data);
+      rebuild = true;
+    }
+    return;
+  }
+  if (_geom->get_render_as() == PointCloud::RENDER_AS_GSPLATS) {
+    const Scene *scene = static_cast<const Scene *>(_geom->get_owner());
+    auto used = _geom->get_used_shaders();
+    if (!used.empty() && used[0] == scene->default_gsplat) {
+      used[0] = scene->default_surface;
+      _geom->set_used_shaders(used);
+    }
+    _geom->clear(true);
+    _geom->set_render_as(PointCloud::RENDER_AS_POINTS);
+    dirtyBits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths |
+                 HdChangeTracker::DirtyPrimvar;
+    rebuild = true;
+  }
   if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
     const size_t numPoints = _geom->num_points();
 
@@ -189,7 +226,7 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate,
       }
     }
 
-    rebuild = _geom->num_points() != numPoints;
+    rebuild |= _geom->num_points() != numPoints;
 
     array<int> shaders;
     shaders.reserve(_geom->num_points());

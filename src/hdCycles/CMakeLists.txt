@@ -35,6 +35,7 @@ set(SRC_HD_CYCLES_HEADERS
   field.h
   file_reader.h
   geometry.h
+  gaussian_splat.h
   houdini_image.h
   geometry.inl
   instancer.h
@@ -63,6 +64,7 @@ set(SRC_HD_CYCLES
   field.cpp
   file_reader.cpp
   geometry.cpp
+  gaussian_splat.cpp
   houdini_image.cpp
   instancer.cpp
   light.cpp
