@@ -38,9 +38,11 @@ bool PointsDiffer(const VtVec3fArray &a, const VtVec3fArray &b)
 
 void ResetMeshMotion(Mesh *mesh)
 {
-  for (const auto standard : {ATTR_STD_POSITION, ATTR_STD_VERTEX_NORMAL, ATTR_STD_CORNER_NORMAL}) {
-    if (Attribute *attribute = mesh->attributes.find(standard)) {
-      attribute->remove_motion();
+  for (AttributeSet *attributes : {&mesh->attributes, &mesh->subd_attributes}) {
+    for (const auto standard : {ATTR_STD_POSITION, ATTR_STD_VERTEX_NORMAL, ATTR_STD_CORNER_NORMAL}) {
+      if (Attribute *attribute = attributes->find(standard)) {
+        attribute->remove_motion();
+      }
     }
   }
   mesh->set_motion_steps(1);
@@ -49,11 +51,20 @@ void ResetMeshMotion(Mesh *mesh)
 
 void AssignMeshPositions(Mesh *mesh, const VtVec3fArray &points)
 {
-  Attribute *position = mesh->attributes.add(ATTR_STD_POSITION);
-  position->resize(points.size());
-  packed_float3 *data = position->data_for_write<packed_float3>();
-  for (size_t i = 0; i < points.size(); ++i) {
-    data[i] = make_float3(points[i][0], points[i][1], points[i][2]);
+  // The regular position attribute supplies the base vertex count. Subdivision
+  // also needs its own control cage, retained after tessellation replaces the
+  // regular attribute with diced positions.
+  for (AttributeSet *attributes : {&mesh->attributes, &mesh->subd_attributes}) {
+    if (attributes == &mesh->subd_attributes &&
+        mesh->get_subdivision_type() == Mesh::SUBDIVISION_NONE) {
+      continue;
+    }
+    Attribute *position = attributes->add(ATTR_STD_POSITION);
+    position->resize(points.size());
+    packed_float3 *data = position->data_for_write<packed_float3>();
+    for (size_t i = 0; i < points.size(); ++i) {
+      data[i] = make_float3(points[i][0], points[i][1], points[i][2]);
+    }
   }
   mesh->tag_position_modified();
 }
@@ -155,17 +166,21 @@ float PopulateMeshMotion(Mesh *mesh, const VtIntArray &split,
 
   mesh->set_motion_steps(kMeshMotionSteps);
   mesh->set_use_motion_blur(true);
-  Attribute *motionPoints = mesh->attributes.add(ATTR_STD_POSITION);
-  motionPoints->add_motion(mesh);
-  packed_float3 *openData = motionPoints->data_for_write<packed_float3>(1);
-  packed_float3 *closeData = motionPoints->data_for_write<packed_float3>(2);
-
-  for (size_t i = 0; i < midKeys.size(); ++i) {
-    const GfVec3f &openPoint = openKeys[i];
-    const GfVec3f &closePoint = closeKeys[i];
-    openData[i] = make_float3(openPoint[0], openPoint[1], openPoint[2]);
-    closeData[i] =
-        make_float3(closePoint[0], closePoint[1], closePoint[2]);
+  for (AttributeSet *attributes : {&mesh->attributes, &mesh->subd_attributes}) {
+    if (attributes == &mesh->subd_attributes &&
+        mesh->get_subdivision_type() == Mesh::SUBDIVISION_NONE) {
+      continue;
+    }
+    Attribute *motionPoints = attributes->add(ATTR_STD_POSITION);
+    motionPoints->add_motion(mesh);
+    packed_float3 *openData = motionPoints->data_for_write<packed_float3>(1);
+    packed_float3 *closeData = motionPoints->data_for_write<packed_float3>(2);
+    for (size_t i = 0; i < midKeys.size(); ++i) {
+      const GfVec3f &openPoint = openKeys[i];
+      const GfVec3f &closePoint = closeKeys[i];
+      openData[i] = make_float3(openPoint[0], openPoint[1], openPoint[2]);
+      closeData[i] = make_float3(closePoint[0], closePoint[1], closePoint[2]);
+    }
   }
 
   if (MeshMotionDiagnosticsEnabled()) {
