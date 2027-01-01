@@ -366,6 +366,29 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     buffer_params.window_height = buffer_params.height;
 #endif
 
+    const DeepOutput deep = _renderParam->GetDeepOutput();
+    if (deep.slots > 0) {
+      const bool cameraMatches = deep.cameraPath.empty() ||
+                                 (camera && camera->GetId().GetString() == deep.cameraPath);
+      const bool sizeMatches = (deep.resolution[0] <= 0 && deep.resolution[1] <= 0) ||
+                               (deep.resolution[0] == buffer_params.full_width &&
+                                deep.resolution[1] == buffer_params.full_height);
+      const float width = float(buffer_params.full_width);
+      const float height = float(buffer_params.full_height);
+      const bool cropMatches = width > 0 && height > 0 &&
+          std::abs(float(buffer_params.full_x) - deep.dataWindow[0] * width) <= 1.0f &&
+          std::abs(float(buffer_params.full_y) - deep.dataWindow[1] * height) <= 1.0f &&
+          std::abs(float(buffer_params.full_x + buffer_params.window_width) -
+                   deep.dataWindow[2] * width) <= 1.0f &&
+          std::abs(float(buffer_params.full_y + buffer_params.window_height) -
+                   deep.dataWindow[3] * height) <= 1.0f;
+      if (!cameraMatches || !sizeMatches || !cropMatches) {
+        scene->mutex.unlock();
+        session->progress.set_error("Cycles deep product camera, resolution, and crop must match the active render pass");
+        return;
+      }
+    }
+
     const bool bufferParamsChanged =
         !_hasBufferParams || buffer_params.modified(_lastBufferParams);
     const bool sceneNeedsReset = scene->need_reset();

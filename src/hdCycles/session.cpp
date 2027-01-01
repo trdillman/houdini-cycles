@@ -1044,10 +1044,11 @@ void HdCyclesSession::SetDeepOutput(const DeepOutput &output)
     const thread_scoped_lock lock(_deepMutex);
     if (std::tie(_deepOutput.path, _deepOutput.slots, _deepOutput.zTolerance, _deepOutput.zBias,
                  _deepOutput.worldDepth, _deepOutput.excludeHoldouts, _deepOutput.colorOpacity,
-                 _deepOutput.sourceColorSpace, _deepOutput.outputColorSpace) ==
+                 _deepOutput.sourceColorSpace, _deepOutput.outputColorSpace, _deepOutput.cameraPath,
+                 _deepOutput.resolution, _deepOutput.dataWindow) ==
         std::tie(output.path, output.slots, output.zTolerance, output.zBias, output.worldDepth,
                  output.excludeHoldouts, output.colorOpacity, output.sourceColorSpace,
-                 output.outputColorSpace)) {
+                 output.outputColorSpace, output.cameraPath, output.resolution, output.dataWindow)) {
       return;
     }
     if (session->is_session_thread_rendering()) {

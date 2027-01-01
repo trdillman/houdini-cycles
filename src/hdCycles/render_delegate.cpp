@@ -667,11 +667,18 @@ DeepOutput ResolveDeepProduct(const HdRenderSettings::RenderProducts &products)
     if (type != "cycles:deep" && type != "karma:deep" && type != "deepRaster" &&
         type != "deep" && !deepStorage) continue;
     if (result.slots > 0) {
-      TF_WARN("Several Cycles deep products were authored; using the first product");
+      TF_RUNTIME_ERROR("Several Cycles deep products require separate render executions");
+      result.slots = -1;
       break;
     }
     const VtDictionary &settings = product.namespacedSettings;
     result.path = product.name.GetString();
+    result.cameraPath = product.cameraPath.GetString();
+    result.resolution = {product.resolution[0], product.resolution[1]};
+    if (!product.dataWindowNDC.IsEmpty()) {
+      result.dataWindow = {product.dataWindowNDC.GetMin()[0], product.dataWindowNDC.GetMin()[1],
+                           product.dataWindowNDC.GetMax()[0], product.dataWindowNDC.GetMax()[1]};
+    }
     result.slots = std::clamp(VtValue::Cast<int>(DeepProductSetting(settings, "deep_slots"))
                                   .GetWithDefault(8), 1, 64);
     const VtValue tolerance = DeepProductSetting(settings, "deep_z_tolerance");
