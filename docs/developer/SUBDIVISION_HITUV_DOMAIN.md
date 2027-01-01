@@ -81,6 +81,24 @@ passes against captured coherent layer-38 libraries; packaged image comparison
 remains a separate gate. Headers from this layer must not be linked against
 older scene-library ABIs.
 
+The packaged semantic comparison is executable with matching renderer and
+the preserved actual Karma receipt:
+
+```powershell
+hython tests/e2e_husk/gate_subdivision_hituv.py --package-dir <package-config-dir> `
+  --renderer-library <actual-cycles_hydra.dll> `
+  --native-reference-receipt <native_domain_receipt.json> --out-dir <candidate-output>
+```
+
+It validates hashes of all eighteen native reference scenes/images/logs, then
+renders paired hit position and hit UV for the same three authored meshes in
+Cycles. Actual interior witnesses must lie in local primitive domains; square
+and triangle coordinates must reject the old coarse-chart substitutions.
+Cross-renderer UV differences are recorded as observations with no fabricated
+pixel-equivalence threshold. The linked Mesh contract separately proves dicing
+rate causality. The packaged receipt is `gate_subdivision_hituv.json`; source
+generation and CPU unit contracts do not substitute for its six real renders.
+
 SideFX describes `ray:hituv` as surface parametric coordinates and fixed dicing
 depths as rows/columns of `2^depth`; the exact local-domain observations above
 come from actual native images:
