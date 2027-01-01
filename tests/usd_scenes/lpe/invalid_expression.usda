@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    subLayers = [@visible_light_vs_emission.usda@]
+    renderSettingsPrimPath = "/Render/Settings"
+)
+
+over "Render"
+{
+    over "Vars"
+    {
+        over "color"
+        {
+            string sourceName = "C("
+            token sourceType = "lpe"
+        }
+    }
+    over "Product"
+    {
+        uniform token productName = "invalid_expression.exr"
+        rel orderedVars = [</Render/Vars/color>]
+    }
+}

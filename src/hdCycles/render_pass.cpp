@@ -251,12 +251,19 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     const uint64_t sceneContentVersion = _renderParam->GetSceneContentVersion();
 
     // Update requested AOV bindings
-    if (aovBindingsChanged ||
+    if (aovBindingsChanged || !_renderParam->GetAovBindingsError().empty() ||
         // Need to resync passes when denoising is enabled or disabled to update the pass mode
         (settingsVersion != _lastSettingsVersion && scene->integrator->use_denoise_is_modified()))
     {
       _renderParam->SyncAovBindings(aovBindings);
 
+    }
+
+    // A rejected expression must fail before reset() can clear the session error.
+    if (!_renderParam->GetAovBindingsError().empty()) {
+      session->progress.set_error(_renderParam->GetAovBindingsError());
+      scene->mutex.unlock();
+      return;
     }
 
     // Update camera dimensions to the viewport size

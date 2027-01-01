@@ -31,11 +31,22 @@ struct CyclesPassMapping {
   bool isLightgroup = false;
   std::string lightgroup;
   bool isLpe = false;
+  std::string lpe;
+  std::string unoccluded;
+  bool lpeHoldout = false;
+  bool lpeNegated = false;
 };
 
 struct DeepRasterWindow {
   int x = 0, y = 0, width = 0, height = 0, full_width = 0, full_height = 0;
 };
+
+inline std::string LpeUnoccludedPassName(const std::string &name)
+{
+  return "__hdcycles_lpe_unoccluded/" + name;
+}
+inline constexpr const char *kLpeHoldoutCoveragePass = "__hdcycles_lpe_holdout_coverage";
+inline constexpr const char *kLpeVisibleLightsPass = "__hdcycles_lpe_visible_lights";
 
 /* Resolve a Hydra AOV token or Karma-syntax LPE ("lpe:...") into a Cycles pass. */
 bool ResolveCyclesPassMapping(const PXR_NS::TfToken &aovName, CyclesPassMapping &out);
@@ -153,6 +164,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     return _aovBindings;
   }
 
+  const std::string &GetAovBindingsError() const { return _aovBindingsError; }
+
   void SyncAovBindings(const PXR_NS::HdRenderPassAovBindingVector &aovBindings);
 
   void RemoveAovBinding(PXR_NS::HdRenderBuffer *renderBuffer);
@@ -197,6 +210,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool _meshMidpoint = false;
   std::atomic<uint64_t> _sceneContentVersion{0};
   std::atomic_bool _oslRaytraceWarned{false};
+  std::string _aovBindingsError;
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   mutable CCL_NS::thread_mutex _displayAovBindingMutex;
   PXR_NS::HdRenderPassAovBinding _displayAovBinding;

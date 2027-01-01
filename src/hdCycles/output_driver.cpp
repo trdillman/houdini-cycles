@@ -7,6 +7,7 @@
 #include "deep_output.h"
 #include "render_buffer.h"
 #include "session.h"
+#include "lpe_output.h"
 
 #include "integrator/path_trace_tile.h"
 #include "session/session.h"
@@ -202,12 +203,53 @@ bool GetAlphaPixels(const OutputDriver::Tile &tile,
   return true;
 }
 
+// Read by exact pass identity; arbitrary expressions must never fall back by type.
+bool GetLpePixels(const OutputDriver::Tile &tile,
+                  const HdRenderPassAovBinding &binding,
+                  const CyclesPassMapping &mapping,
+                  const size_t channels,
+                  float *pixels)
+{
+  if (channels < 1 || channels > 4) {
+    return false;
+  }
+  const size_t count = size_t(tile.size.x) * size_t(tile.size.y);
+  const size_t readChannels = mapping.type == PASS_COMBINED || channels == 4 ? 4 : 3;
+  std::vector<float> light(count * readChannels);
+  if (!tile.get_pass_pixels(binding.aovName.GetString(), int(readChannels), light.data())) {
+    return false;
+  }
+  std::vector<float> unoccluded;
+  if (!mapping.unoccluded.empty()) {
+    unoccluded.resize(light.size());
+    if (!tile.get_pass_pixels(LpeUnoccludedPassName(binding.aovName.GetString()),
+                              int(readChannels), unoccluded.data())) {
+      return false;
+    }
+  }
+  std::vector<float> coverage;
+  if (mapping.lpeHoldout && channels == 4) {
+    coverage.resize(count * 3);
+    if (!tile.get_pass_pixels(kLpeHoldoutCoveragePass, 3, coverage.data())) {
+      return false;
+    }
+  }
+  hdcycles::TransformLpePixels(light.data(), unoccluded.empty() ? nullptr : unoccluded.data(),
+                             coverage.empty() ? nullptr : coverage.data(), count, readChannels,
+                             channels, mapping.lpeNegated, pixels);
+  return true;
+}
+
 bool GetAovPixels(const OutputDriver::Tile &tile,
                   const HdRenderPassAovBinding &aovBinding,
                   const size_t channels,
                   float *pixels)
 {
   const TfToken &aovName = aovBinding.aovName;
+  CyclesPassMapping lpeMapping;
+  if (ResolveAovBindingPassMapping(aovBinding, lpeMapping) && lpeMapping.isLpe) {
+    return GetLpePixels(tile, aovBinding, lpeMapping, channels, pixels);
+  }
   if (aovName == kAlphaAov && channels == 1) {
     return GetAlphaPixels(tile, aovName, pixels);
   }
@@ -251,21 +293,6 @@ bool GetAovPixels(const OutputDriver::Tile &tile,
     return true;
   }
 
-  // Fallback for non-lightgroup Karma LPE RenderVars when Cycles normalizes the pass name.
-  CyclesPassMapping mapping;
-  if (ResolveAovBindingPassMapping(aovBinding, mapping) && mapping.isLpe && !mapping.isLightgroup) {
-    if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
-      if (pathTraceTile->get_pass_pixels(
-              mapping.type, mapping.mode, static_cast<int>(channels), pixels))
-      {
-        return true;
-      }
-      if (mapping.mode == PassMode::DENOISED) {
-        return pathTraceTile->get_pass_pixels(
-            mapping.type, PassMode::NOISY, static_cast<int>(channels), pixels);
-      }
-    }
-  }
   return false;
 }
 

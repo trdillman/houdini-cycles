@@ -7,6 +7,7 @@
 #include "instancer.h"
 #include "material.h"
 #include "session.h"
+#include "lpe_tags.h"
 #include "scene/film.h"
 #include "scene/geometry.h"
 #include "scene/object.h"
@@ -931,6 +932,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
   // Apply this after storage recovery so newly-created instances receive the
   // correct ID and the empty-instancer placeholder can never become visible.
+  const VtValue lpeTags = GeometryLpeTagValue(sceneDelegate, id);
+  for (size_t i = 0; i < _instances.size(); ++i) {
+    _instances[i]->set_lightgroup(ustring(LpeTagString(lpeTags, i)));
+  }
   for (Object *instance : _instances) {
     instance->set_pass_id(_objectPassId > 0 ? _objectPassId : Base::GetPrimId() + 1);
     instance->set_receiver_light_set(_receiverLightSet);
@@ -980,6 +985,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const bool isHoldout = readBoolAttr("cycles:object:is_holdout", "cycles_is_holdout", false);
     const bool hideOnMaterialOverride = readBoolAttr(
         "cycles:object:hide_on_material_override", "cycles_hide_on_material_override", false);
+    const bool isGeometryLight = readBoolAttr("cycles:object:is_geometry_light", "cycles_is_geometry_light", false);
     auto readRayVisibility = [&](const char *ray, const char *legacyRay) -> bool {
       const std::string canonical = std::string("cycles:object:visibility:") + ray;
       const std::string shortName = std::string("cycles_vis_") + ray;
@@ -1023,6 +1029,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     for (Object *instance : _instances) {
       instance->set_is_shadow_catcher(isShadowCatcher);
       instance->set_use_holdout(isHoldout);
+      instance->set_is_geometry_light(isGeometryLight);
       instance->set_visibility(Base::IsVisible() && _instanceCount > 0 ? visMask : 0);
       static_cast<HdCyclesSession *>(renderParam)->materialOverride.SetObjectVisibility(
           lock.scene, instance, instance->get_visibility(), hideOnMaterialOverride);

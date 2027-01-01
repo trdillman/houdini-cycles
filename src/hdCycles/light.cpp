@@ -7,6 +7,7 @@
 #include "instancer.h"
 #include "material.h"
 #include "session.h"
+#include "lpe_tags.h"
 #include "kernel/types.h"
 #include "scene/light.h"
 #include "scene/object.h"
@@ -477,25 +478,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _light->set_strength(strength);
     _light->set_is_enabled(visible);
 
-    value = GetLightInputValue(sceneDelegate,
-                               id,
-                               TfToken("cycles:light:lightgroup"),
-                               TfToken("inputs:cycles:light:lightgroup"));
-    if (value.IsEmpty()) {
-      value = GetLightInputValue(sceneDelegate,
-                                 id,
-                                 TfToken("cycles:light_group"),
-                                 TfToken("inputs:cycles:light_group"));
-    }
-    if (value.IsHolding<TfToken>()) {
-      _object->set_lightgroup(ustring(value.UncheckedGet<TfToken>().GetString()));
-    }
-    else if (value.IsHolding<std::string>()) {
-      _object->set_lightgroup(ustring(value.UncheckedGet<std::string>()));
-    }
-    else {
-      _object->set_lightgroup(ustring());
-    }
+    _object->set_lightgroup(ustring(LpeTagString(LightLpeTagValue(sceneDelegate, id))));
 
     // Spec light controls: spread (radians), is_portal (AreaLight only), max_bounces.
     if (_lightType == HdPrimTypeTokens->rectLight || _lightType == HdPrimTypeTokens->diskLight) {

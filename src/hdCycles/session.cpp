@@ -13,6 +13,7 @@
 #  include "display_driver.h"
 #endif
 #include "scene/object.h"
+#include "scene/film.h"
 #include "scene/shader.h"
 // Have to include shader.h before background.h so that 'set_shader' uses the correct 'set'
 // overload taking a 'Node *', rather than the one taking a 'bool'
@@ -22,6 +23,7 @@
 #include "scene/shader_nodes.h"
 #include "session/session.h"
 #include "session/checkpoint.h"
+#include "kernel/types.h"
 
 #include <algorithm>
 #include <cctype>
@@ -114,167 +116,18 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {HdAovTokens->elementId, PASS_AOV_VALUE},
 };
 
-std::string StripWhitespace(const std::string &input)
-{
-  std::string out;
-  out.reserve(input.size());
-  for (const char ch : input) {
-    if (!std::isspace(static_cast<unsigned char>(ch))) {
-      out.push_back(ch);
-    }
-  }
-  return out;
-}
-
-bool ExtractLightgroupFromLpe(const std::string &expr, std::string &groupOut)
-{
-  // Match Karma/OSL lightgroup LPE syntax such as:
-  //   C.*<L.'group'>
-  //   C<.*>.*<L.'group'>
-  //   C.*<L."group">
-  size_t pos = expr.find("<L.'");
-  char quote = '\'';
-  if (pos == std::string::npos) {
-    pos = expr.find("<L.\"");
-    quote = '"';
-  }
-  if (pos == std::string::npos) {
-    return false;
-  }
-  const size_t nameStart = pos + 4;
-  const size_t nameEnd = expr.find(quote, nameStart);
-  if (nameEnd == std::string::npos || nameEnd == nameStart) {
-    return false;
-  }
-  if (nameEnd + 1 >= expr.size() || expr[nameEnd + 1] != '>') {
-    return false;
-  }
-  groupOut = expr.substr(nameStart, nameEnd - nameStart);
-  return true;
-}
-
 bool ParseKarmaLpe(const std::string &rawExpr, CyclesPassMapping &out)
 {
-  const std::string expr = StripWhitespace(rawExpr);
-  if (expr.empty()) {
-    return false;
-  }
-
+  const LpeReading reading = lpe_read(rawExpr);
   out = CyclesPassMapping{};
   out.isLpe = true;
-
-  std::string lightgroup;
-  if (ExtractLightgroupFromLpe(expr, lightgroup)) {
-    out.type = PASS_COMBINED;
-    out.mode = PassMode::NOISY;
-    out.isLightgroup = true;
-    out.lightgroup = std::move(lightgroup);
-    return true;
-  }
-
-  // Beauty / full path
-  if (expr == "C.*" || expr == "C.*<LO>" || expr == "C.*L" || expr == "C[DSV]*[LO]" ||
-      expr == "C[DSV]*<LO>")
-  {
-    out.type = PASS_COMBINED;
-    out.mode = PassMode::DENOISED;
-    return true;
-  }
-
-  // Emission / Background
-  if (expr == "C<O>" || expr == "CO" || expr == "C<E>" || expr == "CE" || expr == "C<L>") {
-    out.type = PASS_EMISSION;
-    return true;
-  }
-  if (expr == "C<B>" || expr == "CB") {
-    out.type = PASS_BACKGROUND;
-    return true;
-  }
-
-  // Diffuse
-  if (expr == "C<RD>.*" || expr == "C<RD>.*L" || expr == "C<RD>.*<LO>" || expr == "C<RD>[LO]*" ||
-      expr == "CD.*" || expr == "CD.*L" || expr == "CD.*<LO>" || expr == "C<D>.*")
-  {
-    out.type = PASS_DIFFUSE;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<RD>[LO]" || expr == "C<RD><LO>" || expr == "C<RD>L" || expr == "C<RD><L>" ||
-      expr == "CD[LO]" || expr == "CDL")
-  {
-    out.type = PASS_DIFFUSE_DIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<RD>.+[LO]" || expr == "C<RD>.+<LO>" || expr == "C<RD>.+L" ||
-      expr == "C<RD>.*[^C].*" || expr == "CD.+[LO]" || expr == "CD.+L")
-  {
-    out.type = PASS_DIFFUSE_INDIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-
-  // Glossy / Specular reflection
-  if (expr == "C<RS>.*" || expr == "C<RS>.*L" || expr == "C<RS>.*<LO>" || expr == "C<RG>.*" ||
-      expr == "C<RG>.*L" || expr == "C<RG>.*<LO>" || expr == "CG.*" || expr == "CG.*L" ||
-      expr == "CS.*" || expr == "CS.*L")
-  {
-    out.type = PASS_GLOSSY;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<RS>[LO]" || expr == "C<RS><LO>" || expr == "C<RS>L" || expr == "C<RS><L>" ||
-      expr == "C<RG>[LO]" || expr == "C<RG><LO>" || expr == "C<RG>L" || expr == "CG[LO]" ||
-      expr == "CS[LO]")
-  {
-    out.type = PASS_GLOSSY_DIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<RS>.+[LO]" || expr == "C<RS>.+<LO>" || expr == "C<RS>.+L" ||
-      expr == "C<RG>.+[LO]" || expr == "C<RG>.+<LO>" || expr == "C<RG>.+L" ||
-      expr == "CG.+[LO]" || expr == "CS.+[LO]")
-  {
-    out.type = PASS_GLOSSY_INDIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-
-  // Transmission
-  if (expr == "C<T>.*" || expr == "C<TS>.*" || expr == "C<TD>.*" || expr == "CT.*") {
-    out.type = PASS_TRANSMISSION;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<T>[LO]" || expr == "C<TS>[LO]" || expr == "C<TD>[LO]" || expr == "CT[LO]" ||
-      expr == "C<T>L" || expr == "C<TS>L" || expr == "C<TD>L")
-  {
-    out.type = PASS_TRANSMISSION_DIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<T>.+[LO]" || expr == "C<TS>.+[LO]" || expr == "C<TD>.+[LO]" || expr == "CT.+[LO]")
-  {
-    out.type = PASS_TRANSMISSION_INDIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-
-  // Volume
-  if (expr == "C<V>.*" || expr == "CV.*") {
-    out.type = PASS_VOLUME;
-    return true;
-  }
-  if (expr == "C<V>[LO]" || expr == "C<V>L" || expr == "CV[LO]" || expr == "CVL") {
-    out.type = PASS_VOLUME_DIRECT;
-    return true;
-  }
-  if (expr == "C<V>.+[LO]" || expr == "C<V>.+L" || expr == "CV.+[LO]") {
-    out.type = PASS_VOLUME_INDIRECT;
-    return true;
-  }
-
-  return false;
+  out.type = reading.type;
+  out.mode = PassMode::NOISY;
+  out.lpe = reading.lpe;
+  out.unoccluded = reading.unoccluded;
+  out.lpeHoldout = reading.holdout;
+  out.lpeNegated = reading.negated;
+  return true;
 }
 
 bool DeviceContainsGpu(const DeviceInfo &info)
@@ -338,38 +191,34 @@ bool ResolveCyclesPassMapping(const TfToken &aovName, CyclesPassMapping &out)
 bool ResolveAovBindingPassMapping(const HdRenderPassAovBinding &aovBinding,
                                   CyclesPassMapping &out)
 {
-  if (ResolveCyclesPassMapping(aovBinding.aovName, out)) {
-    return true;
-  }
-
-  auto extractString = [](const VtValue &val, std::string &dst) -> bool {
-    if (val.IsHolding<std::string>()) {
-      dst = val.UncheckedGet<std::string>();
-      return !dst.empty();
+  const auto extractString = [](const VtValue &value, std::string &text) {
+    if (value.IsHolding<std::string>()) {
+      text = value.UncheckedGet<std::string>();
+      return true;
     }
-    if (val.IsHolding<TfToken>()) {
-      dst = val.UncheckedGet<TfToken>().GetString();
-      return !dst.empty();
+    if (value.IsHolding<TfToken>()) {
+      text = value.UncheckedGet<TfToken>().GetString();
+      return true;
     }
     return false;
   };
-
-  std::string sourceName;
-  const auto srcIt = aovBinding.aovSettings.find(TfToken("sourceName"));
-  if (srcIt == aovBinding.aovSettings.end() || !extractString(srcIt->second, sourceName)) {
-    return false;
+  std::string sourceName, sourceType;
+  const auto source = aovBinding.aovSettings.find(TfToken("sourceName"));
+  const auto type = aovBinding.aovSettings.find(TfToken("sourceType"));
+  if (type != aovBinding.aovSettings.end()) {
+    extractString(type->second, sourceType);
   }
-
-  std::string sourceType;
-  const auto typeIt = aovBinding.aovSettings.find(TfToken("sourceType"));
-  if (typeIt != aovBinding.aovSettings.end()) {
-    extractString(typeIt->second, sourceType);
+  // Authored sources take precedence, including a RenderVar named "color" or "alpha".
+  if (source != aovBinding.aovSettings.end() && extractString(source->second, sourceName)) {
+    if (sourceType == "lpe") {
+      return ParseKarmaLpe(sourceName.rfind("lpe:", 0) == 0 ? sourceName.substr(4) : sourceName, out);
+    }
+    return ResolveCyclesPassMapping(TfToken(sourceName), out);
   }
-  if (sourceType == "lpe" && sourceName.rfind("lpe:", 0) != 0) {
-    sourceName = "lpe:" + sourceName;
+  if (sourceType == "lpe") {
+    return ParseKarmaLpe("", out);  // Validation reports the missing expression.
   }
-
-  return ResolveCyclesPassMapping(TfToken(sourceName), out);
+  return ResolveCyclesPassMapping(aovBinding.aovName, out);
 }
 
 SceneLock::SceneLock(const HdRenderParam *renderParam)
@@ -676,6 +525,7 @@ void HdCyclesSession::UpdateScene()
     Object *background_object = nullptr;
     bool have_lights = false;
     for (Object *object : scene->objects) {
+      have_lights |= object->get_is_geometry_light();
       if (!object->get_geometry()->is_light()) {
         continue;
       }
@@ -766,6 +616,51 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 {
   Scene *const scene = session->scene.get();
 
+  // Validate all expressions together before changing the film or active bindings.
+  _aovBindingsError.clear();
+  vector<string> expressions;
+  std::vector<std::string> expressionOwners;
+  bool needVisibleLights = false;
+  bool needHoldoutCoverage = false;
+  for (const HdRenderPassAovBinding &binding : aovBindings) {
+    if (binding.aovName.GetString().rfind("__hdcycles_lpe_", 0) == 0) {
+      _aovBindingsError = "RenderVar uses a reserved internal LPE pass name: " + binding.aovName.GetString();
+      break;
+    }
+    CyclesPassMapping mapping;
+    if (!ResolveAovBindingPassMapping(binding, mapping) || !mapping.isLpe) {
+      continue;
+    }
+    needVisibleLights |= mapping.type == PASS_EMISSION;
+    needHoldoutCoverage |= mapping.lpeHoldout;
+    if (mapping.type == PASS_LPE) {
+      expressions.push_back(mapping.lpe);
+      expressionOwners.push_back(binding.aovName.GetString());
+    }
+    if (!mapping.unoccluded.empty()) {
+      expressions.push_back(mapping.unoccluded);
+      expressionOwners.push_back(binding.aovName.GetString());
+    }
+  }
+  if (needHoldoutCoverage) {
+    expressions.push_back("holdoutcoverage;C");
+    expressionOwners.push_back(kLpeHoldoutCoveragePass);
+  }
+  if (!expressions.empty()) {
+    const vector<string> errors = lpe_errors(expressions);
+    for (size_t i = 0; i < errors.size(); ++i) {
+      if (!errors[i].empty()) {
+        if (!_aovBindingsError.empty()) _aovBindingsError += "; ";
+        _aovBindingsError += "LPE RenderVar '" + expressionOwners[i] + "' (" + expressions[i] + "): " + errors[i];
+      }
+    }
+  }
+  if (!_aovBindingsError.empty()) {
+    session->progress.set_error(_aovBindingsError);
+    TF_RUNTIME_ERROR("%s", _aovBindingsError.c_str());
+    return;
+  }
+
   // Delete all existing passes
   auto &scene_passes = scene->passes;
   scene->delete_nodes(set<Pass *>(scene_passes.begin(), scene_passes.end()));
@@ -779,6 +674,9 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     pass->set_mode(mapping.isLightgroup ? PassMode::NOISY : mapping.mode);
     pass->set_name(ustring(name.GetString()));
     pass->set_include_albedo(mapping.includeAlbedo);
+    if (mapping.type == PASS_LPE) {
+      pass->set_lpe(ustring(mapping.lpe));
+    }
     if (mapping.isLightgroup) {
       pass->set_lightgroup(ustring(mapping.lightgroup));
     }
@@ -790,7 +688,9 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   bool useCryptomatteDepthTwo = false;
   bool hasColorAov = false;
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
-    hasColorAov |= aovBinding.aovName == HdAovTokens->color;
+    CyclesPassMapping mapping;
+    hasColorAov |= aovBinding.aovName == HdAovTokens->color &&
+                   ResolveAovBindingPassMapping(aovBinding, mapping) && !mapping.isLpe;
   }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     CyclesPassMapping mapping;
@@ -804,31 +704,51 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       continue;
     }
 
-    if (aovBinding.aovName == kCryptomatteObjectAov ||
-        aovBinding.aovName == kCryptomatteObject01Aov)
+    if (!mapping.isLpe && (aovBinding.aovName == kCryptomatteObjectAov ||
+        aovBinding.aovName == kCryptomatteObject01Aov))
     {
       useCryptomatteObject = true;
       useCryptomatteDepthTwo |= aovBinding.aovName == kCryptomatteObject01Aov;
       continue;
     }
-    if (aovBinding.aovName == kCryptomatteMaterialAov ||
-        aovBinding.aovName == kCryptomatteMaterial01Aov)
+    if (!mapping.isLpe && (aovBinding.aovName == kCryptomatteMaterialAov ||
+        aovBinding.aovName == kCryptomatteMaterial01Aov))
     {
       useCryptomatteMaterial = true;
       useCryptomatteDepthTwo |= aovBinding.aovName == kCryptomatteMaterial01Aov;
       continue;
     }
-    if (aovBinding.aovName == kCryptomatteAssetAov ||
-        aovBinding.aovName == kCryptomatteAsset01Aov)
+    if (!mapping.isLpe && (aovBinding.aovName == kCryptomatteAssetAov ||
+        aovBinding.aovName == kCryptomatteAsset01Aov))
     {
       useCryptomatteAsset = true;
       useCryptomatteDepthTwo |= aovBinding.aovName == kCryptomatteAsset01Aov;
       continue;
     }
-    if (aovBinding.aovName == kAlphaAov && hasColorAov) {
+    if (!mapping.isLpe && aovBinding.aovName == kAlphaAov && hasColorAov) {
       continue;  // Reuse color's Combined pass for alpha extraction.
     }
     addPass(aovBinding.aovName, mapping);
+    if (!mapping.unoccluded.empty()) {
+      CyclesPassMapping companion;
+      companion.type = PASS_LPE;
+      companion.mode = PassMode::NOISY;
+      companion.lpe = mapping.unoccluded;
+      addPass(TfToken(LpeUnoccludedPassName(aovBinding.aovName.GetString())), companion);
+    }
+  }
+  if (needVisibleLights) {
+    CyclesPassMapping visible;
+    visible.type = PASS_VISIBLE_LIGHTS;
+    visible.mode = PassMode::NOISY;
+    addPass(TfToken(kLpeVisibleLightsPass), visible);
+  }
+  if (needHoldoutCoverage) {
+    CyclesPassMapping coverage;
+    coverage.type = PASS_LPE;
+    coverage.mode = PassMode::NOISY;
+    coverage.lpe = "holdoutcoverage;C";
+    addPass(TfToken(kLpeHoldoutCoveragePass), coverage);
   }
 
   const CryptomatteType cryptomattePasses = static_cast<CryptomatteType>(
