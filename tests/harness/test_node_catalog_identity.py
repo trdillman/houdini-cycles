@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Host controls for semantic catalog identity; no native qualification claims."""
 import json
+from copy import deepcopy
 from pathlib import Path
 import sys
 
@@ -97,3 +98,59 @@ def test_unknown_identity_schema_cannot_change_hash_projection():
     payload["catalog_identity_schema"] = "unsupported"
     with pytest.raises(node_catalog.CatalogError, match="unsupported catalog identity schema"):
         node_catalog.catalog_payload_sha256(payload)
+
+
+@pytest.mark.parametrize("native_type,authoring_type,widget", [
+    ("array_float", "float_array", "float_curve"),
+    ("array_int", "int_array", "integer_array"),
+    ("array_color", "color_array", "color_ramp"),
+    ("array_vector", "vector_array", "vector_curve"),
+])
+def test_native_array_types_remain_authorable_without_changing_raw_reflection(
+        native_type, authoring_type, widget, tmp_path):
+    raw, identity, features = inputs()
+    raw["nodes"][0]["inputs"][0].update(type=native_type, default=[])
+    original = deepcopy(raw)
+    payload = generator.make_catalog(raw, identity, features, {"exporter_sha256": "a" * 64})
+    assert raw == original
+    assert payload["provenance"]["raw_catalog_sha256"] == generator.digest(generator.canonical(original))
+    assert payload["nodes"][0]["authorability"] == "exposed"
+    assert payload["nodes"][0]["inputs"][0]["type"] == authoring_type
+    annotations = generator.bind_ui_annotations(payload, {"schema": node_catalog.UI_ANNOTATION_SCHEMA,
+        "sockets": {"synthetic_host_control.value": {"widget": widget}}})
+    path, annotation_path = tmp_path / "catalog.json", tmp_path / "annotations.json"
+    path.write_text(json.dumps(payload))
+    annotation_path.write_text(json.dumps(annotations))
+    node_catalog.load_ui_annotations(node_catalog.load_catalog(path), annotation_path)
+
+
+@pytest.mark.parametrize("kind", ["excluded", "removed", "output"])
+def test_generator_rejects_annotations_outside_exposed_inputs(kind):
+    raw, identity, features = inputs()
+    if kind == "excluded": raw["nodes"][0]["inputs"][0]["type"] = "array_node"
+    elif kind == "removed": raw["nodes"][0]["inputs"] = []
+    else:
+        raw["nodes"][0]["outputs"] = raw["nodes"][0].pop("inputs")
+        raw["nodes"][0]["inputs"] = []
+        raw["nodes"][0]["outputs"][0]["direction"] = "output"
+    payload = generator.make_catalog(raw, identity, features, {"exporter_sha256": "a" * 64})
+    with pytest.raises(ValueError, match="non-authorable inputs"):
+        generator.bind_ui_annotations(payload, {"sockets": {"synthetic_host_control.value": {"widget": "float_curve"}}})
+
+
+def test_current_annotation_inventory_binds_after_native_type_adaptation(tmp_path):
+    # Reuse retained catalog data as a host regression fixture, not a fresh
+    # native reflection claim. All annotation keys must survive regeneration.
+    current = json.loads((ROOT / "src/hdCycles/resources/cycles_node_catalog.json").read_bytes())
+    raw = {"schema": "cycles_houdini.native_node_reflection.v1", "nodes": [
+        {"runtime_type": n["runtime_type"], "inputs": n["inputs"], "outputs": n["outputs"]}
+        for n in current["nodes"]]}
+    payload = generator.make_catalog(raw, current["build_identity"], current["build_features"],
+                                     {"exporter_sha256": "a" * 64})
+    annotations = json.loads((ROOT / "src/hdCycles/resources/cycles_node_ui_annotations.json").read_bytes())
+    bound = generator.bind_ui_annotations(payload, annotations)
+    assert set(annotations["sockets"]) <= bound["sockets"].keys()
+    path, annotation_path = tmp_path / "catalog.json", tmp_path / "annotations.json"
+    path.write_text(json.dumps(payload))
+    annotation_path.write_text(json.dumps(bound))
+    node_catalog.load_ui_annotations(node_catalog.load_catalog(path), annotation_path)

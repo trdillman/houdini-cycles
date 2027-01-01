@@ -24,6 +24,13 @@ AUTHORABLE = {
     "boolean", "closure", "color", "color_array", "enum", "float", "float_array",
     "int", "int_array", "normal", "point", "string", "transform", "vector", "vector_array",
 }
+# SocketType::type_name in native Cycles spells arrays "array_<type>".
+# The authoring schema uses "<type>_array". Keep the native reflection intact
+# for its raw hash and adapt only types already supported by both front ends.
+NATIVE_AUTHORING_TYPES = {
+    "array_float": "float_array", "array_int": "int_array",
+    "array_color": "color_array", "array_vector": "vector_array",
+}
 
 # Keys are native NodeType identifiers and raw socket names, never display labels.
 # Apply only when the exact runtime reflection contains the socket.
@@ -111,7 +118,9 @@ def make_catalog(raw: dict[str, Any], identity: dict[str, Any], features: list[s
         if name in seen or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ValueError(f"invalid or duplicate runtime type: {name}")
         seen.add(name)
-        unsupported = sorted({s["type"] for d in ("inputs", "outputs") for s in entry[d]
+        sockets = {direction: [dict(socket, type=NATIVE_AUTHORING_TYPES.get(socket["type"], socket["type"]))
+                               for socket in entry[direction]] for direction in ("inputs", "outputs")}
+        unsupported = sorted({s["type"] for d in ("inputs", "outputs") for s in sockets[d]
                               if s["type"] not in AUTHORABLE})
         # Conversion and output internals are produced by ShaderGraph, not user-authored.
         reason = ("unsupported socket types: " + ", ".join(unsupported)) if unsupported else ""
@@ -119,7 +128,7 @@ def make_catalog(raw: dict[str, Any], identity: dict[str, Any], features: list[s
             reason = "internal ShaderGraph node"
         for direction in ("inputs", "outputs"):
             socket_names = set()
-            for socket in entry[direction]:
+            for socket in sockets[direction]:
                 if socket["name"] in socket_names or socket["direction"] != direction[:-1]:
                     raise ValueError(f"invalid {direction} on {name}")
                 socket_names.add(socket["name"])
@@ -127,7 +136,7 @@ def make_catalog(raw: dict[str, Any], identity: dict[str, Any], features: list[s
             "id": name, "runtime_type": name,
             "display_label": name.replace("_", " ").title(), "category": "shader",
             "authorability": "excluded" if reason else "exposed", "reason": reason,
-            "inputs": entry["inputs"], "outputs": entry["outputs"],
+            "inputs": sockets["inputs"], "outputs": sockets["outputs"],
         })
     if not nodes:
         raise ValueError("native reflection returned no shader nodes")
@@ -145,6 +154,22 @@ def make_catalog(raw: dict[str, Any], identity: dict[str, Any], features: list[s
                    "exporter_role": "generation_executable_not_final_binary"}, "nodes": nodes}
     payload["catalog_sha256"] = digest(canonical(semantic_payload(payload)))
     return payload
+
+
+def bind_ui_annotations(catalog: dict[str, Any], annotations: dict[str, Any]) -> dict[str, Any]:
+    # Match load_ui_annotations: an existing socket on an excluded node is not
+    # authorable. Reject stale annotations here, before writing generated files.
+    known = {n["id"] + "." + s["name"] for n in catalog["nodes"]
+             if n["authorability"] == "exposed" for s in n["inputs"]}
+    bound = dict(annotations, sockets={key: dict(value) for key, value in annotations["sockets"].items()})
+    for key, annotation in NATIVE_SOCKET_UI_ANNOTATIONS.items():
+        if key in known:
+            bound["sockets"][key] = dict(annotation)
+    unknown = set(bound["sockets"]) - known
+    if unknown:
+        raise ValueError(f"UI annotations reference removed or non-authorable inputs: {sorted(unknown)}")
+    bound["catalog_sha256"] = catalog["catalog_sha256"]
+    return bound
 
 
 def header(catalog: dict[str, Any], annotations: dict[str, Any]) -> str:
@@ -205,14 +230,7 @@ def main() -> None:
     resources = root / "src/hdCycles/resources"
     annotations_path = resources / "cycles_node_ui_annotations.json"
     annotations = json.loads(annotations_path.read_text(encoding="utf-8"))
-    known = {n["id"] + "." + s["name"] for n in catalog["nodes"] for s in n["inputs"]}
-    for key, annotation in NATIVE_SOCKET_UI_ANNOTATIONS.items():
-        if key in known:
-            annotations["sockets"][key] = dict(annotation)
-    unknown = set(annotations["sockets"]) - known
-    if unknown:
-        raise ValueError(f"UI annotations reference removed sockets: {sorted(unknown)}")
-    annotations["catalog_sha256"] = catalog["catalog_sha256"]
+    annotations = bind_ui_annotations(catalog, annotations)
     serialized = json.dumps(catalog, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n"
     (resources / "cycles_node_catalog.json").write_text(serialized, encoding="utf-8")
     annotations_path.write_text(json.dumps(annotations, indent=2) + "\n", encoding="utf-8")
