@@ -832,12 +832,12 @@ std::string CheckpointFilmLayout(const BufferParams &params)
       << params.full_y << ',' << params.full_width << ',' << params.full_height << ',' << params.offset
       << ',' << params.stride << ',' << params.pass_stride << ',' << params.samples << ','
       << params.exposure << ',' << params.use_approximate_shadow_catcher << ','
-      << params.use_transparent_background << ',' << std::quoted(params.layer.c_str()) << ','
-      << std::quoted(params.view.c_str());
+      << params.use_transparent_background << ',' << std::quoted(params.layer.string()) << ','
+      << std::quoted(params.view.string());
   for (const BufferPass &pass : params.passes) {
     out << ';' << int(pass.type) << ',' << int(pass.mode) << ',' << pass.offset << ','
-        << pass.include_albedo << ',' << std::quoted(pass.name.c_str()) << ','
-        << std::quoted(pass.lightgroup.c_str());
+        << pass.include_albedo << ',' << std::quoted(pass.name.string()) << ','
+        << std::quoted(pass.lightgroup.string());
   }
   return out.str();
 }
