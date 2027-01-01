@@ -74,6 +74,11 @@ def get_pid_tree(root_pid: int) -> list[int]:
         except (OSError, ValueError, subprocess.SubprocessError):
             return [root_pid]
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snap in (-1, 0, wintypes.HANDLE(-1).value):
         return [root_pid]
@@ -105,8 +110,11 @@ def get_pid_tree(root_pid: int) -> list[int]:
     return result
 
 
-def _query_pdh_sum_mb(counter_patterns: list[str], pid_filter: set[int] | None = None) -> float:
-    pdh = ctypes.WinDLL("pdh", use_last_error=True)
+def _query_pdh_sum_mb(counter_patterns: list[str], pid_filter: set[int] | None = None) -> float | None:
+    try:
+        pdh = ctypes.WinDLL("pdh", use_last_error=True)
+    except OSError:
+        return None
     pdh.PdhExpandWildCardPathW.argtypes = [
         wintypes.LPCWSTR,
         wintypes.LPCWSTR,
@@ -138,6 +146,7 @@ def _query_pdh_sum_mb(counter_patterns: list[str], pid_filter: set[int] | None =
 
     prefixes = [f"(pid_{p}_" for p in pid_filter] if pid_filter else None
     expanded_paths: list[str] = []
+    provider_available = False
     for pattern in counter_patterns:
         buf_size = wintypes.DWORD(0)
         rc = pdh.PdhExpandWildCardPathW(None, pattern, None, ctypes.byref(buf_size), 0)
@@ -147,6 +156,7 @@ def _query_pdh_sum_mb(counter_patterns: list[str], pid_filter: set[int] | None =
         rc = pdh.PdhExpandWildCardPathW(None, pattern, buf, ctypes.byref(buf_size), 0)
         if rc != 0:
             continue
+        provider_available = True
         raw = ctypes.wstring_at(buf, buf_size.value)
         for part in raw.split("\0"):
             if not part:
@@ -156,13 +166,14 @@ def _query_pdh_sum_mb(counter_patterns: list[str], pid_filter: set[int] | None =
             expanded_paths.append(part)
 
     if not expanded_paths:
-        return 0.0
+        return 0.0 if provider_available else None
 
     query = wintypes.HANDLE()
     if pdh.PdhOpenQueryW(None, 0, ctypes.byref(query)) != 0:
-        return 0.0
+        return None
 
     total_bytes = 0.0
+    formatted_count = 0
     try:
         counters: list[wintypes.HANDLE] = []
         for path in expanded_paths:
@@ -170,17 +181,18 @@ def _query_pdh_sum_mb(counter_patterns: list[str], pid_filter: set[int] | None =
             if pdh.PdhAddEnglishCounterW(query, path, 0, ctypes.byref(ch)) == 0:
                 counters.append(ch)
         if not counters:
-            return 0.0
+            return None
         if pdh.PdhCollectQueryData(query) != 0:
-            return 0.0
+            return None
         for ch in counters:
             val = PDH_FMT_COUNTERVALUE()
             if pdh.PdhGetFormattedCounterValue(ch, PDH_FMT_DOUBLE, None, ctypes.byref(val)) == 0:
                 if val.CStatus == 0 and val.doubleValue >= 0.0:
                     total_bytes += float(val.doubleValue)
+                    formatted_count += 1
     finally:
         pdh.PdhCloseQuery(query)
-    return round(total_bytes / (1024.0 * 1024.0), 2)
+    return round(total_bytes / (1024.0 * 1024.0), 2) if formatted_count == len(counters) else None
 
 
 def _query_nvml_pid_mb(pids: set[int]) -> float | None:
@@ -265,8 +277,8 @@ def parse_proc_fdinfo_drm_memory(text: str) -> dict[str, int]:
         if key == "drm-client-id":
             result[key] = val
         elif key.startswith("drm-memory-") or key.startswith("drm-resident-"):
-            mult = _UNIT_MULTIPLIERS.get(unit, 1)
-            result[key] = val * mult
+            if unit in _UNIT_MULTIPLIERS:
+                result[key] = val * _UNIT_MULTIPLIERS[unit]
     return result
 
 
@@ -279,7 +291,7 @@ def query_linux_drm_fdinfo_mb(
     Deduplicates entries sharing the same (pid, drm-client-id) so duplicated
     file descriptors are not double-counted.
     """
-    seen_clients: set[tuple[int, str, int]] = set()
+    seen_clients: set[tuple[str, int]] = set()
     observed = False
     vram_bytes = 0
     gtt_bytes = 0
@@ -304,7 +316,7 @@ def query_linux_drm_fdinfo_mb(
             client_id = parsed.get("drm-client-id")
             if client_id is not None:
                 device = re.search(r"^drm-pdev:\s*(.+)$", text, re.MULTILINE)
-                key = (pid, device.group(1).strip() if device else "", client_id)
+                key = (device.group(1).strip() if device else f"pid:{pid}", client_id)
                 if key in seen_clients:
                     continue
                 seen_clients.add(key)
@@ -339,6 +351,7 @@ def query_linux_nvml_pid_mb(pids: set[int]) -> float | None:
             return None
         allocations = {}
         inspected = False
+        unavailable_for_target = False
         for device_index in range(device_count.value):
             dev = ctypes.c_void_p()
             if nvml.nvmlDeviceGetHandleByIndex_v2(device_index, ctypes.byref(dev)) != 0:
@@ -360,11 +373,13 @@ def query_linux_nvml_pid_mb(pids: set[int]) -> float | None:
                     continue
                 inspected = True
                 for info in infos[:min(count.value, capacity)]:
+                    if int(info.pid) in pids and info.usedGpuMemory == NVML_VALUE_NOT_AVAILABLE:
+                        unavailable_for_target = True
                     if int(info.pid) in pids and info.usedGpuMemory != NVML_VALUE_NOT_AVAILABLE:
                         key = (device_index, int(info.pid), info.gpuInstanceId, info.computeInstanceId)
                         # Compute and graphics APIs can report the same allocation.
                         allocations[key] = max(allocations.get(key, 0), int(info.usedGpuMemory))
-        return _bytes_to_mb(sum(allocations.values())) if inspected else None
+        return _bytes_to_mb(sum(allocations.values())) if inspected and not unavailable_for_target else None
     except Exception:
         return None
     finally:
@@ -520,7 +535,8 @@ def sample_pid_tree(root_pid: int, checkpoint: str = "sample") -> dict:
         "source": "pdh_wddm",
         "dedicated_mb": dedicated_mb if dedicated_mb is not None else 0.0,
         "available": dedicated_mb is not None,
-        "shared_mb": shared_mb,
+        "shared_mb": shared_mb if shared_mb is not None else 0.0,
+        "shared_available": shared_mb is not None,
         "nvml_pid_mb": nvml_pid_mb,
         "timestamp_ms": int(time.time() * 1000),
     }

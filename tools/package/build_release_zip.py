@@ -13,6 +13,8 @@ import sys
 from tempfile import NamedTemporaryFile
 import zipfile
 
+from platform_layout import normalize_platform
+
 from package_provenance import (
     PACKAGE_MANIFEST,
     ProvenanceError,
@@ -48,6 +50,16 @@ def build_release(args: argparse.Namespace) -> dict:
     package, paths, package_bytes = verify_staged_package(args.repo_root, args.package_dir)
     build = package["build"]
     source = build["source"]
+    native_platform = normalize_platform(build.get("platform", "windows"))
+    platform = args.platform or {"windows": "win64", "linux": "linux", "macos": "macos"}[native_platform]
+    accepted_prefixes = {"windows": ("win64", "windows"), "linux": ("linux",), "macos": ("macos", "darwin")}[native_platform]
+    if not platform.lower().startswith(accepted_prefixes):
+        raise ProvenanceError(f"Release platform {platform!r} conflicts with recorded build platform {native_platform}")
+    sdk_version = build["houdini_version"]
+    houdini_version = args.houdini_version or "h" + ".".join(sdk_version.split(".")[:2])
+    requested_version = houdini_version.removeprefix("h")
+    if requested_version not in {sdk_version, ".".join(sdk_version.split(".")[:2])}:
+        raise ProvenanceError(f"Release Houdini version {houdini_version!r} conflicts with recorded SDK {sdk_version}")
     git_head = source["git_head"]
     short_sha = git_head[:12]
     package_sha256 = hashlib.sha256(package_bytes).hexdigest().upper()
@@ -63,8 +75,8 @@ def build_release(args: argparse.Namespace) -> dict:
     manifest = {
         "name": "cycles-for-houdini",
         "version": args.version,
-        "houdini_version": args.houdini_version,
-        "platform": args.platform,
+        "houdini_version": houdini_version,
+        "platform": platform,
         "git_head": git_head,
         "git_short_sha": short_sha,
         "git_dirty": source["git_dirty"],
@@ -79,7 +91,7 @@ def build_release(args: argparse.Namespace) -> dict:
     sums_bytes = "".join(f"{entry['sha256']}  {entry['path']}\n" for entry in entries).encode("utf-8")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    zip_name = f"cycles-for-houdini-{args.version}-{args.houdini_version}-{args.platform}-{short_sha}.zip"
+    zip_name = f"cycles-for-houdini-{args.version}-{houdini_version}-{platform}-{short_sha}.zip"
     zip_path = args.out_dir / zip_name
     with NamedTemporaryFile(dir=args.out_dir, suffix=".tmp", delete=False) as stream:
         pending = Path(stream.name)
@@ -131,8 +143,8 @@ def main() -> int:
     parser.add_argument("--receipts-dir", type=Path)
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--version", default="0.3.2")
-    parser.add_argument("--houdini-version", default="h21.0")
-    parser.add_argument("--platform", default="win64-optix")
+    parser.add_argument("--houdini-version", help="Default: recorded SDK major.minor")
+    parser.add_argument("--platform", help="Default: recorded native build platform")
     args = parser.parse_args()
     args.package_dir = args.package_dir or args.repo_root / "dist" / "h21"
     args.receipts_dir = args.receipts_dir or args.repo_root / "receipts"

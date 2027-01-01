@@ -20,6 +20,9 @@ from pathlib import Path
 import sys
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from houdini_runtime import executable_name, gpu_backend, houdini_executable, houdini_major_minor, ocio_config
+
 def check_tx_pixel() -> tuple[bool, str]:
     import re
     import struct
@@ -40,10 +43,10 @@ def check_tx_pixel() -> tuple[bool, str]:
         src.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
                         + chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
         bin_dir = Path(hou.getenv("HFS")) / "bin"
-        result, = export_tx_cache([src], "sRGB", str(bin_dir / "imaketx.exe"))
+        result, = export_tx_cache([src], "sRGB", str(bin_dir / executable_name("imaketx")))
         if result["status"] != "ok":
             return False, str(result)
-        stats = subprocess.check_output([str(bin_dir / "hoiiotool.exe"), "--stats", result["tx"]], text=True)
+        stats = subprocess.check_output([str(bin_dir / executable_name("hoiiotool")), "--stats", result["tx"]], text=True)
         match = re.search(r"Stats Avg:\s+(\S+)\s+(\S+)\s+(\S+)", stats)
         values = list(map(float, match.groups())) if match else []
         expected = ((128 / 255 + 0.055) / 1.055) ** 2.4
@@ -364,7 +367,7 @@ def main() -> int:
     parser.add_argument("--inner", action="store_true")
     parser.add_argument("--package-dir", type=Path, default=Path(__file__).resolve().parents[2] / "dist" / "h21")
     parser.add_argument("--receipt", type=Path, default=Path(__file__).resolve().parents[2] / "receipts" / "gate_1.json")
-    parser.add_argument("--hython", default=r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hython.exe")
+    parser.add_argument("--hython", default=houdini_executable("hython"))
     args = parser.parse_args()
 
     if args.inner:
@@ -376,12 +379,12 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="hc_gate1_") as td:
         tmp_root = Path(td)
-        (tmp_root / "houdini21.0").mkdir(parents=True, exist_ok=True)
+        (tmp_root / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
         env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
         env["HOUDINI_PACKAGE_DIR"] = str(args.package_dir.resolve())
         env["HOUDINI_TEMP_DIR"] = str(tmp_root)
-        env["CYCLES_DEVICE"] = "OPTIX"
+        env["CYCLES_DEVICE"] = gpu_backend()
         env["HC_GATE_EXPECTED_DELEGATE_CACHE"] = os.environ.get("HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT", "2")
         env.pop("PXR_PLUGINPATH_NAME", None)
         proc = subprocess.run(

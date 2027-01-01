@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import re
 import shutil
@@ -28,9 +29,33 @@ import uuid
 import zipfile
 
 
-HYTHON_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hython.exe"
-HUSK_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\husk.exe"
-OIIO_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hoiiotool.exe"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from houdini_runtime import executable_name, gpu_backend, houdini_executable, houdini_major_minor, ocio_config, hfs_root
+
+HYTHON_EXE = houdini_executable("hython")
+HUSK_EXE = houdini_executable("husk")
+OIIO_EXE = houdini_executable("hoiiotool")
+
+
+def native_module_family(name: str) -> str:
+    name = name.lower()
+    if name.startswith("lib"):
+        name = name[3:]
+    name = re.sub(r"(?:\.so(?:\.[0-9]+)*|(?:\.[0-9]+)*\.dylib|\.dll)$", "", name)
+    return "epoxy" if name == "epoxy-0" else name
+
+
+def extract_native_zip(archive: zipfile.ZipFile, directory: Path) -> None:
+    for info in archive.infolist():
+        target = (directory / info.filename).resolve()
+        if not target.is_relative_to(directory.resolve()):
+            raise ValueError(f"ZIP entry escapes extraction directory: {info.filename}")
+        mode = info.external_attr >> 16
+        if mode & 0o170000 == 0o120000:
+            raise ValueError(f"Unexpected symlink in qualified ZIP: {info.filename}")
+        path = Path(archive.extract(info, directory))
+        if os.name != "nt" and not info.is_dir() and mode & 0o777:
+            path.chmod(mode & 0o777)
 
 
 def sha256_file(path: Path) -> str:
@@ -42,7 +67,7 @@ def sha256_file(path: Path) -> str:
 
 
 def build_scrubbed_env(extract_dir: Path, prefs_root: Path, repo_root: Path) -> dict[str, str]:
-    (prefs_root / "houdini21.0").mkdir(parents=True, exist_ok=True)
+    (prefs_root / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     for key in (
         "PXR_PLUGINPATH_NAME",
@@ -50,6 +75,9 @@ def build_scrubbed_env(extract_dir: Path, prefs_root: Path, repo_root: Path) -> 
         "HOUDINI_TOOLBAR_PATH",
         "PYTHONPATH",
         "CYCLES_HOUDINI_ROOT",
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
+        "DYLD_FALLBACK_LIBRARY_PATH",
     ):
         env.pop(key, None)
 
@@ -64,19 +92,19 @@ def build_scrubbed_env(extract_dir: Path, prefs_root: Path, repo_root: Path) -> 
     env["PATH"] = os.pathsep.join(clean_parts)
     env["HOUDINI_PACKAGE_DIR"] = str(extract_dir.resolve())
     env["HOUDINI_USER_PREF_DIR"] = str(prefs_root / "houdini__HVER__")
-    env["CYCLES_DEVICE"] = "OPTIX"
+    env["CYCLES_DEVICE"] = gpu_backend()
     env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
     return env
 
 
 HYTHON_DLL_PROBE = r'''
 import ctypes
-from ctypes import wintypes
 import json, os, sys
 from pathlib import Path
 
 # Suppress missing-DLL modal dialogs
-ctypes.windll.kernel32.SetErrorMode(0x0003)
+if sys.platform == "win32":
+    ctypes.windll.kernel32.SetErrorMode(0x0003)
 
 extract_root = os.path.normcase(os.path.realpath(os.environ["HC_CLEAN_EXTRACT_DIR"]))
 
@@ -120,36 +148,49 @@ for pname in ("hdCycles", "hdCyclesDiscovery", "sdrCycles"):
         p.Load()
         loaded_plugins.append(pname)
 
-# Enumerate loaded DLLs via Win32 psapi.EnumProcessModules (64-bit safe argtypes)
-psapi = ctypes.WinDLL("psapi", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-psapi.EnumProcessModules.argtypes = [
-    wintypes.HANDLE,
-    ctypes.POINTER(wintypes.HMODULE),
-    wintypes.DWORD,
-    ctypes.POINTER(wintypes.DWORD),
-]
-psapi.EnumProcessModules.restype = wintypes.BOOL
-psapi.GetModuleFileNameExW.argtypes = [wintypes.HANDLE, wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
-psapi.GetModuleFileNameExW.restype = wintypes.DWORD
-
-proc = kernel32.GetCurrentProcess()
-hmods = (wintypes.HMODULE * 4096)()
-needed = wintypes.DWORD(0)
-psapi.EnumProcessModules(proc, hmods, ctypes.sizeof(hmods), ctypes.byref(needed))
-count = min(needed.value // ctypes.sizeof(wintypes.HMODULE), 4096)
-
-targets = {"hdcycles.dll", "hdcyclesdiscovery.dll", "sdrcycles.dll", "epoxy-0.dll",
-           "oslexec.dll", "openimagedenoise.dll", "embree4.dll", "oslcomp.dll"}
+# Inspect the modules actually loaded by this process on the native OS.
+loaded_paths = []
+if sys.platform == "win32":
+    from ctypes import wintypes
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    psapi.EnumProcessModules.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.HMODULE), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    psapi.EnumProcessModules.restype = wintypes.BOOL
+    psapi.GetModuleFileNameExW.argtypes = [wintypes.HANDLE, wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+    psapi.GetModuleFileNameExW.restype = wintypes.DWORD
+    proc = kernel32.GetCurrentProcess()
+    hmods = (wintypes.HMODULE * 4096)()
+    needed = wintypes.DWORD(0)
+    if not psapi.EnumProcessModules(proc, hmods, ctypes.sizeof(hmods), ctypes.byref(needed)) or needed.value > ctypes.sizeof(hmods):
+        raise RuntimeError("Could not enumerate all loaded modules")
+    buf = ctypes.create_unicode_buffer(32768)
+    for index in range(needed.value // ctypes.sizeof(wintypes.HMODULE)):
+        if psapi.GetModuleFileNameExW(proc, hmods[index], buf, len(buf)) > 0:
+            loaded_paths.append(buf.value)
+elif sys.platform.startswith("linux"):
+    for line in Path("/proc/self/maps").read_text().splitlines():
+        fields = line.split(None, 5)
+        if len(fields) == 6 and fields[5].startswith("/"):
+            loaded_paths.append(fields[5].removesuffix(" (deleted)"))
+elif sys.platform == "darwin":
+    dyld = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    dyld._dyld_image_count.restype = ctypes.c_uint32
+    dyld._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+    dyld._dyld_get_image_name.restype = ctypes.c_char_p
+    for index in range(dyld._dyld_image_count()):
+        name = dyld._dyld_get_image_name(index)
+        if name:
+            loaded_paths.append(os.fsdecode(name))
+else:
+    raise RuntimeError("No loaded-module provenance collector for " + sys.platform)
+prefixes = ("hdcycles", "sdrcycles", "epoxy", "oslexec", "openimagedenoise", "embree4", "oslcomp")
 resolved = {}
-buf = ctypes.create_unicode_buffer(1024)
-for i in range(count):
-    if psapi.GetModuleFileNameExW(proc, hmods[i], buf, 1024) > 0:
-        full = os.path.realpath(buf.value)
-        base = os.path.basename(full).lower()
-        if base in targets:
-            resolved[base] = full
+for path in loaded_paths:
+    base = os.path.basename(path).lower()
+    short = base[3:] if base.startswith("lib") else base
+    if short.startswith(prefixes):
+        resolved[base] = os.path.realpath(path)
 
 print("PROBE_JSON:" + json.dumps({
     "loaded_plugins": loaded_plugins,
@@ -261,7 +302,7 @@ def main() -> int:
             bad = zf.testzip()
             if bad is not None:
                 raise RuntimeError(f"Corrupt ZIP entry: {bad}")
-            zf.extractall(extract_dir)
+            extract_native_zip(zf, extract_dir)
 
         manifest = json.loads((extract_dir / "release_manifest.json").read_text(encoding="utf-8"))
         sums_lines = (extract_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").strip().splitlines()
@@ -306,15 +347,27 @@ def main() -> int:
         resolved_dlls = probe_data.get("resolved_dlls", {})
         required_dlls = ["hdcycles.dll", "hdcyclesdiscovery.dll", "sdrcycles.dll", "epoxy-0.dll",
                          "oslexec.dll", "openimagedenoise.dll"]
+        if sys.platform != "win32":
+            # Match runtime SONAMEs while requiring every same-family loaded
+            # module to originate inside the extracted candidate.
+            families = ("hdcycles", "hdcyclesdiscovery", "sdrcycles", "epoxy", "oslexec", "openimagedenoise")
+            required_dlls = []
+            for family in families:
+                matches = [name for name in resolved_dlls if native_module_family(name) == family]
+                required_dlls.extend(matches or [family + ":missing"])
+
         dll_checks = {}
         # The Windows build uses BVH2. OSL compilation belongs in the child only.
-        forbidden = sorted({"embree4.dll", "oslcomp.dll"}.intersection(resolved_dlls))
+        forbidden = sorted(name for name in resolved_dlls if native_module_family(name) in {"embree4", "oslcomp"})
         all_dlls_isolated = not forbidden
         for name in required_dlls:
             path = resolved_dlls.get(name, "")
             inside = bool(path) and Path(path).resolve().is_relative_to(extract_dir.resolve())
             valid = (bool(path) and Path(path).resolve().parent == Path(HYTHON_EXE).resolve().parent
                      if name == "openimagedenoise.dll" else inside)
+            if sys.platform != "win32" and native_module_family(name) == "openimagedenoise" and path:
+                sdk = hfs_root()
+                valid = inside or (sdk is not None and Path(path).resolve().is_relative_to(sdk.resolve()))
             dll_checks[name] = {"path": path, "inside_extract_dir": inside, "valid_origin": valid}
             if not valid:
                 all_dlls_isolated = False
@@ -339,10 +392,13 @@ def main() -> int:
         with husk_stdout_log.open("w", encoding="utf-8") as fh_out, husk_stderr_log.open("w", encoding="utf-8") as fh_err:
             husk_p = subprocess.Popen(husk_cmd, env=husk_env, stdout=fh_out, stderr=fh_err, text=True)
             husk_peak_dedicated_mb = 0.0
+            telemetry_available = False
             _t0 = _time.perf_counter()
             while husk_p.poll() is None:
                 s = _sample_pid_tree(husk_p.pid, "clean_husk")
-                husk_peak_dedicated_mb = max(husk_peak_dedicated_mb, float(s.get("dedicated_mb", 0.0)))
+                if s.get("available", False):
+                    telemetry_available = True
+                    husk_peak_dedicated_mb = max(husk_peak_dedicated_mb, float(s.get("dedicated_mb", 0.0)))
                 if _time.perf_counter() - _t0 > 120:
                     husk_p.kill()
                     break
@@ -352,7 +408,8 @@ def main() -> int:
         h_err = husk_stderr_log.read_text(encoding="utf-8", errors="replace") if husk_stderr_log.is_file() else ""
         diag_text = diag_log.read_text(encoding="utf-8", errors="replace") if diag_log.is_file() else ""
         husk_log = (h_out or "") + "\n" + (h_err or "") + "\n" + diag_text
-        optix_active = ("active_session_device type=OPTIX" in husk_log) and (husk_peak_dedicated_mb >= 200.0)
+        backend = gpu_backend()
+        optix_active = (f"active_session_device type={backend}" in husk_log) and (husk_peak_dedicated_mb >= 200.0) and telemetry_available
         diff_rms = 0.0
         if out_exr.is_file() and black_exr.is_file():
             dp = subprocess.run([OIIO_EXE, str(out_exr), str(black_exr), "--diff"], capture_output=True, text=True, check=False)
@@ -363,11 +420,11 @@ def main() -> int:
         husk_ok = husk_rc == 0 and out_exr.is_file() and diff_rms > 0.05 and optix_active
 
         # Verify out-of-process oslc.exe executes strictly from extract_dir
-        oslc_exe = extract_dir / "cycles" / "runtime_stage" / "bin" / "oslc.exe"
+        oslc_exe = extract_dir / "cycles" / "runtime_stage" / "bin" / executable_name("oslc")
         oslc_ok = False
         if oslc_exe.is_file():
             oslc_env = dict(env)
-            oslc_env["PATH"] = ";".join([
+            oslc_env["PATH"] = os.pathsep.join([
                 str(oslc_exe.parent),
                 str(Path(HUSK_EXE).parent),
                 oslc_env.get("PATH", ""),
@@ -383,6 +440,7 @@ def main() -> int:
             "zip_path": str(zip_path),
             "zip_sha256": zip_sha,
             "git_head": manifest.get("git_head", ""),
+            "houdini_version": manifest.get("build", {}).get("houdini_version", "unverified"),
             "verified_file_count": len(expected),
             "missing_files": missing,
             "mismatched_files": mismatched,
@@ -401,7 +459,10 @@ def main() -> int:
             "husk_rc": husk_rc,
             "husk_peak_dedicated_mb": husk_peak_dedicated_mb,
             "husk_rms_vs_black": diff_rms,
-            "optix_active": optix_active,
+            "optix_active": optix_active if backend == "OPTIX" else False,
+            "active_backend": backend,
+            "gpu_backend_active": optix_active,
+            "telemetry_available": telemetry_available,
             "diag_log_tail": diag_text[-400:] if not optix_active else "",
             "clean_env_verified": passed,
         }

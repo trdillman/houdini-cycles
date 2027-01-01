@@ -124,10 +124,14 @@ def gpu_info() -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package-dir", type=Path, default=Path(__file__).resolve().parents[2] / "dist" / "h21")
+    parser.add_argument("--hfs", type=Path, help="Native Houdini installation; inherited by every gate")
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--skip-gui", action="store_true")
     args = parser.parse_args()
     args.package_dir = args.package_dir.resolve()
+    if args.hfs is not None:
+        os.environ["HFS"] = str(args.hfs.resolve())
+        os.environ["HOUDINI_ROOT"] = str(args.hfs.resolve())
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -266,8 +270,10 @@ def main() -> int:
         "release_zip_sha256": zip_sha256,
         "clean_install_verified": clean_install_ok,
         "zip_receipts_verified": zip_verified,
-        "houdini_version": "21.0.440",
-        "active_backend": "OPTIX" if ci_data.get("optix_active") else "unverified",
+        "houdini_version": ci_data.get("houdini_version", "unverified"),
+        "active_backend": ci_data.get("active_backend", "OPTIX" if ci_data.get("optix_active") else "unverified"),
+        "platform": sys.platform,
+        "hfs": os.environ.get("HFS", os.environ.get("HOUDINI_ROOT", "")),
         "gpu": gpu,
         "skipped_count": total_skipped,
         "gates": gate_summaries,

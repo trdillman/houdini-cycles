@@ -220,6 +220,12 @@ def stage(
         notices = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt")
         for name in notices:
             copy_file(repo_root / name, payload / "cycles" / name)
+        license_files = git(repo_root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "docs/licenses")
+        for name in license_files.split(b"\0"):
+            if name:
+                source = repo_root / Path(os.fsdecode(name))
+                if source.is_file():
+                    copy_file(source, payload / "cycles/licenses" / source.relative_to(repo_root / "docs/licenses"))
 
         files = {relative: file_identity(path) for relative, path in staged_paths(payload).items()}
         manifest = {

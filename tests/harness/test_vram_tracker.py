@@ -161,3 +161,21 @@ def test_metal_cooperative_samples_reject_wrong_pid_and_stale_data(tmp_path, mon
     data["pid"], data["timestamp"] = 123, vt.time.time() - 10
     path.write_text(json.dumps(data))
     assert vt.query_macos_metal_mb({123}) is None
+
+
+def test_unavailable_windows_pdh_does_not_become_a_valid_zero(monkeypatch):
+    monkeypatch.setattr(vt.sys, "platform", "win32")
+    monkeypatch.setattr(vt, "get_pid_tree", lambda pid: [pid])
+    monkeypatch.setattr(vt, "_query_pdh_sum_mb", lambda *args, **kwargs: None)
+    monkeypatch.setattr(vt, "_query_nvml_pid_mb", lambda pids: None)
+    sample = vt.sample_pid_tree(42)
+    assert sample["available"] is False
+    assert sample["dedicated_mb"] == 0.0
+
+
+def test_inherited_drm_client_is_not_counted_twice_across_pid_tree(tmp_path):
+    for pid in (123, 124):
+        root = tmp_path / str(pid) / "fdinfo"
+        root.mkdir(parents=True)
+        (root / "7").write_text("drm-pdev: 0000:01:00.0\ndrm-client-id: 42\ndrm-memory-vram: 128 MiB\n")
+    assert vt.query_linux_drm_fdinfo_mb({123, 124}, proc_root=tmp_path) == (128.0, 0.0)

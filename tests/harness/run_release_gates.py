@@ -3,7 +3,7 @@
 """Release-gate verification runner for houdini-cycles.
 
 Verifies:
-1. Package manifest (`cycles.json`) Houdini 21.0.440 lock & required env vars
+1. Package manifest (`cycles.json`) exact SDK build lock & required env vars
 2. Clean-profile isolated `husk --list-renderers --gpu` discovery (only `cycles.json`)
 3. Golden USD scene renders via `husk -R HdCyclesPlugin --gpu` (unattended, no --timelimit)
    with EXR finite/non-black/non-constant verification via `hoiiotool --stats`
@@ -22,6 +22,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from houdini_runtime import houdini_executable, houdini_major_minor
 
 
 DEFAULT_GOLDEN_SCENES = [
@@ -57,8 +59,14 @@ def verify_package_json(package_json: Path) -> list[str]:
     if not package_json.is_file():
         return [f"Missing package manifest: {package_json}"]
     data = json.loads(package_json.read_text(encoding="utf-8"))
-    if "enable" not in data or "21.0.440" not in str(data["enable"]):
-        errors.append("cycles.json must lock enable to Houdini 21.0.440")
+    match = re.fullmatch(r"\$HOUDINI_VERSION\s*==\s*'([0-9]+\.[0-9]+\.[0-9]+)'", str(data.get("enable", "")))
+    if not match:
+        errors.append("cycles.json must lock enable to an exact Houdini SDK build")
+    build_manifest = package_json.parent / "cycles/package_manifest.json"
+    if match and build_manifest.is_file():
+        built_version = json.loads(build_manifest.read_text(encoding="utf-8")).get("build", {}).get("houdini_version")
+        if built_version != match[1]:
+            errors.append("cycles.json Houdini version differs from recorded build SDK")
     env_keys = {next(iter(item.keys())) for item in data.get("env", []) if isinstance(item, dict) and item}
     for required in ("PXR_PLUGINPATH_NAME", "CYCLES_KERNEL_PATH", "PYTHONPATH"):
         if required not in env_keys:
@@ -67,7 +75,7 @@ def verify_package_json(package_json: Path) -> list[str]:
 
 
 def make_clean_houdini_env(package_dir: Path, device: str, tmp_root: Path) -> dict[str, str]:
-    (tmp_root / "houdini21.0").mkdir(parents=True, exist_ok=True)
+    (tmp_root / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
     env["HOUDINI_PACKAGE_DIR"] = str(package_dir.resolve())
@@ -252,8 +260,8 @@ def main() -> int:
     repo_root = Path(__file__).resolve().parents[2]
     parser = argparse.ArgumentParser(description="houdini-cycles release-gate runner")
     parser.add_argument("--package-json", type=Path, required=True)
-    parser.add_argument("--husk", default="C:/Program Files/Side Effects Software/Houdini 21.0.440/bin/husk.exe")
-    parser.add_argument("--hoiiotool", default="C:/Program Files/Side Effects Software/Houdini 21.0.440/bin/hoiiotool.exe")
+    parser.add_argument("--husk", default=houdini_executable("husk"))
+    parser.add_argument("--hoiiotool", default=houdini_executable("hoiiotool"))
     parser.add_argument("--scenes-root", type=Path, default=repo_root / "tests" / "usd_scenes")
     parser.add_argument("--out-dir", type=Path, default=repo_root / "dist" / "h21" / "gate_results")
     parser.add_argument("--device", default="optix", choices=["optix", "cuda", "cpu"])

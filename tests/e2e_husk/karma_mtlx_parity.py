@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 import re
 import subprocess
@@ -25,8 +26,11 @@ import tempfile
 import time
 
 
-HUSK_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\husk.exe"
-OIIO_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hoiiotool.exe"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from houdini_runtime import executable_name, gpu_backend, houdini_executable, houdini_major_minor, ocio_config
+
+HUSK_EXE = houdini_executable("husk")
+OIIO_EXE = houdini_executable("hoiiotool")
 
 
 SHADER_CASES: list[tuple[str, str]] = [
@@ -166,7 +170,7 @@ def run_karma_mtlx_parity(
 
     with tempfile.TemporaryDirectory(prefix="karma_mtlx_pref_") as td:
         tmp = Path(td)
-        (tmp / "houdini21.0").mkdir(parents=True, exist_ok=True)
+        (tmp / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
 
         base_env = os.environ.copy()
         base_env["HOUDINI_USER_PREF_DIR"] = str(tmp / "houdini__HVER__")
@@ -174,7 +178,7 @@ def run_karma_mtlx_parity(
         base_env.pop("PXR_PLUGINPATH_NAME", None)
 
         cycles_env = dict(base_env)
-        cycles_env["CYCLES_DEVICE"] = "OPTIX"
+        cycles_env["CYCLES_DEVICE"] = gpu_backend()
 
         for name, shader_block in SHADER_CASES:
             scene_path = out_dir / f"{name}.usda"

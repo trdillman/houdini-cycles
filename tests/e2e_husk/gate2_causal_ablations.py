@@ -29,16 +29,19 @@ import sys
 import time
 
 
-HUSK_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\husk.exe"
-OIIO_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hoiiotool.exe"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from houdini_runtime import executable_name, gpu_backend, houdini_executable, houdini_major_minor, ocio_config
+
+HUSK_EXE = houdini_executable("husk")
+OIIO_EXE = houdini_executable("hoiiotool")
 
 
 def make_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
-    (tmp_root / "houdini21.0").mkdir(parents=True, exist_ok=True)
+    (tmp_root / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
     env["HOUDINI_PACKAGE_DIR"] = str(package_dir.resolve())
-    env["CYCLES_DEVICE"] = "OPTIX"
+    env["CYCLES_DEVICE"] = gpu_backend()
     env["HDCYCLES_GPU_DIAGNOSTICS"] = "0"
     env.pop("PXR_PLUGINPATH_NAME", None)
     return env
@@ -2669,7 +2672,7 @@ print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
         emb_cpu_env["CYCLES_DEVICE"] = "CPU"
         emb_cpu_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
         emb_optix_env = dict(env)
-        emb_optix_env["CYCLES_DEVICE"] = "OPTIX"
+        emb_optix_env["CYCLES_DEVICE"] = gpu_backend()
         emb_optix_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
         emb_scene_results = {}
         emb_all_ok = True
