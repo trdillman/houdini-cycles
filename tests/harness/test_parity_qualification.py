@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tools/package"))
 import qualification as q
 import graph_error_qualification as graph_q
 import native_catalog_qualification as catalog_q
+import test_materialx_adapter_qualification as adapter_fixtures
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -287,6 +288,8 @@ def payloads(platform, backend, plugins):
                 command.update(device_requested=backend, active_render=[[backend, "SVM"]])
                 command["log_path"] = command["log_path"].replace("/" + base + "/", "/" + name + "/")
             values[name] = data
+    values["mtlx_adapters"] = adapter_fixtures.example(backend)[0]
+    values["mtlx_adapters"].update(renderer_sha256=plugins, corpus=deepcopy(values["mtlx_corpus"]["corpus"]))
     return values
 
 
@@ -298,6 +301,8 @@ def synthetic_source_corpus_locks(monkeypatch):
     data = payloads("windows", "OPTIX", plugins)["mtlx_corpus"]
     data["inventory"].update(revision=data["corpus"]["revision"], materialx_version="1.39.3")
     monkeypatch.setattr(q, "source_materialx_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(data["inventory"])))
+    _, selected, documents, scopes = adapter_fixtures.example()
+    monkeypatch.setattr(q, "source_adapter_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(selected), deepcopy(documents), deepcopy(scopes), "f" * 64))
 
 
 @pytest.mark.parametrize("platform,backend", [("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])
@@ -569,6 +574,13 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name == "mtlx_adapters":
+            original = data
+            data = adapter_fixtures.retained_fixture(directory / "evidence" / name, backend)
+            data.update(renderer_sha256=plugins, corpus=original["corpus"])
+            for path in (directory / "evidence" / name).rglob("*"):
+                if path.is_file():
+                    retain(path.relative_to(directory / "evidence").as_posix(), path.read_bytes())
         if name == "native_catalog":
             data.update(build=json.loads(contents["cycles/package_manifest.json"])["build"], package_manifest_sha256=package_sha)
             retain(name + "/native_reflection.json", raw_catalog)

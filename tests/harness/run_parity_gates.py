@@ -24,6 +24,7 @@ from platform_layout import normalize_platform, plugin_paths
 from qualification import SCHEMA, digest, junit_results, materialx_execution_budget, materialx_lock_errors, required_gates, required_native_tests, result_errors, splat_artifact_errors
 from graph_error_qualification import artifact_errors as graph_artifact_errors
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors
+from qualification import materialx_adapter_budget, materialx_adapter_lock_errors, adapter_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
 from native_runtime_environment import configure_native_runtime
 
@@ -84,6 +85,10 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
     add("mtlx_full_graph", python, scripts / "gate_materialx_full_graph.py", base + ["--out-dir", str(out / "mtlx_full_graph"),
         "--husk", husk, "--oiiotool", oiio], "mtlx_full_graph/gate_materialx_full_graph.json")
     corpus_budget = materialx_execution_budget(head, args.backend)
+    add("mtlx_adapters", python, scripts / "materialx_adapter_causality_runtime.py", base +
+        ["--out-dir", str(out / "mtlx_adapters"), "--corpus-dir", str(args.materialx_corpus_dir),
+         "--hython", hython, "--husk", husk, "--oiiotool", oiio, "--device", args.backend,
+         "--timeout-seconds", "300"], "mtlx_adapters/adapter_causality_receipt.json", materialx_adapter_budget(head, args.backend))
     add("mtlx_corpus", python, scripts / "materialx_corpus_runtime.py", base + ["--out-dir", str(out / "mtlx_corpus"),
         "--corpus-dir", str(args.materialx_corpus_dir), "--hython", hython, "--husk", husk, "--oiiotool", oiio,
         "--device", args.backend, "--timeout-seconds", str(corpus_budget["per_render_seconds"])],
@@ -261,6 +266,9 @@ def run(args) -> dict:
                 errors = result_errors(entry["name"], payload, host, report["plugins_sha256"], args.backend)
                 if entry["name"] == "mtlx_corpus":
                     errors += materialx_lock_errors(payload, head)
+                if entry["name"] == "mtlx_adapters":
+                    errors += materialx_adapter_lock_errors(payload, head)
+                    errors += adapter_artifact_errors(payload, out / entry["name"])
                 if entry["name"] in {"native_material_errors", "graph_error_recovery"}:
                     errors += graph_artifact_errors(entry["name"], payload, out / entry["name"])
                 if entry["name"].startswith("splats"):

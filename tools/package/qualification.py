@@ -15,13 +15,14 @@ import zipfile
 from platform_layout import normalize_platform, plugin_paths
 from graph_error_qualification import artifact_errors as graph_artifact_errors, material_errors_valid, recovery_valid
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors, receipt_valid as catalog_receipt_valid
+from materialx_adapter_qualification import artifact_errors as adapter_artifact_errors, receipt_errors as adapter_receipt_errors, lock_errors as adapter_source_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
 SCHEMA = "cycles_houdini.parity_qualification.v1"
 MATRIX = {(platform, version): backends for version in ("21.0", "22.0") for platform, backends in (
     ("windows", ("CUDA", "OPTIX")), ("linux", ("CUDA", "OPTIX", "HIP")), ("macos", ("METAL",)))}
-FEATURE_GATES = ("native_ctest", "native_catalog", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "mtlx", "mtlx_full_graph", "mtlx_corpus",
+FEATURE_GATES = ("native_ctest", "native_catalog", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "mtlx", "mtlx_full_graph", "mtlx_corpus", "mtlx_adapters",
                  "light_filters", "lighting_semantics", "instanced_lights", "geometry_lights", "material_override",
                  "native_material_errors", "graph_error_recovery",
                  "geometry_emitter_weights_CPU", "geometry_emitter_weights_GPU", "dome_weights_CPU", "dome_weights_GPU",
@@ -206,6 +207,8 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
                  and bool(data.get("executables_sha256")))
     elif name == "native_catalog":
         valid = catalog_receipt_valid(data)
+    elif name == "mtlx_adapters":
+        valid = not adapter_receipt_errors(data, backend) and primary in {value.lower() for value in data.get("renderer_sha256", {}).values()}
     elif name == "native_material_errors":
         valid = material_errors_valid(data, primary)
     elif name == "graph_error_recovery":
@@ -606,6 +609,43 @@ def source_materialx_locks(head: str) -> tuple[dict, dict]:
     return locks[0], locks[1]
 
 
+def source_adapter_locks(head: str):
+    official, native = source_materialx_locks(head)
+    relative = "tests/fixtures/materialx/custom_scopes_1_39_3.json"
+    process = subprocess.run(["git", "-C", str(SOURCE_ROOT), "show", head + ":" + relative], capture_output=True, check=False)
+    if process.returncode:
+        raise ValueError("source commit lacks the independent MaterialX custom scope lock")
+    scope = json.loads(process.stdout)
+    canonical = json.dumps(scope["documents"], sort_keys=True, separators=(",", ":")).encode()
+    if (scope.get("revision") != official["revision"] or scope.get("materialx_version") != native["materialx_version"] or
+            scope.get("identity_schema") != "element_v1" or hashlib.sha256(canonical).hexdigest() != scope.get("scopes_sha256") or
+            {item["id"] for item in scope["documents"]} != {item["id"] for item in native["documents"]}):
+        raise ValueError("independent MaterialX definition scope lock is inconsistent")
+    selected = [item for item in native["renderables"] if item["type"] in {"matrix33", "matrix44", "displacementshader"}]
+    if len(selected) != 19 or sum(item["type"] == "displacementshader" for item in selected) != 2:
+        raise ValueError("source-owned original adapter denominator is not 17 matrices and two displacement cases")
+    return official, selected, {item["id"]: item for item in native["documents"]}, {item["id"]: item["declarations"] for item in scope["documents"]}, hashlib.sha256(process.stdout).hexdigest()
+
+
+def materialx_adapter_lock_errors(data: dict, head: str) -> list[str]:
+    official, selected, documents, scopes, scope_sha = source_adapter_locks(head)
+    observed = data["corpus"]
+    projection = lambda entries: [{key: item[key] for key in ("path", "git_blob_sha1", "bytes")} for item in entries]
+    errors = adapter_source_errors(data, selected, documents, scopes, scope_sha)
+    if (any(observed.get(key) != official.get(key) for key in ("repository", "revision", "materialx_version", "tree_sha256")) or
+            projection(observed["assets"]) != projection(official["assets"]) or
+            not all(re.fullmatch(r"[0-9a-fA-F]{64}", item["sha256"]) for item in observed["assets"])):
+        errors.append("adapter source corpus bytes differ from the complete independent official asset lock")
+    return errors
+
+
+def materialx_adapter_budget(head: str, backend: str) -> int:
+    _, selected, _, _, _ = source_adapter_locks(head)
+    # Three renders/stats and two image differences for each native delegate and Karma.
+    delegate_count = 5 if backend == "OPTIX" else 4
+    return 1800 + 10 + len(selected) * delegate_count * (3 * (300 + 60 + 20) + 2 * (60 + 10)) + 600
+
+
 def materialx_execution_budget(head: str, backend: str) -> dict:
     """Bound the complete native corpus, including Karma, image tools and cleanup."""
     official, native = source_materialx_locks(head)
@@ -881,6 +921,9 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
                                plugins, parity["backend"])
         if check["name"] == "mtlx_corpus":
             errors += materialx_lock_errors(raw_payload, head)
+        if check["name"] == "mtlx_adapters":
+            errors += materialx_adapter_lock_errors(raw_payload, head)
+            errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters")
         if check["name"] in {"native_material_errors", "graph_error_recovery"}:
             errors += graph_artifact_errors(check["name"], raw_payload, root / "evidence" / check["name"])
         if check["name"].startswith("splats"):
