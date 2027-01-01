@@ -218,7 +218,25 @@ def record_build(args: argparse.Namespace) -> None:
         "usd_version": getattr(args, "usd_version", 2505),
         "artifacts": artifacts,
     }
+    dependency_receipts = []
+    for path in getattr(args, "dependency_receipt", []) or []:
+        dependency = {"path": str(Path(path).resolve()), "sha256": sha256_file(Path(path)),
+                      "data": json.loads(Path(path).read_bytes())}
+        verify_dependency_receipts([dependency])
+        dependency_receipts.append(dependency)
+    if dependency_receipts:
+        receipt["dependency_receipts"] = dependency_receipts
     write_if_changed(build_dir / BUILD_RECEIPT, (json.dumps(receipt, indent=2) + "\n").encode("utf-8"))
+
+
+def verify_dependency_receipts(receipts: list[dict]) -> None:
+    for receipt in receipts:
+        entries = [{"path": receipt["path"], "sha256": receipt["sha256"]}]
+        entries.extend(receipt["data"]["files"])
+        for entry in entries:
+            path = Path(entry["path"])
+            if not path.is_file() or sha256_file(path).lower() != entry["sha256"].lower():
+                raise ProvenanceError(f"Dependency input changed after build: {path}")
 
 
 def read_receipt(path: Path, data: bytes | None = None) -> dict:
@@ -237,6 +255,7 @@ def require_current_sources(repo_root: Path, build: dict) -> dict:
     for name, identity in sources.items():
         if build.get(name) != identity:
             raise ProvenanceError(f"Build {name} Git identity differs from the current checkout. Rebuild and stage the package.")
+    verify_dependency_receipts(build.get("dependency_receipts", []))
     return sources
 
 
@@ -343,6 +362,7 @@ def main() -> int:
     record.add_argument("--repo-root", type=Path, required=True)
     record.add_argument("--build-dir", type=Path, required=True)
     record.add_argument("--engine-source-dir", type=Path)
+    record.add_argument("--dependency-receipt", type=Path, action="append", default=[])
     record.add_argument("--config", required=True)
     record.add_argument("--project-version", required=True)
     record.add_argument("--houdini-version", required=True)

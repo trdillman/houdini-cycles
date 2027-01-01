@@ -81,7 +81,7 @@ class PackageProvenanceTests(unittest.TestCase):
     def commit(cls, path: Path, message: str) -> None:
         cls.git(path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", message, "--allow-empty")
 
-    def record(self, engine_source_dir: Path | None = None) -> None:
+    def record(self, engine_source_dir: Path | None = None, dependency_receipt: list[Path] | None = None) -> None:
         stamp = marker(source_identity(self.repo, engine_source_dir)) + b"\0"
         plugins = []
         for name in PLUGINS:
@@ -96,6 +96,7 @@ class PackageProvenanceTests(unittest.TestCase):
         record_build(argparse.Namespace(
             repo_root=self.repo,
             engine_source_dir=engine_source_dir,
+            dependency_receipt=dependency_receipt or [],
             build_dir=self.build,
             plugin=plugins,
             discovery_dir=discovery,
@@ -169,6 +170,30 @@ class PackageProvenanceTests(unittest.TestCase):
         self.stage()
         (external / "kernel.cpp").write_bytes(b"changed selected engine")
         with self.assertRaisesRegex(ProvenanceError, "Build engine Git identity differs"):
+            self.stage()
+
+    def test_dependency_receipt_tracks_native_provider_and_sdk(self) -> None:
+        archive = self.provider / "openpgl.lib"
+        sdk = self.provider / "tbb12.dll"
+        archive.write_bytes(b"rebuilt official provider")
+        sdk.write_bytes(b"selected SDK runtime")
+        proof = self.provider / "openpgl_build_provenance.json"
+        data = {"source_pin": "official pinned source", "files": [
+            {"path": str(path), "sha256": sha256_file(path)} for path in (archive, sdk)
+        ], "native_test": {"passed": True}}
+        proof.write_text(json.dumps(data), encoding="utf-8")
+        self.record(dependency_receipt=[proof])
+        staged = self.stage()
+        self.assertEqual(staged["build"]["dependency_receipts"][0]["data"], data)
+        sdk.write_bytes(b"different SDK runtime")
+        with self.assertRaisesRegex(ProvenanceError, "Dependency input changed"):
+            self.stage()
+        with self.assertRaisesRegex(ProvenanceError, "Dependency input changed"):
+            self.bundle()
+        sdk.write_bytes(b"selected SDK runtime")
+        self.stage()
+        proof.write_text(json.dumps({**data, "native_test": {"passed": False}}), encoding="utf-8")
+        with self.assertRaisesRegex(ProvenanceError, "Dependency input changed"):
             self.stage()
 
     def test_modified_build_artifact_cannot_replace_staged_package(self) -> None:
