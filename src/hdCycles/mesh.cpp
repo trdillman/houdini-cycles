@@ -5,6 +5,7 @@
 
 #include "mesh.h"
 #include "attribute.h"
+#include "mesh_face_values.h"
 #include "geometry.inl"
 #include "scene/mesh.h"
 #include "scene/shader.h"
@@ -275,12 +276,14 @@ VtValue ComputeTriangulatedUniformPrimvar(VtValue value,
 
 VtValue ComputeTriangulatedFaceVaryingPrimvar(VtValue value,
                                               const HdType valueType,
-                                              HdMeshUtil &meshUtil)
+                                              HdMeshUtil &meshUtil,
+                                              const HdMeshTopology &topology,
+                                              const VtIntArray &primitiveParams)
 {
   if (meshUtil.ComputeTriangulatedFaceVaryingPrimvar(
           HdGetValueData(value), value.GetArraySize(), valueType, &value))
   {
-    return value;
+    return RemapMeshQuadCorners(topology, primitiveParams, value);
   }
 
   return VtValue();
@@ -320,7 +323,7 @@ void PopulatePtexAttributes(Mesh *mesh,
     ptexOffset += count == 4 ? 1 : count;
   }
   const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
-      VtValue(corners), HdTypeFloatVec2, meshUtil);
+      VtValue(corners), HdTypeFloatVec2, meshUtil, topology, primitiveParams);
   if (!triangulated.IsHolding<VtVec2fArray>() ||
       triangulated.UncheckedGet<VtVec2fArray>().size() != primitiveParams.size() * 3)
   {
@@ -435,6 +438,15 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate,
   // Must happen after topology update, so that appropriate attribute set can be selected
   if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
     PopulatePrimvars(sceneDelegate);
+  }
+
+  if (HdChangeTracker::IsTopologyDirty(dirtyBits, GetId()) ||
+      (dirtyBits & HdChangeTracker::DirtyPrimvar) || pointsChanged) {
+    Scene *scene = const_cast<Scene *>(static_cast<const Scene *>(_geom->get_owner()));
+    PopulateMeshFaceValues(_geom, _topology, _util, _primitiveParams, _visibleFaces,
+                           _visibleCorners,
+                           _geom->need_attribute(scene, ustring("hdcycles:face_index")),
+                           _geom->need_attribute(scene, ustring("hdcycles:hituv")));
   }
 
 #ifdef WITH_PTEX
@@ -624,6 +636,7 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate) const
         !corners.IsHolding<VtVec3fArray>() || corners.GetArraySize() != _geom->num_verts()) {
       return;
     }
+    corners = RemapMeshQuadCorners(_topology, _primitiveParams, corners);
     const auto &values = corners.UncheckedGet<VtVec3fArray>();
     auto *dst = _geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>();
     for (size_t i = 0; i < values.size(); ++i) {
@@ -705,7 +718,8 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
             }
           }
           else if (interpolation.first == HdInterpolationFaceVarying) {
-            value = ComputeTriangulatedFaceVaryingPrimvar(value, valueType, _util);
+            value = ComputeTriangulatedFaceVaryingPrimvar(value, valueType, _util,
+                                                         _topology, _primitiveParams);
             if (value.IsEmpty()) {
               continue;
             }
@@ -820,6 +834,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   if (!subdivision) {
     VtVec3iArray triangles;
     _util.ComputeTriangleIndices(&triangles, &_primitiveParams);
+    RemapMeshQuadTriangles(_topology, _primitiveParams, triangles);
 
     // Cycles stores smooth normals on vertices. Split only meshes with authored
     // corner normals and use this same index map for points, motion and primvars.
