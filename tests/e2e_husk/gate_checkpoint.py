@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
+import shutil
 import sys
 
 import gate2_causal_ablations as metrics
@@ -17,6 +19,38 @@ sys.path.insert(0, str(ROOT / "tools" / "package"))
 from package_provenance import verify_staged_package
 sys.path.insert(0, str(ROOT / "tests" / "harness"))
 from runtime_command import run_logged_command
+from native_gate_artifacts import image_statistics
+
+
+def inspect_checkpoint_image(image: Path, executable: Path, env: dict, log_path: Path) -> dict:
+    process = run_logged_command([str(executable), "--info", "-v", "--stats", str(image)],
+                                 log_path, env=env, timeout=30)
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    stats = image_statistics(text, process.returncode)
+    average = re.search(r"Stats Avg:\s*([^\r\n]+)", text)
+    try:
+        stats["mean"] = [float(value) for value in average[1].split("(")[0].split()] if average else []
+    except ValueError:
+        stats["mean"] = []
+    if (process.timed_out or process.cleanup["errors"] or
+            (stats["width"], stats["height"], stats["channels"]) != (128, 96, 4) or
+            not stats["all_components_finite"] or len(stats["mean"]) != 4 or
+            not all(math.isfinite(value) for value in stats["mean"]) or max(stats["mean"][:3]) <= .005):
+        raise RuntimeError("Checkpoint image is missing, nonfinite, black, or has incorrect dimensions: " + str(image))
+    return {"image_sha256": hashlib.sha256(image.read_bytes()).hexdigest(), "image_stats": stats,
+            "image_stats_process": process.receipt(),
+            "image_stats_log_sha256": hashlib.sha256(log_path.read_bytes()).hexdigest()}
+
+
+def checkpoint_difference(first: Path, second: Path, executable: Path, env: dict, log_path: Path) -> dict:
+    process = run_logged_command([str(executable), "-v", str(first), str(second), "--diff"],
+                                 log_path, env=env, timeout=30)
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"RMS error\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)", text)
+    if process.timed_out or process.cleanup["errors"] or process.returncode not in (0, 1):
+        raise RuntimeError("Checkpoint image comparison failed or timed out")
+    return {"rms_reported": match is not None, "rms_error": float(match[1]) if match else 0,
+            "process": process.receipt(), "log_sha256": hashlib.sha256(log_path.read_bytes()).hexdigest()}
 
 
 def verify_rejected_resume(process, log: str) -> None:
@@ -116,7 +150,9 @@ def main() -> int:
             failed = (process.timed_out or process.returncode != 0 or bool(process.cleanup["errors"]) or
                       "Cycles checkpoint:" in log or "HDCYCLES_RENDER_ERROR" in log or
                       "Checkpoint restore failed:" in log)
-            record = {**process.receipt(), "name": name, "expected_success": expect, "failed": failed}
+            record = {**process.receipt(), "name": name, "expected_success": expect, "failed": failed,
+                      "log_sha256": hashlib.sha256(Path(process.log_path).read_bytes()).hexdigest(),
+                      "checkpoint_file": checkpoint.name}
             if not expect:
                 checkpoint_after = hashlib.sha256(checkpoint.read_bytes()).hexdigest() if checkpoint.is_file() else None
                 record.update(checkpoint_sha256_before=checkpoint_before, checkpoint_sha256_after=checkpoint_after,
@@ -126,6 +162,14 @@ def main() -> int:
                 raise RuntimeError(name + " timed out or failed cleanup; inspect " + process.log_path)
             if expect and (failed or not image.is_file()):
                 raise RuntimeError(name + " did not render successfully")
+            if expect:
+                record.update(inspect_checkpoint_image(image, args.oiiotool, env,
+                                                       out / (name + "_image_stats.log")))
+                if name.endswith("_partial"):
+                    preserved = out / (name + ".film")
+                    shutil.copyfile(checkpoint, preserved)
+                    record["checkpoint_file"] = preserved.name
+                record["checkpoint_sha256_after"] = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
             if not expect:
                 verify_rejected_resume(process, log)
                 if not record["checkpoint_unchanged"]:
@@ -149,7 +193,8 @@ def main() -> int:
                 raise RuntimeError(prefix + " restarted instead of restoring raw film")
             reference_film = out / (prefix + "_reference.film")
             reference, _ = run(source, reference_film, prefix + "_reference")
-            difference = metrics.oiio_diff_metrics(resumed, reference)
+            difference = checkpoint_difference(resumed, reference, args.oiiotool, env,
+                                               out / (prefix + "_difference.log"))
             previous = hashlib.sha256(film.read_bytes()).hexdigest()
             reference_hash = hashlib.sha256(reference_film.read_bytes()).hexdigest()
             receipt[prefix] = {"partial_samples": int(saves[-1]), "difference": difference,

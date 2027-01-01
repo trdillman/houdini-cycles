@@ -19,6 +19,34 @@ REJECTION = ("HDCYCLES_RENDER_ERROR status=1 message=Checkpoint restore failed: 
              "Checkpoint belongs to a different scene, build, or film layout\n")
 
 
+@pytest.mark.parametrize("defect", [None, "black", "nonfinite", "missing_finite", "wrong_dimensions", "timeout", "process_failure"])
+def test_positive_checkpoint_image_requires_actual_complete_finite_pixels(tmp_path, monkeypatch, defect):
+    image = tmp_path / "image.exr"
+    image.write_bytes(b"synthetic host parser control, not native qualification")
+    text = ("image.exr : 128 x 96, 4 channel, float openexr\n"
+            "Stats Min: 0.1 0.2 0.4 1\nStats Max: 0.1 0.2 0.4 1\n"
+            "Stats Avg: 0.1 0.2 0.4 1\nStats FiniteCount: 12288 12288 12288 12288\n")
+    if defect == "black": text = text.replace("0.1 0.2 0.4", "0 0 0")
+    elif defect == "nonfinite": text = text.replace("Stats Avg: 0.1", "Stats Avg: nan")
+    elif defect == "missing_finite": text = text.replace("12288 12288 12288 12288", "12288 12287 12288 12288")
+    elif defect == "wrong_dimensions": text = text.replace("128 x 96", "128 x 95")
+    def run(command, log, **kwargs):
+        assert kwargs["timeout"] == 30
+        log.write_text(text)
+        process = SimpleNamespace(returncode=1 if defect == "process_failure" else 0,
+                                  timed_out=defect == "timeout", cleanup={"errors": []})
+        process.receipt = lambda: {"returncode": process.returncode, "timed_out": process.timed_out}
+        return process
+    monkeypatch.setattr(gate, "run_logged_command", run)
+    if defect:
+        with pytest.raises(RuntimeError):
+            gate.inspect_checkpoint_image(image, Path("host-verifier"), {}, tmp_path / "stats.log")
+    else:
+        result = gate.inspect_checkpoint_image(image, Path("host-verifier"), {}, tmp_path / "stats.log")
+        assert result["image_stats"]["all_components_finite"]
+        assert result["image_sha256"] and result["image_stats_log_sha256"]
+
+
 @pytest.mark.parametrize(("code", "log", "timeout", "errors", "valid"), [
     (1, REJECTION, False, [], True),
     (0, REJECTION, False, [], False),  # Historical zero-exit black EXR regression.
@@ -42,7 +70,8 @@ def test_only_specific_clean_native_rejection_is_proof(code, log, timeout, error
 def test_gate_requires_raw_identity_and_rejection_without_overwrite(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(gate, "verify_staged_package", lambda *args: ({"build": {}}, None, b"{}"))
     monkeypatch.setattr(gate.metrics, "make_env", lambda *args, device: {"CYCLES_DEVICE": device})
-    monkeypatch.setattr(gate.metrics, "oiio_diff_metrics", lambda *args: {"rms_reported": True, "rms_error": 0})
+    monkeypatch.setattr(gate, "checkpoint_difference", lambda *args: {"rms_reported": True, "rms_error": 0})
+    monkeypatch.setattr(gate, "inspect_checkpoint_image", lambda *args: {"image_sha256": "synthetic-host-image"})
 
     def run(command, log_path, **kwargs):
         assert kwargs["env"]["CYCLES_DEVICE"] == "CPU"
