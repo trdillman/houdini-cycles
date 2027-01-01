@@ -151,6 +151,15 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_link_libraries(constant_primvar_tests PRIVATE ${_native_image_libraries} Houdini
       Houdini::Dep::pxr_hd Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
     add_test(NAME constant_primvar_tests COMMAND constant_primvar_tests)
+    add_executable(mesh_face_values_tests mesh_face_values_tests.cpp
+      "${PROJECT_SOURCE_DIR}/src/hdCycles/attribute.cpp" "${PROJECT_SOURCE_DIR}/src/hdCycles/mesh_face_values.cpp")
+    target_include_directories(mesh_face_values_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles"
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/third_party/atomic")
+    target_compile_definitions(mesh_face_values_tests PRIVATE
+      "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+    target_link_libraries(mesh_face_values_tests PRIVATE ${_native_image_libraries} Houdini
+      Houdini::Dep::pxr_hd Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
+    add_test(NAME mesh_face_values_tests COMMAND mesh_face_values_tests)
 
     if(HOUDINI_CYCLES_BUILD_GPU_TESTS)
       include(NativeViewportGlTests)
@@ -201,11 +210,18 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
       "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src/kernel/device/cpu/globals.cpp")
     target_link_libraries(dielectric_kernel_tests PRIVATE cycles_util)
 
-    list(APPEND _native_image_tests dielectric_setting_tests deep_products_tests constant_primvar_tests
+    list(APPEND _native_image_tests dielectric_setting_tests deep_products_tests constant_primvar_tests mesh_face_values_tests
       deep_writer_tests deep_exr_verify houdini_rat_image_tests
       shader_expansion_tests glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests)
   endif()
   if(WITH_CYCLES_PTEX)
+    add_executable(texture_runtime_fixtures texture_runtime_fixtures.cpp)
+    target_include_directories(texture_runtime_fixtures PRIVATE "${PTEX_INCLUDE_DIR}")
+    target_link_libraries(texture_runtime_fixtures PRIVATE Houdini "${PTEX_LIBRARY}")
+    target_compile_features(texture_runtime_fixtures PRIVATE cxx_std_20)
+    target_compile_definitions(texture_runtime_fixtures PRIVATE $<$<CXX_COMPILER_ID:MSVC>:NOMINMAX>)
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/generated/qualification/$<CONFIG>/texture_runtime_fixtures.path"
+      CONTENT "$<TARGET_FILE:texture_runtime_fixtures>\n")
     add_executable(ptex_image_loader_tests ptex_image_loader_tests.cpp)
     target_compile_definitions(ptex_image_loader_tests PRIVATE WITH_PTEX)
     target_include_directories(ptex_image_loader_tests PRIVATE
@@ -214,7 +230,7 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     add_test(NAME ptex_image_loader_tests COMMAND ptex_image_loader_tests
       "${CMAKE_CURRENT_BINARY_DIR}/ptex_images")
     list(APPEND _native_image_tests ptex_image_loader_tests)
-    if(HOUDINI_CYCLES_BUILD_GPU_TESTS)
+    if(HOUDINI_CYCLES_BUILD_GPU_TESTS AND (WITH_CYCLES_DEVICE_CUDA OR WITH_CYCLES_DEVICE_OPTIX))
       include(NativePtexCudaTests)
       houdini_cycles_add_ptex_cuda_tests()
     endif()

@@ -58,6 +58,7 @@ set(SRC_HD_CYCLES_HEADERS
   material.h
   material_override.h
   mesh.h
+  mesh_face_values.h
   node_util.h
   output_driver.h
   graph_util.h
@@ -102,6 +103,7 @@ set(SRC_HD_CYCLES
   material.cpp
   material_override.cpp
   mesh.cpp
+  mesh_face_values.cpp
   mesh_wireframe.cpp
   viewport_overlay.cpp
   node_util.cpp
