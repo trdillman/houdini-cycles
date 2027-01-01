@@ -99,7 +99,15 @@ void Default(std::ostream &out, const SocketType &socket, const bool output)
       const auto &tfm = *static_cast<const Transform *>(value);
       const float *data = reinterpret_cast<const float *>(&tfm);
       out << '[';
-      for (int i = 0; i < 12; ++i) { if (i) out << ','; Number(out, data[i]); }
+      for (int row = 0; row < 3; ++row) {
+        if (row) out << ',';
+        out << '[';
+        for (int column = 0; column < 4; ++column) {
+          if (column) out << ',';
+          Number(out, data[row * 4 + column]);
+        }
+        out << ']';
+      }
       out << ']';
       break;
     }
