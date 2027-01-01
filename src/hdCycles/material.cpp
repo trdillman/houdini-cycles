@@ -23,6 +23,11 @@
 #  include "session/session.h"
 #endif
 #include "util/md5.h"
+#include "util/colorspace.h"
+#if __has_include(<pxr/base/gf/color.h>)
+#  include <pxr/base/gf/color.h>
+#  define HDCYCLES_HAS_USD_COLORSPACE 1
+#endif
 
 #ifdef HDCYCLES_WITH_HOUDINI_FS_TEXTURES
 #  include <FS/FS_Reader.h>
@@ -660,15 +665,13 @@ class HdCyclesOpImageLoader final : public OIIOImageLoader {
   HdCyclesOpImageLoader(const std::string &source, const uint64_t epoch)
       : OIIOImageLoader(source), source_(source), epoch_(epoch) {}
 
-  bool load_metadata(ImageMetaData &metadata) override
+  bool load_metadata(ImageMetaData &metadata,
+                     const ImageLoaderParams &params,
+                     Progress &progress) override
   {
-    filepath = ustring(MaterializeHoudiniOpTexture(source_));
-    return filepath.string() != source_ && OIIOImageLoader::load_metadata(metadata);
-  }
-
-  ustring osl_filepath() const override
-  {
-    return filepath.string() == source_ ? ustring() : filepath;
+    original_filepath_ = MaterializeHoudiniOpTexture(source_);
+    return original_filepath_ != source_ &&
+           OIIOImageLoader::load_metadata(metadata, params, progress);
   }
 
   bool equals(const ImageLoader &other) const override
@@ -1743,7 +1746,8 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
     // OpenUSD 25.05 synthesizes `typeName:<param>` metadata entries inside
     // HdMaterialNode2.parameters during HdMaterialNetworkMap conversion; they
     // describe USD attribute types, not Cycles shader sockets.
-    if (param.first.GetString().rfind("typeName:", 0) == 0) {
+    if (param.first.GetString().rfind("typeName:", 0) == 0 ||
+        param.first.GetString().rfind("colorSpace:", 0) == 0) {
       continue;
     }
     VtValue value = param.second;
@@ -1843,6 +1847,36 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
                 value.GetTypeName().c_str());
     }
 
+    const auto colorMetadata = parameters.find(TfToken("colorSpace:" + param.first.GetString()));
+    if (colorMetadata != parameters.end() && input->type == SocketType::COLOR) {
+      const VtValue &metadata = colorMetadata->second;
+      const std::string sourceName = metadata.IsHolding<TfToken>() ?
+          metadata.UncheckedGet<TfToken>().GetString() :
+          metadata.IsHolding<std::string>() ? metadata.UncheckedGet<std::string>() : std::string();
+      if (!sourceName.empty() && sourceName != "data" && sourceName != "raw" &&
+          sourceName != "identity") {
+#ifdef HDCYCLES_HAS_USD_COLORSPACE
+        const TfToken sourceSpace(sourceName);
+        const TfToken targetSpace(ColorSpaceManager::get_scene_linear_interop_id());
+        const VtValue rgb = VtValue::Cast<GfVec3f>(value);
+        if (!GfColorSpace::IsValid(sourceSpace) || !GfColorSpace::IsValid(targetSpace) ||
+            !rgb.IsHolding<GfVec3f>()) {
+          TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s socket=%s "
+                           "reason=unsupported_color_space source=%s target=%s",
+                           GetId().GetText(), nodePath.GetText(), inputName.c_str(),
+                           sourceName.c_str(), targetSpace.GetText());
+          return false;
+        }
+        const GfColor authored(rgb.UncheckedGet<GfVec3f>(), GfColorSpace(sourceSpace));
+        value = VtValue(GfColor(authored, GfColorSpace(targetSpace)).GetRGB());
+#else
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s "
+                         "reason=color_space_conversion_unavailable source=%s",
+                         GetId().GetText(), nodePath.GetText(), sourceName.c_str());
+        return false;
+#endif
+      }
+    }
     if (nodeDesc.strict_native) {
       std::string diagnostic;
       if (!TrySetNodeValue(nodeDesc.node, *input, value, &diagnostic)) {
@@ -2187,8 +2221,16 @@ bool HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
       continue;
     }
 
+    // Cycles inserts ConvertNode for scalar and float3 socket conversions.
+    // Keep nonnumeric types exact: a closure or string mismatch is an error.
+    const auto isNumeric = [](const SocketType::Type type) {
+      return type == SocketType::FLOAT || type == SocketType::INT ||
+             type == SocketType::COLOR || type == SocketType::VECTOR ||
+             type == SocketType::POINT || type == SocketType::NORMAL;
+    };
     if ((nodeDesc.strict_native || srcNodeIt->second.strict_native) &&
-        output->socket_type.type != input->socket_type.type)
+        output->socket_type.type != input->socket_type.type &&
+        !(isNumeric(output->socket_type.type) && isNumeric(input->socket_type.type)))
     {
       TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s from=%s.%s to=%s.%s "
                        "reason=incompatible_socket_types outputType=%d inputType=%d",
@@ -2209,12 +2251,7 @@ bool HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
 
 bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
 {
-  // Static-link registration callbacks must run before the first native lookup.
-  static const bool registered = []() {
-    NodeType::register_all_types();
-    return true;
-  }();
-  (void)registered;
+  // Cycles 5.3 initializes node registrations during find/type_names.
   _nodes.clear();
 
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
