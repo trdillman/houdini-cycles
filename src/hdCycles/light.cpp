@@ -390,8 +390,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     value = sceneDelegate->GetLightParamValue(id, HdLightTokens->normalize);
     _light->set_normalize(value.IsHolding<bool>() && value.UncheckedGet<bool>());
 
-    value = GetLightInputValue(sceneDelegate, id, _tokens->visibleInPrimaryRay,
-                               TfToken("inputs:visibleInPrimaryRay"));
+    // Prefer the authored USD input over an adapter's synthetic legacy default.
+    value = GetLightInputValue(sceneDelegate, id, TfToken("inputs:visibleInPrimaryRay"),
+                               _tokens->visibleInPrimaryRay);
     if (!value.IsEmpty()) {
       if (value.Get<bool>()) {
         _object->set_visibility(_object->get_visibility() | PATH_RAY_CAMERA);
