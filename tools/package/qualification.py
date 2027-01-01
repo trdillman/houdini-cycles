@@ -143,7 +143,8 @@ def required_native_tests(platform: str, backend: str) -> set[str]:
               "direct_device_policy_tests"}
     tests |= {"gsplat_peeling_policy_tests", "denoiser_setting_tests", "lightgroup_aov_tests", "principled_transmission_kernel_tests",
               "hair_kernel_tests", "houdini_shader_builder_tests", "subd_face_value_tests", "subd_mesh_domain_tests",
-              "mx_pattern_kernel_tests", "mx_pattern_shader_compile", "mx_pattern_osl_tests"}
+              "mx_pattern_kernel_tests", "mx_pattern_shader_compile", "mx_pattern_osl_tests",
+              "uint_socket_tests", "uint_socket_native_tests", "materialx_struct_tests", "materialx_translation_evidence_tests"}
     if backend in {"CUDA", "OPTIX"}:
         tests |= {"ptex_cuda_filter_tests", "ptex_cuda_ablate_footprint", "ptex_cuda_ablate_topology", "ptex_cuda_ablate_triangle"}
     if normalize_platform(platform) == "windows":
@@ -205,6 +206,9 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
                  and all(value == "pass" for value in tests.values()) and bool(data.get("registry_sha256"))
                  and data.get("gpu_tests_enabled") is True and data.get("matching_build_provenance") is True
                  and bool(data.get("executables_sha256")))
+        auxiliary = data.get("auxiliary_executables_sha256", {})
+        valid = valid and set(auxiliary) == {"graph_error_recovery_runner", "texture_runtime_fixtures", "export_cycles_node_catalog"}
+        valid = valid and all(re.fullmatch(r"[0-9a-fA-F]{64}", value) and value in data["executables_sha256"].values() for value in auxiliary.values())
     elif name == "native_catalog":
         valid = catalog_receipt_valid(data)
     elif name == "mtlx_adapters":
@@ -893,11 +897,18 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
     for name, identity in parity["evidence_files"].items():
         if files.get("evidence/" + name, "").lower() != identity["sha256"].lower():
             raise ValueError("raw evidence is missing from native packet: " + name)
+    native_check = next(check for check in parity["checks"] if check["name"] == "native_ctest")
+    native_helpers = json.loads(relative_file(root, "evidence/" + native_check["receipt"]).read_bytes())["auxiliary_executables_sha256"]
     for check in parity["checks"]:
         payload = relative_file(root, "evidence/" + check["receipt"])
         if digest(payload) != check["receipt_sha256"]:
             raise ValueError("native gate receipt hash differs")
         raw_payload = json.loads(payload.read_bytes())
+        helper = {"graph_error_recovery": ("runner_sha256", "graph_error_recovery_runner"),
+                  "textures": ("fixture_generator_sha256", "texture_runtime_fixtures"),
+                  "native_catalog": ("final_exporter_sha256", "export_cycles_node_catalog")}.get(check["name"])
+        if helper and raw_payload.get(helper[0]) != native_helpers[helper[1]]:
+            raise ValueError("native gate helper differs from the candidate build executable registry")
         if (("build" in raw_payload and raw_payload["build"] != package["build"]) or
                 ("package_manifest_sha256" in raw_payload and raw_payload["package_manifest_sha256"] != package_sha) or
                 any(key in raw_payload and raw_payload[key] != head for key in ("git_head", "source_sha"))):

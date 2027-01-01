@@ -205,13 +205,22 @@ def run(args) -> dict:
                 for test in selected.values() for prop in test.get("properties", [])):
             raise ValueError("mandatory native CTests are absent or disabled: " + str(sorted(expected - selected.keys())))
         executables = {str(Path(item["command"][0]).resolve()): digest(Path(item["command"][0])) for item in selected.values()}
+        auxiliary = {}
+        for target in ("graph_error_recovery_runner", "texture_runtime_fixtures", "export_cycles_node_catalog"):
+            if target not in targets:
+                raise ValueError("mandatory native helper is absent from built target registry: " + target)
+            path = Path((args.native_build_dir / "generated/qualification" / build["configuration"] / (target + ".path")).read_text().strip())
+            if not path.is_file():
+                raise ValueError("mandatory native helper executable is missing: " + target)
+            auxiliary[target] = digest(path)
+            executables[str(path.resolve())] = auxiliary[target]
         junit = out / "native_ctest.xml"
         native_result = execute(["ctest", "--test-dir", str(args.native_build_dir), "-C", build["configuration"],
             "--output-on-failure", "--parallel", "1", "--no-tests=error", "--output-junit", str(junit),
             "--tests-regex", "^(" + "|".join(sorted(expected)) + ")$"], "native_ctest", 7200)
         payload = {"tests": junit_results(junit, expected), "gpu_tests_enabled": True, "matching_build_provenance": True,
                    "registered_tests": sorted(expected), "registry_sha256": digest(out / "native_ctest_registry.json"),
-                   "executables_sha256": executables, "process": native_result.receipt()}
+                   "executables_sha256": executables, "auxiliary_executables_sha256": auxiliary, "process": native_result.receipt()}
         for executable, previous in executables.items():
             if digest(Path(executable)) != previous:
                 raise ValueError("native test executable changed during qualification")
@@ -258,6 +267,11 @@ def run(args) -> dict:
                     receipt.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
                     check["receipt"] = receipt.relative_to(out).as_posix()
                 payload = json.loads(receipt.read_bytes())
+                helper = {"graph_error_recovery": ("runner_sha256", "graph_error_recovery_runner"),
+                          "textures": ("fixture_generator_sha256", "texture_runtime_fixtures"),
+                          "native_catalog": ("final_exporter_sha256", "export_cycles_node_catalog")}.get(entry["name"])
+                if helper and payload.get(helper[0]) != auxiliary[helper[1]]:
+                    raise ValueError("gate used a helper outside the hash-bound candidate native build")
                 if ("git_head" in payload and payload["git_head"] != head) or ("source_sha" in payload and payload["source_sha"] != head):
                     raise ValueError("native gate source commit differs from candidate")
                 if "build" in payload and (payload["build"] != build or

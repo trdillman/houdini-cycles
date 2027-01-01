@@ -99,6 +99,9 @@ def payloads(platform, backend, plugins):
                               for name in ("position", "scale", "rotation", "opacity", "radiance", "displayColor")]},
     }
     values["native_catalog"] = catalog_fixture()[-1]
+    helpers = {"graph_error_recovery_runner": "a" * 64, "texture_runtime_fixtures": "5" * 64, "export_cycles_node_catalog": "e" * 64}
+    values["native_ctest"].update(auxiliary_executables_sha256=helpers)
+    values["native_ctest"]["executables_sha256"].update(helpers)
     values["native_material_errors"] = {"passed": True, "generated_only": False, "device": "CPU", "binary_sha256": plugins,
         "checks": {name: True for name in graph_q.MATERIAL_CASES}, "results": {name: {
             "returncode": 0 if name == "valid" else 1, "process": {"returncode": 0 if name == "valid" else 1,
@@ -522,6 +525,17 @@ def test_newly_registered_native_tests_cannot_disappear_from_execution():
     assert q.result_errors("native_ctest", data, "windows", plugins, "OPTIX")
     data["tests"]["new_native_feature_tests"] = "pass"
     assert not q.result_errors("native_ctest", data, "windows", plugins, "OPTIX")
+
+
+def test_native_build_helpers_require_registered_immutable_executable_hashes():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    data = payloads("windows", "OPTIX", plugins)["native_ctest"]
+    for target in ("graph_error_recovery_runner", "texture_runtime_fixtures", "export_cycles_node_catalog"):
+        bad = deepcopy(data)
+        bad["auxiliary_executables_sha256"].pop(target)
+        assert q.result_errors("native_ctest", bad, "windows", plugins, "OPTIX")
+    data["auxiliary_executables_sha256"]["graph_error_recovery_runner"] = "f" * 64
+    assert q.result_errors("native_ctest", data, "windows", plugins, "OPTIX")
 
 
 def test_gallery_requires_real_backend_loaded_hash_telemetry_and_complete_4k_trials():
