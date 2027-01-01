@@ -1,9 +1,9 @@
 {
   "goal": "Finish every remaining V0.3.0_ROADMAP item, establish full hcycles parity and beyond, qualify every supported platform and Houdini version on authorized native workers, and ship the final v1.0.0 release with real SHA-specific receipts. No hosted GitHub CI and no skipped mandatory requirements.",
-  "revision": 4,
+  "revision": 5,
   "owner": "MA",
-  "progress": "Baseline native package f131fdf renders corrected foam and UV brushed-metal causal cases successfully. Native wireframe production GL ON/OFF and state restoration passed on RTX4080S. Advanced27-layer immutable Cycles snapshot verified; integrating full native lighting/MaterialX/deep/baking/guiding/temporal/LPE/Ptex frontends for next qualified candidate. Runtime diagnostics exposed husk error-status contract and missing GPU-OSL fixture products; fixes in progress.",
-  "next": "Complete advanced integration, compile actual dual frontends and GPU/OSL kernels, export native catalog and regenerate artist HDAs, stage exact-SHA candidate; execute causal image/native GUI/4K performance gates and native supported-platform qualification, then release only zero-skip hash-matched artifacts.",
+  "progress": "Advanced27 native CUDA sm89 and OptiX/OSL kernels compiled; dual Houdini frontends compiling. Current host contracts passed15/15. Immutable31-layer engine snapshot final-engine-add50f6 verified, not yet compiled. Native Karma polygon references passed18 checks including concave/nonplanar witnesses; production mapping correction in progress. Classic/Solaris menus now expose actual backend catalogs and preserve selections; fresh isolated package acceptance remains required. Persistent multi-prim shader failure ownership corrected and native tested.",
+  "next": "Finish remaining native shader/geometry-light/BVH2 traversal extensions; integrate reviewed exact patches, rebuild immutable complete engine and both frontends, export actual native catalog/regenerate HDAs, stage clean SHA-specific candidate. Run all mandatory causal/native GUI/4K production gates, obtain H22/Linux HIP/macOS authorized native workers, then qualify and publish final release with zero skipped requirements.",
   "evidence": [
     {
       "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_checkpoint_host_tests.log",
@@ -12,6 +12,10 @@
     {
       "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_candidate_configure.log",
       "sha256": "2d1308175b4c7d591e8496591c7de85748f968f6065dfe60d5ff72295c01899c"
+    },
+    {
+      "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_host_current.log",
+      "sha256": "d5b384a1213adada3d9dc31c707bc438ea1e5b83b9990067fbab6ebbab45782b"
     }
   ],
   "holds": [],
