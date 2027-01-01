@@ -366,8 +366,8 @@ def attach_material(doc, element) -> str:
     return material.getName()
 
 
-def author_multishader_usd(document, material_name: str, output: Path) -> None:
-    """Preserve typed multi-surface outputs that UsdMtlx 25.05 omits.
+def author_typed_usd(document, material_name: str, output: Path) -> None:
+    """Preserve typed source dependencies that UsdMtlx 25.05 omits.
 
     Use native UsdShade/Sdr APIs and the same selected source graph. This does
     not expand or evaluate any computation; both renderers receive its NodeDefs.
@@ -454,7 +454,7 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
                    for node in document.getNodes()):
             raise RuntimeError("Native USD importer omitted the original material surface")
         mtlx = output.with_name("native_multishader.usda")
-        author_multishader_usd(document, material_name, mtlx)
+        author_typed_usd(document, material_name, mtlx)
         layer, converted = Sdf.Layer.FindOrOpen(str(mtlx)), Usd.Stage.Open(str(mtlx))
         materials = [p for p in converted.Traverse() if p.IsA(UsdShade.Material) and p.GetName() == material_name]
         conversion = "UsdShade_Sdr_typed_multi_surface"
@@ -637,7 +637,25 @@ def author_selected_document(content, element_path: str, source: Path, directory
         imported = directory / "native_import.mtlx"
         mx.writeToXmlFile(normalized, str(imported))
     result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs, normalized)
-    result["source_contract"] = verify_source_contract(contract, result, mapping)
+    try:
+        result["source_contract"] = verify_source_contract(contract, result, mapping)
+    except RuntimeError as error:
+        # The file format also discards source surface-composition dependencies.
+        # Re-author the same NodeDefs with typed native APIs, then independently
+        # apply the identical original graph/edge/value contract. A conversion
+        # failure is never turned into a pass by omitting the lost computation.
+        diagnostic = str(error)
+        for repair in repairs:
+            normalized.getNode(repair["node"]).getInput(repair["input"]).setValueString(repair["value"])
+        typed = directory / "native_graph.usda"
+        author_typed_usd(normalized, material_name, typed)
+        # Keep the failed conversion and its SDK layer cache as evidence. Use a
+        # distinct final layer identifier so Usd's live layer registry stays valid.
+        result_scene = directory / "scene_typed.usda"
+        result = scene_from_material(typed, material_name, result_scene, root)
+        result["source_contract"] = verify_source_contract(contract, result, mapping)
+        result["native_conversion"] = "UsdShade_Sdr_typed_graph"
+        result["native_import_diagnostic"] = diagnostic
     result["mtlx_sha256"] = digest(native)
     result["normalization"] = "resolved_single_document_graph"
     return result
