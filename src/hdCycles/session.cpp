@@ -1050,6 +1050,10 @@ void HdCyclesSession::SetDeepOutput(const DeepOutput &output)
                  output.outputColorSpace)) {
       return;
     }
+    if (session->is_session_thread_rendering()) {
+      session->progress.set_error("Cycles deep output cannot change during rendering; restart the delegate");
+      return;
+    }
     if (output.slots < 0 || output.slots > 64 ||
         (output.slots > 0 && (output.path.empty() || !session->params.background))) {
       session->progress.set_error("Cycles deep output requires a named final-render product with 1..64 slots");
