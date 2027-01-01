@@ -18,8 +18,15 @@
 #include <cctype>
 #include <filesystem>
 #include <mutex>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
+#ifdef _WIN32
+#  include <process.h>
+#else
+#  include <unistd.h>
+#endif
 
 namespace HdCycles {
 namespace {
@@ -44,6 +51,15 @@ bool Nonempty(const fs::path &path)
   return fs::is_regular_file(path, ec) && !ec && fs::file_size(path, ec) > 0 && !ec;
 }
 
+std::string StampKey(const std::string &stamp)
+{
+  uint64_t value = 14695981039346656037ULL;
+  for (unsigned char c : stamp) value = (value ^ c) * 1099511628211ULL;
+  std::ostringstream stream;
+  stream << std::hex << std::setfill('0') << std::setw(16) << value;
+  return stream.str();
+}
+
 void Convert(const fs::path &source, const fs::path &destination)
 {
 #ifndef HDCYCLES_WITH_HOUDINI_IMG_TEXTURES
@@ -52,6 +68,11 @@ void Convert(const fs::path &source, const fs::path &destination)
 #else
   static std::mutex mutex;
   static std::atomic<unsigned long long> serial{0};
+#ifdef _WIN32
+  const int pid = _getpid();
+#else
+  const int pid = static_cast<int>(getpid());
+#endif
   const std::lock_guard<std::mutex> lock(mutex);
   if (Nonempty(destination)) {
     return;
@@ -59,7 +80,8 @@ void Convert(const fs::path &source, const fs::path &destination)
   // Keep a real EXR suffix: IMG chooses the writer by extension. EXR preserves
   // HDR values and alpha, rather than quantizing RAT samples through a bitmap.
   const fs::path temporary = destination.parent_path() /
-      (destination.stem().string() + "." + std::to_string(serial.fetch_add(1)) +
+      (destination.stem().string() + "." + std::to_string(pid) + "." +
+       std::to_string(serial.fetch_add(1)) +
        ".tmp.exr");
   if (!IMG_File::copyToFile(source.string().c_str(), temporary.string().c_str()) ||
       !Nonempty(temporary))
@@ -144,7 +166,7 @@ std::string ResolveHoudiniRatImage(const std::string &filename)
   for (const auto &[tile, path] : tiles) {
     stamp += tile + cycles_houdini::ComputeTxCacheKey(path, "rat-exr-v1");
   }
-  const std::string key = cycles_houdini::ComputeTxCacheKey(fs::path(stamp), "rat-udim-v1");
+  const std::string key = StampKey("rat-udim-v1" + stamp);
   for (const auto &[tile, path] : tiles) {
     Convert(path, cache / (key + "." + tile + ".exr"));
   }

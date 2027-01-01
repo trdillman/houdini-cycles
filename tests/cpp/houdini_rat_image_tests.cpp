@@ -63,7 +63,7 @@ int main(int argc, char **argv)
         fs::temp_directory_path() / "hdcycles-rat-native-test";
     fs::create_directories(directory);
     const fs::path rat = directory / "HDR.RAT";
-    WriteRat(rat, 4.0f);
+    WriteRat(rat, 4.123456f);
     const std::string first = HdCycles::ResolveHoudiniRatImage(rat.string());
     Require(first != rat.string(), "RAT uses decoded image");
     Compare(rat, first);

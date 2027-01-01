@@ -1,0 +1,28 @@
+Texture implementation attribution
+==================================
+
+The RAT helper and Cycles Ptex patch adapt Apache-2.0 source from:
+https://github.com/devanshutak25/hcycles-cycles
+Pinned source: 8f2b049e38bd703d75c3b214f71c2d7c955f6026
+
+RAT materialization:
+  src/hydra/houdini_image.cpp
+  Copyright 2026 Devanshu Tak
+
+Ptex image loading, atlas borders, SVM/OSL lookup and subdivision coordinates:
+  3dd0ab06, 93961cc7, 304fd26d, efd9b93e, 33e12311, 18f1e01e,
+  615fb747, 2ffab022, 22dd625e, 1b2fbb2b, c51bfc55
+  Copyright 2011-2026 Blender Foundation (preserved in affected source headers)
+
+Hydra mesh Ptex coordinates:
+  db7583087a7987718c13730dd6b3387eb9fb186c
+  bacdcb2784daf4b506439673a5b53f3370bbbcf6
+  Original source headers credit NVIDIA Corporation and Blender Foundation.
+
+Local adaptations retain Apache-2.0 licensing. The repository root LICENSE
+contains the Apache License, Version 2.0. Modified source and patch headers
+preserve the donor's copyright and SPDX declarations.
+
+The Ptex headers are separately licensed Disney PTEX SOFTWARE; their exact
+license is included in Ptex.txt. Header source is official WDAS Ptex v2.4.3:
+https://github.com/wdas/ptex/tree/4aa2c35f9f25f025014fbbbf41cef669881b4172
