@@ -710,7 +710,7 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
         for prim in matches:
             attribute = prim.GetAttribute("inputs:" + semantic["input"])
             if not attribute:
-                raise RuntimeError("Native importer lost original color-space operand")
+                raise RuntimeError("Native importer lost original color-space operand: " + json.dumps(semantic))
             attribute.SetColorSpace(semantic["color_space"])
     repaired = []
     for repair in literal_repairs or []:
@@ -921,8 +921,8 @@ def author_selected_document(content, element_path: str, source: Path, directory
     if repairs:
         imported = directory / "native_import.mtlx"
         mx.writeToXmlFile(normalized, str(imported))
-    result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs, normalized, missing_repairs, color_spaces)
     try:
+        result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs, normalized, missing_repairs, color_spaces)
         result["source_contract"] = verify_source_contract(contract, result, mapping)
     except RuntimeError as error:
         # The file format also discards source surface-composition dependencies.
