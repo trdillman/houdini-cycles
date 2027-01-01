@@ -21,10 +21,9 @@ namespace {
 /* Clone only retained branches. Native clone preserves image/OSL resources,
  * socket defaults and node-specific state; rebuilding links avoids retaining
  * any pointers into the original graph. */
-ShaderOutput *CloneOutput(ShaderOutput *source, ShaderGraph *graph,
-                          std::unordered_map<ShaderNode *, ShaderNode *> &nodes)
+ShaderNode *CloneNode(ShaderNode *original, ShaderGraph *graph,
+                      std::unordered_map<ShaderNode *, ShaderNode *> &nodes)
 {
-  ShaderNode *original = source->parent;
   auto found = nodes.find(original);
   ShaderNode *copy;
   if (found != nodes.end()) {
@@ -35,11 +34,12 @@ ShaderOutput *CloneOutput(ShaderOutput *source, ShaderGraph *graph,
     nodes.emplace(original, copy);
     for (ShaderInput *input : original->inputs) {
       if (input->link) {
-        graph->connect(CloneOutput(input->link, graph, nodes), copy->input(input->name()));
+        ShaderNode *upstream = CloneNode(input->link->parent, graph, nodes);
+        graph->connect(upstream->output(input->link->name()), copy->input(input->name()));
       }
     }
   }
-  return copy->output(source->name());
+  return copy;
 }
 
 bool HasSurface(Shader *shader)
@@ -54,7 +54,15 @@ void UpdateClay(Scene *scene, Shader *source, Shader *clay)
   for (const char *socket : {"Volume", "Displacement"}) {
     ShaderInput *input = source->graph->output()->input(socket);
     if (input->link) {
-      graph->connect(CloneOutput(input->link, graph.get(), nodes), graph->output()->input(socket));
+      ShaderNode *upstream = CloneNode(input->link->parent, graph.get(), nodes);
+      graph->connect(upstream->output(input->link->name()), graph->output()->input(socket));
+    }
+  }
+  // AOV writers have side effects and no connection to the material terminals.
+  // Retain them too, including the delegate's instanceId/elementId writers.
+  for (ShaderNode *node : source->graph->nodes) {
+    if (node->special_type == SHADER_SPECIAL_TYPE_OUTPUT_AOV) {
+      CloneNode(node, graph.get(), nodes);
     }
   }
   auto *diffuse = graph->create_node<DiffuseBsdfNode>();
