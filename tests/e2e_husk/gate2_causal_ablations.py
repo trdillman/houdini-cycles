@@ -39,6 +39,12 @@ OIIO_EXE = houdini_executable("hoiiotool")
 def make_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
     (tmp_root / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
+    # Do not let an installed package or user environment shadow the candidate.
+    for name in ("PYTHONPATH", "PXR_PLUGINPATH_NAME", "HOUDINI_PATH",
+                 "HOUDINI_OTLSCAN_PATH", "HOUDINI_TOOLBAR_PATH",
+                 "HOUDINI_SCRIPT_PATH", "CYCLES_HOUDINI_ROOT"):
+        env.pop(name, None)
+    env["HOUDINI_NO_ENV_FILE"] = "1"
     env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
     env["HOUDINI_PACKAGE_DIR"] = str(package_dir.resolve())
     env["CYCLES_DEVICE"] = gpu_backend()

@@ -5,7 +5,14 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "houdini" / "python3.11libs"))
+_source_package = Path(__file__).resolve().parents[2] / "houdini" / "python3.11libs" / "cycles_houdini"
+sys.path.insert(0, str(_source_package.parent))
+import cycles_houdini
+# Houdini startup may have already imported another installation.
+cycles_houdini.__path__.insert(0, str(_source_package))
+_loaded_checkpoint = sys.modules.get("cycles_houdini.checkpoint")
+if _loaded_checkpoint is not None and Path(_loaded_checkpoint.__file__).resolve() != (_source_package / "checkpoint.py").resolve():
+    del sys.modules["cycles_houdini.checkpoint"]
 from cycles_houdini.checkpoint import prepare_render, scene_identity
 from pxr import Sdf, Usd, UsdGeom, UsdRender
 
