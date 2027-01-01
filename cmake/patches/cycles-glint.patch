@@ -1,14 +1,5 @@
-# Houdini Cycles: native Glint BSDF for official Cycles 5.3.
-# Source: https://github.com/devanshutak25/hcycles-cycles (Apache-2.0)
-# Donor commits: 4f490ab889d08ce103e6610f90e003a0cb69a2a6
-#                2523d14daf8b16d628957b0fef5060daa0e0af9a
-# Donor author: Devanshu Tak. Original SPDX notices retained.
-# Adapted to b3f6262640f1a2f2d10b55b6ffccbf310ce0f981:
-# omit unrelated retroreflection fields and use upstream GGX setup signatures.
-# Changes finite-microfacet evaluation, sampling and MIS through native SVM/OSL closures.
-
 diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
-index 7d803ea1..ef163d4f 100644
+index 22472e779782038c65eb534ad9a7ff5f5d42f612..7cf89ea4bc9e6a9425b07a241f48e6212f8760cb 100644
 --- a/src/kernel/CMakeLists.txt
 +++ b/src/kernel/CMakeLists.txt
 @@ -28,6 +28,7 @@ set(SRC_KERNEL_CLOSURE_HEADERS
@@ -20,7 +11,7 @@ index 7d803ea1..ef163d4f 100644
    closure/bsdf_phong_ramp.h
    closure/bsdf_ray_portal.h
 diff --git a/src/kernel/closure/bsdf.h b/src/kernel/closure/bsdf.h
-index b8d72a5a..da7ff6ce 100644
+index b8d72a5a575048397470c7a51cb6fbf12bed9d69..da7ff6ce0aff901d2d31306b98fb3748e3fd1cf4 100644
 --- a/src/kernel/closure/bsdf.h
 +++ b/src/kernel/closure/bsdf.h
 @@ -11,6 +11,7 @@
@@ -81,10 +72,10 @@ index b8d72a5a..da7ff6ce 100644
        bsdf_ashikhmin_shirley_blur(sc, roughness);
        break;
 diff --git a/src/kernel/closure/bsdf_microfacet.h b/src/kernel/closure/bsdf_microfacet.h
-index b9261e4d..58787b40 100644
+index 8cb82f69766a9b9c156ed0c5de4ea44eb0761108..f8ba24f462eee02a1a7fa36002e8eb60098b08a2 100644
 --- a/src/kernel/closure/bsdf_microfacet.h
 +++ b/src/kernel/closure/bsdf_microfacet.h
-@@ -553,6 +553,7 @@ ccl_device_inline void microfacet_ggx_preserve_energy(KernelGlobals kg,
+@@ -555,6 +555,7 @@ ccl_device_inline void microfacet_ggx_preserve_energy(KernelGlobals kg,
    float E;
    float E_avg;
    if (bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_ID ||
@@ -94,7 +85,7 @@ index b9261e4d..58787b40 100644
      E = lookup_table_read_2D(
 diff --git a/src/kernel/closure/bsdf_microfacet_glint.h b/src/kernel/closure/bsdf_microfacet_glint.h
 new file mode 100644
-index 00000000..17efc413
+index 0000000000000000000000000000000000000000..17efc413b3a0155461da4e87af8d1761d751e102
 --- /dev/null
 +++ b/src/kernel/closure/bsdf_microfacet_glint.h
 @@ -0,0 +1,214 @@
@@ -313,7 +304,7 @@ index 00000000..17efc413
 +
 +CCL_NAMESPACE_END
 diff --git a/src/kernel/osl/closures_setup.h b/src/kernel/osl/closures_setup.h
-index 785b5fab..9c3991bf 100644
+index 785b5fab3796f3416d1489ae2f2903fa12d7e35e..9c3991bf2f4ab7306f405ddf02e18d76f3c92ad7 100644
 --- a/src/kernel/osl/closures_setup.h
 +++ b/src/kernel/osl/closures_setup.h
 @@ -790,6 +790,55 @@ ccl_device void osl_closure_microfacet_multi_ggx_aniso_setup(
@@ -373,7 +364,7 @@ index 785b5fab..9c3991bf 100644
  
  ccl_device void osl_closure_ashikhmin_velvet_setup(
 diff --git a/src/kernel/osl/closures_template.h b/src/kernel/osl/closures_template.h
-index bdd15db6..51c15045 100644
+index bdd15db6f8842d6b035001eec2e44cd0dae4dd2f..51c15045fd66f6b69378554f4ea7e9298ddcb0a8 100644
 --- a/src/kernel/osl/closures_template.h
 +++ b/src/kernel/osl/closures_template.h
 @@ -169,6 +169,20 @@ OSL_CLOSURE_STRUCT_BEGIN(MicrofacetMultiGGX, microfacet_multi_ggx_aniso)
@@ -398,7 +389,7 @@ index bdd15db6..51c15045 100644
    OSL_CLOSURE_STRUCT_MEMBER(AshikhminVelvet, VECTOR, packed_float3, N, nullptr)
    OSL_CLOSURE_STRUCT_MEMBER(AshikhminVelvet, FLOAT, float, sigma, nullptr)
 diff --git a/src/kernel/osl/shaders/CMakeLists.txt b/src/kernel/osl/shaders/CMakeLists.txt
-index 0e0887b8..20b9b39f 100644
+index 93499ab724774cfb8082f27f96695063bab2e9e3..ef792ec55235a91b791c48372d5d56f166905e13 100644
 --- a/src/kernel/osl/shaders/CMakeLists.txt
 +++ b/src/kernel/osl/shaders/CMakeLists.txt
 @@ -51,6 +51,7 @@ set(SRC_OSL
@@ -411,7 +402,7 @@ index 0e0887b8..20b9b39f 100644
    node_light_path.osl
 diff --git a/src/kernel/osl/shaders/node_glint_bsdf.osl b/src/kernel/osl/shaders/node_glint_bsdf.osl
 new file mode 100644
-index 00000000..6a25d08e
+index 0000000000000000000000000000000000000000..6a25d08efc81af9ebe97954fc718c9f96df444ba
 --- /dev/null
 +++ b/src/kernel/osl/shaders/node_glint_bsdf.osl
 @@ -0,0 +1,62 @@
@@ -478,7 +469,7 @@ index 00000000..6a25d08e
 +                                           clamp(Randomness, 0.0, 1.0));
 +}
 diff --git a/src/kernel/osl/shaders/stdcycles.h b/src/kernel/osl/shaders/stdcycles.h
-index 7679d975..1dbda467 100644
+index 7679d975bb607854cd502d715b69fc4207583fcc..1dbda46744090481e99e054f14e09ecb7a11fcc0 100644
 --- a/src/kernel/osl/shaders/stdcycles.h
 +++ b/src/kernel/osl/shaders/stdcycles.h
 @@ -34,6 +34,17 @@ closure color microfacet_f82_tint(
@@ -500,7 +491,7 @@ index 7679d975..1dbda467 100644
                           vector T,
                           color reflection,
 diff --git a/src/kernel/svm/closure.h b/src/kernel/svm/closure.h
-index 81d7283c..1e747d73 100644
+index 81d7283c845e279dbd379c38c8a89deb58b0b0d6..1e747d73728643a85756d2adda03adb048e24e82 100644
 --- a/src/kernel/svm/closure.h
 +++ b/src/kernel/svm/closure.h
 @@ -60,6 +60,9 @@ ccl_device_inline int svm_node_closure_bsdf_skip(int offset, const uint type)
@@ -583,10 +574,10 @@ index 81d7283c..1e747d73 100644
            bsdf_microfacet_setup_fresnel_constant(kg, bsdf, sd->wi, color);
          }
 diff --git a/src/kernel/svm/node_types.h b/src/kernel/svm/node_types.h
-index bb145314..735b1818 100644
+index d2cc13f88b761b73d6f77945ce45c3ef6107d3cc..6affc09b974ea86f30a4eb600bf8409a3f885ca3 100644
 --- a/src/kernel/svm/node_types.h
 +++ b/src/kernel/svm/node_types.h
-@@ -1093,6 +1093,17 @@ struct SVMNodeGlossyBsdfData {
+@@ -1117,6 +1117,17 @@ struct SVMNodeGlossyBsdfData {
  static_assert(alignof(SVMNodeGlossyBsdfData) <= alignof(uint));
  static_assert(sizeof(SVMNodeGlossyBsdfData) % sizeof(uint) == 0);
  
@@ -605,7 +596,7 @@ index bb145314..735b1818 100644
  struct SVMNodeRefractionBsdfData {
    SVMInputFloat roughness;
 diff --git a/src/kernel/svm/types.h b/src/kernel/svm/types.h
-index f2f38f7b..18a716f9 100644
+index f2f38f7bab1efd3f66a777892cd128dde7810f9b..18a716f9e1523a86fe7ef780f651bb43f10d18a9 100644
 --- a/src/kernel/svm/types.h
 +++ b/src/kernel/svm/types.h
 @@ -518,6 +518,7 @@ enum ClosureType : uint {
@@ -617,7 +608,7 @@ index f2f38f7b..18a716f9 100644
    CLOSURE_BSDF_ASHIKHMIN_VELVET_ID,
    CLOSURE_BSDF_PHONG_RAMP_ID,
 diff --git a/src/scene/shader_graph.cpp b/src/scene/shader_graph.cpp
-index c8004cdc..360aac30 100644
+index c8004cdc6d0db1225cc139a7f11056de56667cd1..360aac301546b72fae378f2e616e5e66c1f6026e 100644
 --- a/src/scene/shader_graph.cpp
 +++ b/src/scene/shader_graph.cpp
 @@ -1214,6 +1214,7 @@ int ShaderGraph::get_num_closures()
@@ -629,10 +620,10 @@ index c8004cdc..360aac30 100644
               closure_type == CLOSURE_BSDF_HAIR_HUANG_ID)
      {
 diff --git a/src/scene/shader_nodes.cpp b/src/scene/shader_nodes.cpp
-index 5a73284c..26e74cd8 100644
+index afabb3c984bcd8a17c1eefdfce0b59c9c9cd07fc..83df0422b7c68027aa838730e7fbcacab2b90bd8 100644
 --- a/src/scene/shader_nodes.cpp
 +++ b/src/scene/shader_nodes.cpp
-@@ -2416,6 +2416,78 @@ void GlossyBsdfNode::compile(OSLCompiler &compiler)
+@@ -2528,6 +2528,78 @@ void GlossyBsdfNode::compile(OSLCompiler &compiler)
    compiler.add(this, "node_glossy_bsdf");
  }
  
@@ -712,10 +703,10 @@ index 5a73284c..26e74cd8 100644
  
  NODE_DEFINE(GlassBsdfNode)
 diff --git a/src/scene/shader_nodes.h b/src/scene/shader_nodes.h
-index 7fc2f140..4537da02 100644
+index f0fb04ee283ab4b1f9595318b04b909804b4a366..c5a7e0a32f9b3edb69f7ad091e636e6fa00872bd 100644
 --- a/src/scene/shader_nodes.h
 +++ b/src/scene/shader_nodes.h
-@@ -708,6 +708,34 @@ class GlossyBsdfNode : public BsdfNode {
+@@ -712,6 +712,34 @@ class GlossyBsdfNode : public BsdfNode {
    bool is_isotropic();
  };
  
@@ -751,20 +742,20 @@ index 7fc2f140..4537da02 100644
   public:
    SHADER_NODE_CLASS(GlassBsdfNode)
 diff --git a/src/test/CMakeLists.txt b/src/test/CMakeLists.txt
-index f49f9fbe..2dfb270b 100644
+index 2458ebfb37dbaafc1ccee37a75313ad66e638b27..79aa50f7e30635d67b80162625b175c6dcb05d97 100644
 --- a/src/test/CMakeLists.txt
 +++ b/src/test/CMakeLists.txt
-@@ -31,6 +31,7 @@ set(SRC
+@@ -33,6 +33,7 @@ set(SRC
    integrator_render_scheduler_test.cpp
    integrator_tile_test.cpp
    kernel_camera_projection_test.cpp
 +  kernel_microfacet_glint_test.cpp
+   kernel_deep_passes_test.cpp
    render_graph_finalize_test.cpp
    util_aligned_malloc_test.cpp
-   util_boundbox_test.cpp
 diff --git a/src/test/kernel_microfacet_glint_test.cpp b/src/test/kernel_microfacet_glint_test.cpp
 new file mode 100644
-index 00000000..90327053
+index 0000000000000000000000000000000000000000..90327053fdfd81f735999d38804c5d1cb9000b00
 --- /dev/null
 +++ b/src/test/kernel_microfacet_glint_test.cpp
 @@ -0,0 +1,113 @@

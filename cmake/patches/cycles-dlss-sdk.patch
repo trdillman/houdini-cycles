@@ -1,0 +1,51 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 53eeb7e10f0eb0d02e44136f342b1c48eebbc62a..b9284b776684122fc8bde4843234b205f1f73b73 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -142,7 +142,8 @@ if(WITH_CYCLES_DLSS)
+   endif()
+   find_path(DLSS_INCLUDE_DIR nvsdk_ngx_defs_dlssd.h
+     HINTS "${CYCLES_DLSS_ROOT_DIR}/include" NO_DEFAULT_PATH REQUIRED)
+-  if(NOT CYCLES_DLSS_APPLICATION_ID MATCHES "^[1-9][0-9]*$")
++  if(NOT CYCLES_DLSS_APPLICATION_ID MATCHES "^[1-9][0-9]*$" OR
++     CYCLES_DLSS_APPLICATION_ID GREATER 2147483647)
+     message(FATAL_ERROR "Set CYCLES_DLSS_APPLICATION_ID to the registered NGX ID for this integration.")
+   endif()
+   set(WITH_DLSS ON)
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 422aed75b24a2672c5067e22da66bf725288b345..326d0365930bfec951ea749abfa692d388cf9baf 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -315,7 +315,7 @@ if(WITH_OPENIMAGEDENOISE)
+ endif()
+ 
+ if(WITH_DLSS)
+-  find_package(DLSS)
++  find_package(DLSS REQUIRED)
+   if(DLSS_FOUND)
+     add_definitions(-DWITH_DLSS)
+   else()
+diff --git a/src/cmake/Modules/FindDLSS.cmake b/src/cmake/Modules/FindDLSS.cmake
+new file mode 100644
+index 0000000000000000000000000000000000000000..08ceea5054e6990f253b04f9da27b6fe2a1799ac
+--- /dev/null
++++ b/src/cmake/Modules/FindDLSS.cmake
+@@ -0,0 +1,18 @@
++# SPDX-License-Identifier: Apache-2.0
++# NVIDIA NGX is supplied by the source builder; no SDK or feature DLL is bundled.
++# The upstream denoiser uses NVSDK_NGX_HEADER_ONLY and the installed driver.
++find_path(DLSS_INCLUDE_DIR nvsdk_ngx.h
++  HINTS "${CYCLES_DLSS_ROOT_DIR}/include" NO_DEFAULT_PATH)
++set(_dlss_headers_valid TRUE)
++foreach(_dlss_header nvsdk_ngx.h nvsdk_ngx_defs.h nvsdk_ngx_defs_dlssd.h)
++  if(NOT EXISTS "${DLSS_INCLUDE_DIR}/${_dlss_header}")
++    set(_dlss_headers_valid FALSE)
++  endif()
++endforeach()
++include(FindPackageHandleStandardArgs)
++find_package_handle_standard_args(DLSS
++  REQUIRED_VARS DLSS_INCLUDE_DIR _dlss_headers_valid)
++if(WITH_CYCLES_DLSS AND NOT DLSS_FOUND)
++  message(FATAL_ERROR "WITH_CYCLES_DLSS requires the user-provided NGX DLSS Ray Reconstruction SDK headers.")
++endif()
++mark_as_advanced(DLSS_INCLUDE_DIR)
