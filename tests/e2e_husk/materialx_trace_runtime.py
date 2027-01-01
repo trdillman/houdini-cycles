@@ -83,7 +83,9 @@ def main() -> int:
             metrics[a + ":" + b] = metric
             checks[a + ":" + b] = metric["rms_reported"] and (
                 metric["rms_error"] < .0001 if same else metric["rms_error"] > .005)
-        checks["finite_nonblack"] = all(data["finite"] and max(data["mean"][:3]) > .005
+        checks["finite_nonblack"] = all(data["raw_rc"] == 0 and data["mean"] and
+                                        data["finite"] == 96 * 72 * len(data["mean"]) and
+                                        max(data["mean"][:3]) > .005
                                          for data in stats.values())
     binaries = {str(path.relative_to(args.package_dir)): hashlib.sha256(path.read_bytes()).hexdigest()
                 for path in args.package_dir.rglob("hdCycles.dll")}

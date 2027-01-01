@@ -132,7 +132,9 @@ def main() -> int:
         checks["black_gobo_blocks_light"] = max(stats["gobo_black"]["max"][:3]) < .00001
         red = stats["red"]["mean"][:3]
         checks["gel_tints_red"] = red[0] > .001 and red[1] < .00001 and red[2] < .00001
-        checks["finite_images"] = all(data["finite"] for data in stats.values())
+        checks["finite_images"] = all(data["raw_rc"] == 0 and data["mean"] and
+                                      data["finite"] == 96 * 72 * len(data["mean"])
+                                      for data in stats.values())
     binary_hashes = {str(path.relative_to(args.package_dir)): hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in args.package_dir.rglob("hdCycles.dll")}
     authoring_passed = all(all(data.values()) for data in authoring.values())

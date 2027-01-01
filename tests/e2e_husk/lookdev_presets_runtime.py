@@ -208,7 +208,8 @@ def main():
             metrics[key] = oiio_diff_metrics(images[a], images[b])
             checks[key] = metrics[key]["rms_reported"] and metrics[key]["rms_error"] > .005
         checks["images_finite_nonblack"] = bool(stats) and all(
-            s["finite"] and max(s["mean"][:3]) > .01 for s in stats.values())
+            s["raw_rc"] == 0 and s["mean"] and s["finite"] == 96 * 72 * len(s["mean"]) and
+            max(s["mean"][:3]) > .01 for s in stats.values())
     binaries = {str(p.relative_to(args.package_dir)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in args.package_dir.rglob("hdCycles.dll")}
     receipt = dict(source_sha=args.source_sha, package=str(args.package_dir.resolve()), device=args.device,

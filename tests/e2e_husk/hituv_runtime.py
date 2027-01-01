@@ -134,7 +134,9 @@ def main() -> int:
         checks["legacy_fan02_has_wrong_coordinates"] = max(v["error"] for v in witnesses["legacy_fan02"]) > .025
         metrics["ablation"] = oiio_diff_metrics(images["corrected"], images["legacy_fan02"])
         checks["quad_convention_changes_actual_pixels"] = metrics["ablation"]["rms_reported"] and metrics["ablation"]["rms_error"] > .005
-        checks["finite_nonblack"] = all(data["finite"] and max(data["mean"][:3]) > .005 for data in stats.values())
+        checks["finite_nonblack"] = all(data["raw_rc"] == 0 and data["mean"] and
+                                        data["finite"] == 96 * 96 * len(data["mean"]) and
+                                        max(data["mean"][:3]) > .005 for data in stats.values())
     binaries = {str(path.relative_to(args.package_dir)): hashlib.sha256(path.read_bytes()).hexdigest()
                 for path in args.package_dir.rglob("hdCycles.dll")}
     receipt = dict(source_sha=args.source_sha, binary_sha256=binaries, device="CPU", renderer=args.renderer,

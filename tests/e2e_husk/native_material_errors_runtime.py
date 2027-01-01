@@ -90,7 +90,8 @@ def main() -> int:
         if case == "valid":
             data = oiio_stats(image) if code == 0 and image.is_file() else {}
             result["stats"] = data
-            checks[case] = (code == 0 and not rejected and bool(data.get("finite")) and
+            checks[case] = (code == 0 and not rejected and data.get("raw_rc") == 0 and
+                            bool(data.get("mean")) and data.get("finite") == 64 * 48 * len(data["mean"]) and
                             max(data.get("mean", [0])[:3]) > .005)
         else:
             # A timeout, signal, access violation or process crash is not a
