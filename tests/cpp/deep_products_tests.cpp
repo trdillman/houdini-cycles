@@ -95,6 +95,18 @@ void IndependentCheckpointIdentityAndPolicies()
   other = first;
   other.disableMotionBlur = true;
   Require(original != DeepProductCheckpointKey(other), "different motion settings reuse accumulation checkpoints");
+  DeepRenderProduct inherited;
+  inherited.output.path = "inherited.exr";
+  const CameraUtilFraming small(GfRect2i(GfVec2i(0), 80, 40));
+  const CameraUtilFraming large(GfRect2i(GfVec2i(0), 96, 64));
+  const auto actual = DeepProductForExecution(inherited, SdfPath("/Camera"), small);
+  Require(actual.output.cameraPath == "/Camera" && actual.output.resolution[0] == 80,
+          "inherited product execution identity omits resolved values");
+  Require(DeepProductCheckpointKey(actual) != DeepProductCheckpointKey(
+              DeepProductForExecution(inherited, SdfPath("/OtherCamera"), small)) &&
+          DeepProductCheckpointKey(actual) != DeepProductCheckpointKey(
+              DeepProductForExecution(inherited, SdfPath("/Camera"), large)),
+          "inherited camera or raster changes reuse batch/checkpoint identity");
   Require(DeepProductWindowPolicy(TfToken("adjustApertureWidth")) == CameraUtilMatchVertically &&
               DeepProductWindowPolicy(TfToken("adjustApertureHeight")) == CameraUtilMatchHorizontally &&
               DeepProductWindowPolicy(TfToken("adjustPixelAspectRatio")) == CameraUtilDontConform,

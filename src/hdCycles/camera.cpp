@@ -349,11 +349,15 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     }
   }
 
+  // Deep products may use a camera that is not the active beauty camera.
+  // Their completion cache must be invalidated by camera-only edits too.
+  static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
   *dirtyBits = DirtyBits::Clean;
 }
 
 void HdCyclesCamera::Finalize(HdRenderParam *renderParam)
 {
+  static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
   HdCamera::Finalize(renderParam);
 }
 

@@ -153,9 +153,25 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   Session *const session = lifecycleLock.session;
   const auto *const delegate = static_cast<const HdCyclesDelegate *>(GetRenderIndex()->GetRenderDelegate());
   const auto products = _renderParam->GetDeepProducts();
+  std::vector<HdRenderPassStateSharedPtr> states;
+  std::vector<DeepRenderProduct> executionProducts;
+  std::string batchIdentity;
+  if (session->params.background) {
+    /* Resolve inherited camera and film values before consulting the completion
+     * cache. Active-pass framing changes do not increment settingsVersion. */
+    for (const auto &product : products) {
+      std::string error;
+      auto state = MakeDeepProductPassState(product, GetRenderIndex(), renderPassState, error);
+      if (!state) { session->progress.set_error(error); return; }
+      auto execution = DeepProductForExecution(product, state->GetCamera()->GetId(), state->GetFraming());
+      batchIdentity += DeepProductCheckpointKey(execution);
+      executionProducts.push_back(std::move(execution));
+      states.push_back(std::move(state));
+    }
+  }
   if (session->params.background && !products.empty() &&
       _renderParam->DeepProductsNeedRender(_renderParam->GetSceneContentVersion(),
-                                          delegate->GetRenderSettingsVersion())) {
+                                          delegate->GetRenderSettingsVersion(), batchIdentity)) {
     struct BatchGuard {
       HdCyclesSession *param;
       Session *session;
@@ -171,21 +187,13 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         param->SetRenderingDeepProducts(false);
       }
     } guard(_renderParam, session);
-    /* Validate every camera and raster before writing the first product. */
-    std::vector<HdRenderPassStateSharedPtr> states;
-    for (const auto &product : products) {
-      std::string error;
-      auto state = MakeDeepProductPassState(product, GetRenderIndex(), renderPassState, error);
-      if (!state) { session->progress.set_error(error); return; }
-      states.push_back(std::move(state));
-    }
     /* Native callbacks use the output/deep/AOV locks, never the lifecycle lock.
      * No scene mutex is held while waiting for completion. */
     session->wait();
     if (session->progress.get_cancel() || session->progress.get_error()) return;
-    for (size_t i = 0; i < products.size(); ++i) {
-      if (!_renderParam->ActivateDeepOutputLocked(products[i].output)) return;
-      if (!_ExecuteSingle(states[i], renderTags, session, &products[i])) {
+    for (size_t i = 0; i < executionProducts.size(); ++i) {
+      if (!_renderParam->ActivateDeepOutputLocked(executionProducts[i].output)) return;
+      if (!_ExecuteSingle(states[i], renderTags, session, &executionProducts[i])) {
         if (!session->progress.get_error()) session->progress.set_error("Could not start a deep product render");
         return;
       }
@@ -197,7 +205,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     // bindings, camera and raster happen to match the last capture.
     _resetPending = false;
     _renderParam->MarkDeepProductsRendered(_renderParam->GetSceneContentVersion(),
-                                          delegate->GetRenderSettingsVersion());
+                                          delegate->GetRenderSettingsVersion(), batchIdentity);
   }
   _ExecuteSingle(renderPassState, renderTags, session, nullptr);
 }
@@ -222,10 +230,11 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
   };
   std::string checkpointFile = checkpointString("cycles:checkpoint_file");
   std::string checkpointIdentity = checkpointString("cycles:checkpoint_identity");
+  std::string productCheckpointIdentity;
   if (product && !checkpointFile.empty()) {
     const std::string key = DeepProductCheckpointKey(*product);
     checkpointFile += ".deep-" + key;
-    checkpointIdentity += "|deep-product:" + key;
+    productCheckpointIdentity = "deep-product:" + key;
   }
   if (!_renderParam->PrepareCheckpoint(
           checkpointFile, checkpointIdentity,
@@ -234,7 +243,7 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
           VtValue::Cast<double>(renderDelegate->GetRenderSetting(TfToken("cycles:checkpoint_interval")))
               .GetWithDefault(60.0),
           VtValue::Cast<int>(renderDelegate->GetRenderSetting(TfToken("cycles:checkpoint_max_mb")))
-              .GetWithDefault(8192))) {
+              .GetWithDefault(8192), productCheckpointIdentity)) {
     return false;
   }
 

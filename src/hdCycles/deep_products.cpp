@@ -181,6 +181,17 @@ HdRenderPassStateSharedPtr MakeDeepProductPassState(const DeepRenderProduct &pro
   return result;
 }
 
+DeepRenderProduct DeepProductForExecution(const DeepRenderProduct &product,
+    const SdfPath &camera, const CameraUtilFraming &framing)
+{
+  DeepRenderProduct result = product;
+  result.output.cameraPath = camera.GetString();
+  result.output.resolution = {int(framing.displayWindow.GetSize()[0]),
+                              int(framing.displayWindow.GetSize()[1])};
+  result.pixelAspectRatio = framing.pixelAspectRatio;
+  return result;
+}
+
 std::string DeepProductCheckpointKey(const DeepRenderProduct &product)
 {
   const auto &out = product.output;

@@ -828,7 +828,8 @@ bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
                                        const std::string &identity,
                                        const bool resume,
                                        const double interval,
-                                       const int maxPayloadMb)
+                                       const int maxPayloadMb,
+                                       const std::string &productIdentity)
 {
   const auto reject = [this](const std::string &reason) {
     session->progress.set_error("Cycles checkpoint: " + reason);
@@ -839,7 +840,7 @@ bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
   }
   std::ostringstream configuration;
   configuration.imbue(std::locale::classic());
-  configuration << std::quoted(path) << std::quoted(identity) << resume << ':'
+  configuration << std::quoted(path) << std::quoted(identity) << std::quoted(productIdentity) << resume << ':'
                 << std::setprecision(17) << interval << ':' << maxPayloadMb;
   if (configuration.str() == _checkpointConfiguration) {
     return true;
@@ -867,7 +868,11 @@ bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
   session->checkpoint_written_cb = {};
   session->checkpoint_restore_cb = {};
   if (!path.empty()) {
-    const std::string boundIdentity = identity + "\n" + HoudiniCyclesBuildIdentity;
+    // Validate the caller's scene/dependency SHA above before adding the
+    // independently rendered product. Identical film layouts must not allow
+    // another camera's accumulation to resume from a copied checkpoint file.
+    const std::string boundIdentity = identity + "\n" + HoudiniCyclesBuildIdentity +
+                                      (productIdentity.empty() ? "" : "\n" + productIdentity);
     const uint64_t limit = uint64_t(maxPayloadMb) << 20;
     session->checkpoint_interval = interval;
     session->checkpoint_max_payload_bytes = size_t(limit);
@@ -1024,19 +1029,23 @@ std::vector<DeepRenderProduct> HdCyclesSession::GetDeepProducts() const
   return _deepProducts;
 }
 
-bool HdCyclesSession::DeepProductsNeedRender(const uint64_t sceneVersion, const unsigned settingsVersion) const
+bool HdCyclesSession::DeepProductsNeedRender(const uint64_t sceneVersion, const unsigned settingsVersion,
+                                            const std::string &batchIdentity) const
 {
   const thread_scoped_lock lock(_deepMutex);
   return _deepProductsVersion != _renderedDeepProductsVersion ||
-         sceneVersion != _renderedDeepSceneVersion || settingsVersion != _renderedDeepSettingsVersion;
+         sceneVersion != _renderedDeepSceneVersion || settingsVersion != _renderedDeepSettingsVersion ||
+         batchIdentity != _renderedDeepBatchIdentity;
 }
 
-void HdCyclesSession::MarkDeepProductsRendered(const uint64_t sceneVersion, const unsigned settingsVersion)
+void HdCyclesSession::MarkDeepProductsRendered(const uint64_t sceneVersion, const unsigned settingsVersion,
+                                              const std::string &batchIdentity)
 {
   const thread_scoped_lock lock(_deepMutex);
   _renderedDeepProductsVersion = _deepProductsVersion;
   _renderedDeepSceneVersion = sceneVersion;
   _renderedDeepSettingsVersion = settingsVersion;
+  _renderedDeepBatchIdentity = batchIdentity;
 }
 
 void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)

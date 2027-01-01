@@ -183,14 +183,17 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
                          const std::string &identity,
                          bool resume,
                          double interval,
-                         int maxPayloadMb);
+                         int maxPayloadMb,
+                         const std::string &productIdentity = {});
   void SetDeepOutput(const DeepOutput &output);
   bool SetDeepProducts(const std::vector<DeepRenderProduct> &products);
   std::vector<DeepRenderProduct> GetDeepProducts() const;
   // Caller owns SessionLifecycleLock; takes only the scene mutex internally.
   bool ActivateDeepOutputLocked(const DeepOutput &output);
-  bool DeepProductsNeedRender(uint64_t sceneVersion, unsigned settingsVersion) const;
-  void MarkDeepProductsRendered(uint64_t sceneVersion, unsigned settingsVersion);
+  bool DeepProductsNeedRender(uint64_t sceneVersion, unsigned settingsVersion,
+                              const std::string &batchIdentity) const;
+  void MarkDeepProductsRendered(uint64_t sceneVersion, unsigned settingsVersion,
+                                const std::string &batchIdentity);
   bool IsRenderingDeepProducts() const { return _renderingDeepProducts.load(); }
   void SetRenderingDeepProducts(bool value) { _renderingDeepProducts.store(value); }
 
@@ -243,6 +246,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   uint64_t _renderedDeepProductsVersion = 0;
   uint64_t _renderedDeepSceneVersion = 0;
   unsigned _renderedDeepSettingsVersion = 0;
+  std::string _renderedDeepBatchIdentity;
 
   DeepRasterWindow _deepRasterWindow;
   std::string _deepSampleCountPass;

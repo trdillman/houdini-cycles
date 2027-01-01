@@ -30,6 +30,9 @@ bool MakeDeepProductFraming(const DeepRenderProduct &product,
 PXR_NS::HdRenderPassStateSharedPtr MakeDeepProductPassState(
     const DeepRenderProduct &product, PXR_NS::HdRenderIndex *index,
     const PXR_NS::HdRenderPassStateSharedPtr &fallback, std::string &error);
+/* Bind inherited camera/raster values before caching a batch or naming its checkpoint. */
+DeepRenderProduct DeepProductForExecution(const DeepRenderProduct &product,
+    const PXR_NS::SdfPath &camera, const PXR_NS::CameraUtilFraming &framing);
 /* Stable identity for independent per-product native accumulation checkpoints. */
 std::string DeepProductCheckpointKey(const DeepRenderProduct &product);
 } // namespace HdCycles
