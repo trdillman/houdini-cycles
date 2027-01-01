@@ -628,6 +628,73 @@ std::string GetNamespacedSettingString(const VtDictionary &settings, const char 
   return {};
 }
 
+VtValue DeepProductSetting(const VtDictionary &settings, const char *name)
+{
+  for (const std::string key : {std::string("cycles:") + name, std::string(name)}) {
+    const auto found = settings.find(key);
+    if (found != settings.end()) return found->second;
+  }
+  const std::string suffix = std::string(":") + name;
+  for (const auto &setting : settings) {
+    if (setting.first.size() >= suffix.size() &&
+        setting.first.compare(setting.first.size() - suffix.size(), suffix.size(), suffix) == 0) {
+      return setting.second;
+    }
+  }
+  return VtValue();
+}
+
+std::string DeepSettingString(const VtValue &value)
+{
+  if (value.IsHolding<TfToken>()) return value.UncheckedGet<TfToken>().GetString();
+  return VtValue::Cast<std::string>(value).GetWithDefault(std::string());
+}
+
+DeepOutput ResolveDeepProduct(const HdRenderSettings::RenderProducts &products)
+{
+  DeepOutput result;
+  for (const auto &product : products) {
+    const std::string type = product.type.GetString();
+    const auto storage = product.namespacedSettings.find("driver:parameters:OpenEXR:storage");
+    const bool deepStorage = storage != product.namespacedSettings.end() &&
+                             DeepSettingString(storage->second) == "deep";
+    if (type != "cycles:deep" && type != "karma:deep" && type != "deepRaster" &&
+        type != "deep" && !deepStorage) continue;
+    if (result.slots > 0) {
+      TF_WARN("Several Cycles deep products were authored; using the first product");
+      break;
+    }
+    const VtDictionary &settings = product.namespacedSettings;
+    result.path = product.name.GetString();
+    result.slots = std::clamp(VtValue::Cast<int>(DeepProductSetting(settings, "deep_slots"))
+                                  .GetWithDefault(8), 1, 64);
+    const VtValue tolerance = DeepProductSetting(settings, "deep_z_tolerance");
+    result.zTolerance = VtValue::Cast<float>(tolerance).GetWithDefault(1e-3f);
+    if (!std::isfinite(result.zTolerance) || result.zTolerance <= 0.0f) {
+      TF_RUNTIME_ERROR("Cycles deep_z_tolerance must be finite and positive");
+      result.path.clear();
+    }
+    result.zTolerance = std::max(1e-6f, result.zTolerance);
+    if (tolerance.IsEmpty()) {
+      result.zBias = VtValue::Cast<float>(DeepProductSetting(settings, "dcmzbias")).GetWithDefault(0.0f);
+    }
+    result.worldDepth = VtValue::Cast<float>(DeepProductSetting(settings, "deep_world_depth"))
+                            .GetWithDefault(3.0f);
+    if (!std::isfinite(result.zBias) || result.zBias < 0.0f ||
+        !std::isfinite(result.worldDepth) || result.worldDepth < 0.0f) {
+      TF_RUNTIME_ERROR("Cycles deep depth bias and volume range must be finite and nonnegative");
+      result.path.clear();
+    }
+    result.excludeHoldouts = VtValue::Cast<bool>(DeepProductSetting(settings, "deep_exclude_holdouts"))
+                                 .GetWithDefault(false);
+    result.colorOpacity = VtValue::Cast<int>(DeepProductSetting(settings, "dcmofsize"))
+                              .GetWithDefault(1) == 3;
+    result.sourceColorSpace = DeepSettingString(DeepProductSetting(settings, "sourceColorSpace"));
+    result.outputColorSpace = DeepSettingString(DeepProductSetting(settings, "outputColorSpace"));
+  }
+  return result;
+}
+
 class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
  public:
   HdCyclesRenderSettingsProbe(const SdfPath &id, std::atomic<size_t> &count)
@@ -686,6 +753,12 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
 
     auto *const delegate = static_cast<HdCyclesDelegate *>(
         sceneDelegate->GetRenderIndex().GetRenderDelegate());
+    for (const char *key : {"cycles:checkpoint_file", "cycles:checkpoint_identity",
+                           "cycles:checkpoint_resume", "cycles:checkpoint_interval",
+                           "cycles:checkpoint_max_mb"}) {
+      const auto setting = settings.find(key);
+      if (setting != settings.end()) delegate->SetRenderSetting(TfToken(key), setting->second);
+    }
     for (const char *key : {"cycles:hud:enabled", "cycles:vram_limit_mb", "cycles:out_of_core"}) {
       const auto setting = settings.find(key);
       if (setting != settings.end()) {
@@ -702,6 +775,7 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
       }
     }
 
+    const auto applyDeviceSettings = [&]() {
     if (device.empty()) {
       return;
     }
@@ -723,6 +797,13 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
     }
     sessionSettings[HdCyclesRenderSettingsTokens->threads] =
         VtValue(cyclesSession->session->params.threads);
+    std::string selectionError;
+    if (!HdCyclesDelegate::ValidateDeviceSettings(sessionSettings, &selectionError)) {
+      TF_RUNTIME_ERROR("Active Cycles Render Settings prim %s has an invalid device selection: %s; "
+                       "the existing session was preserved.",
+                       GetId().GetText(), selectionError.c_str());
+      return;
+    }
     const SessionParams sessionParams = GetSessionParams(sessionSettings);
 
     const std::string resolvedType = Device::string_from_type(sessionParams.device.type);
@@ -817,6 +898,9 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
           Device::string_from_type(sessionParams.device.type).c_str(),
           sessionParams.device.id.c_str());
     }
+    };
+    applyDeviceSettings();
+    cyclesSession->SetDeepOutput(ResolveDeepProduct(GetRenderProducts()));
   }
 };
 
@@ -1437,6 +1521,11 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
       HdCyclesRenderSettingsTokens->timeLimit,
       VtValue(0.0),
   });
+  descriptors.push_back({"Checkpoint File", TfToken("cycles:checkpoint_file"), VtValue(std::string())});
+  descriptors.push_back({"Checkpoint Input Identity", TfToken("cycles:checkpoint_identity"), VtValue(std::string())});
+  descriptors.push_back({"Resume Checkpoint", TfToken("cycles:checkpoint_resume"), VtValue(false)});
+  descriptors.push_back({"Checkpoint Interval", TfToken("cycles:checkpoint_interval"), VtValue(60.0)});
+  descriptors.push_back({"Checkpoint Memory Budget (MiB)", TfToken("cycles:checkpoint_max_mb"), VtValue(8192)});
   descriptors.push_back({
       "Sample Count",
       HdCyclesRenderSettingsTokens->samples,
@@ -1511,6 +1600,13 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
+  if (key.GetString().rfind("cycles:checkpoint_", 0) == 0) {
+    if (HdRenderDelegate::GetRenderSetting(key) != value) {
+      HdRenderDelegate::SetRenderSetting(key, value);
+      ++_settingsVersion;
+    }
+    return;
+  }
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
     HdRenderDelegate::SetRenderSetting(key, value);
     return;
@@ -1778,6 +1874,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
 {
+  if (key.GetString().rfind("cycles:checkpoint_", 0) == 0) {
+    return HdRenderDelegate::GetRenderSetting(key);
+  }
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
     return HdRenderDelegate::GetRenderSetting(key);
   }

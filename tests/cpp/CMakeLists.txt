@@ -26,3 +26,8 @@ add_test(NAME device_selection_tests COMMAND device_selection_tests)
 add_executable(render_checkpoint_tests render_checkpoint_tests.cpp)
 target_link_libraries(render_checkpoint_tests PRIVATE cycles_common)
 add_test(NAME render_checkpoint_tests COMMAND render_checkpoint_tests)
+
+add_executable(deep_samples_tests deep_samples_tests.cpp)
+target_include_directories(deep_samples_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+target_compile_features(deep_samples_tests PRIVATE cxx_std_20)
+add_test(NAME deep_samples_tests COMMAND deep_samples_tests)

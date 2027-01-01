@@ -9,6 +9,7 @@
 #include "scene/pass.h"
 #include "util/thread.h"
 #include "viewport_hud.h"
+#include "deep.h"
 
 #include <atomic>
 #include <cstdint>
@@ -29,6 +30,10 @@ struct CyclesPassMapping {
   bool isLightgroup = false;
   std::string lightgroup;
   bool isLpe = false;
+};
+
+struct DeepRasterWindow {
+  int x = 0, y = 0, width = 0, height = 0, full_width = 0, full_height = 0;
 };
 
 /* Resolve a Hydra AOV token or Karma-syntax LPE ("lpe:...") into a Cycles pass. */
@@ -151,6 +156,19 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   void RemoveAovBinding(PXR_NS::HdRenderBuffer *renderBuffer);
 
+  // Called by the render pass under the lifecycle lock, before starting work.
+  bool PrepareCheckpoint(const std::string &path,
+                         const std::string &identity,
+                         bool resume,
+                         double interval,
+                         int maxPayloadMb);
+  void SetDeepOutput(const DeepOutput &output);
+  DeepOutput GetDeepOutput() const;
+  void SetDeepRasterWindow(const DeepRasterWindow &window);
+  DeepRasterWindow GetDeepRasterWindow() const;
+  std::string GetDeepSampleCountPass() const { return _deepSampleCountPass; }
+  std::string GetDeepBeautyPass() const { return _deepBeautyPass; }
+
   CCL_NS::Session *session;
   bool keep_nodes;
 
@@ -180,6 +198,12 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   mutable CCL_NS::thread_mutex _displayAovBindingMutex;
   PXR_NS::HdRenderPassAovBinding _displayAovBinding;
+  std::string _checkpointConfiguration;
+  mutable CCL_NS::thread_mutex _deepMutex;
+  DeepOutput _deepOutput;
+  DeepRasterWindow _deepRasterWindow;
+  std::string _deepSampleCountPass;
+  std::string _deepBeautyPass;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

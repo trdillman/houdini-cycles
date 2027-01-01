@@ -142,6 +142,24 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     return;  // Something went wrong and cannot continue without recreating the session
   }
 
+  const auto checkpointString = [renderDelegate](const char *name) {
+    const VtValue value = renderDelegate->GetRenderSetting(TfToken(name));
+    if (value.IsHolding<TfToken>()) {
+      return value.UncheckedGet<TfToken>().GetString();
+    }
+    return VtValue::Cast<std::string>(value).GetWithDefault(std::string());
+  };
+  if (!_renderParam->PrepareCheckpoint(
+          checkpointString("cycles:checkpoint_file"), checkpointString("cycles:checkpoint_identity"),
+          VtValue::Cast<bool>(renderDelegate->GetRenderSetting(TfToken("cycles:checkpoint_resume")))
+              .GetWithDefault(false),
+          VtValue::Cast<double>(renderDelegate->GetRenderSetting(TfToken("cycles:checkpoint_interval")))
+              .GetWithDefault(60.0),
+          VtValue::Cast<int>(renderDelegate->GetRenderSetting(TfToken("cycles:checkpoint_max_mb")))
+              .GetWithDefault(8192))) {
+    return;
+  }
+
   // A diagnostic viewport can isolate one real Hydra binding without
   // changing the host's render pass state or allocating mock buffers.
   const auto &bindings = renderPassState->GetAovBindings();
@@ -388,6 +406,10 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       // Reset convergence state of all render buffers
       ResetConverged();
 
+      _renderParam->SetDeepRasterWindow({buffer_params.full_x + buffer_params.window_x,
+                                        buffer_params.full_y + buffer_params.window_y,
+                                        buffer_params.window_width, buffer_params.window_height,
+                                        buffer_params.full_width, buffer_params.full_height});
       session->reset(session->params, buffer_params);
       _displayAovResetPending = false;
     }

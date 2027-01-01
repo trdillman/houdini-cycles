@@ -7,6 +7,8 @@
 #include "instancer.h"
 #include "material.h"
 #include "output_driver.h"
+#include "deep_output.h"
+#include "cycles_houdini/render_checkpoint.h"
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
 #  include "display_driver.h"
 #endif
@@ -19,13 +21,22 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "session/session.h"
+#include "session/checkpoint.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
+
+extern "C" const char HoudiniCyclesBuildIdentity[];
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -457,6 +468,11 @@ HdCyclesSession::HdCyclesSession(const SessionParams &params,
 {
   Scene *const scene = session->scene.get();
 
+  std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER backend=%s shading=%s\n",
+               Device::string_from_type(session->device->info.type).c_str(),
+               scene->params.shadingsystem == SHADINGSYSTEM_OSL ? "OSL" : "SVM");
+  std::fflush(stderr);
+
   // Create background with ambient light
   {
     unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
@@ -555,6 +571,7 @@ bool HdCyclesSession::ReplaceOwnedSession(const SessionParams &params, std::stri
     std::swap(session, replacement.session);
   }
   _sampleTarget.store(params.samples, std::memory_order_relaxed);
+  _checkpointConfiguration.clear();
   InstallRenderDrivers();
   _sessionReplaced = true;
   reason.clear();
@@ -749,7 +766,7 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   Scene *const scene = session->scene.get();
 
   // Delete all existing passes
-  const vector<Pass *> &scene_passes = scene->passes;
+  const auto &scene_passes = scene->passes;
   scene->delete_nodes(set<Pass *>(scene_passes.begin(), scene_passes.end()));
 
   // Update passes with requested AOV bindings
@@ -845,6 +862,207 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       addPass(kCryptomatteAsset01Aov, cryptomatteMapping);
     }
   }
+
+  const DeepOutput deep = GetDeepOutput();
+  scene->film->set_deep_z_tolerance(deep.zTolerance);
+  scene->film->set_deep_z_bias(deep.zBias);
+  scene->film->set_deep_world_depth(deep.worldDepth);
+  scene->film->set_deep_exclude_holdouts(deep.excludeHoldouts);
+  _deepSampleCountPass.clear();
+  _deepBeautyPass.clear();
+  if (deep.slots > 0) {
+    CyclesPassMapping mapping;
+    mapping.mode = PassMode::NOISY;
+    mapping.type = PASS_DEEP;
+    for (int index = 0; index < 2 * deep.slots; ++index) {
+      char name[32];
+      std::snprintf(name, sizeof(name), "%s%02d", kDeepPassPrefix, index);
+      addPass(TfToken(name), mapping);
+    }
+    for (const Pass *pass : scene->passes) {
+      if (pass->get_type() == PASS_SAMPLE_COUNT && _deepSampleCountPass.empty()) {
+        _deepSampleCountPass = pass->get_name().string();
+      }
+    }
+    if (_deepSampleCountPass.empty()) {
+      _deepSampleCountPass = kDeepSampleCountPass;
+      mapping.type = PASS_SAMPLE_COUNT;
+      addPass(TfToken(_deepSampleCountPass), mapping);
+    }
+    _deepBeautyPass = kDeepBeautyPass;
+    mapping.type = PASS_COMBINED;
+    addPass(TfToken(_deepBeautyPass), mapping);
+  }
+}
+
+namespace {
+std::string CheckpointFilmLayout(const BufferParams &params)
+{
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(std::numeric_limits<float>::max_digits10)
+      << params.width << ',' << params.height << ',' << params.window_x << ',' << params.window_y
+      << ',' << params.window_width << ',' << params.window_height << ',' << params.full_x << ','
+      << params.full_y << ',' << params.full_width << ',' << params.full_height << ',' << params.offset
+      << ',' << params.stride << ',' << params.pass_stride << ',' << params.samples << ','
+      << params.exposure << ',' << params.use_approximate_shadow_catcher << ','
+      << params.use_transparent_background << ',' << std::quoted(params.layer.c_str()) << ','
+      << std::quoted(params.view.c_str());
+  for (const BufferPass &pass : params.passes) {
+    out << ';' << int(pass.type) << ',' << int(pass.mode) << ',' << pass.offset << ','
+        << pass.include_albedo << ',' << std::quoted(pass.name.c_str()) << ','
+        << std::quoted(pass.lightgroup.c_str());
+  }
+  return out.str();
+}
+}  // namespace
+
+bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
+                                       const std::string &identity,
+                                       const bool resume,
+                                       const double interval,
+                                       const int maxPayloadMb)
+{
+  const auto reject = [this](const std::string &reason) {
+    session->progress.set_error("Cycles checkpoint: " + reason);
+    return false;
+  };
+  if (path.empty() && resume) {
+    return reject("resume requires a checkpoint file");
+  }
+  std::ostringstream configuration;
+  configuration.imbue(std::locale::classic());
+  configuration << std::quoted(path) << std::quoted(identity) << resume << ':'
+                << std::setprecision(17) << interval << ':' << maxPayloadMb;
+  if (configuration.str() == _checkpointConfiguration) {
+    return true;
+  }
+  if (session->is_session_thread_rendering()) {
+    return reject("cannot change storage or resume options during rendering; restart the delegate");
+  }
+  if (!path.empty()) {
+    if (!session->params.background) {
+      return reject("checkpoint storage is for final batch renders");
+    }
+    if (identity.size() != 64 ||
+        !std::all_of(identity.begin(), identity.end(), [](const unsigned char ch) {
+          return std::isxdigit(ch) != 0;
+        })) {
+      return reject("a scene/dependency SHA-256 identity is required; prepare the render with checkpoint_husk.py");
+    }
+    if (!std::isfinite(interval) || interval < 0.0 || maxPayloadMb < 1 || maxPayloadMb > 262144) {
+      return reject("invalid storage interval or memory budget");
+    }
+    if (session->params.use_auto_tile || session->params.pixel_size != 1) {
+      return reject("requires one full-resolution render buffer; disable automatic tiling and pixel scaling");
+    }
+  }
+  session->checkpoint_written_cb = {};
+  session->checkpoint_restore_cb = {};
+  if (!path.empty()) {
+    const std::string boundIdentity = identity + "\n" + HoudiniCyclesBuildIdentity;
+    const uint64_t limit = uint64_t(maxPayloadMb) << 20;
+    session->checkpoint_interval = interval;
+    session->checkpoint_written_cb =
+        [path, boundIdentity, limit](const SessionCheckpoint &snapshot, std::string &error) {
+          try {
+            if (snapshot.pixels.size() > limit / sizeof(float)) {
+              throw cycles_houdini::CheckpointError("film exceeds checkpoint memory budget");
+            }
+            cycles_houdini::RenderCheckpoint stored;
+            stored.identity = boundIdentity;
+            stored.layout = CheckpointFilmLayout(snapshot.buffer_params);
+            stored.width = snapshot.buffer_params.width;
+            stored.height = snapshot.buffer_params.height;
+            stored.pass_stride = snapshot.buffer_params.pass_stride;
+            stored.rendered_samples = snapshot.rendered_samples;
+            stored.sample_offset = snapshot.sample_offset;
+            stored.adaptive_sampling_threshold = snapshot.adaptive_sampling_threshold;
+            stored.path_trace_finished = snapshot.path_trace_finished;
+            stored.pixels.assign(snapshot.pixels.begin(), snapshot.pixels.end());
+            cycles_houdini::WriteRenderCheckpoint(path, stored);
+            std::fprintf(stderr, "HDCYCLES_CHECKPOINT saved samples=%d offset=%d path=%s\n",
+                         snapshot.rendered_samples, snapshot.sample_offset, path.c_str());
+            return true;
+          }
+          catch (const std::exception &exception) {
+            error = exception.what();
+            return false;
+          }
+        };
+    if (resume) {
+      session->checkpoint_restore_cb =
+          [path, boundIdentity, limit](const BufferParams &expected,
+                                      SessionCheckpoint &snapshot,
+                                      std::string &error) {
+            try {
+              const auto stored = cycles_houdini::ReadRenderCheckpoint(
+                  path, boundIdentity, CheckpointFilmLayout(expected), limit);
+              snapshot.buffer_params = expected;
+              snapshot.pixels.assign(stored.pixels.begin(), stored.pixels.end());
+              snapshot.rendered_samples = static_cast<int>(stored.rendered_samples);
+              snapshot.sample_offset = static_cast<int>(stored.sample_offset);
+              snapshot.adaptive_sampling_threshold = stored.adaptive_sampling_threshold;
+              snapshot.path_trace_finished = stored.path_trace_finished;
+              std::fprintf(stderr, "HDCYCLES_CHECKPOINT resumed samples=%d offset=%d path=%s\n",
+                           snapshot.rendered_samples, snapshot.sample_offset, path.c_str());
+              return true;
+            }
+            catch (const std::exception &exception) {
+              error = exception.what();
+              return false;
+            }
+          };
+    }
+  }
+  _checkpointConfiguration = configuration.str();
+  return true;
+}
+
+DeepOutput HdCyclesSession::GetDeepOutput() const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepOutput;
+}
+
+void HdCyclesSession::SetDeepRasterWindow(const DeepRasterWindow &window)
+{
+  const thread_scoped_lock lock(_deepMutex);
+  _deepRasterWindow = window;
+}
+
+DeepRasterWindow HdCyclesSession::GetDeepRasterWindow() const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepRasterWindow;
+}
+
+void HdCyclesSession::SetDeepOutput(const DeepOutput &output)
+{
+  const SceneLock sceneLock(this);
+  {
+    const thread_scoped_lock lock(_deepMutex);
+    if (std::tie(_deepOutput.path, _deepOutput.slots, _deepOutput.zTolerance, _deepOutput.zBias,
+                 _deepOutput.worldDepth, _deepOutput.excludeHoldouts, _deepOutput.colorOpacity,
+                 _deepOutput.sourceColorSpace, _deepOutput.outputColorSpace) ==
+        std::tie(output.path, output.slots, output.zTolerance, output.zBias, output.worldDepth,
+                 output.excludeHoldouts, output.colorOpacity, output.sourceColorSpace,
+                 output.outputColorSpace)) {
+      return;
+    }
+    if (output.slots < 0 || output.slots > 64 ||
+        (output.slots > 0 && (output.path.empty() || !session->params.background))) {
+      session->progress.set_error("Cycles deep output requires a named final-render product with 1..64 slots");
+      return;
+    }
+    _deepOutput = output;
+  }
+  if (output.slots > 0) {
+    session->params.use_auto_tile = false;
+    session->params.pixel_size = 1;
+  }
+  SyncAovBindings(_aovBindings);
+  TagSceneContentChanged();
 }
 
 void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)

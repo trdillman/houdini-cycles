@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "output_driver.h"
+#include "deep_output.h"
 #include "render_buffer.h"
 #include "session.h"
 
@@ -335,6 +336,27 @@ HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
 void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 {
   update_render_tile(tile);
+
+  const DeepOutput deep = _renderParam->GetDeepOutput();
+  if (deep.slots > 0) {
+    const DeepRasterWindow window = _renderParam->GetDeepRasterWindow();
+    // A partial tile must never replace a previously written part of the image.
+    // Deep products disable automatic tiling and preserve the USD crop window.
+    if (tile.offset.x != 0 || tile.offset.y != 0 ||
+        tile.size.x != window.width || tile.size.y != window.height) {
+      _renderParam->session->progress.set_error("Cycles deep output requires a complete final render buffer");
+      return;
+    }
+    if (!WriteDeepOutput(tile, deep.slots, _renderParam->GetDeepSampleCountPass(),
+                         _renderParam->GetDeepBeautyPass(),
+                         _renderParam->session->scene->film->get_exposure(),
+                         make_int2(window.x, window.y),
+                         make_int2(window.full_width, window.full_height),
+                         deep.colorOpacity, deep.sourceColorSpace, deep.outputColorSpace, deep.path)) {
+      _renderParam->session->progress.set_error("Cycles could not write the deep EXR render product");
+      return;
+    }
+  }
 
   // Update convergence state of all render buffers
   for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
