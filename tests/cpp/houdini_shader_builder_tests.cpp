@@ -99,6 +99,13 @@ int main()
     }
     catch (const std::runtime_error &) { rejected = true; }
     Require(rejected, "Unknown authored Houdini terminal output was accepted");
+    rejected = false;
+    try {
+      HdCycles::BuildHoudiniShaderGraph(SdfPath("/badType"), Network("kma_hair", {
+          {TfToken("thicknessScale"), VtValue(std::string("invalid"))}}), nullptr);
+    }
+    catch (const std::runtime_error &) { rejected = true; }
+    Require(rejected, "Invalid authored Hair controller silently used its default");
     std::cout << "Houdini Hair, VEX Principled and Classic native graph contracts passed\n";
     return 0;
   }

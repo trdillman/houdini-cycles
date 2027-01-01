@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -44,7 +45,16 @@ T GetParameter(const HdMaterialNodeParameterContainerSchema &params,
                const TfToken &name, const T &fallback)
 {
   const auto value = params.Get(name).GetValue();
-  return value ? VtValue::Cast<T>(value->GetValue(0.0f)).GetWithDefault(fallback) : fallback;
+  if (!value) return fallback;
+  const auto authored = value->GetValue(0.0f);
+  if constexpr (std::is_same_v<T, std::string>) {
+    if (authored.IsHolding<TfToken>()) return authored.UncheckedGet<TfToken>().GetString();
+  }
+  const auto converted = VtValue::Cast<T>(authored);
+  if (!converted.IsHolding<T>())
+    throw std::runtime_error("Invalid authored Houdini shader parameter " + name.GetString() +
+                             " (" + authored.GetTypeName() + ")");
+  return converted.UncheckedGet<T>();
 }
 std::string GetFilepath(const VtValue &value)
 {
@@ -980,8 +990,7 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
   {
     const string type = GetParameter(params, TfToken("dispTex_type"), string("disp"));
     if (type != "disp" && type != "vectordisp") {
-      LightGraphWarning("VEX shader texture displacement: type '" + type + "' is not supported");
-      return nullptr;
+      throw std::runtime_error("Unsupported VEX shader texture displacement type '" + type + "'");
     }
     ShaderOutput *map = image(graph,
                               params,
