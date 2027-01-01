@@ -126,7 +126,7 @@ def run_trial(args, scene_root, trial_index, identity):
         env["HDCYCLES_TEXTURE_CACHE_DIR"] = str(out / "cop_cache")
     samples, modules = [], set()
     with tempfile.TemporaryDirectory(prefix="hc-gallery-prefs-") as prefs:
-        env["HOUDINI_USER_PREF_DIR"] = prefs
+        env["HOUDINI_USER_PREF_DIR"] = str(Path(prefs) / "houdini__HVER__")
         with (out / "husk.log").open("w", encoding="utf-8") as log:
             started = time.perf_counter()
             process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)

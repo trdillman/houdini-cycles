@@ -44,8 +44,10 @@ python gallery/production/benchmark.py --assets F:/gallery-assets --package-dir 
 ```
 
 The renderer receives the untouched 4K scene and its fixed sample count. Each trial
-uses a fresh process and Houdini preference directory. Timing spans process start
-through exit and includes scene loading, BVH and kernel preparation, rendering and
+uses a fresh process and Houdini preference directory. The preference path includes
+Houdini's required `__HVER__` expansion token; Houdini 21.0.440 otherwise ignores
+the override. Timing spans process start through exit and includes scene loading,
+BVH and kernel preparation, rendering and
 EXR writing. Generation and PNG conversion are excluded. OS/GPU kernel caches are
 retained; raw trial order and values are recorded. Three trials give absolute
 median/range observations, **not** a baseline speedup or a release-budget verdict.
