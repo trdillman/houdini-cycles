@@ -127,9 +127,9 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
         ["--out-dir", str(out / "mtlx_adapters"), "--corpus-dir", str(args.materialx_corpus_dir),
          "--hython", hython, "--husk", husk, "--oiiotool", oiio, "--device", args.backend,
          "--timeout-seconds", "300"], "mtlx_adapters/adapter_causality_receipt.json", materialx_adapter_budget(head, args.backend))
-    add("mtlx_corpus", python, scripts / "materialx_corpus_runtime.py", base + ["--out-dir", str(out / "mtlx_corpus"),
+    add("mtlx_corpus", python, scripts / "materialx_shard_campaign.py", base + ["--out-dir", str(out / "mtlx_corpus"),
         "--corpus-dir", str(args.materialx_corpus_dir), "--hython", hython, "--husk", husk, "--oiiotool", oiio,
-        "--device", args.backend, "--timeout-seconds", str(corpus_budget["per_render_seconds"])],
+        "--device", args.backend, "--session", "hc-materialx-" + head[:12] + "-" + args.backend],
         "mtlx_corpus/materialx_corpus_runtime.json", corpus_budget["timeout_seconds"])
     entries[-1]["execution_budget"] = corpus_budget
     for name, script in (("light_filters", "light_filters_runtime.py"), ("lighting_semantics", "lighting_semantics_runtime.py"),

@@ -739,13 +739,24 @@ def materialx_execution_budget(head: str, backend: str) -> dict:
     # child per source document, with no shared custom-definition cache.
     document_count = len(native["documents"])
     author_seconds = 300 + document_count * (300 + cleanup_seconds)
-    timeout = (author_seconds + cleanup_seconds + render_count * (render_seconds + image_tool_seconds + 2 * cleanup_seconds)
-               + difference_count * (image_tool_seconds + cleanup_seconds) + 600)
+    # The real campaign prepares once, then dispatches bounded two-case shards
+    # under fresh shared leases. Include every nested supervisor/aggregate bound.
+    shard_count = (count + 1) // 2
+    child_budget = 600 + 2 * ((shading_count + 1) * (render_seconds + image_tool_seconds + 2 * cleanup_seconds)
+                              + shading_count * (image_tool_seconds + cleanup_seconds))
+    preparation_seconds = author_seconds + 1800
+    resume_seconds = shard_count * (child_budget + 180) + 600
+    aggregate_seconds = 3600
+    timeout = preparation_seconds + resume_seconds + aggregate_seconds + 3 * cleanup_seconds + 600
     return {"renderables": count, "documents": document_count, "native_shadings": shading_count, "render_invocations": render_count,
             "image_stat_invocations": render_count, "image_diff_invocations": difference_count,
             "per_render_seconds": render_seconds, "per_image_tool_seconds": image_tool_seconds,
             "authoring_seconds": author_seconds, "per_process_cleanup_seconds": cleanup_seconds,
-            "bookkeeping_seconds": 600, "timeout_seconds": timeout, "inventory_sha256": native["inventory_sha256"],
+            "bookkeeping_seconds": 600, "shards": shard_count, "cases_per_shard": 2,
+            "shard_child_seconds": child_budget, "maximum_shared_lease_seconds": 7000,
+            "campaign_preparation_seconds": preparation_seconds, "campaign_resume_seconds": resume_seconds,
+            "campaign_aggregate_seconds": aggregate_seconds,
+            "timeout_seconds": timeout, "inventory_sha256": native["inventory_sha256"],
             "asset_tree_sha256": official["tree_sha256"]}
 
 

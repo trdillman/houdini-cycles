@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Actual byte retention plus pinned classic-stream typed operand replay."""
 import hashlib
+import json
 from pathlib import Path
 import sys
 
@@ -25,7 +26,29 @@ def test_six_actual_helper_bytes_bind_git_code_with_windows_checkout_endings(tmp
     data = {"source_file_sha256": hashes, "author_source_sha256": hashes[source.DEPENDENCIES[0]],
             "contract_source_sha256": hashes[source.DEPENDENCIES[1]],
             "source_dependency_artifacts": source.retain_sources(original, output, hashes)}
+    child = {key: data[key] for key in ("source_file_sha256", "author_source_sha256", "contract_source_sha256")}
+    child.update(source_stable=True, status="pass", isolated_process=True, document="original.mtlx")
+    path = output / "authoring/documents/one/document_authoring.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(child))
+    data["authoring_processes"] = [{"document": "original.mtlx", "receipt": "/original/packet/authoring/documents/one/document_authoring.json",
+                                   "receipt_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}]
+    data["inventory"] = {"documents": [{"id": "original.mtlx"}]}
+    parent = dict(child, authoring_processes=data["authoring_processes"])
+    (output / "authoring/authoring.json").write_text(json.dumps(parent))
     assert not source.source_errors(data, output, blobs)
+    # A fresh SDK child with another helper cohort cannot qualify even if the
+    # changed child JSON and its receipt hash are consistently rewritten.
+    child["source_file_sha256"] = dict(hashes, **{source.DEPENDENCIES[2]: "a" * 64})
+    path.write_text(json.dumps(child))
+    data["authoring_processes"][0]["receipt_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    parent["authoring_processes"] = data["authoring_processes"]
+    (output / "authoring/authoring.json").write_text(json.dumps(parent))
+    assert source.source_errors(data, output, blobs)
+    child["source_file_sha256"] = hashes
+    path.write_text(json.dumps(child))
+    data["authoring_processes"][0]["receipt_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    (output / "authoring/authoring.json").write_text(json.dumps(parent))
     wrong = output / "source_dependencies" / source.DEPENDENCIES[0]
     wrong.write_bytes(b"# different native source\n")
     data["source_file_sha256"][source.DEPENDENCIES[0]] = hashlib.sha256(wrong.read_bytes()).hexdigest()

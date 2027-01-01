@@ -126,6 +126,11 @@ def test_command_plan_covers_every_applicable_gate_and_real_device_argument(tmp_
     assert controls[-4:] == ["--backend", "SVM", "--backend", "OSL"]
     connected = next(entry for entry in entries if entry["name"] == "houdini_connected_controls")["command"]
     assert connected[-5:] == ["--backend", "SVM", "--backend", "OSL", "--connected-inputs"]
+    campaign = next(entry for entry in entries if entry["name"] == "mtlx_corpus")
+    assert campaign["command"][1].endswith("materialx_shard_campaign.py")
+    assert "--timeout-seconds" not in campaign["command"]
+    assert campaign["command"][campaign["command"].index("--session") + 1] == "hc-materialx-" + HEAD[:12] + "-" + backend
+    assert campaign["timeout"] == campaign["execution_budget"]["timeout_seconds"]
     if platform == "windows":
         assert entries[-1]["name"] == "phase2_artist"
         classic = next(entry for entry in entries if entry["name"] == "classic_artist_sockets")["command"]
@@ -653,7 +658,10 @@ def test_corpus_execution_budget_counts_every_native_and_karma_process():
     assert budget["image_diff_invocations"] == 5
     assert budget["documents"] == 2  # Utility-only documents still get isolated SDK processes.
     assert budget["authoring_seconds"] == 300 + 2 * (300 + 10)
-    assert budget["timeout_seconds"] == 920 + 10 + 8 * (300 + 60 + 20) + 5 * (60 + 10) + 600
+    assert budget["shards"] == 1
+    assert budget["shard_child_seconds"] == 4960
+    assert budget["shard_child_seconds"] + 120 < budget["maximum_shared_lease_seconds"]
+    assert budget["timeout_seconds"] == (920 + 1800) + (1 * (4960 + 180) + 600) + 3600 + 30 + 600
 
 
 def test_newly_registered_native_tests_cannot_disappear_from_execution():

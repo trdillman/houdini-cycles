@@ -45,8 +45,31 @@ def source_errors(data, directory, expected_blobs):
             if (hashlib.sha256(raw).hexdigest() != hashes[relative] or record["sha256"] != hashes[relative] or
                     raw.replace(b"\r\n", b"\n") != expected_blobs[relative].replace(b"\r\n", b"\n")):
                 raise ValueError("retained actual native helper bytes differ from qualifying Git source: " + relative)
+        parent = json.loads((Path(directory) / "authoring/authoring.json").read_bytes())
+        def same_source(record):
+            return (record.get("source_stable") is True and record.get("source_file_sha256") == hashes and
+                    record.get("author_source_sha256") == hashes[DEPENDENCIES[0]] and
+                    record.get("contract_source_sha256") == hashes[DEPENDENCIES[1]])
+        processes = data["authoring_processes"]
+        if (not same_source(parent) or not processes or parent["authoring_processes"] != processes or
+                [item["document"] for item in processes] != [item["id"] for item in data["inventory"]["documents"]]):
+            raise ValueError("parent/fresh-document authoring helper snapshots differ")
+        root = Path(directory).resolve()
+        for process in processes:
+            recorded = process["receipt"].replace("\\", "/")
+            if "/authoring/" not in recorded:
+                raise ValueError("fresh-document source snapshot has no retained packet path")
+            path = root / "authoring" / recorded.split("/authoring/", 1)[1]
+            if not path.resolve().is_relative_to(root / "authoring"):
+                raise ValueError("fresh-document source snapshot escaped packet")
+            raw = path.read_bytes()
+            child = json.loads(raw)
+            if (hashlib.sha256(raw).hexdigest() != process["receipt_sha256"] or not same_source(child) or
+                    child.get("status") != "pass" or child.get("isolated_process") is not True or
+                    child.get("document") != process["document"]):
+                raise ValueError("fresh-document native helper source evidence differs")
         return []
-    except (OSError, KeyError, ValueError, TypeError) as error:
+    except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
         return ["MaterialX native helper source evidence is missing or foreign: " + str(error)]
 
 
