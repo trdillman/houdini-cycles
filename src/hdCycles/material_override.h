@@ -10,7 +10,7 @@
 #include <memory>
 #include <string>
 
-namespace CCL_NS { class Node; }
+namespace CCL_NS { struct Node; }
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
