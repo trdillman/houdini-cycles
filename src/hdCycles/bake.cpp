@@ -675,10 +675,18 @@ void RasterizeBake(const BakeMesh &mesh,
     if (area == 0.0f || !std::isfinite(area)) {
       continue;
     }
-    const int x0 = std::max(0, int(std::floor(std::min({p[0].x, p[1].x, p[2].x}))));
-    const int x1 = std::min(width - 1, int(std::ceil(std::max({p[0].x, p[1].x, p[2].x}))));
-    const int y0 = std::max(0, int(std::floor(std::min({p[0].y, p[1].y, p[2].y}))));
-    const int y1 = std::min(height - 1, int(std::ceil(std::max({p[0].y, p[1].y, p[2].y}))));
+    const float minX = std::min({p[0].x, p[1].x, p[2].x});
+    const float maxX = std::max({p[0].x, p[1].x, p[2].x});
+    const float minY = std::min({p[0].y, p[1].y, p[2].y});
+    const float maxY = std::max({p[0].y, p[1].y, p[2].y});
+    if (!std::isfinite(minX) || !std::isfinite(maxX) || !std::isfinite(minY) ||
+        !std::isfinite(maxY) || maxX < 0 || maxY < 0 || minX >= width || minY >= height) {
+      continue;
+    }
+    const int x0 = int(std::floor(std::max(0.0f, minX)));
+    const int x1 = int(std::ceil(std::min(float(width - 1), maxX)));
+    const int y0 = int(std::floor(std::max(0.0f, minY)));
+    const int y1 = int(std::ceil(std::min(float(height - 1), maxY)));
     /* Barycentric weights of corners 0 and 1 (Blender's bake convention) and their
      * derivatives in pixels. */
     const float dw0dx = (p[1].y - p[2].y) / area, dw0dy = (p[2].x - p[1].x) / area;
