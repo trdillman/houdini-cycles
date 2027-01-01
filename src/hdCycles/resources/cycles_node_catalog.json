@@ -37,14 +37,14 @@
   "build_identity": {
     "cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
     "renderer_extensions_sha256": "c3e7f6c0551bcda0b1439102cc3bf106271c0a12515c8e145a3b9c482311bcfa",
-    "source_tree_sha256": "7bea0b93aec5603182c8fee02282e1230f52a54e87b7484c37991232d930a72e"
+    "source_tree_sha256": "d3f203fcb6eca2e00b3efaaa3b070c284e13961b2ccf8568559f2fb9bd9e9c49"
   },
   "catalog_identity_schema": "cycles_houdini.node_catalog_identity.v2",
-  "catalog_sha256": "f74d58d9be460972c53191686112d1388d033ffb03020b3d5fe1bb1dcb060aec",
+  "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
   "cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
   "generation_audit": {
     "exporter_role": "generation_executable_not_final_binary",
-    "exporter_sha256": "c0679a4f6de9864e8c0abbaa2f1da7dabfb0e579cf717d33dca98bee98d09630"
+    "exporter_sha256": "003fd78ac52a73cbf5f8c98b92bf93232fb143033d87d66f8fb71c3a8e8b4b73"
   },
   "nodes": [
     {
@@ -161,7 +161,7 @@
       "runtime_type": "add_closure"
     },
     {
-      "authorability": "excluded",
+      "authorability": "exposed",
       "category": "shader",
       "display_label": "Ambient Occlusion",
       "id": "ambient_occlusion",
@@ -278,7 +278,7 @@
           "type": "float"
         }
       ],
-      "reason": "unsupported socket types: uint",
+      "reason": "",
       "runtime_type": "ambient_occlusion"
     },
     {
@@ -494,7 +494,7 @@
       "runtime_type": "background_shader"
     },
     {
-      "authorability": "excluded",
+      "authorability": "exposed",
       "category": "shader",
       "display_label": "Bevel",
       "id": "bevel",
@@ -563,7 +563,7 @@
           "type": "normal"
         }
       ],
-      "reason": "unsupported socket types: uint",
+      "reason": "",
       "runtime_type": "bevel"
     },
     {
@@ -5068,7 +5068,7 @@
       "runtime_type": "environment_texture"
     },
     {
-      "authorability": "excluded",
+      "authorability": "exposed",
       "category": "shader",
       "display_label": "Float Curve",
       "id": "float_curve",
@@ -5081,7 +5081,7 @@
           "label": "Curve",
           "linkable": false,
           "name": "curve",
-          "type": "array_float"
+          "type": "float_array"
         },
         {
           "default": 0,
@@ -5152,7 +5152,7 @@
           "type": "float"
         }
       ],
-      "reason": "unsupported socket types: array_float",
+      "reason": "",
       "runtime_type": "float_curve"
     },
     {
@@ -7268,7 +7268,7 @@
       "runtime_type": "ies_light"
     },
     {
-      "authorability": "excluded",
+      "authorability": "exposed",
       "category": "shader",
       "display_label": "Image Texture",
       "id": "image_texture",
@@ -7642,7 +7642,7 @@
           "label": "Tiles",
           "linkable": false,
           "name": "tiles",
-          "type": "array_int"
+          "type": "int_array"
         },
         {
           "default": false,
@@ -7726,7 +7726,7 @@
           "type": "float"
         }
       ],
-      "reason": "unsupported socket types: array_int",
+      "reason": "",
       "runtime_type": "image_texture"
     },
     {
@@ -10213,6 +10213,651 @@
       ],
       "reason": "",
       "runtime_type": "mix_vector_non_uniform"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
+      "display_label": "Mx Flake",
+      "id": "mx_flake",
+      "inputs": [
+        {
+          "default": 0.00999999978,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Size",
+          "linkable": true,
+          "name": "size",
+          "type": "float"
+        },
+        {
+          "default": 0.100000001,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Roughness",
+          "linkable": true,
+          "name": "roughness",
+          "type": "float"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coverage",
+          "linkable": true,
+          "name": "coverage",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TEXTURE_GENERATED"
+          ],
+          "label": "Position",
+          "linkable": true,
+          "name": "position",
+          "type": "point"
+        },
+        {
+          "default": [
+            0,
+            0,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_NORMAL"
+          ],
+          "label": "Normal",
+          "linkable": true,
+          "name": "normal",
+          "type": "normal"
+        },
+        {
+          "default": [
+            1,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TANGENT"
+          ],
+          "label": "Tangent",
+          "linkable": true,
+          "name": "tangent",
+          "type": "vector"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Bitangent",
+          "linkable": true,
+          "name": "bitangent",
+          "type": "vector"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "ID",
+          "linkable": true,
+          "name": "id",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rand",
+          "linkable": true,
+          "name": "rand",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Presence",
+          "linkable": true,
+          "name": "presence",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Flake Normal",
+          "linkable": true,
+          "name": "flake_normal",
+          "type": "normal"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "mx_flake"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
+      "display_label": "Mx Hextile",
+      "id": "mx_hextile",
+      "inputs": [
+        {
+          "default": "materialx",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "karma",
+              "value": 1
+            },
+            {
+              "name": "materialx",
+              "value": 0
+            }
+          ],
+          "flags": [],
+          "label": "Mode",
+          "linkable": false,
+          "name": "mode",
+          "type": "enum"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TEXTURE_UV"
+          ],
+          "label": "Vector",
+          "linkable": true,
+          "name": "vector",
+          "type": "point"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rotation",
+          "linkable": true,
+          "name": "rotation",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            360,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rotation Range",
+          "linkable": true,
+          "name": "rotation_range",
+          "type": "vector"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rand Rotation",
+          "linkable": true,
+          "name": "rand_rotation",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Scale",
+          "linkable": true,
+          "name": "scale",
+          "type": "float"
+        },
+        {
+          "default": [
+            0.5,
+            2,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Scale Range",
+          "linkable": true,
+          "name": "scale_range",
+          "type": "vector"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rand Scale",
+          "linkable": true,
+          "name": "rand_scale",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Offset",
+          "linkable": true,
+          "name": "offset",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            1,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Offset Range",
+          "linkable": true,
+          "name": "offset_range",
+          "type": "vector"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Seed",
+          "linkable": true,
+          "name": "seed",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Direction Angle",
+          "linkable": true,
+          "name": "direction_angle",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Luminance",
+          "linkable": true,
+          "name": "luminance",
+          "type": "vector"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Falloff",
+          "linkable": true,
+          "name": "falloff",
+          "type": "float"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Falloff Contrast",
+          "linkable": true,
+          "name": "falloff_contrast",
+          "type": "float"
+        },
+        {
+          "default": 7,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Exponent",
+          "linkable": true,
+          "name": "exponent",
+          "type": "float"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coord1",
+          "linkable": true,
+          "name": "coord1",
+          "type": "point"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coord2",
+          "linkable": true,
+          "name": "coord2",
+          "type": "point"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coord3",
+          "linkable": true,
+          "name": "coord3",
+          "type": "point"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Weights",
+          "linkable": true,
+          "name": "weights",
+          "type": "vector"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rotations",
+          "linkable": true,
+          "name": "rotations",
+          "type": "vector"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Blend",
+          "linkable": true,
+          "name": "blend",
+          "type": "vector"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Hex Weights",
+          "linkable": true,
+          "name": "hex_weights",
+          "type": "vector"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "mx_hextile"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
+      "display_label": "Mx Noise",
+      "id": "mx_noise",
+      "inputs": [
+        {
+          "default": "perlin",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "cell",
+              "value": 2
+            },
+            {
+              "name": "fractal",
+              "value": 1
+            },
+            {
+              "name": "perlin",
+              "value": 0
+            },
+            {
+              "name": "worley",
+              "value": 3
+            }
+          ],
+          "flags": [],
+          "label": "Type",
+          "linkable": false,
+          "name": "noise_type",
+          "type": "enum"
+        },
+        {
+          "default": "3D",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "2D",
+              "value": 2
+            },
+            {
+              "name": "3D",
+              "value": 3
+            }
+          ],
+          "flags": [],
+          "label": "Dimensions",
+          "linkable": false,
+          "name": "dimensions",
+          "type": "enum"
+        },
+        {
+          "default": "distance",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "distance",
+              "value": 0
+            },
+            {
+              "name": "solid",
+              "value": 1
+            }
+          ],
+          "flags": [],
+          "label": "Style",
+          "linkable": false,
+          "name": "style",
+          "type": "enum"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TEXTURE_GENERATED"
+          ],
+          "label": "Position",
+          "linkable": true,
+          "name": "position",
+          "type": "point"
+        },
+        {
+          "default": 3,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Octaves",
+          "linkable": true,
+          "name": "octaves",
+          "type": "float"
+        },
+        {
+          "default": 2,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Lacunarity",
+          "linkable": true,
+          "name": "lacunarity",
+          "type": "float"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Diminish",
+          "linkable": true,
+          "name": "diminish",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Jitter",
+          "linkable": true,
+          "name": "jitter",
+          "type": "float"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Value",
+          "linkable": true,
+          "name": "value",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Vector",
+          "linkable": true,
+          "name": "vector",
+          "type": "vector"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "mx_noise"
     },
     {
       "authorability": "exposed",
@@ -13348,7 +13993,7 @@
       "runtime_type": "ray_portal_bsdf"
     },
     {
-      "authorability": "excluded",
+      "authorability": "exposed",
       "category": "shader",
       "display_label": "Raycast",
       "id": "raycast",
@@ -13482,7 +14127,7 @@
           "type": "normal"
         }
       ],
-      "reason": "unsupported socket types: uint",
+      "reason": "",
       "runtime_type": "raycast"
     },
     {
@@ -13599,7 +14244,7 @@
       "runtime_type": "refraction_bsdf"
     },
     {
-      "authorability": "excluded",
+      "authorability": "exposed",
       "category": "shader",
       "display_label": "Rgb Curves",
       "id": "rgb_curves",
@@ -13612,7 +14257,7 @@
           "label": "Curves",
           "linkable": false,
           "name": "curves",
-          "type": "array_color"
+          "type": "color_array"
         },
         {
           "default": 0,
@@ -13687,11 +14332,11 @@
           "type": "color"
         }
       ],
-      "reason": "unsupported socket types: array_color",
+      "reason": "",
       "runtime_type": "rgb_curves"
     },
     {
-      "authorability": "excluded",
+      "authorability": "exposed",
       "category": "shader",
       "display_label": "Rgb Ramp",
       "id": "rgb_ramp",
@@ -13704,7 +14349,7 @@
           "label": "Ramp",
           "linkable": false,
           "name": "ramp",
-          "type": "array_color"
+          "type": "color_array"
         },
         {
           "default": [],
@@ -13714,7 +14359,7 @@
           "label": "Ramp Alpha",
           "linkable": false,
           "name": "ramp_alpha",
-          "type": "array_float"
+          "type": "float_array"
         },
         {
           "default": true,
@@ -13765,7 +14410,7 @@
           "type": "float"
         }
       ],
-      "reason": "unsupported socket types: array_color, array_float",
+      "reason": "",
       "runtime_type": "rgb_ramp"
     },
     {
@@ -15397,7 +16042,7 @@
       "runtime_type": "value"
     },
     {
-      "authorability": "excluded",
+      "authorability": "exposed",
       "category": "shader",
       "display_label": "Vector Curves",
       "id": "vector_curves",
@@ -15410,7 +16055,7 @@
           "label": "Curves",
           "linkable": false,
           "name": "curves",
-          "type": "array_vector"
+          "type": "vector_array"
         },
         {
           "default": 0,
@@ -15485,7 +16130,7 @@
           "type": "vector"
         }
       ],
-      "reason": "unsupported socket types: array_vector",
+      "reason": "",
       "runtime_type": "vector_curves"
     },
     {
@@ -17650,8 +18295,8 @@
       "WITH_CYCLES_USD=ON"
     ],
     "exporter_cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
-    "raw_catalog_sha256": "b56deebb49269db8e06d002b5c97b5c3c22a654a4036b1288b80a4cee547bb0e",
-    "source_tree_sha256": "7bea0b93aec5603182c8fee02282e1230f52a54e87b7484c37991232d930a72e"
+    "raw_catalog_sha256": "1c4ab7b2547c7f8caa2121fea6c8b87c8692501478cb2223ce1dba34bb92bffb",
+    "source_tree_sha256": "d3f203fcb6eca2e00b3efaaa3b070c284e13961b2ccf8568559f2fb9bd9e9c49"
   },
   "schema": "cycles_houdini.node_catalog.v1"
 }

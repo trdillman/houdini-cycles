@@ -1,6 +1,6 @@
 {
   "schema": "cycles_houdini.node_ui_annotations.v1",
-  "catalog_sha256": "f74d58d9be460972c53191686112d1388d033ffb03020b3d5fe1bb1dcb060aec",
+  "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
   "sockets": {
     "environment_texture.filename": {
       "widget": "asset"
