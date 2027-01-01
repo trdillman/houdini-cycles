@@ -24,12 +24,24 @@ def example():
     run = {"nodes": [{"material": "/M", "node": "/M/original", "identifier": "ND_original",
         "phase": "translation", "evaluation": "eval", "representation": "native", "native_reachable": "1"}],
         "edges": [], "terminals": [{"material": "/M", "terminal": "surface", "node": "/M/original", "output": "out", "phase": "translation"}]}
+    origin = str(Path(__file__).resolve())
+    native["expected_nodes"][0]["expected_definition"] = {
+        "name": "ND_original", "source_uri": origin,
+        "semantic_sha256": "a" * 64, "document_sha256": "b" * 64}
+    run["nodes"][0].update(
+        resolved_identifier="ND_original", identity_schema="element_v1",
+        definition_uri_hex=origin.encode().hex(), definition_sha256="a" * 64,
+        definition_document_sha256="b" * 64, implementation_kind="native_builtin",
+        implementation="none", implementation_uri_hex="none",
+        implementation_sha256="none", implementation_document_sha256="none")
     return run, native
 
 
 def checker():
-    namespace = {}
-    function(ROOT / "tests/e2e_husk/materialx_corpus_runtime.py", "verify_translation", namespace)
+    namespace = {"Path": Path}
+    corpus = ROOT / "tests/e2e_husk/materialx_corpus_runtime.py"
+    for name in ("source_identity_matches", "node_source_verified", "verify_translation"):
+        function(corpus, name, namespace)
     return function(ROOT / "tests/e2e_husk/materialx_adapter_causality_runtime.py", "translated_original_graph", namespace)
 
 
@@ -59,4 +71,16 @@ def test_original_authored_node_cannot_be_replaced_by_an_adapter_only_graph():
 def test_original_selected_output_verification_cannot_be_omitted():
     run, native = example()
     native["source_contract"]["selections_verified"] = False
+    assert not checker()(run, native)
+
+
+def test_same_named_original_from_a_foreign_definition_is_rejected():
+    run, native = example()
+    run["nodes"][0]["definition_document_sha256"] = "c" * 64
+    assert not checker()(run, native)
+
+
+def test_native_builtin_cannot_claim_a_required_custom_implementation():
+    run, native = example()
+    native["expected_nodes"][0]["custom_implementations"] = [{"name": "NG_original"}]
     assert not checker()(run, native)
