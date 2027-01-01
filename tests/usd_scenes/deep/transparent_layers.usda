@@ -71,6 +71,8 @@ def Scope "Render" {
         rel camera = </World/Camera>
         int2 resolution = (64, 64)
         custom int cycles:samples = 64
+        custom bool cycles:use_denoising = false
+        custom bool cycles:use_adaptive_sampling = false
         rel products = [</Render/Beauty>, </Render/Deep>]
     }
     def RenderVar "Color" {

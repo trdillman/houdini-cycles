@@ -201,7 +201,7 @@ def main() -> int:
     finally:
         if ("renderer_sha256" in receipt and (not args.renderer_library.is_file() or
                 sha256(args.renderer_library) != receipt["renderer_sha256"])) or (
-                "catalog_sha256" in receipt and sha256(args.catalog) != receipt["catalog_sha256"]):
+                "catalog_sha256" in receipt and (not args.catalog.is_file() or sha256(args.catalog) != receipt["catalog_sha256"])):
             receipt.update(status="fail", error="renderer library or native catalog changed during qualification")
             exit_code = 1
         (out / "native_shader_parity.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")

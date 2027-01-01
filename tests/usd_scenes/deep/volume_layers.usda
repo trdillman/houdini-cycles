@@ -1,14 +1,65 @@
 #usda 1.0
 (
     defaultPrim = "World"
-    subLayers = [@../alpha_volumes/ia_alpha_vol_native_cycles_emission.usda@]
+    metersPerUnit = 1
+    upAxis = "Y"
     renderSettingsPrimPath = "/Render/Settings"
 )
+def Xform "World" {
+    def Camera "Camera" {
+        float focalLength = 35
+        float horizontalAperture = 24
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Material "FogMaterial" {
+        token outputs:cycles:volume.connect = </World/FogMaterial/Volume.outputs:volume>
+        def Shader "Volume" {
+            uniform token info:id = "cycles:principled_volume"
+            color3f inputs:color = (0.4, 0.6, 0.9)
+            float inputs:density = 0.5
+            string inputs:density_attribute = "density"
+            float inputs:emission_strength = 1
+            color3f inputs:emission_color = (0.15, 0.3, 0.8)
+            token outputs:volume
+        }
+    }
+    def Volume "Fog" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        float3[] extent = [(-1.15, -0.82, -0.72), (1.15, 0.82, 0.72)]
+        rel field:density = </World/Fog/density>
+        rel material:binding = </World/FogMaterial>
+        def OpenVDBAsset "density" {
+            int fieldIndex = 0
+            token fieldName = "density"
+            asset filePath = @../alpha_volumes/ia_alpha_vol_017_variable_density.vdb@
+        }
+    }
+    def Material "BackdropMaterial" {
+        token outputs:cycles:surface.connect = </World/BackdropMaterial/Emission.outputs:emission>
+        def Shader "Emission" {
+            uniform token info:id = "cycles:emission"
+            color3f inputs:color = (0.5, 0.2, 0.1)
+            float inputs:strength = 1
+            token outputs:emission
+        }
+    }
+    def Mesh "Backdrop" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-8,-8,-2), (8,-8,-2), (8,8,-2), (-8,8,-2)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/BackdropMaterial>
+    }
+}
 def Scope "Render" {
     def RenderSettings "Settings" {
         rel camera = </World/Camera>
         int2 resolution = (64, 64)
         custom int cycles:samples = 64
+        custom bool cycles:use_denoising = false
+        custom bool cycles:use_adaptive_sampling = false
         rel products = [</Render/Beauty>, </Render/Deep>]
     }
     def RenderVar "Color" {

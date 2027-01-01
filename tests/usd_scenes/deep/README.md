@@ -25,3 +25,15 @@ The matching flat beauty must have identical full/data windows and pixel aspect.
 
 Parsing these scenes or passing the host writer tests does not qualify their
 renderer execution. Qualification requires the actual output files from `husk`.
+
+The serial adapter for the final qualification runner is:
+
+```text
+python tests/e2e_husk/gate_deep.py --package-dir PACKAGE_JSON_DIRECTORY --out-dir RECEIPT_DIRECTORY --husk HUSK_EXE --verifier DEEP_EXR_VERIFY_EXE
+```
+
+It writes `gate_deep.json` with four mandatory checks across three real renders.
+CPU SVM is the default. An authorized GPU worker can explicitly add `--device OPTIX`;
+the receipt distinguishes the selected device. `--renderer-library DLL` additionally
+binds the receipt to the supplied renderer file hash. No host-test files substitute
+for the actual `husk` outputs.
