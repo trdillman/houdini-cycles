@@ -472,8 +472,12 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
                 scene->params.bvh_layout == BVH_LAYOUT_EMBREE;
 #endif
     std::string peelingError;
+    bool softwareBvh2 = false;
+#if defined(CCL_GSPLAT_PEEL_BVH2_VERSION) && CCL_GSPLAT_PEEL_BVH2_VERSION >= 1
+    softwareBvh2 = true;
+#endif
     if (peeling && !hdcycles::ValidateGsplatPeelingDevice(
-                       session->device->info, cpuEmbree, peelingError)) {
+                       session->device->info, cpuEmbree, peelingError, softwareBvh2)) {
       session->progress.set_error(peelingError);
       scene->mutex.unlock();
       return false;

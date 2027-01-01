@@ -40,5 +40,18 @@ int main()
   device.type = ccl::DEVICE_MULTI;
   device.multi_devices.clear();
   if (hdcycles::ValidateGsplatPeelingDevice(device, true, error)) return 5;
+  device.type = ccl::DEVICE_CUDA;
+  if (!hdcycles::ValidateGsplatPeelingDevice(device, false, error, true)) return 9;
+  device.type = ccl::DEVICE_HIP;
+  device.use_hardware_raytracing = false;
+  if (!hdcycles::ValidateGsplatPeelingDevice(device, false, error, true)) return 10;
+  device.use_hardware_raytracing = true;
+  if (hdcycles::ValidateGsplatPeelingDevice(device, false, error, true)) return 11;
+  device.type = ccl::DEVICE_CPU;
+  if (!hdcycles::ValidateGsplatPeelingDevice(device, false, error, true)) return 12;
+  for (const auto type : {ccl::DEVICE_METAL, ccl::DEVICE_ONEAPI}) {
+    device.type = type;
+    if (hdcycles::ValidateGsplatPeelingDevice(device, false, error, true)) return 13;
+  }
   std::cout << "active device traversal policy passed\n";
 }
