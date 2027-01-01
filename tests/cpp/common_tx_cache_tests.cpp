@@ -98,8 +98,9 @@ int main()
     Expect(udim_res.tool_used.empty(), "UDIM pattern does not invoke maketx/imaketx");
   }
 
-  // Houdini .rat pass-through (case-insensitive)
-  for (const char *rat_name : {"env.rat", "HDR_SKY.RAT"}) {
+  // Renderer-specific loaders must see these formats, never generic maketx.
+  // This tests routing only: RAT decode/Ptex sampling need native image tests.
+  for (const char *rat_name : {"env.rat", "HDR_SKY.RAT", "faces.ptx", "FACES.PTEX"}) {
     const fs::path rat_path = tmp_root / rat_name;
     WriteBytes(rat_path, "rat-placeholder");
     const auto rat_res = cycles_houdini::EnsureTxCached(rat_path, "sRGB", true);

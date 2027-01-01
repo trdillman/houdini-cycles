@@ -211,7 +211,9 @@ TxCacheResult EnsureTxCached(const std::filesystem::path &source_path,
 
   std::error_code ec;
   const std::string ext = ToLowerAscii(source_path.extension().string());
-  if (ext == ".rat") {
+  // RAT is decoded by Houdini IMG before the renderer creates image handles.
+  // Ptex contains per-face topology and cannot be flattened by maketx.
+  if (ext == ".rat" || ext == ".ptx" || ext == ".ptex") {
     return result;
   }
   if (ext == ".tx") {
