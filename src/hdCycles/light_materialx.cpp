@@ -31,9 +31,13 @@
 #include <MaterialXCore/Document.h>
 #include <MaterialXCore/Unit.h>
 #include <MaterialXFormat/XmlIo.h>
+#ifdef WITH_OCIO
+#  include <OpenColorIO/OpenColorIO.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <fstream>
@@ -1598,7 +1602,49 @@ class Translator {
         v.rows.push_back(WithAlpha(Const(m[i][0], m[i][1], m[i][2]), Const(m[i][3])));
       }
     }
+    if ((type == "color3" || type == "color4") && !element->getActiveColorSpace().empty()) {
+      ConvertColorLiteral(v, element->getActiveColorSpace(), element->getNamePath());
+    }
     return v;
+  }
+
+  void ConvertColorLiteral(Val &value, const std::string &space, const std::string &path)
+  {
+    const ustring mapped(CyclesColorSpace(space));
+    if (mapped == u_colorspace_data || mapped == u_colorspace_scene_linear) return;
+#ifdef WITH_OCIO
+    namespace OCIO = OCIO_NAMESPACE;
+    try {
+      const auto config = OCIO::GetCurrentConfig();
+      if (!config || !config->getColorSpace(OCIO::ROLE_SCENE_LINEAR))
+        Reject("color literal " + path + " requires an OCIO scene_linear working space");
+      // Prefer an actual authored profile or alias in the active configuration.
+      // This preserves custom transforms and the current working primaries.
+      const std::string source = config->getColorSpace(space.c_str()) ? space :
+          config->getColorSpace(mapped.c_str()) ? mapped.string() : std::string();
+      if (!source.empty()) {
+        float rgb[] = {value.c.x, value.c.y, value.c.z};
+        config->getProcessor(source.c_str(), OCIO::ROLE_SCENE_LINEAR)
+            ->getDefaultCPUProcessor()->applyRGB(rgb);
+        value.c.x = rgb[0]; value.c.y = rgb[1]; value.c.z = rgb[2];
+      }
+      else if (mapped == u_colorspace_srgb || mapped == u_colorspace_rec709) {
+        // Cycles' standard spaces also support configurations lacking the
+        // MaterialX aliases, using the same working-context conversion as images.
+        const float alpha = value.c.w;
+        ColorSpaceManager::to_scene_linear(mapped, &value.c.x, 1, 1, 4, true, false, true);
+        value.c.w = alpha;
+      }
+      else Reject("unknown color space " + space + " on literal " + path);
+      if (!std::isfinite(value.c.x) || !std::isfinite(value.c.y) || !std::isfinite(value.c.z))
+        Reject("non-finite OCIO result for color literal " + path);
+    }
+    catch (const OCIO::Exception &error) {
+      Reject("OCIO color literal " + path + ": " + error.what());
+    }
+#else
+    Reject("color literal " + path + " requires an OpenColorIO-enabled build");
+#endif
   }
 
   /* Value of a node input: its connection or value, or the default of the node definition. */

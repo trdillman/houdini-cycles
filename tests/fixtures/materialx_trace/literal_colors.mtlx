@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<materialx version="1.39">
+  <nodedef name="ND_hdcycles_literal_color3_default" node="hdcycles_literal_color3_default">
+    <input name="value" type="color3" value="0.2, 0.5, 0.8" colorspace="gamma22" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodegraph name="NG_hdcycles_literal_color3_default" nodedef="ND_hdcycles_literal_color3_default">
+    <constant name="value" type="color3">
+      <input name="value" type="color3" interfacename="value" />
+    </constant>
+    <output name="out" type="color3" nodename="value" />
+  </nodegraph>
+  <nodedef name="ND_hdcycles_literal_color4_default" node="hdcycles_literal_color4_default">
+    <input name="value" type="color4" value="0.2, 0.5, 0.8, 0.37" colorspace="gamma22" />
+    <output name="out" type="color4" />
+  </nodedef>
+  <nodegraph name="NG_hdcycles_literal_color4_default" nodedef="ND_hdcycles_literal_color4_default">
+    <constant name="value" type="color4">
+      <input name="value" type="color4" interfacename="value" />
+    </constant>
+    <output name="out" type="color4" nodename="value" />
+  </nodegraph>
+</materialx>

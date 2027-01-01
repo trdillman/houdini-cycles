@@ -1580,7 +1580,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     if (houdiniShader || (!cyclesNetwork && materialXNetwork && IsMaterialXNetwork(materialXNetwork))) {
       _nodes.clear();
       try {
-        const auto linearNetwork = SceneLinearColors(houdiniShader ? houdiniNetwork : materialXNetwork, id);
+        const auto linearNetwork = houdiniShader ? SceneLinearColors(houdiniNetwork, id) : materialXNetwork;
         auto graph = houdiniShader ? BuildHoudiniShaderGraph(id, linearNetwork, materialPrim.dataSource) :
             BuildMaterialXShaderGraph(id, linearNetwork, materialPrim.dataSource);
         if (!graph) throw std::runtime_error("MaterialX graph translation produced no terminal");
