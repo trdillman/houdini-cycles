@@ -52,6 +52,16 @@ endif()
 if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
   set(_native_image_libraries cycles_scene cycles_util cycles_bridge)
   cycles_external_libraries_append(_native_image_libraries)
+  add_executable(checkpoint_film_layout_tests checkpoint_film_layout_tests.cpp)
+  target_include_directories(checkpoint_film_layout_tests PRIVATE
+    "${PROJECT_SOURCE_DIR}/src/hdCycles" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
+  target_compile_features(checkpoint_film_layout_tests PRIVATE cxx_std_20)
+  target_compile_definitions(checkpoint_film_layout_tests PRIVATE
+    "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+  target_link_libraries(checkpoint_film_layout_tests PRIVATE cycles_session cycles_common ${_native_image_libraries})
+  add_test(NAME checkpoint_film_layout_tests COMMAND checkpoint_film_layout_tests
+    "${CMAKE_CURRENT_BINARY_DIR}/checkpoint_native_names.bin")
+
   if(TARGET cycles_hydra)
     add_executable(deep_writer_tests deep_writer_tests.cpp)
     target_include_directories(deep_writer_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
