@@ -3,6 +3,8 @@
 
 #include "scene/pointcloud.h"
 #include "scene/scene.h"
+#include "util/color.h"
+#include "util/colorspace.h"
 #include "util/types_quaternion.h"
 #include "util/types_spherical_harmonics.h"
 #include <pxr/base/gf/quatf.h>
@@ -16,6 +18,19 @@
 #include <limits>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+// Display-color conversion follows hcycles-cycles 931f3982b15b (Apache-2.0).
+static bool DisplayColorToCoefficient(const GfVec3f &color, GfVec3f &coefficient,
+                                      const Transform &sceneToRec709, bool sceneIsRec709)
+{
+  for (int c = 0; c < 3; ++c) if (!std::isfinite(color[c])) return false;
+  float3 linear = make_float3(color[0], color[1], color[2]);
+  if (!sceneIsRec709) linear = transform_direction(&sceneToRec709, linear);
+  const float3 dc = (color_linear_to_srgb_v3(linear) - make_float3(0.5f)) / 0.28209479177387814f;
+  if (!std::isfinite(dc.x) || !std::isfinite(dc.y) || !std::isfinite(dc.z)) return false;
+  coefficient = GfVec3f(dc.x, dc.y, dc.z);
+  return true;
+}
 
 bool PopulateGaussianSplats(PointCloud *cloud, const SdfPath &id, const GaussianSplatData &data)
 {
@@ -43,15 +58,11 @@ bool PopulateGaussianSplats(PointCloud *cloud, const SdfPath &id, const Gaussian
     const auto &colors = data.displayColor.UncheckedGet<VtVec3fArray>();
     if (colors.size() != n && colors.size() != 1) return fail();
     fallback.resize(n);
-    for (size_t i = 0; i < n; ++i) {
-      const auto &color = colors[colors.size() == 1 ? 0 : i];
-      for (int c = 0; c < 3; ++c) {
-        const float linear = color[c];
-        if (!std::isfinite(linear) || linear < 0) return fail();
-        const float srgb = linear <= 0.0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f/2.4f) - 0.055f;
-        fallback[i][c] = (srgb - 0.5f) / 0.28209479177387814f;
-      }
-    }
+    const bool sceneIsRec709 = std::string(ColorSpaceManager::get_scene_linear_interop_id()) == "lin_rec709_scene";
+    const Transform sceneToRec709 = ColorSpaceManager::get_xyz_to_rec709() *
+                                    transform_inverse(ColorSpaceManager::get_xyz_to_scene_linear_rgb());
+    for (size_t i = 0; i < n; ++i)
+      if (!DisplayColorToCoefficient(colors[colors.size() == 1 ? 0 : i], fallback[i], sceneToRec709, sceneIsRec709)) return fail();
   }
   const auto &coeff = hasCoefficients ? data.coefficients.UncheckedGet<VtVec3fArray>() : fallback;
   if (n > size_t(std::numeric_limits<int>::max()) || scales.size() != n || quats.size() != n ||
@@ -153,12 +164,11 @@ bool PopulateGaussianSplatMotion(PointCloud *cloud, HdSceneDelegate *delegate, c
       const auto &colors = values[t][5].UncheckedGet<VtVec3fArray>();
       if (colors.size() != 1 && colors.size() != n) return false;
       VtVec3fArray coeff(n);
-      for (size_t i = 0; i < n; ++i) for (int c = 0; c < 3; ++c) {
-        const float linear = colors[colors.size() == 1 ? 0 : i][c];
-        if (!std::isfinite(linear) || linear < 0) return false;
-        const float srgb = linear <= 0.0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f/2.4f) - 0.055f;
-        coeff[i][c] = (srgb - 0.5f) / 0.28209479177387814f;
-      }
+      const bool sceneIsRec709 = std::string(ColorSpaceManager::get_scene_linear_interop_id()) == "lin_rec709_scene";
+      const Transform sceneToRec709 = ColorSpaceManager::get_xyz_to_rec709() *
+                                      transform_inverse(ColorSpaceManager::get_xyz_to_scene_linear_rgb());
+      for (size_t i = 0; i < n; ++i)
+        if (!DisplayColorToCoefficient(colors[colors.size() == 1 ? 0 : i], coeff[i], sceneToRec709, sceneIsRec709)) return false;
       values[t][4] = VtValue(coeff);
     }
     if (!values[t][0].IsHolding<VtVec3fArray>() || !values[t][1].IsHolding<VtVec3fArray>() ||

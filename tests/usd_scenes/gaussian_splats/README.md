@@ -10,8 +10,9 @@ coefficients per point in 3DGS order, DC first. Scales and opacity are linear.
 Invalid input renders no splats and emits a warning. `motion_splats.usda` also authors time-sampled positions, scales, rotations,
 opacity and degree-zero radiance, plus a separate constant `displayColor` fallback.
 The translator fills Cycles motion steps for those attributes when motion blur is
-active. Display colors are interpreted as linear Rec.709 and converted to the
-backend's sRGB-encoded 3DGS DC coefficients. Animated higher-order coefficients
+active. Display colors are converted from the active scene-linear space to linear Rec.709,
+then encoded as the backend's sRGB 3DGS DC coefficients; negative Rec.709
+components are clipped by the Cycles color conversion. Animated higher-order coefficients
 are rejected because the current Cycles kernel only evaluates their center sample.
 Native USD particle-field schema import and renderer-specific relighting or depth
 peeling are not implemented. Fixture parsing and object compilation do not prove
