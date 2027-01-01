@@ -98,6 +98,7 @@ add_test(NAME viewport_resolution_tests COMMAND viewport_resolution_tests)
 add_executable(viewport_wireframe_tests viewport_wireframe_tests.cpp)
 target_include_directories(viewport_wireframe_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
 add_test(NAME viewport_wireframe_tests COMMAND viewport_wireframe_tests)
+include(NativeQualificationRegistry)
 
 # SDK/engine tests use real files and native libraries. They are absent from the
 # host-only preset and remain ordinary failing CTests when enabled.
@@ -222,7 +223,8 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_link_libraries(export_cycles_node_catalog PRIVATE cycles_hydra)
     target_compile_features(export_cycles_node_catalog PRIVATE cxx_std_20)
 
-    foreach(_kernel_test glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests hair_kernel_tests)
+    foreach(_kernel_test glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests
+        hair_kernel_tests principled_transmission_kernel_tests)
       add_executable(${_kernel_test} ${_kernel_test}.cpp)
       target_include_directories(${_kernel_test} PRIVATE
         "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/third_party/atomic")
@@ -238,11 +240,16 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_sources(hair_kernel_tests PRIVATE
       "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src/kernel/device/cpu/globals.cpp")
     target_link_libraries(hair_kernel_tests PRIVATE cycles_util)
+    target_sources(principled_transmission_kernel_tests PRIVATE
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src/kernel/device/cpu/globals.cpp")
+    target_include_directories(principled_transmission_kernel_tests PRIVATE ${OSL_INCLUDE_DIR})
+    target_link_libraries(principled_transmission_kernel_tests PRIVATE cycles_util)
 
     list(APPEND _native_image_tests dielectric_setting_tests deep_products_tests constant_primvar_tests mesh_face_values_tests
       deep_writer_tests deep_exr_verify houdini_rat_image_tests
       shader_expansion_tests houdini_shader_builder_tests gsplat_peeling_policy_tests denoiser_setting_tests
-      glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests hair_kernel_tests)
+      glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests
+      hair_kernel_tests principled_transmission_kernel_tests)
   endif()
   if(WITH_CYCLES_PTEX)
     add_executable(texture_runtime_fixtures texture_runtime_fixtures.cpp)
