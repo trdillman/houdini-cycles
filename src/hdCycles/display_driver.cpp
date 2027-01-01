@@ -1045,6 +1045,66 @@ void HdCyclesDisplayDriver::draw(const Params &params)
     wire_revision_ = wireframe->revision;
   }
   hud_visible_ = displayReady && drawHud && composite_hud(texture->GetTextureId(), hudState, hudLines, hudPercent);
+  if (!isBeauty && finished && std::getenv("HDCYCLES_IPR_VERIFY_RAW_AOV")) {
+    // Qualification-only native readback AFTER HUD drawing; ordinary IPR
+    // never pays this synchronization or extra allocation.
+    const auto sourceValue = [&](const size_t component) {
+      if (isFloat16) {
+        CCL_NS::half value;
+        std::memcpy(&value, selectedAovPixels.data() + component * sizeof(value), sizeof(value));
+        return CCL_NS::half_to_float(value);
+      }
+      float value;
+      std::memcpy(&value, selectedAovPixels.data() + component * sizeof(value), sizeof(value));
+      return value;
+    };
+    bool gpuUnchanged = false;
+    if (rawTexture) {
+      GLint packBuffer, boundTexture;
+      glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &packBuffer);
+      glGetIntegerv(GL_TEXTURE_BINDING_2D, &boundTexture);
+      const GLenum packing[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_PIXELS,
+                                GL_PACK_SKIP_ROWS, GL_PACK_SWAP_BYTES};
+      GLint previousPacking[5];
+      for (size_t index = 0; index < 5; ++index) {
+        glGetIntegerv(packing[index], &previousPacking[index]);
+        glPixelStorei(packing[index], index == 0 ? 1 : 0);
+      }
+      glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+      glBindTexture(GL_TEXTURE_2D, rawTexture->GetTextureId());
+      std::vector<float> nativePixels(size_t(pbo_size_.x) * size_t(pbo_size_.y) * sourceComponents);
+      const GLenum sourceFormat = sourceComponents == 1 ? GL_RED :
+                                  sourceComponents == 2 ? GL_RG :
+                                  sourceComponents == 3 ? GL_RGB : GL_RGBA;
+      glGetTexImage(GL_TEXTURE_2D, 0, sourceFormat, GL_FLOAT, nativePixels.data());
+      gpuUnchanged = true;
+      for (size_t index = 0; index < nativePixels.size(); ++index) {
+        const float expected = sourceValue(index), actual = nativePixels[index];
+        if (!(actual == expected || (std::isnan(actual) && std::isnan(expected)) ||
+              (std::isfinite(actual) && std::isfinite(expected) &&
+               std::abs(actual - expected) <= 1e-6f * std::max(1.0f, std::abs(expected))))) {
+          gpuUnchanged = false;
+          break;
+        }
+      }
+      glBindTexture(GL_TEXTURE_2D, boundTexture);
+      glBindBuffer(GL_PIXEL_PACK_BUFFER, packBuffer);
+      for (size_t index = 0; index < 5; ++index) glPixelStorei(packing[index], previousPacking[index]);
+    }
+    bool cpuUnchanged = false;
+    {
+      const thread_scoped_lock bindingLock = _renderParam->LockDisplayAovBinding();
+      auto *const buffer = static_cast<HdCyclesRenderBuffer *>(_renderParam->GetDisplayAovBindingLocked().renderBuffer);
+      cpuUnchanged = buffer == displayRenderBuffer && buffer->CopyPixels() == selectedAovPixels;
+    }
+    char rawDetails[256];
+    std::snprintf(rawDetails, sizeof(rawDetails),
+                  "source_unchanged=%d native_gpu_available=%d native_gpu_unchanged=%d "
+                  "raw_texture=%u presentation_texture=%u components=%zu",
+                  int(cpuUnchanged), int(rawTexture != nullptr), int(gpuUnchanged),
+                  rawTexture ? rawTexture->GetTextureId() : 0, texture->GetTextureId(), sourceComponents);
+    DisplayDriverDiag("display_driver_inspection_raw_verified", rawDetails);
+  }
   if (wasHudVisible && !hud_visible_) {
     DisplayDriverDiag("viewport_hud_hidden");
   }
