@@ -1,7 +1,7 @@
 {
   "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
   "cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
-  "hda_sha256": "d88a4029d5b9a480aab80f4379b42ec1e467e0ae851d5c9d434abd2d31fbe50a",
+  "hda_sha256": "ea17221d8d631b3d9106e19f56451f320e1b7b72e53ab065147fbbcb8b9ea664",
   "operator_count": 110,
   "schema": "cycles_houdini.shader_nodes_hda.v1"
 }

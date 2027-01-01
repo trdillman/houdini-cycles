@@ -4,67 +4,67 @@
       "definitions": [
         "cycles::light::1.0"
       ],
-      "sha256": "ccb33017fcefa34fa4f310c237724442f2f698de4894ef3909aa8628866d366a"
+      "sha256": "a3b79ea469f21fb3da12648f2dcd9e0433f1bc81fc4bc7be34d54fa18e49d1f5"
     },
     "cycles_direct_render_setup.hda": {
       "definitions": [
         "cycles::render_setup::3.0"
       ],
-      "sha256": "cf4cdb336498ab625b8518a973950f7d0c91a6b3702d025b1ca794e7cb425b93"
+      "sha256": "11e0154d0c588a11d10282f0623d0e271f78f031c7a892dff5935b449311b7fc"
     },
     "cycles_direct_render_target.hda": {
       "definitions": [
         "cycles::render_target::2.0"
       ],
-      "sha256": "e0a93b2689638b106840ae7266be0a87a3041daad42387819d1df18601d685d3"
+      "sha256": "292d0b66802149cfa93a5c2b612dad0f7520efe5839fe8d8513d4a546caa843c"
     },
     "cycles_glass_material.hda": {
       "definitions": [
         "cycles::glass_material::1.0"
       ],
-      "sha256": "759853ef718fc8f83092d29aef97322317aa1c4239cee9fd077cd646e5881eec"
+      "sha256": "1f1ac515913bdc30d6a48b927faaf96e924f4567e91f40927e1aef6641164362"
     },
     "cycles_lookdev_stage.hda": {
       "definitions": [
         "cycles::lookdev_stage::1.0"
       ],
-      "sha256": "5a8683019968dc8e703fc7c313523112c0cb761ba7df36b69cbd2dc261b1b125"
+      "sha256": "b137e0aa08f88b01bf12a096a1778b8ad33d89b03ce36855d67605a316021b31"
     },
     "cycles_material.hda": {
       "definitions": [
         "cycles::material::1.0"
       ],
-      "sha256": "9c83280d9a87ad60a0ae585d8bab95aec170dac6c906f1e3ba38dd7ebac2fd32"
+      "sha256": "742cf59b21f2d04ef358e8ecd61acc8ecc924cebb160e61c7b81f1bb92bfdd87"
     },
     "cycles_material_builder.hda": {
       "definitions": [
         "cycles::material_builder::1.0"
       ],
-      "sha256": "2c2402a959c399292c32989188d062ac7cf19eaab67a356596fd2861c9c89908"
+      "sha256": "b9415b0d12c26833c32588fea3ce4929e052c5235c11110ccca2f61ed82fa8bd"
     },
     "cycles_native_sop_gallery.hda": {
       "definitions": [
         "cycles::native_sop_gallery::1.0"
       ],
-      "sha256": "ac92f56c1421f90c61536def6458ff5fbdd1846e71ec989ff3f43ced0a373c0c"
+      "sha256": "37a3ee5d6eaefd543e94c092a22727b882b0028d579e0c5f4f1af03557d13a9d"
     },
     "cycles_object_render_setup.hda": {
       "definitions": [
         "cycles::render_setup::2.0"
       ],
-      "sha256": "e1c283d68ab85304e8be76161a531243cf53f0e8e3f77890320fb29dfdc98757"
+      "sha256": "cc7ef08f6e4ac47e90ae6d50a0a43835b858e2c2e166c64c37ade1e735c1dc8e"
     },
     "cycles_quick_material.hda": {
       "definitions": [
         "cycles::quick_material::1.0"
       ],
-      "sha256": "fbd28c0542e12c248a1ed5e89e1f84f5b1831ad7e0e0f805d0d08fa3b97d9ed1"
+      "sha256": "603c1e621418938de5b599b4a6fbcd6c488bbe62bb9379d1ca2f1afa293fff45"
     },
     "cycles_render_setup.hda": {
       "definitions": [
         "cycles::render_setup::1.0"
       ],
-      "sha256": "cd347765526c1e1527f47ae06fec9fb2bf8930538fbd27d392bba173ecba1350"
+      "sha256": "c875e6a714a04cc3fdf695d9798dbec59b4c7445e979cd3bac0bca05a7dd31d2"
     },
     "cycles_render_target_graph.hda": {
       "definitions": [
@@ -76,13 +76,13 @@
         "cycles::output_settings::1.0",
         "cycles::render_target::1.0"
       ],
-      "sha256": "4201c24ecbd137ca8b9b557eb3fdb537092d96a00706d8b7d2c0a65da2961947"
+      "sha256": "03f84370290281727d3cc9d53adde78263cd06ae30c361e47dfca446cfd5c1b2"
     },
     "cycles_rop.hda": {
       "definitions": [
         "cycles::rop::1.0"
       ],
-      "sha256": "8bb16964c705f60d24cb9dc4590a4518e6ee4fcd5d77934de8f2f248d276bc30"
+      "sha256": "fd4a525f8ec7e835cc709fc9e12b2447daa5fb37b1dc8097cdfa73e8d44865f0"
     },
     "cycles_shader_nodes.hda": {
       "definitions": [
@@ -198,80 +198,80 @@
         "cycles::white_noise_texture::1.0",
         "cycles::wireframe::1.0"
       ],
-      "sha256": "d88a4029d5b9a480aab80f4379b42ec1e467e0ae851d5c9d434abd2d31fbe50a"
+      "sha256": "ea17221d8d631b3d9106e19f56451f320e1b7b72e53ab065147fbbcb8b9ea664"
     },
     "cycles_universal_light.hda": {
       "definitions": [
         "cycles::universal_light::1.0"
       ],
-      "sha256": "69ee4fdac94c5da6b2db48c56dcd93566f8fe71c4cb446d02ee839c5eca0645f"
+      "sha256": "38825ad1c7cd7bb280783d6a65a41787bdab6a16e7b1d66f000c308614c6b48c"
     },
     "cycles_vop_quick_material.hda": {
       "definitions": [
         "cycles::quick_material::1.0",
         "cycles::quick_material_shader::1.0"
       ],
-      "sha256": "65d579b9b74b71c7ba98641b72103b88d624b3ca183a927025077c152db62636"
+      "sha256": "2b859879b0686bf27cdddbbaefca1cb2f83b004f9f69b6d0988fbfc874a72ce3"
     },
     "lop_cycles_brushedmetal.hda": {
       "definitions": [
         "cycles::brushedmetal::1.0"
       ],
-      "sha256": "6d96a9ad7f15c1068cf1f1ba8f2e6a7fdadfd6e42890fc1d0b831d2b071b7957"
+      "sha256": "6ab5875b955212e9330df5680473d7e3a7eeee005140a08e26826ad32423ae8f"
     },
     "lop_cycles_cameraglass.hda": {
       "definitions": [
         "cycles::cameraglass::1.0"
       ],
-      "sha256": "547103d29582ccd14458819a0d248b250d651553b895f82b66792c9d18fde913"
+      "sha256": "b7d43c6cd788694d7db2522d59e5ffe68eb4ac5246878c5365bad4bc52ac2401"
     },
     "lop_cycles_camerasettings.hda": {
       "definitions": [
         "cycles::camerasettings::1.0"
       ],
-      "sha256": "0b68b74d48d93dca00ff5a2cb9f60d5c29c8cce0a91ab40c5e106adad6b3fb30"
+      "sha256": "25261c7138a1b1785f3690c04584e04fd161a16404d4bac35651ba0fbe68c932"
     },
     "lop_cycles_cryptomatte.hda": {
       "definitions": [
         "cycles::cryptomatte::1.0"
       ],
-      "sha256": "22da220562835a417de6e7dd6948b7b8b7f61d6942a7993f3ba2963ea788f7d4"
+      "sha256": "4c8d489757ebb6e7e4d4887af551f7832245029ce0afd25078b9ba532df2acbc"
     },
     "lop_cycles_geomsettings.hda": {
       "definitions": [
         "cycles::geomsettings::1.0"
       ],
-      "sha256": "8fe2c46116f1b89f6170d480438117f6f223347d451e4567792eae68e38a5624"
+      "sha256": "287f719e0213af9f12d9ee6ccce87b1f767e526bb59855b1825e88a93cead268"
     },
     "lop_cycles_rendersettings.hda": {
       "definitions": [
         "cycles::rendersettings::1.0"
       ],
-      "sha256": "eb1856bed2b0dc22e4982d97c133c8e4b9f0a68b82c4a77f5a62e8a2c964e46c"
+      "sha256": "763df5aa64f0b94a4eb529e40c39964dc4d1e75d6b41c2d5e55678772e407777"
     },
     "lop_cycles_sunsky.hda": {
       "definitions": [
         "cycles::sunsky::1.0"
       ],
-      "sha256": "96365ebc016a8b83316dccc1915a37c62d751e7f95a011d468ed22209230923c"
+      "sha256": "315021c3f72cbd05669bf61dd7370037af7974f11e199481131366b861bcdb81"
     },
     "lop_cycles_water.hda": {
       "definitions": [
         "cycles::water::1.0"
       ],
-      "sha256": "a1ef90cac0d3241cf43026a44175ca3cd8a6218d7e1be19b4aca25a415f15cfe"
+      "sha256": "4980632224befb796b49acc2d5503999827ea5695aadb6b3ea00c9b90d250aa9"
     },
     "lop_cycles_world.hda": {
       "definitions": [
         "cycles::world::1.0"
       ],
-      "sha256": "cb952ab4bbe0ed746e028e1eaaf6cfc2e8e659ca4ae240cc9bd102ac011f7545"
+      "sha256": "2ab5a19c6642ffffc426b5ae617ac5781653ad511210b5384620d0033c3064cc"
     },
     "vop_cycles_materialbuilder.hda": {
       "definitions": [
         "cycles::materialbuilder::1.0"
       ],
-      "sha256": "8a682e0961af38152eeaeb7a2b0d45b636835366624e1ec9b7ab1db4b56bc111"
+      "sha256": "41ab83932cbe0c0d1dba7c757563be25d2054d105c2c0a5d6239ada024d40968"
     }
   },
   "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
@@ -288,7 +288,7 @@
     "houdini/python3.11libs/cycles_houdini/checkpoint.py": "d2b77d2a602a0386d4c408ba3fbbac5840b11f31c681c11164494315c4b035e2",
     "houdini/python3.11libs/cycles_houdini/device_selection.py": "26da543a8025bd384b590ca24e5f5d3579cb8d5397834ed6eb8ab21a25e56ce4",
     "houdini/python3.11libs/cycles_houdini/direct_camera.py": "f96403171c1caeb9d6b8d171519963fcb7c5b8bbbc437fb44d43f269bd319576",
-    "houdini/python3.11libs/cycles_houdini/direct_hdas.py": "131acd94c37a013a89cc111b13c38a2d1396dd6aef9c1f299af276053321eef7",
+    "houdini/python3.11libs/cycles_houdini/direct_hdas.py": "22148897e65cb2c4126e2a1c46f24221bf209590a90fa28f7d8bc646fa1ef5d0",
     "houdini/python3.11libs/cycles_houdini/direct_hotkeys.py": "e97a6ae4f83724b8ee8a929fb36355c30083aa602d5398a15454008d2c590749",
     "houdini/python3.11libs/cycles_houdini/direct_ipr.py": "7e143be6b14751353e73fbcd7fd5a3635a8872bba75ec01108d4f167c2bb7ffd",
     "houdini/python3.11libs/cycles_houdini/direct_ipr_panel.py": "365d62d20d088ced2c7c77e29436ae6f3e5a319a25dab9445636e3694245429d",
@@ -342,7 +342,7 @@
   "shader_manifest": {
     "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
     "cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
-    "hda_sha256": "d88a4029d5b9a480aab80f4379b42ec1e467e0ae851d5c9d434abd2d31fbe50a",
+    "hda_sha256": "ea17221d8d631b3d9106e19f56451f320e1b7b72e53ab065147fbbcb8b9ea664",
     "operator_count": 110,
     "schema": "cycles_houdini.shader_nodes_hda.v1"
   },
