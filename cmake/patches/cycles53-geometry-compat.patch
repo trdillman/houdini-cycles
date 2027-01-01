@@ -5,7 +5,7 @@
                           mesh->name.c_str(),
                           has_true ? "true" : "false",
 -                         mesh->verts.size(),
-+                         size_t(mesh->num_vertices()),
++                         size_t(mesh->num_verts()),
                           mesh->num_triangles());
              std::fflush(stderr);
            }
