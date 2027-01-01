@@ -21,6 +21,10 @@ The independent locks are:
   The inventory hash covers the canonical JSON object containing the lock's
   `documents` and `renderables` lists. Utility documents and outputs not selected
   by the native API remain visible in the inventory.
+- `tests/fixtures/materialx/custom_scopes_1_39_3.json`: the exact custom
+  declarations belonging to each original document. Definition and implementation
+  bodies use the `element_v1` digest shared with native translation diagnostics.
+  A same-name NodeDef from a different document cannot satisfy this lock.
 
 Fetch into a writable data directory, outside the source or installed SDK:
 
@@ -49,8 +53,17 @@ and 752 Karma CPU references, plus separate rendered causality/rejection control
 Commands run through the owned-tree, bounded `runtime_command` helper. There is
 no filter, subset, skip or generate-only path to a passing corpus receipt.
 
-Native authoring uses the SDK's registered `.mtlx` file format and writes the
-same frozen USD scene for Karma CPU and Cycles. Source images, stock sphere mesh,
+Native authoring discovers the whole inventory, then starts a fresh SDK process
+for each document. Its plugin search path contains only that document's exported
+custom library; the pinned standard library has a separate explicit path. This
+prevents global Sdr/HdMtlx caches from selecting a same-name definition from a
+different document. The authoring deadline is derived from 131 bounded document
+processes, rather than one fixed short timeout for the complete corpus.
+
+Authoring uses the SDK's registered `.mtlx` file format and native typed USD
+authoring where that importer omits a source port or cannot represent a typed
+literal. The conversion mode and repairs are recorded. Both delegates receive
+the same frozen USD scene. Source images, stock sphere mesh,
 environment, official libraries, SDK libraries, source documents, generated
 graphs, scenes, native executables, renderer and kernels are hash-bound. Explicit
 standard/custom MaterialX search paths avoid a compiled-in, nonexistent SDK build
@@ -61,10 +74,26 @@ on the upper hemisphere, XYZ below). Displacement outputs attach to a real
 surface material as displacement. These adapters are recorded per renderable;
 they never replace the original computation with a constant.
 
+The source contract checks original logical node paths, NodeDefs, dependency
+edges, output selections and typed operands against the reachable USD network.
+Graph interfaces are resolved before conversion. Explicit geometric defaults
+such as UV0 become real texcoord/geomprop computations, with their actual edges
+and parameters checked. Displacement scenes receive two recorded refinement
+steps, including interpolated UVs and normals. The separate adapter gate adds
+per-case operand/displacement ablations; an unrelated procedural edit cannot
+replace those controls.
+
+Filename guards capture the native SDK's original resolution, then check the
+normalized MaterialX graph, scoped library and actual reopened USD AssetPaths.
+Existing files must resolve to the exact pinned corpus bytes. An intentionally
+missing original reference remains explicitly missing with its original native
+canonical spelling; it cannot be replaced by a same-basename file. This source
+preservation does not qualify the renderer's missing-image/default-value behavior.
+
 `materialx_corpus_runtime.json` requires all native-discovered IDs across the
 exact Cartesian backend matrix. Every run must pass native renderer/shading
 attestation, finite image checks, actual MaterialX translation without rejection
-or fallback, exact authored node/NodeDef identity diagnostics and comparison
+or fallback, actual consumed node/edge/terminal translation diagnostics and comparison
 against Karma's rendering of that same USD. The relative RMS limit defaults to
 0.15 and cannot be loosened beyond that value. It is an initial acceptance limit,
 not evidence that an unrun case agrees. Valid black arithmetic results are
@@ -72,11 +101,20 @@ allowed; a generic nonblack image is not accepted as corpus proof.
 
 The separate controls require a real procedural frequency edit to change pixels
 and an unknown NodeDef to be explicitly rejected. Shader diagnostics require the
-native `HDCYCLES_MATERIAL_NODE` implementation, in addition to successful full
-graph translation. Missing attestation fails.
+native `HDCYCLES_MATERIAL_NODE`, `EDGE` and `TERMINAL` implementation, in addition
+to successful full graph translation. Definition source URI, raw document hash,
+definition body hash and the actually selected implementation are checked.
+Private expansion nodes do not substitute for original source identities.
+Translation diagnostics prove translation, while the image comparisons and
+causal controls provide separate runtime evidence. Missing attestation fails.
 
 Authoring status is separate from rendering. Native SDK import errors, unsupported
 types, absent dependencies and rejected shader nodes retain the failing case ID;
 they prevent a whole-corpus pass. A successful inventory, a partial authoring run,
 or the focused four-material gate cannot qualify this corpus. GPU dispatch and
 runtime acceptance remain the qualification owner's responsibility.
+
+`tests/e2e_husk/materialx_native_author_contract.py` provides a separate native
+authoring regression: it verifies the actual UV0 edge, severs that composed USD
+edge and requires source-contract rejection. Its receipt explicitly has
+`rendered: false`; it is not a substitute for the complete renderer packet.
