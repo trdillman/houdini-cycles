@@ -37,6 +37,7 @@ _set("cycles:min_samples", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_min
 _set("cycles:seed", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_seed")))
 
 # Light Paths
+_set("cycles:material_override", Sdf.ValueTypeNames.String, node.evalParm("cycles_material_override").strip())
 _set("cycles:max_bounces", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_max_bounces")))
 _set("cycles:diffuse_bounces", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_diffuse_bounces")))
 _set("cycles:glossy_bounces", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_glossy_bounces")))
@@ -186,6 +187,13 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
     ptg.append(hou.StringParmTemplate("primpath", "Render Settings Prim", 1, default_value=("/Render/rendersettings",)))
 
     ptg.append(hou.StringParmTemplate("camera", "Camera", 1, default_value=("",)))
+    override = hou.StringParmTemplate("cycles_material_override", "Material Override", 1,
+                                      default_value=("",))
+    override.setHelp("Leave empty for original materials. Enter clay for gray diffuse surfaces "
+                     "while retaining volume and displacement, or an absolute USD material prim "
+                     "path to replace the whole material. Lights and volume-only materials remain "
+                     "unchanged. CameraGlass panes are hidden while an override is active.")
+    ptg.append(override)
 
     # Sampling folder
     f_samp = hou.FolderParmTemplate("sampling_tab", "Sampling", folder_type=hou.folderType.Tabs)

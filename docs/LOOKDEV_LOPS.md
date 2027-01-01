@@ -41,6 +41,15 @@ Rain, Frost and Dirt all to zero omits the pane. Panoramic coverage is not suppo
 and produces a warning. The pane's visibility flags exclude secondary and shadow
 rays; its native material uses ray portals rather than a glass refraction closure.
 
+Cycles Render Settings includes **Material Override**. Leave it empty to restore
+the original materials, enter `clay` for gray diffuse surfaces, or enter an
+absolute USD material prim path for a whole-material replacement. Clay retains
+the source volume and displacement branches. Lights, world materials and
+volume-only materials are exempt. Camera Glass hides its pane while an override
+is active and restores its authored ray visibility after the override is cleared.
+The native image gate is `tests/e2e_husk/material_override_runtime.py`; its receipt
+distinguishes actual rendered comparisons from headless HDA authoring checks.
+
 The same packaged assets can be created from Python:
 
 ```python
