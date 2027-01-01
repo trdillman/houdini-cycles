@@ -55,6 +55,7 @@ Glyph GetGlyph(const char value)
     case ':': return {0, 12, 12, 0, 12, 12, 0};
     case '/': return {1, 1, 2, 4, 8, 16, 16};
     case '-': return {0, 0, 0, 31, 0, 0, 0};
+    case '_': return {0, 0, 0, 0, 0, 0, 31};
     case '%': return {17, 2, 4, 8, 17, 0, 0};
     case '|': return {4, 4, 4, 4, 4, 4, 4};
     case '(': return {2, 4, 8, 8, 8, 4, 2};

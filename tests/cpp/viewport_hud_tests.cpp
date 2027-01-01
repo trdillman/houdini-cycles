@@ -46,6 +46,14 @@ int main()
     HdCycles::RasterizeViewportHudRgba8(lines, 50, width, height, pixels);
     Require(width > 0 && height > 0 && pixels.size() == size_t(width) * height * 4,
             "Extra telemetry rows must rasterize to a complete RGBA overlay");
+    HdCycles::RasterizeViewportHudRgba8({"LPE_DIRECT"}, 0, width, height, pixels);
+    for (int column = 0; column < 5; ++column) {
+      const size_t offset = (size_t(12 + 6 * 2 + 1) * width +
+                             12 + 3 * 12 + column * 2 + 1) * 4;
+      Require(pixels[offset] == 240 && pixels[offset + 1] == 244 &&
+                  pixels[offset + 2] == 250 && pixels[offset + 3] == 255,
+              "LPE output names must draw the actual underscore glyph");
+    }
     std::cout << "viewport_hud_tests: scoped GPU, host fallback, unavailable and LPE labels passed\n";
     return 0;
   }
