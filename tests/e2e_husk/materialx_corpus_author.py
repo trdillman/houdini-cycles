@@ -208,14 +208,25 @@ def source_contract(element) -> dict:
         for port in node.getInputs():
             source, output, literal = resolve_source(port)
             if source is not None:
+                if port.getUnit():
+                    conversion = unit_contract(port, port)
+                    if conversion["applies"] and conversion["ratio"] != 1:
+                        raise RuntimeError("Connected source unit requires an explicit transform: " + port.getNamePath())
                 edges.append({"from": source.getNamePath(), "output": output,
                               "to": path, "input": port.getName()})
                 visit(source)
             elif literal is not None and literal.getAttribute("defaultgeomprop"):
                 geometric_defaults.append(dict(geomprop_contract(literal, port.getType()), to=path, input=port.getName()))
             elif literal is not None and literal.hasValueString():
-                literals.append({"to": path, "input": port.getName(), "type": literal.getType(),
-                                 "value": literal.getValueString()})
+                operand = {"to": path, "input": port.getName(), "type": literal.getType(),
+                           "value": literal.getValueString()}
+                if literal.getType() in ("filename", "color3", "color4") and literal.getActiveColorSpace():
+                    operand["color_space"] = literal.getActiveColorSpace()
+                conversion = unit_contract(literal, port)
+                if conversion:
+                    operand.update(source_value=literal.getValueString(), unit_conversion=conversion,
+                                   value=canonical_unit_value(literal.getValueString(), conversion))
+                literals.append(operand)
     if isinstance(element, mx.Node):
         visit(element)
         if element.getType() == "material":
@@ -234,6 +245,46 @@ def source_contract(element) -> dict:
             select(source, output, element.getType())
     return {"nodes": [value for value in nodes.values() if value["category"] not in ("surfacematerial", "volumematerial")],
             "edges": edges, "literals": literals, "selections": selections, "geometric_defaults": geometric_defaults}
+
+
+def unit_contract(literal, consumer) -> dict | None:
+    """Resolve source units before UsdMtlx discards their metadata."""
+    if not literal.getUnit():
+        return None
+    kind, source = literal.getType(), literal.getUnit()
+    unit_type = literal.getUnitType()
+    target = consumer.getActiveUnit() or ("meter" if unit_type == "distance" else "")
+    if kind not in ("float", "vector2", "vector3", "vector4"):
+        # MaterialX ShaderGraph::populateUnitTransformMap excludes filenames,
+        # colors and matrices. Preserve this explicit no-transform decision.
+        return {"source_unit": source, "unit_type": unit_type, "target_unit": target,
+                "applies": False, "reason": "MaterialX_non_numeric_unit_type", "ratio": 1.0}
+    declaration = literal.getDocument().getUnitTypeDef(unit_type)
+    if declaration is None or not target:
+        raise RuntimeError("Original numeric unit has no declared canonical target: " + literal.getNamePath())
+    converter = mx.LinearUnitConverter.create(declaration)
+    scales = converter.getUnitScale()
+    if source not in scales or target not in scales:
+        raise RuntimeError("Original unit conversion is not defined: " + source + " -> " + target)
+    definitions = []
+    for definition in [declaration] + list(declaration.getUnitDefs()):
+        uri = Path(definition.getActiveSourceUri())
+        if not uri.is_file():
+            raise RuntimeError("Original UnitDef source is not available: " + str(uri))
+        definitions.append({"name": definition.getName(), "category": definition.getCategory(),
+            "source_uri": str(uri.resolve()), "semantic_sha256": element_semantic_sha256(definition),
+            "document_sha256": digest(uri)})
+    return {"source_unit": source, "target_unit": target, "unit_type": unit_type, "applies": True,
+            "ratio": scales[source] / scales[target], "source_scale": scales[source],
+            "target_scale": scales[target], "definitions": definitions,
+            "target_policy": "NodeDef_active_unit_or_explicit_meter_scene"}
+
+
+def canonical_unit_value(raw: str, conversion: dict) -> str:
+    if not conversion["applies"]:
+        return raw
+    values = [float(value) for value in re.split(r"[\s,;{}]+", raw.strip()) if value]
+    return ", ".join(format(value * conversion["ratio"], ".17g") for value in values)
 
 
 def geomprop_contract(port, kind: str) -> dict:
@@ -331,6 +382,8 @@ def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = 
         if len(choices) != 1:
             raise RuntimeError("Original source operand disappeared: " + json.dumps(literal))
         verify_literal(literal, choices[0])
+        if literal.get("color_space") and choices[0].get("color_space") != literal["color_space"]:
+            raise RuntimeError("Original source color space was lost: " + json.dumps(literal))
     for geometry in contract.get("geometric_defaults", []):
         candidates = [node for node in actual["expected_nodes"] if node["path"].endswith("/" + geomprop_node_name(geometry)) and
                       node["identifier"] == geometry["identifier"]]
@@ -346,7 +399,8 @@ def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = 
                     raise RuntimeError("Original geometric default parameter disappeared")
                 verify_literal({"type": kind, "value": geometry[parameter]}, choices[0])
     return dict(contract, authored_paths=matched, verified=True, edges_verified=True, literals_verified=True,
-                selections_verified=True, geometric_defaults_verified=True)
+                selections_verified=True, geometric_defaults_verified=True, units_verified=True, colorspaces_verified=True,
+                target_distance_unit="meter")
 
 
 def normalize_document(content, material_name: str, library):
@@ -413,6 +467,16 @@ def normalize_document(content, material_name: str, library):
                 port.removeAttribute("value")
                 port.removeAttribute("defaultgeomprop")
                 port.setConnectedNode(geometric_node)
+            elif literal is not None and literal.hasValueString():
+                conversion = unit_contract(literal, original)
+                if conversion and conversion["applies"]:
+                    port.setValueString(canonical_unit_value(literal.getValueString(), conversion))
+                    # The operand now uses the NodeDef's canonical unit. Leaving
+                    # source metadata would apply the conversion a second time.
+                    port.removeAttribute("unit")
+                    port.removeAttribute("unittype")
+            if literal is not None and literal.getType() in ("filename", "color3", "color4") and literal.getActiveColorSpace():
+                port.setColorSpace(literal.getActiveColorSpace())
             port.setSourceUri("")
         visiting.remove(path)
         return target
@@ -617,7 +681,7 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
 
 def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path,
                         literal_repairs: list | None = None, document=None,
-                        missing_assets: list | None = None) -> dict:
+                        missing_assets: list | None = None, color_spaces: list | None = None) -> dict:
     layer = Sdf.Layer.FindOrOpen(str(mtlx))
     if not layer:
         raise RuntimeError("Native USD MaterialX file format rejected the document")
@@ -637,7 +701,17 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
         conversion = "UsdShade_Sdr_typed_multi_surface"
     material_path = materials[0].GetPath()
     stage = Usd.Stage.CreateNew(str(output))
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     stage.GetRootLayer().subLayerPaths.append(str(mtlx))
+    for semantic in color_spaces or []:
+        matches = [prim for prim in stage.Traverse() if prim.IsA(UsdShade.Shader) and prim.GetName() == semantic["node"]]
+        if not matches:
+            raise RuntimeError("Native importer lost original color-space consumer")
+        for prim in matches:
+            attribute = prim.GetAttribute("inputs:" + semantic["input"])
+            if not attribute:
+                raise RuntimeError("Native importer lost original color-space operand")
+            attribute.SetColorSpace(semantic["color_space"])
     repaired = []
     for repair in literal_repairs or []:
         matches = [prim for prim in stage.Traverse() if prim.IsA(UsdShade.Shader) and
@@ -762,7 +836,8 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
                 value = read_literal(attr)
                 if value is not None or not shader_sources(attr):
                     expected_literals.append({"to": str(prim.GetPath()), "input": attr.GetBaseName(),
-                                              "usd_type": str(attr.GetTypeName()), "value": portable_value(value)})
+                                              "usd_type": str(attr.GetTypeName()), "value": portable_value(value),
+                                              "color_space": attr.GetColorSpace()})
             for connection in attr.GetConnections():
                 target = reopened.GetPrimAtPath(connection.GetPrimPath())
                 if target:
@@ -813,6 +888,8 @@ def author_selected_document(content, element_path: str, source: Path, directory
     contract = source_contract(selected)
     material_name = attach_material(content, selected)
     normalized, mapping = normalize_document(content, material_name, library)
+    color_spaces = [{"node": node.getName(), "input": port.getName(), "color_space": port.getColorSpace()}
+                    for node in normalized.getNodes() for port in node.getInputs() if port.getColorSpace()]
     normalized_assets = verify_materialx_assets(normalized, mx.FileSearchPath(str(directory)),
                                                 source_assets, root, asset_lock)
     original_missing = {asset["canonical_value"] for asset in source_assets if asset["original_missing"]}
@@ -838,7 +915,7 @@ def author_selected_document(content, element_path: str, source: Path, directory
     if repairs:
         imported = directory / "native_import.mtlx"
         mx.writeToXmlFile(normalized, str(imported))
-    result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs, normalized, missing_repairs)
+    result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs, normalized, missing_repairs, color_spaces)
     try:
         result["source_contract"] = verify_source_contract(contract, result, mapping)
     except RuntimeError as error:
@@ -854,12 +931,13 @@ def author_selected_document(content, element_path: str, source: Path, directory
         # Keep the failed conversion and its SDK layer cache as evidence. Use a
         # distinct final layer identifier so Usd's live layer registry stays valid.
         result_scene = directory / "scene_typed.usda"
-        result = scene_from_material(typed, material_name, result_scene, root, missing_assets=missing_repairs)
+        result = scene_from_material(typed, material_name, result_scene, root, missing_assets=missing_repairs, color_spaces=color_spaces)
         result["source_contract"] = verify_source_contract(contract, result, mapping)
         result["native_conversion"] = "UsdShade_Sdr_typed_graph"
         result["native_import_diagnostic"] = diagnostic
     result["mtlx_sha256"] = digest(native)
     result["normalization"] = "resolved_single_document_graph"
+    result["native_color_space_repairs"] = color_spaces
     if any(terminal["terminal"] == "displacement" for terminal in result["expected_terminals"]):
         from materialx_adapter_causality import tessellate_displacement_scene
         result["geometry_refinement"] = tessellate_displacement_scene(Path(result["scene"]), steps=2)

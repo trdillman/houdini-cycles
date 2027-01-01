@@ -118,7 +118,7 @@ def verify_translation(element: dict, actual: dict) -> dict:
                           for terminal in actual.get("terminals", []) if terminal.get("material") == material and
                           terminal.get("phase") == "translation"}
     source = element.get("source_contract", {})
-    source_verified = all(source.get(field) is True for field in ("verified", "edges_verified", "literals_verified", "selections_verified", "geometric_defaults_verified"))
+    source_verified = all(source.get(field) is True for field in ("verified", "edges_verified", "literals_verified", "selections_verified", "geometric_defaults_verified", "units_verified", "colorspaces_verified"))
     assets_verified = (element.get("asset_contract", {}).get("verified") is True and
                        element.get("custom_library", {}).get("asset_contract", {}).get("verified") is True)
     result = {"source_verified": source_verified, "identities_match": bool(expected) and expected == observed,

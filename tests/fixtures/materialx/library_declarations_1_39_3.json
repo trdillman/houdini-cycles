@@ -22036,6 +22036,160 @@
       "semantic_sha256": "81b5df7b5e323a150cdcdb2eaa6452082a1d066f0b50d750874d506ae94870b4"
     }
   ],
+  "unit_scales": [
+    {
+      "name": "UD_stdlib_distance",
+      "unit_type": "distance",
+      "source_asset": "libraries/stdlib/stdlib_defs.mtlx",
+      "semantic_sha256": "e863f515ac77dd598f9d744b75fa750a85259454aa46029a67cbbc9b766d0e23",
+      "units": [
+        {
+          "name": "nanometer",
+          "scale": "0.000000001"
+        },
+        {
+          "name": "micron",
+          "scale": "0.000001"
+        },
+        {
+          "name": "millimeter",
+          "scale": "0.001"
+        },
+        {
+          "name": "centimeter",
+          "scale": "0.01"
+        },
+        {
+          "name": "inch",
+          "scale": "0.0254"
+        },
+        {
+          "name": "foot",
+          "scale": "0.3048"
+        },
+        {
+          "name": "yard",
+          "scale": "0.9144"
+        },
+        {
+          "name": "meter",
+          "scale": "1.0"
+        },
+        {
+          "name": "kilometer",
+          "scale": "1000.0"
+        },
+        {
+          "name": "mile",
+          "scale": "1609.344"
+        }
+      ]
+    },
+    {
+      "name": "UD_stdlib_angle",
+      "unit_type": "angle",
+      "source_asset": "libraries/stdlib/stdlib_defs.mtlx",
+      "semantic_sha256": "13e7cb6ff7e2991e03367301b634670de4739063180ddccec7e9f27ac911fa70",
+      "units": [
+        {
+          "name": "degree",
+          "scale": "1.0"
+        },
+        {
+          "name": "radian",
+          "scale": "57.295779513"
+        }
+      ]
+    }
+  ],
+  "node_units": [
+    {
+      "identifier": "ND_gltf_colorimage",
+      "input": "rotate",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/bxdf/gltf_pbr.mtlx"
+    },
+    {
+      "identifier": "ND_gltf_image_color3_color3_1_0",
+      "input": "rotate",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/bxdf/gltf_pbr.mtlx"
+    },
+    {
+      "identifier": "ND_gltf_image_color4_color4_1_0",
+      "input": "rotate",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/bxdf/gltf_pbr.mtlx"
+    },
+    {
+      "identifier": "ND_gltf_image_float_float_1_0",
+      "input": "rotate",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/bxdf/gltf_pbr.mtlx"
+    },
+    {
+      "identifier": "ND_gltf_image_vector3_vector3_1_0",
+      "input": "rotate",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/bxdf/gltf_pbr.mtlx"
+    },
+    {
+      "identifier": "ND_gltf_normalmap_vector3_1_0",
+      "input": "rotate",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/bxdf/gltf_pbr.mtlx"
+    },
+    {
+      "identifier": "ND_dielectric_bsdf",
+      "input": "thinfilm_thickness",
+      "unit": "nanometer",
+      "unit_type": "distance",
+      "source_asset": "libraries/pbrlib/pbrlib_defs.mtlx"
+    },
+    {
+      "identifier": "ND_conductor_bsdf",
+      "input": "thinfilm_thickness",
+      "unit": "nanometer",
+      "unit_type": "distance",
+      "source_asset": "libraries/pbrlib/pbrlib_defs.mtlx"
+    },
+    {
+      "identifier": "ND_generalized_schlick_bsdf",
+      "input": "thinfilm_thickness",
+      "unit": "nanometer",
+      "unit_type": "distance",
+      "source_asset": "libraries/pbrlib/pbrlib_defs.mtlx"
+    },
+    {
+      "identifier": "ND_rotate2d_vector2",
+      "input": "amount",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/stdlib/stdlib_defs.mtlx"
+    },
+    {
+      "identifier": "ND_rotate3d_vector3",
+      "input": "amount",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/stdlib/stdlib_defs.mtlx"
+    },
+    {
+      "identifier": "ND_place2d_vector2",
+      "input": "rotate",
+      "unit": "degree",
+      "unit_type": "angle",
+      "source_asset": "libraries/stdlib/stdlib_defs.mtlx"
+    }
+  ],
+  "unit_scales_sha256": "63c80d264385c85378b4caab334b95f22e43801065b7b73f371f5175ba2e0006",
+  "node_units_sha256": "a82b0a2bbc60b0bd91c3d919f462f61636d34dc008451e9de4e20183f6298752",
   "assets_sha256": "3d823b3d31e5fa09a98253a80df1db495db45b94534bc249b3d69775886ad5f2",
   "declarations_sha256": "2902b18380de88617ba44faea4339e6eb7caa37981426958bf1d9d524e71a999"
 }

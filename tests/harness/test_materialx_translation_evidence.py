@@ -18,7 +18,8 @@ class TranslationEvidenceTests(unittest.TestCase):
             "expected_edges": [{"from": "/M/value", "output": "out", "to": "/M/surface", "input": "color"}],
             "expected_terminals": [{"terminal": "surface", "node": "/M/surface", "output": "out"}],
             "source_contract": {"verified": True, "edges_verified": True, "literals_verified": True,
-                                "selections_verified": True, "geometric_defaults_verified": True},
+                                "selections_verified": True, "geometric_defaults_verified": True,
+                                "units_verified": True, "colorspaces_verified": True},
             "asset_contract": {"verified": True}, "custom_library": {"asset_contract": {"verified": True}}}
         self.actual = {
             "nodes": [{"material": "/M", "node": node["path"], "identifier": node["identifier"],

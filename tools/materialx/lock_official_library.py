@@ -32,7 +32,7 @@ def element_sha256(element) -> str:
 
 
 def build_lock(root: Path, manifest: dict) -> dict:
-    assets, declarations = [], []
+    assets, declarations, unit_scales, node_units = [], [], [], []
     for descriptor in manifest["assets"]:
         if not descriptor["path"].startswith("libraries/") or not descriptor["path"].endswith(".mtlx"):
             continue
@@ -56,9 +56,20 @@ def build_lock(root: Path, manifest: dict) -> dict:
         declarations.append({"category": element.getCategory(), "name": element.getName(),
             "node_def": element.getAttribute("nodedef"), "target": element.getAttribute("target"),
             "source_asset": relative, "semantic_sha256": element_sha256(element)})
+        if element.getCategory() == "unitdef":
+            unit_scales.append({"name": element.getName(), "unit_type": element.getAttribute("unittype"),
+                "source_asset": relative, "semantic_sha256": element_sha256(element),
+                "units": [{"name": child.getName(), "scale": child.getAttribute("scale")} for child in element.getChildren()]})
+        elif element.getCategory() == "nodedef":
+            node_units.extend({"identifier": element.getName(), "input": port.getName(), "unit": port.getUnit(),
+                "unit_type": port.getUnitType(), "source_asset": relative}
+                for port in element.getActiveInputs() if port.getUnit())
     return {"schema": 1, "revision": manifest["revision"], "materialx_version": manifest["materialx_version"],
             "identity_schema": "element_v1", "corpus_tree_sha256": manifest["tree_sha256"],
             "assets": assets, "declarations": declarations,
+            "unit_scales": unit_scales, "node_units": node_units,
+            "unit_scales_sha256": hashlib.sha256(canonical(unit_scales)).hexdigest(),
+            "node_units_sha256": hashlib.sha256(canonical(node_units)).hexdigest(),
             "assets_sha256": hashlib.sha256(canonical(assets)).hexdigest(),
             "declarations_sha256": hashlib.sha256(canonical(declarations)).hexdigest()}
 
