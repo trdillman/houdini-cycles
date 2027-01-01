@@ -39,6 +39,7 @@ class HdCyclesRenderPass final : public PXR_NS::HdRenderPass {
   bool _hasBufferParams = false;
   bool _resetPending = false;
   bool _displayAovResetPending = false;
+  mutable bool _reportedRenderError = false;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

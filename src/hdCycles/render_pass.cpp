@@ -112,6 +112,18 @@ HdCyclesRenderPass::~HdCyclesRenderPass()
 
 bool HdCyclesRenderPass::IsConverged() const
 {
+  const SessionLifecycleLock lifecycleLock(_renderParam);
+  if (lifecycleLock.session->progress.get_error()) {
+    if (!_reportedRenderError) {
+      TF_RUNTIME_ERROR("Cycles render failed: %s",
+                       lifecycleLock.session->progress.get_error_message().c_str());
+      _reportedRenderError = true;
+    }
+    // A terminal renderer error cannot produce converged AOV buffers. End the
+    // Hydra task so the host can report the error instead of polling forever.
+    return true;
+  }
+  _reportedRenderError = false;
   for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
     if (aovBinding.renderBuffer && !aovBinding.renderBuffer->IsConverged()) {
       return false;
