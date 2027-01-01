@@ -10,9 +10,9 @@ import os
 from pathlib import Path
 
 import MaterialX as mx
-from pxr import Sdf, Usd
+from pxr import Gf, Sdf, Usd
 from materialx_corpus_author import (author_selected_document, digest, enrich_scene_evidence,
-    prepare_document_scope, resolve_source, verify_source_contract, SOURCE_FILE_SHA256)
+    portable_value, prepare_document_scope, resolve_source, verify_source_contract, SOURCE_FILE_SHA256)
 
 
 def main() -> int:
@@ -73,6 +73,38 @@ def main() -> int:
             receipt["cases"].append({"selected_output": expected, "actual_connection": str(correct),
                 "native": case, "wrong_output_scene": str(negative),
                 "wrong_output_sha256": digest(negative), "wrong_output_rejected": rejected})
+        # A Document is also an interface scope. Its original input and active
+        # color space must survive lowering to the real surface input.
+        top_source = root / "resources/Materials/TestSuite/stdlib/nodegraphs/top_level_input.mtlx"
+        original = mx.createDocument(); mx.readFromXmlFile(original, str(top_source)); original.setDataLibrary(library)
+        top_scope = prepare_document_scope(original, top_source, out / "document_scope", root)
+        os.environ["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = top_scope["directory"]
+        case = author_selected_document(original, "surfacematerial", top_source, out / "document_case", root, library)
+        enrich_scene_evidence(case, library, top_scope, root)
+        contract = case["source_contract"]
+        path = contract["authored_paths"]["surface_unlit"]
+        negative = out / "wrong_document_input.usda"
+        Usd.Stage.Open(case["scene"]).Flatten().Export(str(negative))
+        stage = Usd.Stage.Open(str(negative))
+        attribute = stage.GetPrimAtPath(path).GetAttribute("inputs:emission_color")
+        if portable_value(attribute.Get()) != [0.0, 0.0, 1.0] or attribute.GetColorSpace() != "lin_rec709":
+            raise RuntimeError("Document input value or active color space changed")
+        attribute.Set(Gf.Vec3f(1, 0, 0)); stage.GetRootLayer().Save(); stage.GetRootLayer().Reload(True)
+        actual = copy.deepcopy(case)
+        for literal in actual["expected_literals"]:
+            if literal["to"] == path and literal["input"] == "emission_color":
+                literal["value"] = portable_value(stage.GetPrimAtPath(path).GetAttribute("inputs:emission_color").Get())
+        rejected = False
+        try:
+            verify_source_contract(contract, actual,
+                {logical: path.rsplit("/", 1)[-1] for logical, path in contract["authored_paths"].items()})
+        except RuntimeError:
+            rejected = True
+        if not rejected:
+            raise RuntimeError("Actual USD document-input edit escaped the source guard")
+        receipt["cases"].append({"source": str(top_source), "source_sha256": digest(top_source),
+            "native": case, "wrong_value_scene": str(negative), "wrong_value_sha256": digest(negative),
+            "wrong_value_rejected": rejected})
         receipt["status"] = "pass"
     except (RuntimeError, OSError, ValueError, KeyError) as error:
         receipt["errors"].append(str(error))
