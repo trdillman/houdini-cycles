@@ -33,5 +33,6 @@
   "cmake/patches/cycles-dlss-explicit-selection.patch",
   "cmake/patches/cycles-principled-transmission-roughness.patch",
   "cmake/patches/cycles-karma-hair.patch",
-  "cmake/patches/cycles-geometry-emitter-weights.patch"
+  "cmake/patches/cycles-geometry-emitter-weights.patch",
+  "cmake/patches/cycles-dome-light-weights.patch"
 ]
