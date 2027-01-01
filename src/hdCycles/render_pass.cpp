@@ -341,10 +341,9 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
         continue;
       }
       const HdFormat format = renderBuffer->GetFormat();
-      const bool displayableFormat = format == HdFormatFloat16Vec3 ||
-                                     format == HdFormatFloat16Vec4 ||
-                                     format == HdFormatFloat32Vec3 ||
-                                     format == HdFormatFloat32Vec4;
+      const HdFormat componentFormat = HdGetComponentFormat(format);
+      const bool displayableFormat = componentFormat == HdFormatFloat16 ||
+                                     componentFormat == HdFormatFloat32;
       if (!displayableFormat) {
         continue;
       }

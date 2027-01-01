@@ -81,6 +81,10 @@ class HdCyclesRenderBuffer final : public PXR_NS::HdRenderBuffer {
 
   void SetResource(const PXR_NS::VtValue &resource);
 
+  // The buffer owns this native-format texture independently of the color
+  // presentation texture. Scalar/depth buffers intentionally retain CPU Map.
+  PXR_NS::HgiTextureHandle GetNativeTextureResource() const;
+
   std::vector<uint8_t> CopyPixels() const;
 
   void WritePixels(const float *pixels,

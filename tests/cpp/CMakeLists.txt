@@ -95,6 +95,10 @@ add_executable(viewport_resolution_tests viewport_resolution_tests.cpp)
 target_include_directories(viewport_resolution_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
 add_test(NAME viewport_resolution_tests COMMAND viewport_resolution_tests)
 
+add_executable(viewport_aov_presentation_tests viewport_aov_presentation_tests.cpp)
+target_include_directories(viewport_aov_presentation_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+add_test(NAME viewport_aov_presentation_tests COMMAND viewport_aov_presentation_tests)
+
 add_executable(viewport_wireframe_tests viewport_wireframe_tests.cpp)
 target_include_directories(viewport_wireframe_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
 add_test(NAME viewport_wireframe_tests COMMAND viewport_wireframe_tests)

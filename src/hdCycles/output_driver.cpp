@@ -333,27 +333,6 @@ void WriteInspectionPixelRange(const TfToken &aovName,
   }
 }
 
-void PrepareViewportInspectionPixels(const TfToken &aovName,
-                                     const size_t channels,
-                                     const size_t pixelCount,
-                                     float *pixels)
-{
-  if (aovName != HdAovTokens->normal || channels < 3) {
-    return;
-  }
-
-  // Cycles normal passes retain signed [-1, 1] vectors for compositing. A
-  // Scene Viewer display texture clamps negative components, so remap only the
-  // selected viewport copy into [0, 1]. Raw EXR and non-display AOV buffers
-  // remain untouched.
-  for (size_t pixel = 0; pixel < pixelCount; ++pixel) {
-    for (size_t channel = 0; channel < 3; ++channel) {
-      const size_t index = pixel * channels + channel;
-      pixels[index] = pixels[index] * 0.5f + 0.5f;
-    }
-  }
-}
-
 bool ShouldUseHgiBeautyOutput(const HdCyclesSession *renderParam,
                               const HdCyclesRenderBuffer *renderBuffer,
                               const TfToken &aovName)
@@ -508,10 +487,6 @@ bool HdCyclesOutputDriver::update_render_tile(const Tile &tile)
         }
       }
       if (hasViewportDisplay && isSelectedViewportAov) {
-        PrepareViewportInspectionPixels(aovBinding.aovName,
-                                        channels,
-                                        size_t(tile.size.x) * size_t(tile.size.y),
-                                        pixels.data());
         WriteInspectionPixelRange(aovBinding.aovName, pixels.size(), pixels.data());
       }
 
