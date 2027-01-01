@@ -14,8 +14,8 @@ from gsplat_motion_ablation import scene
 def sh_scene(variant: str) -> str:
     text = scene("radiance", False).replace("double shutter:open = -0.5", "double shutter:open = 0.2").replace("double shutter:close = 0.5", "double shutter:close = 0.8")
     text = text.replace("sphericalHarmonicsDegree = 0", "sphericalHarmonicsDegree = 1")
-    old = "[(-1, -1, 1.4), (1, 0, 0), (0, 0, 0), (0, 0, 0)]"
-    new = "[(-1, -1, 1.4), (-1, 0, 0), (0, 0, 0), (0, 0, 0)]"
+    old = "[(-1, -1, 1.4), (0, 0, 0), (1, 0, 0), (0, 0, 0)]"
+    new = "[(-1, -1, 1.4), (0, 0, 0), (-1, 0, 0), (0, 0, 0)]"
     value = {"sampled": f".timeSamples = {{ 1: {old}, 1.2: {new}, 2: {new} }}", "midpoint": " = " + new, "frame": " = " + old}[variant]
     return text.replace(" = [(-1, -1, 1.4)]", value)
 
