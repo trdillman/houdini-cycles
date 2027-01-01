@@ -50,10 +50,14 @@ def main() -> int:
     self_ok = len(self_mean) >= 3 and all(abs(a-b) < 0.08 for a, b in zip(self_mean, (0.5, 0.5, 1.0)))
     # The tilted source produces a different X normal while remaining nearly +Z.
     source_ok = len(source_mean) >= 3 and source_mean[0] < 0.48 and source_mean[2] > 0.9
+    invalid_log = (out / 'invalid.log').read_text(encoding='utf-8', errors='replace')
+    invalid_rejected = (not results['invalid']['rendered'] and
+                        'Cycles bake target or UV snapshot is unavailable' in invalid_log)
     passed = bool(identity and self_ok and source_ok and diff.get('rms_reported') and
-                  diff.get('rms_error', 0) > 0.01 and not results['invalid']['rendered'])
+                  diff.get('rms_error', 0) > 0.01 and invalid_rejected)
     receipt = {'pass': passed, 'device_requested': 'CPU', 'plugin_sha256': identity,
-               'self_normal_ok': self_ok, 'projected_normal_ok': source_ok, 'results': results}
+               'self_normal_ok': self_ok, 'projected_normal_ok': source_ok,
+               'invalid_source_rejected': invalid_rejected, 'results': results}
     (out / 'bake_normal_receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps(receipt, indent=2))
     return 0 if passed else 1
