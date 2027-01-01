@@ -11,6 +11,7 @@
 #include "util/thread.h"
 #include "viewport_hud.h"
 #include "deep.h"
+#include "viewport_wireframe.h"
 
 #include <atomic>
 #include <cstdint>
@@ -98,6 +99,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool IsViewportHudEnabled() const;
   void SetSampleTarget(int samples);
   ViewportHudState GetViewportHudState() const;
+
+  std::shared_ptr<ViewportWireframeStore> GetViewportWireframeStore() const
+  {
+    return _viewportWireframe;
+  }
 
   void UpdateScene();
 
@@ -196,6 +202,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   const bool _ownCyclesSession;
   const bool _allowSceneDeviceReplacement;
   std::atomic_bool _viewportHudEnabled{true};
+  std::shared_ptr<ViewportWireframeStore> _viewportWireframe = std::make_shared<ViewportWireframeStore>();
   std::atomic_int _sampleTarget;
   bool _sessionReplaced = false;
   bool _renderDriversConfigured = false;

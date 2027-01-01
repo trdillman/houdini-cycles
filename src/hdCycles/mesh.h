@@ -10,6 +10,7 @@
 
 #include <pxr/imaging/hd/mesh.h>
 #include <pxr/imaging/hd/meshUtil.h>
+#include <array>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -26,6 +27,10 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   PXR_NS::HdDirtyBits GetInitialDirtyBitsMask() const override;
 
   void Finalize(PXR_NS::HdRenderParam *renderParam) override;
+
+  void AppendWireframeVertices(PXR_NS::HdSceneDelegate *delegate,
+                                const PXR_NS::GfMatrix4d &worldToClip, double metersPerUnit,
+                                std::vector<std::array<float, 4>> &vertices) const;
 
   // Called after camera selection, while the Cycles scene is locked.
   void RefreshMotionForShutter(PXR_NS::HdSceneDelegate *sceneDelegate,

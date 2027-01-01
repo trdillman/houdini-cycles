@@ -1648,6 +1648,7 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"CPU Path Guiding", TfToken("cycles:use_guiding"), VtValue(false)});
   descriptors.push_back({"Path Guiding Training Samples", TfToken("cycles:guiding_training_samples"), VtValue(128)});
   descriptors.push_back({"Navigation Pixel Size (1 Disables)", TfToken("cycles:viewport:navigation_pixel_size"), VtValue(4)});
+  descriptors.push_back({"Wireframe Overlay (Mesh Cage, X-Ray)", TfToken("cycles:viewport:wireframe_overlay"), VtValue(false)});
 
   return descriptors;
 }
@@ -1740,6 +1741,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       HdRenderDelegate::SetRenderSetting(key, value);
       ++_settingsVersion;
     }
+    return;
+  }
+  if (key == TfToken("cycles:viewport:wireframe_overlay")) {
+    HdRenderDelegate::SetRenderSetting(key, VtValue(VtValue::Cast<bool>(value).GetWithDefault(false)));
     return;
   }
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
@@ -2032,6 +2037,9 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
   if (key.GetString().rfind("cycles:checkpoint_", 0) == 0 ||
       key == TfToken("cycles:material_override")) {
     return HdRenderDelegate::GetRenderSetting(key);
+  }
+  if (key == TfToken("cycles:viewport:wireframe_overlay")) {
+    return VtValue(VtValue::Cast<bool>(HdRenderDelegate::GetRenderSetting(key)).GetWithDefault(false));
   }
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
     return HdRenderDelegate::GetRenderSetting(key);

@@ -450,7 +450,7 @@ void HdCyclesSession::InstallRenderDrivers()
 
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
   if (_displaySupported) {
-    session->set_display_driver(make_unique<HdCyclesDisplayDriver>(this, _hgi));
+    session->set_display_driver(make_unique<HdCyclesDisplayDriver>(this, _hgi, _viewportWireframe));
   }
   else {
     session->set_display_driver(nullptr);

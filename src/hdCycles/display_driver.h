@@ -8,6 +8,7 @@
 #include "config.h"
 #include "session/display_driver.h"
 #include "util/thread.h"
+#include "viewport_wireframe.h"
 
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/texture.h>
@@ -21,7 +22,8 @@ struct ViewportHudState;
 
 class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
  public:
-  HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *hgi);
+  HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *hgi,
+                         std::shared_ptr<ViewportWireframeStore> wireframe);
   ~HdCyclesDisplayDriver() override;
 
  private:
@@ -52,6 +54,7 @@ class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
   bool gl_context_enable();
   void gl_context_disable();
   void gl_context_dispose();
+  bool composite_wireframe(unsigned int beauty_texture, const ViewportWireframeSnapshot &snapshot);
   bool composite_hud(unsigned int beauty_texture,
                      const ViewportHudState &state,
                      const std::vector<std::string> &lines,
@@ -59,6 +62,12 @@ class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
 
   HdCyclesSession *const _renderParam;
   Hgi *const _hgi;
+  std::shared_ptr<ViewportWireframeStore> wireframe_;
+  unsigned int wire_program_ = 0;
+  unsigned int wire_buffer_ = 0;
+  uint64_t wire_revision_ = 0;
+  uint64_t wire_buffer_revision_ = 0;
+  bool wire_program_failed_ = false;
 
 #ifdef _WIN32
   void *hwnd_ = nullptr;

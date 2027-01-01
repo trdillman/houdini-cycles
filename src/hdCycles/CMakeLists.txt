@@ -52,6 +52,8 @@ set(SRC_HD_CYCLES_HEADERS
   pointcloud.h
   render_buffer.h
   viewport_resolution.h
+  viewport_wireframe.h
+  viewport_overlay.h
   render_delegate.h
   render_pass.h
   scene_index_filters.h
@@ -76,6 +78,8 @@ set(SRC_HD_CYCLES
   material.cpp
   material_override.cpp
   mesh.cpp
+  mesh_wireframe.cpp
+  viewport_overlay.cpp
   node_util.cpp
   output_driver.cpp
   outline.cpp

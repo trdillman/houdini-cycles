@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -173,8 +174,9 @@ void main()
 
 }  // namespace
 
-HdCyclesDisplayDriver::HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *hgi)
-    : _renderParam(renderParam), _hgi(hgi)
+HdCyclesDisplayDriver::HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *hgi,
+                                             std::shared_ptr<ViewportWireframeStore> wireframe)
+    : _renderParam(renderParam), _hgi(hgi), wireframe_(std::move(wireframe))
 {
   DisplayDriverDiag("display_driver_ctor");
 #ifdef _WIN32
@@ -191,7 +193,7 @@ HdCyclesDisplayDriver::~HdCyclesDisplayDriver()
 {
   DisplayDriverDiag("display_driver_dtor");
   const bool hasGlResources = bool(texture_) || bool(low_resolution_texture_) || gl_pbo_id_ || gl_render_sync_ || gl_upload_sync_ ||
-                              hud_program_ || hud_texture_;
+                              hud_program_ || hud_texture_ || wire_program_ || wire_buffer_;
   const bool glContextEnabled = hasGlResources && gl_context_enable();
 
   if (texture_) {
@@ -239,6 +241,8 @@ HdCyclesDisplayDriver::~HdCyclesDisplayDriver()
   if (glContextEnabled) {
     glDeleteTextures(1, &hud_texture_);
     glDeleteProgram(hud_program_);
+    glDeleteProgram(wire_program_);
+    glDeleteBuffers(1, &wire_buffer_);
     gl_context_disable();
   }
 
@@ -726,6 +730,162 @@ bool HdCyclesDisplayDriver::composite_hud(const GLuint beauty_texture,
   return true;
 }
 
+bool HdCyclesDisplayDriver::composite_wireframe(const GLuint beauty_texture,
+                                                const ViewportWireframeSnapshot &snapshot)
+{
+  if (snapshot.vertices.empty()) return true;
+  if (snapshot.vertices.size() > size_t(std::numeric_limits<GLsizei>::max()) ||
+      snapshot.vertices.size() > size_t(std::numeric_limits<GLsizeiptr>::max()) / sizeof(snapshot.vertices[0])) {
+    DisplayDriverDiag("viewport_wireframe_too_large");
+    return false;
+  }
+  if (!wire_program_) {
+    const GLuint vs = CompileHudShader(GL_VERTEX_SHADER, R"GLSL(
+#version 330 core
+layout(location=0) in vec4 position;
+void main() { gl_Position = position; }
+)GLSL");
+    const GLuint fs = CompileHudShader(GL_FRAGMENT_SHADER, R"GLSL(
+#version 330 core
+out vec4 color;
+void main() { color = vec4(1.0, 0.72, 0.08, 0.85); }
+)GLSL");
+    if (vs && fs) {
+      wire_program_ = glCreateProgram();
+      glAttachShader(wire_program_, vs);
+      glAttachShader(wire_program_, fs);
+      glLinkProgram(wire_program_);
+      GLint linked = GL_FALSE;
+      glGetProgramiv(wire_program_, GL_LINK_STATUS, &linked);
+      if (!linked) {
+        glDeleteProgram(wire_program_);
+        wire_program_ = 0;
+      }
+    }
+    if (vs) glDeleteShader(vs);
+    if (fs) glDeleteShader(fs);
+    if (!wire_program_) {
+      wire_program_failed_ = true;
+      DisplayDriverDiag("viewport_wireframe_shader_failed");
+      return false;
+    }
+    glGenBuffers(1, &wire_buffer_);
+  }
+  // Framebuffers and vertex arrays belong to the current Houdini GL context.
+  // The program and upload texture can be reused across its shared contexts.
+  GLint previousFbo = 0;
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousFbo);
+  GLuint framebuffer = 0;
+  glGenFramebuffers(1, &framebuffer);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+  glFramebufferTexture2D(
+      GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, beauty_texture, 0);
+  if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousFbo);
+    glDeleteFramebuffers(1, &framebuffer);
+    DisplayDriverDiag("viewport_wireframe_framebuffer_incomplete");
+    return false;
+  }
+
+  GLint previousProgram, previousVao, previousArrayBuffer;
+  GLfloat previousLineWidth;
+  GLint previousViewport[4], previousPolygonMode[2];
+  GLint previousBlendEquationRgb, previousBlendEquationAlpha;
+  GLint previousBlendSrcRgb, previousBlendDstRgb, previousBlendSrcAlpha, previousBlendDstAlpha;
+  GLboolean previousColorMask[4];
+  glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
+  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVao);
+  glGetIntegerv(GL_VIEWPORT, previousViewport);
+  glGetIntegerv(GL_POLYGON_MODE, previousPolygonMode);
+  glGetIntegeri_v(GL_BLEND_EQUATION_RGB, 0, &previousBlendEquationRgb);
+  glGetIntegeri_v(GL_BLEND_EQUATION_ALPHA, 0, &previousBlendEquationAlpha);
+  glGetIntegeri_v(GL_BLEND_SRC_RGB, 0, &previousBlendSrcRgb);
+  glGetIntegeri_v(GL_BLEND_DST_RGB, 0, &previousBlendDstRgb);
+  glGetIntegeri_v(GL_BLEND_SRC_ALPHA, 0, &previousBlendSrcAlpha);
+  glGetIntegeri_v(GL_BLEND_DST_ALPHA, 0, &previousBlendDstAlpha);
+  glGetBooleani_v(GL_COLOR_WRITEMASK, 0, previousColorMask);
+  const GLboolean blendWasEnabled = glIsEnabledi(GL_BLEND, 0);
+  constexpr GLenum disabledCapabilities[] = {
+      GL_CULL_FACE, GL_DEPTH_TEST, GL_STENCIL_TEST, GL_RASTERIZER_DISCARD, GL_COLOR_LOGIC_OP};
+  GLboolean previousCapabilities[sizeof(disabledCapabilities) / sizeof(GLenum)];
+  for (size_t i = 0; i < std::size(disabledCapabilities); ++i) {
+    previousCapabilities[i] = glIsEnabled(disabledCapabilities[i]);
+    glDisable(disabledCapabilities[i]);
+  }
+  GLint clipDistanceCount = 0;
+  glGetIntegerv(GL_MAX_CLIP_DISTANCES, &clipDistanceCount);
+  std::vector<GLboolean> clipDistances(size_t(clipDistanceCount), GL_FALSE);
+  for (int i = 0; i < clipDistanceCount; ++i) {
+    clipDistances[i] = glIsEnabled(GL_CLIP_DISTANCE0 + i);
+    glDisable(GL_CLIP_DISTANCE0 + i);
+  }
+  const GLboolean scissorWasEnabled = glIsEnabledi(GL_SCISSOR_TEST, 0);
+  glDisablei(GL_SCISSOR_TEST, 0);
+
+  glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousArrayBuffer);
+  glGetFloatv(GL_LINE_WIDTH, &previousLineWidth);
+  glBindBuffer(GL_ARRAY_BUFFER, wire_buffer_);
+  if (snapshot.revision != wire_buffer_revision_) {
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(snapshot.vertices.size() * sizeof(snapshot.vertices[0])),
+                 snapshot.vertices.data(), GL_DYNAMIC_DRAW);
+    wire_buffer_revision_ = snapshot.revision;
+  }
+
+  GLuint vao = 0;
+  glGenVertexArrays(1, &vao);
+  glBindVertexArray(vao);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(snapshot.vertices[0]), nullptr);
+  glUseProgram(wire_program_);
+  glViewport(0, 0, pbo_size_.x, pbo_size_.y);
+  glLineWidth(1.0f);
+  glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+  glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glEnablei(GL_BLEND, 0);
+  glBlendEquationSeparatei(0, GL_FUNC_ADD, GL_FUNC_ADD);
+  // X-Ray cage: no scene depth attachment or occlusion is claimed.
+  glBlendFuncSeparatei(0, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glDrawArrays(GL_LINES, 0, GLsizei(snapshot.vertices.size()));
+
+  glBlendFuncSeparatei(
+      0, previousBlendSrcRgb, previousBlendDstRgb, previousBlendSrcAlpha, previousBlendDstAlpha);
+  glBlendEquationSeparatei(0, previousBlendEquationRgb, previousBlendEquationAlpha);
+  if (!blendWasEnabled) {
+    glDisablei(GL_BLEND, 0);
+  }
+  glColorMaski(0, previousColorMask[0], previousColorMask[1],
+               previousColorMask[2], previousColorMask[3]);
+  glPolygonMode(GL_FRONT_AND_BACK, previousPolygonMode[0]);
+  glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+  glUseProgram(previousProgram);
+  glBindVertexArray(previousVao);
+  glDeleteVertexArrays(1, &vao);
+  glBindBuffer(GL_ARRAY_BUFFER, previousArrayBuffer);
+  glLineWidth(previousLineWidth);
+  if (scissorWasEnabled) {
+    glEnablei(GL_SCISSOR_TEST, 0);
+  }
+  for (size_t i = 0; i < std::size(disabledCapabilities); ++i) {
+    if (previousCapabilities[i]) {
+      glEnable(disabledCapabilities[i]);
+    }
+  }
+  for (int i = 0; i < clipDistanceCount; ++i) {
+    if (clipDistances[i]) glEnable(GL_CLIP_DISTANCE0 + i);
+  }
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousFbo);
+  glDeleteFramebuffers(1, &framebuffer);
+
+  if (snapshot.revision != wire_revision_) {
+    char details[128];
+    std::snprintf(details, sizeof(details), "revision=%llu edges=%llu xray=1",
+                  static_cast<unsigned long long>(snapshot.revision),
+                  static_cast<unsigned long long>(snapshot.vertices.size() / 2));
+    DisplayDriverDiag("viewport_wireframe_composited", details);
+  }
+  return true;
+}
+
 void HdCyclesDisplayDriver::draw(const Params &params)
 {
   DisplayDriverDiag("display_driver_draw_enter");
@@ -829,11 +989,13 @@ void HdCyclesDisplayDriver::draw(const Params &params)
   const bool drawHud = !hudLines.empty();
   const bool hudChanged = drawHud != hud_visible_ ||
                           (drawHud && (hudLines != hud_lines_ || hudPercent != hud_percent_));
+  const auto wireframe = wireframe_ ? wireframe_->Get() : nullptr;
+  const bool wireChanged = wireframe && wireframe->revision != wire_revision_;
   // Hydra stops polling after convergence. An intermediate GPU upload is
   // displayable, but the final sample and HUD still need a draw.
   const bool finished = !isBeauty || _renderParam->session->progress.get_progress() >= 1.0 ||
                         _renderParam->session->progress.get_cancel();
-  if (isBeauty && !need_update_ && !newTextureNeeded && !hudChanged &&
+  if (isBeauty && !need_update_ && !newTextureNeeded && !hudChanged && !wireChanged &&
       (!finished || wasConverged)) {
     DisplayDriverDiag("display_driver_draw_return_not_ready");
     return;
@@ -958,6 +1120,12 @@ void HdCyclesDisplayDriver::draw(const Params &params)
     DisplayDriverDiag("display_driver_progressive_upscale", info);
   }
   const bool wasHudVisible = hud_visible_;
+  if (isBeauty && wireframe) {
+    if (wireframe->enabled && !wire_program_failed_) {
+      composite_wireframe(texture->GetTextureId(), *wireframe);
+    }
+    wire_revision_ = wireframe->revision;
+  }
   hud_visible_ = displayReady && drawHud && composite_hud(texture->GetTextureId(), hudState, hudLines, hudPercent);
   if (wasHudVisible && !hud_visible_) {
     DisplayDriverDiag("viewport_hud_hidden");
