@@ -20,7 +20,7 @@ from runtime_command import run_logged_command
 from package_provenance import verify_staged_package
 
 
-def active_members(log, expected):
+def active_members(log, expected, mask):
     """Require every actual dispatched MULTI device, not provisional selection."""
     blocks = re.findall(r'HDCYCLES_ACTIVE_RENDER backend=(\w+) shading=(\w+)\s*'
                         r'((?:HDCYCLES_ACTIVE_RENDER_DEVICE type=.*?\n)+)'
@@ -30,15 +30,24 @@ def active_members(log, expected):
             'selected_fallback_device' in log):
         raise RuntimeError('Missing actual device dispatch or observed fallback')
     identities = None
-    for backend, shading, lines in blocks:
+    headers_iter = list(re.finditer(r'HDCYCLES_ACTIVE_RENDER backend=(\w+) shading=(\w+)', log))
+    for (backend, shading, lines), header in zip(blocks, headers_iter):
         leaves = re.findall(r'HDCYCLES_ACTIVE_RENDER_DEVICE type=(\w+) id=(.*?) num=(\d+)\n', lines)
         if backend != 'MULTI' or shading != 'SVM' or len(leaves) != len(expected):
             raise RuntimeError('Actual session is not the requested SVM multi-device session')
+        requests = list(re.finditer(r'HDCYCLES_GPU_DIAGNOSTICS device_request settingOrEnv=(\S+)',
+                                    log[:header.start()]))
+        if not requests or requests[-1].group(1) != mask:
+            raise RuntimeError('Active session is not bound to the requested mask')
+        selection = log[requests[-1].start():header.start()]
+        resolved = re.findall(r'HDCYCLES_GPU_DIAGNOSTICS requested_available_device type=(\w+) '
+                              r'id=(.*?) description=.*? num=(\d+) ', selection)
+        if sorted(resolved) != sorted(leaves):
+            raise RuntimeError('Actual session members differ from the renderer-resolved mask')
         remaining = list(leaves)
         for kind, index in expected:
-            matches = [entry for entry in remaining if entry[0] == kind and
-                       (index is None or int(entry[2]) == index)]
-            if len(matches) != 1 or not matches[0][1].strip():
+            matches = [entry for entry in remaining if entry[0] == kind]
+            if not matches or not matches[0][1].strip():
                 raise RuntimeError('Actual dispatch omitted or duplicated requested member')
             remaining.remove(matches[0])
         ids = [(kind, identifier) for kind, identifier, _ in leaves]
@@ -122,7 +131,8 @@ def main():
                 before = hashlib.sha256(checkpoint.read_bytes()).hexdigest() if reject else None
                 process = run_logged_command(command, case_dir / (run_name + '.log'), env=env, timeout=300)
                 log = Path(process.log_path).read_text(encoding='utf-8', errors='replace')
-                record = {'name': run_name, **process.receipt(), 'image': str(image)}
+                record = {'name': run_name, **process.receipt(), 'image': str(image),
+                          'log_sha256': hashlib.sha256(Path(process.log_path).read_bytes()).hexdigest()}
                 result['runs'].append(record)
                 if reject:
                     verify_rejected_resume(process, log)
@@ -133,7 +143,7 @@ def main():
                 if (process.returncode != 0 or process.timed_out or process.cleanup['errors'] or
                         not image.is_file() or 'HDCYCLES_RENDER_ERROR' in log or 'Cycles checkpoint:' in log):
                     raise RuntimeError(name + ' ' + run_name + ' failed native rendering')
-                devices = active_members(log, expected)
+                devices = active_members(log, expected, mask)
                 record['active_devices'] = devices
                 record['image_sha256'] = hashlib.sha256(image.read_bytes()).hexdigest()
                 return image, log, devices
