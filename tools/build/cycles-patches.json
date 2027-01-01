@@ -7,5 +7,6 @@
   "cmake/patches/cycles-checkpoint-finalize.patch",
   "cmake/patches/cycles-ptex-seams.patch",
   "cmake/patches/cycles53-geometry-compat.patch",
-  "cmake/patches/cycles53-osl-output-path.patch"
+  "cmake/patches/cycles53-osl-output-path.patch",
+  "cmake/patches/cycles-checkpoint-zero-interval.patch"
 ]
