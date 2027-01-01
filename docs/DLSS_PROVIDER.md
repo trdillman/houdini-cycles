@@ -16,6 +16,13 @@ Enable `WITH_CYCLES_DLSS`, set `CYCLES_DLSS_ROOT_DIR` to that directory, and sup
 dlss_capability_probe.exe 0 H:/Codex/hc-parity-builds/dlss-probe-logs
 ```
 
+The probe can also be built independently of the renderer, without an application ID:
+
+```powershell
+cmake -S tools/dlss_probe -B H:/Codex/hc-parity-builds/dlss-probe -G Ninja -DCYCLES_DLSS_ROOT_DIR=H:/Codex/hc-parity-builds/nvidia-dlss-sdk
+cmake --build H:/Codex/hc-parity-builds/dlss-probe --parallel 2
+```
+
 The log directory must already exist. Exit 0 means feature discovery reported support; 2 means NGX did not report support; 3 means CUDA initialization or identity failed. Discovery is not a rendered-image qualification.
 
 ## Current validation and release constraints
