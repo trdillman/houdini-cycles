@@ -943,9 +943,6 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
                          and all(item.get("status") == "pass" for item in checks))
             if not valid:
                 raise ValueError("native legacy gate coverage is incomplete: " + name)
-        errors = parity_errors(parity, head, package_sha, plugins)
-        if errors:
-            raise ValueError("; ".join(errors))
         if not final_package_identity_valid(gate4, package["build"], package_sha, plugins):
             raise ValueError("Gate 4 final staged payload/build identity differs from the release ZIP")
         if (normalize_platform(gate4["platform"]) != native_platform or
@@ -955,6 +952,9 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
                 parity["houdini_version"] != package["build"]["houdini_version"] or
                 parity["python_version"] != package["build"]["python_version"]):
             raise ValueError("Parity native runtime OS/SDK/Python ABI differs from release asset")
+        errors = parity_errors(parity, head, package_sha, plugins)
+        if errors:
+            raise ValueError("; ".join(errors))
     probe = relative_file(root, "evidence/native_version.log").read_text(encoding="utf-8", errors="replace")
     if (re.findall(r"HDCYCLES_NATIVE_HOUDINI=(\d+\.\d+\.\d+)", probe) != [parity["houdini_version"]] or
             re.findall(r"HDCYCLES_NATIVE_PYTHON=(\d+\.\d+)", probe) != [parity["python_version"]]):
