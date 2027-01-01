@@ -46,6 +46,20 @@ class ShardProtocolTests(unittest.TestCase):
                         pass
             self.assertFalse((Path(directory) / ".shard-coordinator.lock").exists())
 
+    def test_campaign_refuses_to_resume_incomplete_preparation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            packet = root / "packet"
+            packet.mkdir()
+            program = Path(__file__).with_name("materialx_shard_campaign.py")
+            argv = [sys.executable, str(program)]
+            for name in ("package-dir", "corpus-dir", "hython", "husk", "oiiotool"):
+                argv.extend(["--" + name, str(root)])
+            argv.extend(["--out-dir", str(packet), "--device", "CPU", "--session", "test:campaign", "--resume"])
+            result = subprocess.run(argv, capture_output=True, text=True, timeout=15)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Incomplete preparation", result.stderr)
+
     def test_source_inventory_must_match_lock(self):
         changed = copy.deepcopy(self.inventory)
         changed["renderables"][0]["id"] = "substitution"

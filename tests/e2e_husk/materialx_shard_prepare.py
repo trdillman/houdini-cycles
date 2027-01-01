@@ -20,6 +20,7 @@ from texture_runtime import identities, sha
 
 sys.path.insert(0, str(ROOT / "tools/package"))
 from package_provenance import verify_staged_package
+from materialx_source_evidence import retain_sources
 
 
 def prepare(args) -> None:
@@ -46,6 +47,7 @@ def prepare(args) -> None:
         "materialx_corpus_author.py", "materialx_corpus_contract.py", "materialx_asset_contract.py",
         "materialx_numeric_contract.py", "materialx_adapter_causality.py")) + ("tests/harness/runtime_command.py",)
     receipt["source_file_sha256"] = {name: sha(ROOT / name) for name in dependencies}
+    receipt["source_dependency_artifacts"] = retain_sources(ROOT, out, receipt["source_file_sha256"])
     package_manifest, _, package_bytes = verify_staged_package(ROOT, args.package_dir)
     if package_manifest["build"]["source"]["git_head"] != commit:
         raise RuntimeError("Frozen author source differs from staged build")

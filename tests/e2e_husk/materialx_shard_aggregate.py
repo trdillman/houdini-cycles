@@ -61,7 +61,8 @@ def aggregate(args) -> None:
             plan["renderables"] != [item["id"] for item in author["inventory"]["renderables"]]):
         raise ValueError("Authoring and plan do not match the locked complete inventory")
     retained = (list(author["authored_sha256"]) + list(author["control_artifact_sha256"]) +
-                [item["path"] for item in author["definition_source_artifacts"]])
+                [item["path"] for item in author["definition_source_artifacts"]] +
+                [item["path"] for item in author["source_dependency_artifacts"]])
     if any(not Path(path).resolve().is_relative_to(packet) for path in retained):
         raise ValueError("Authoring evidence must be retained inside the packet root")
     verify_inputs(author, plan, args.package_dir.resolve(), args.corpus_dir.resolve(), author_path)
