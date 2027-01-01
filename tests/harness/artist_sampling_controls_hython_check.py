@@ -26,12 +26,13 @@ def main() -> None:
     parser.add_argument('--out-dir', type=Path, required=True)
     args = parser.parse_args()
     import hou
+    from pxr import Sdf
     repo = args.repo_root.resolve()
     out = args.out_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(repo/'houdini/python3.11libs'))
     from cycles_houdini import render_settings_bridge as bridge, render_setup, product_graph, render_target_graph
-    assert bridge.CYCLES_RENDER_SETTINGS_CONTROLS_VERSION == '10'
+    assert bridge.CYCLES_RENDER_SETTINGS_CONTROLS_VERSION == '11'
     previous = load_module('previous_artist_bridge', args.previous_bridge)
     assert previous.CYCLES_RENDER_SETTINGS_CONTROLS_VERSION == '9'
     hou.hipFile.clear(suppress_save_prompt=True)
@@ -97,8 +98,46 @@ def main() -> None:
         assert prim.GetAttribute('cycles:guiding_training_samples').Get() == 96
         assert prim.GetAttribute('cycles:denoising_temporal').Get() is True
         assert prim.GetAttribute('cycles:denoising_history_id').Get() == 11
-        assert prim.GetAttribute('cycles:denoise_aovs').Get() == 'diffuse_direct KeyLPE'
+        assert prim.GetAttribute('cycles:denoise_aovs').GetTypeName() == Sdf.ValueTypeNames.StringArray
+        assert list(prim.GetAttribute('cycles:denoise_aovs').Get()) == ['diffuse_direct', 'KeyLPE']
         migrated.append((standard.path(), expression, before_expression))
+    # Reproduce the complete persisted v10 control metadata, then upgrade in place.
+    type_migration = hou.node('/stage').createNode('rendersettings', 'migrate_v10_array_type')
+    bridge.install_cycles_render_settings_controls(type_migration, hou_module=hou)
+    group = type_migration.parmTemplateGroup()
+    template = group.find('cycles_denoise_aovs')
+    tags = template.tags()
+    tags['usdvaluetype'] = 'string'
+    template.setTags(tags)
+    group.replace('cycles_denoise_aovs', template)
+    type_migration.setParmTemplateGroup(group)
+    type_migration.setUserData(bridge.CYCLES_RENDER_SETTINGS_CONTROLS_MARKER, '10')
+    type_migration.parm('cycles_samples').set(73)
+    type_migration.parm('cycles_denoise_aovs_control').set('set')
+    type_migration.parm('cycles_denoise_aovs').setExpression("'diffuse_direct KeyLPE'", language=hou.exprLanguage.Python)
+    legacy_stage = type_migration.stage()
+    legacy_prim = next(p for p in legacy_stage.Traverse() if p.GetAttribute('cycles:denoise_aovs').HasAuthoredValueOpinion())
+    assert legacy_prim.GetAttribute('cycles:denoise_aovs').GetTypeName() == Sdf.ValueTypeNames.String
+    bridge.install_cycles_render_settings_controls(type_migration, hou_module=hou)
+    assert type_migration.parm('cycles_samples').eval() == 73
+    assert type_migration.parm('cycles_denoise_aovs').expression() == "'diffuse_direct KeyLPE'"
+    upgraded_stage = type_migration.stage()
+    upgraded_prim = next(p for p in upgraded_stage.Traverse() if p.GetAttribute('cycles:denoise_aovs').HasAuthoredValueOpinion())
+    assert upgraded_prim.GetAttribute('cycles:denoise_aovs').GetTypeName() == Sdf.ValueTypeNames.StringArray
+    assert list(upgraded_prim.GetAttribute('cycles:denoise_aovs').Get()) == ['diffuse_direct', 'KeyLPE']
+    # Real LOP composition: the standard bridge overrides the raw HDA on the same prim.
+    composed = hou.node('/stage').createNode('rendersettings', 'composed_aov_lists')
+    composed.setInput(0, node)
+    bridge.install_cycles_render_settings_controls(composed, hou_module=hou)
+    composed.parm('primpath').set(node.evalParm('primpath'))
+    composed.parm('cycles_denoise_aovs_control').set('set')
+    composed.parm('cycles_denoise_aovs').set('emission OtherLPE')
+    composed_stage = composed.stage()
+    composed_attr = composed_stage.GetPrimAtPath(node.evalParm('primpath')).GetAttribute('cycles:denoise_aovs')
+    assert composed_attr.GetTypeName() == Sdf.ValueTypeNames.StringArray
+    assert list(composed_attr.Get()) == ['emission', 'OtherLPE']
+    assert not composed.errors(), composed.errors()
+    assert not composed.warnings(), composed.warnings()
     setup_result = render_setup.build_cycles_render_setup_hda(otls/'lop_cycles_render_setup.hda', hou_module=hou)
     setup = hou.node(setup_result['node_path'])
     internal = hou.node(setup_result['render_settings_path'])
@@ -150,8 +189,8 @@ def main() -> None:
         for name in ('render_settings_bridge.py', 'render_setup.py', 'product_graph.py', 'render_target_graph.py')]
     receipt = {'source_sha256': {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in source_paths},
                'previous_bridge_sha256': hashlib.sha256(args.previous_bridge.read_bytes()).hexdigest(),
-               'houdini_version' : hou.applicationVersionString(), 'previous_version': '9', 'new_version': '10',
-               'hda_guiding_cook_roundtrips': 4, 'typed_temporal_and_aov_authoring': True, 'temporal_disabled_without_optix_denoising': True,
+               'houdini_version' : hou.applicationVersionString(), 'previous_version': '9', 'new_version': '11',
+               'hda_guiding_cook_roundtrips': 4, 'typed_temporal_and_aov_authoring': True, 'composed_string_array': True, 'v10_type_migration_preserved_expression': True, 'temporal_disabled_without_optix_denoising': True,
                'render_setup_forwarding': True, 'product_graph_forwarding': True,
                'render_target_graph_roundtrip': True, 'invalid_controls_rejected': 4,
                'saved_device_mask_and_expression_preserved': True, 'hip_save_reopen': True,

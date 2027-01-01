@@ -87,8 +87,13 @@ SUPPORTED_PAYLOAD_CONTROLS = {
     "ipr_display_aov",
 }
 
+<<<<<<< HEAD
 CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI")
 CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "10"
+=======
+CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX")
+CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "11"
+>>>>>>> 795d8fe (fix: compose denoise AOV settings as string arrays)
 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER = "cycles_render_settings_controls_version"
 CYCLES_RENDER_SETTINGS_CONTROLS_FOLDER = "cycles_render_settings_controls"
 CYCLES_RENDER_SETTINGS_RAY_DEPTH_FOLDER = "cycles_render_settings_ray_depth"
@@ -249,7 +254,7 @@ CYCLES_GUIDING_CONTROL_SPECS = (
 
 CYCLES_TEMPORAL_CONTROL_SPECS = (
     CyclesRenderSettingControlSpec(
-        "cycles_denoise_aovs", "Denoise AOVs", "cycles:denoise_aovs", "string", "", "string",
+        "cycles_denoise_aovs", "Denoise AOVs", "cycles:denoise_aovs", "string[]", "", "string",
         help="Space-separated RenderVar or husk AOV names to denoise when denoising is enabled. Beauty is denoised by default; light passes, light groups and LPEs require a request. Explicit per-RenderVar denoise settings override this list.",
     ),
     CyclesRenderSettingControlSpec(
@@ -606,6 +611,15 @@ def install_cycles_render_settings_controls(
         template.setMenuLabels(spec.menu_labels)
         parm_group.replace("cycles_device", template)
 
+    # v10 used a scalar USD type for the space-separated editor. Houdini's
+    # string[] metadata performs tokenization while preserving the source parm.
+    if marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION and present.get("cycles_denoise_aovs"):
+        template = parm_group.find("cycles_denoise_aovs")
+        tags = template.tags()
+        tags.update(usdvaluename="cycles:denoise_aovs", usdvaluetype="string[]")
+        template.setTags(tags)
+        parm_group.replace("cycles_denoise_aovs", template)
+
     def append_missing_current_folders() -> None:
         for names, folder_name, folder_label, specs in (
             (
@@ -652,7 +666,10 @@ def install_cycles_render_settings_controls(
         changed = marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION
         if changed:
             node.setParmTemplateGroup(parm_group)
+<<<<<<< HEAD
         if changed:
+=======
+>>>>>>> 795d8fe (fix: compose denoise AOV settings as string arrays)
             node.setUserData(
                 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER,
                 CYCLES_RENDER_SETTINGS_CONTROLS_VERSION,
