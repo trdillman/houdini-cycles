@@ -53,8 +53,22 @@ def Xform "World" {{
     }}
 }}
 def Scope "Render" {{
+    def RenderVar "Color" {{
+        token dataType = "color4f"
+        string sourceName = "color"
+        token sourceType = "raw"
+        custom string driver:parameters:aov:husk:name = "C"
+    }}
+    def RenderProduct "Product" {{
+        uniform token productType = "raster"
+        uniform token productName = "gpu_osl.exr"
+        uniform int2 resolution = (160, 90)
+        rel camera = </World/Camera>
+        rel orderedVars = [</Render/Color>]
+    }}
     def RenderSettings "Settings" {{
         rel camera = </World/Camera>
+        rel products = [</Render/Product>]
         custom int cycles:samples = 4
         custom token cycles:device_type = "OPTIX"
     }}
