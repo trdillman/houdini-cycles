@@ -53,6 +53,15 @@ split patch offsets, reversed winding and independent native Karma witnesses.
 The native `dice.cpp` owner also passes an MSVC CPU syntax check against the
 immutable 36-layer engine snapshot.
 
+`subd_mesh_domain_tests` additionally links the complete matching engine and
+calls `Mesh::tessellate`: production OpenSubdiv evaluation, DiagSplit, attribute
+interpolation and EdgeDice all execute. Actual rays test the stored corner
+attribute against native triangle barycentrics or geometric quad-cell bounds,
+including authored winding reversal. The executed layer-38 contract produced
+30, 70 and 200 square triangles at three dicing rates; triangle and pentagon
+meshes refined from 24 to 204 and 40 to 340 triangles. Every tested n-gon
+witness changed local coordinates when its actual dicing changed.
+
 Semantic and qualification limits
 ---------------------------------
 
@@ -67,9 +76,10 @@ an analytic polygon parameterization would conceal this difference.
 This correction establishes Cycles' real local primitive domains and removes a
 proven incorrect substitution. It does not establish pixel-identical Karma
 subdivision images, identical adaptive dicing, native Karma XPU behavior or a
-packaged Cycles render result. Full `EdgeDice`/Mesh runtime execution and the
-packaged comparison require matching rebuilt engine libraries; headers from
-this layer must not be linked against older scene-library ABIs.
+packaged Cycles render result. The full `EdgeDice`/Mesh CPU runtime contract
+passes against captured coherent layer-38 libraries; packaged image comparison
+remains a separate gate. Headers from this layer must not be linked against
+older scene-library ABIs.
 
 SideFX describes `ray:hituv` as surface parametric coordinates and fixed dicing
 depths as rows/columns of `2^depth`; the exact local-domain observations above
