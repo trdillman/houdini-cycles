@@ -8,6 +8,7 @@ Each edited source variant is authored in a fresh SDK process and retained.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ import re
 import sys
 
 from materialx_corpus_author import (author_selected_document, digest,
-    enrich_scene_evidence, prepare_document_scope, scene_from_material, verify_source_contract)
+    enrich_scene_evidence, portable_value, prepare_document_scope, verify_source_contract)
 from runtime_command import run_logged_command
 
 
@@ -52,9 +53,12 @@ def child(args) -> dict:
     negative_stage = Usd.Stage.Open(str(negative_path))
     negative_stage.GetPrimAtPath(path).GetAttribute("inputs:base_color").Set(Gf.Vec3f(0, 0, 0))
     negative_stage.GetRootLayer().Save()
-    negative = scene_from_material(negative_path,
-        reference["usd_material_path"].rsplit("/", 1)[-1],
-        args.out_dir / "default_reference_checked.usda", args.corpus_dir)
+    negative_stage.GetRootLayer().Reload(True)
+    negative = copy.deepcopy(reference)
+    for value in negative["expected_literals"]:
+        attribute = negative_stage.GetPrimAtPath(value["to"]).GetAttribute("inputs:" + value["input"])
+        value["value"] = portable_value(attribute.Get())
+        value["color_space"] = attribute.GetColorSpace()
     mapping = {logical: authored.rsplit("/", 1)[-1]
                for logical, authored in contract["authored_paths"].items()}
     rejected = False
