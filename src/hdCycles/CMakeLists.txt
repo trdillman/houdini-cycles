@@ -42,6 +42,7 @@ set(SRC_HD_CYCLES_HEADERS
   instancer.h
   instancer_transform.h
   light.h
+  light_controls.h
   material.h
   material_override.h
   mesh.h

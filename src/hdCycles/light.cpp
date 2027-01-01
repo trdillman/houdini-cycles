@@ -5,6 +5,7 @@
 
 #include "light.h"
 #include "instancer.h"
+#include "light_controls.h"
 #include "material.h"
 #include "dome_texture.h"
 #include "session.h"
@@ -603,6 +604,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     shaderGraphChanged = true;
   }
 
+  _instanceVisibility = ApplyUsdLightControls(sceneDelegate, id, _lightType, _light, _object,
+      static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit());
   SyncInstances(sceneDelegate, lock.scene,
                 static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit());
   bool sceneContentChanged = shaderGraphChanged;
@@ -709,6 +712,8 @@ void HdCyclesLight::SyncCylinder(HdSceneDelegate *sceneDelegate, Scene *scene,
   _object->set_lightgroup(ustring(group.IsHolding<TfToken>() ? group.UncheckedGet<TfToken>().GetString() :
                                  group.GetWithDefault(std::string())));
   _object->set_is_geometry_light(true);
+  _instanceVisibility = ApplyUsdLightControls(sceneDelegate, id, _lightType, nullptr, _object,
+                                             metersPerUnit);
   SyncInstances(sceneDelegate, scene, metersPerUnit);
   float3 strength = ReadLightFloat3(sceneDelegate->GetLightParamValue(id, HdLightTokens->color), one_float3());
   strength *= scalar(HdLightTokens->intensity, 1.0f) * exp2f(scalar(HdLightTokens->exposure, 0.0f));
