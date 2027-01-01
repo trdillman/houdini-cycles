@@ -39,6 +39,16 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
+void LogActiveDeviceLeaves(const DeviceInfo &info)
+{
+  if (info.type == DEVICE_MULTI) {
+    for (const DeviceInfo &child : info.multi_devices) LogActiveDeviceLeaves(child);
+    return;
+  }
+  std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER_DEVICE type=%s id=%s num=%d\n",
+               Device::string_from_type(info.type).c_str(), info.id.c_str(), info.num);
+}
+
 void RenderPassDiag(const char *event, const char *details = nullptr)
 {
   const char *diagFile = std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE");
@@ -714,6 +724,8 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
     std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER backend=%s shading=%s\n",
                  Device::string_from_type(session->device->info.type).c_str(),
                  scene->params.shadingsystem == SHADINGSYSTEM_OSL ? "OSL" : "SVM");
+    LogActiveDeviceLeaves(session->device->info);
+    std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER_DEVICES_END\n");
     std::fflush(stderr);
     session->start();
   }
