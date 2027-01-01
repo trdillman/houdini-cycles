@@ -27,6 +27,10 @@ def configure_native_runtime(env: dict[str, str], build_directory: Path, configu
         if not candidates:
             raise ValueError("staged candidate runtime directory is missing")
         selected[sdk_count:sdk_count] = candidates
+    if package_directory is not None:
+        # CTest must select the same candidate at discovery/execution time;
+        # otherwise generated test properties can reintroduce bootstrap DLLs.
+        env["HOUDINI_CYCLES_TEST_PACKAGE_DIR"] = str(package_directory.resolve())
     selected = list(dict.fromkeys(selected))
     separator = ";" if native_platform == "win32" else ":"
     variables = ["PATH"]
