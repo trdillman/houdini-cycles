@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/package"))
 from qualification import LEGACY_GATES, aggregate_native_packets, digest, export_native_packet, parity_errors
 from platform_layout import normalize_platform, plugin_paths
 from houdini_runtime import gpu_backend, hfs_root
-from package_provenance import verify_staged_package
+from package_provenance import PACKAGE_MANIFEST, require_current_sources, verify_staged_package
 
 
 def sha256_file(path: Path) -> str:
@@ -47,6 +47,9 @@ def final_package_identity(repo_root: Path, package_dir: Path, manifest_sha: str
     actual_plugins = {name: digest(package_dir / name) for name in plugins}
     if actual_manifest.lower() != manifest_sha.lower() or actual_plugins != plugins or len(actual_plugins) != 4:
         raise ValueError("Final package manifest or renderer identities changed during qualification")
+    if (package_dir / PACKAGE_MANIFEST).read_bytes() != encoded:
+        raise ValueError("Package manifest changed during final verification")
+    require_current_sources(repo_root, package["build"])
     return {"package_manifest_sha256": actual_manifest, "plugins_sha256": actual_plugins, "build": package["build"]}
 
 

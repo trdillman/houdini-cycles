@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from build_release_zip import build_release
@@ -22,6 +23,7 @@ from package_provenance import (
     record_build,
     sha256_file,
     source_identity,
+    verify_staged_package,
 )
 from stage_monorepo_package import stage
 from test_hda_provenance import fixture as hda_fixture
@@ -264,6 +266,15 @@ class PackageProvenanceTests(unittest.TestCase):
         plugins = {name: sha256_file(self.package / name).lower() for name in PLUGINS.values()}
         result = final_package_identity(self.repo, self.package, manifest_sha, plugins)
         self.assertEqual(result["build"]["engine_source_dir"], str(external.resolve()))
+
+        def changed_while_hashing(*args):
+            observed = verify_staged_package(*args)
+            (external / "kernel.cpp").write_bytes(b"engine changed while full payload was hashing")
+            return observed
+
+        with patch("run_all_gates.verify_staged_package", side_effect=changed_while_hashing):
+            with self.assertRaisesRegex(ProvenanceError, "Build engine Git identity differs"):
+                final_package_identity(self.repo, self.package, manifest_sha, plugins)
         (external / "kernel.cpp").write_bytes(b"source changed during clean-install gate")
         with self.assertRaisesRegex(ProvenanceError, "Build engine Git identity differs"):
             final_package_identity(self.repo, self.package, manifest_sha, plugins)
