@@ -182,6 +182,9 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     endif()
   endif()
   if(WITH_CYCLES_PATH_GUIDING)
+    # Imported targets from the engine subdirectory are not visible in this
+    # sibling directory. Resolve the same configured SDK for the native tests.
+    find_package(openpgl 0.6 REQUIRED CONFIG)
     add_executable(openpgl_runtime_tests openpgl_runtime_tests.cpp)
     target_link_libraries(openpgl_runtime_tests PRIVATE openpgl::openpgl)
     add_test(NAME openpgl_runtime_tests COMMAND openpgl_runtime_tests)
