@@ -85,6 +85,28 @@ steps, including interpolated UVs and normals. The separate adapter gate adds
 per-case operand/displacement ablations; an unrelated procedural edit cannot
 replace those controls.
 
+Unit-bearing numeric literals retain their original raw values, source units,
+UnitDef identities and expected canonical operands. The authorer converts to the
+NodeDef's active unit, or the explicitly selected meter scene for distance inputs,
+before UsdMtlx import. USD scenes declare one meter per scene unit. Nonnumeric
+unit annotations follow MaterialX's explicit no-transform rule. Original active
+color-space metadata on color/filename operands is restored on actual USD shader
+inputs and checked after reopening the scene. A native semantic regression
+verifies the official radians rotation becomes approximately 90 degrees, retains
+the official gamma22 declaration and rejects actual USD files with either
+semantic change removed. These source checks remain separate from rendered
+color, unit and image-default behavior.
+
+The original corpus matrix literal `0.5.0` is retained verbatim. Native MaterialX
+1.39.3 interprets it as `0.5`: its
+[classic-stream numeric parser](https://github.com/AcademySoftwareFoundation/MaterialX/blob/3b79bd735036dc96942836a9d076b6af3bd8fbdf/source/MaterialXCore/Value.cpp)
+does not require the stream to reach the end of a token. Such literals record
+their raw spelling and actual native numeric values. A separate pure verifier
+replays the pinned parser policy and rejects fabricated canonical values,
+missing native evidence, wrong element counts and invalid exponent syntax.
+The authoring receipt binds all six source/helper files before imports and
+checks those hashes in every child process and after complete dispatch.
+
 Filename guards capture the native SDK's original resolution, then check the
 normalized MaterialX graph, scoped library and actual reopened USD AssetPaths.
 Existing files must resolve to the exact pinned corpus bytes. An intentionally
