@@ -175,6 +175,12 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       _renderParam->sceneSyncErrors.RetireResolved(resolved);
     }
   }
+  // Device/provider failures stay fatal. A corrected algorithm selection owns
+  // only its exact Progress error and matching automatic cancellation.
+  if (session->progress.get_error()) {
+    session->wait();
+    session->recover_denoiser_selection_error();
+  }
   const auto *const delegate = static_cast<const HdCyclesDelegate *>(GetRenderIndex()->GetRenderDelegate());
   const auto products = _renderParam->GetDeepProducts();
   const auto diagnoseDeepBatch = [&](const char *event) {

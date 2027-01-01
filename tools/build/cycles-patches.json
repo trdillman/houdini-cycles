@@ -34,5 +34,6 @@
   "cmake/patches/cycles-principled-transmission-roughness.patch",
   "cmake/patches/cycles-karma-hair.patch",
   "cmake/patches/cycles-geometry-emitter-weights.patch",
-  "cmake/patches/cycles-dome-light-weights.patch"
+  "cmake/patches/cycles-dome-light-weights.patch",
+  "cmake/patches/cycles-dlss-selection-recovery.patch"
 ]
