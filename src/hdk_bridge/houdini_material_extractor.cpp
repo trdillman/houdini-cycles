@@ -7,6 +7,7 @@
 
 #include "../hdCycles/cycles_node_catalog_generated.h"
 #include "../hdCycles/uint_socket_value.h"
+#include "classic_socket_diagnostics.h"
 
 #include <OP/OP_Node.h>
 #include <OP/OP_Operator.h>
@@ -127,7 +128,12 @@ MaterialValue evaluate_unconnected_value(const OP_Node &node,
     case MaterialValueType::UnsignedInteger: {
       UT_String value;
       node.evalString(value, socket.authoring_name.c_str(), 0, time_seconds);
-      return hdcycles::ParseUint32Socket(value.toStdString());
+      const std::uint32_t parsed = hdcycles::ParseUint32Socket(value.toStdString());
+      TraceParsedClassicUintSocket(node_operator_type(node).c_str(),
+                                   node_id(node).c_str(),
+                                   socket.authoring_name.c_str(),
+                                   parsed);
+      return parsed;
     }
     case MaterialValueType::IntegerArray: {
       const int count = int(node.evalInt(socket.authoring_name.c_str(), 0, time_seconds));
