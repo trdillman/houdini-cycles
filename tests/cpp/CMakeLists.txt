@@ -103,6 +103,12 @@ include(NativeQualificationRegistry)
 # SDK/engine tests use real files and native libraries. They are absent from the
 # host-only preset and remain ordinary failing CTests when enabled.
 if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
+  add_executable(subd_face_value_tests subd_face_value_tests.cpp)
+  target_include_directories(subd_face_value_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
+  target_compile_definitions(subd_face_value_tests PRIVATE
+    "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+  target_compile_features(subd_face_value_tests PRIVATE cxx_std_20)
+  add_test(NAME subd_face_value_tests COMMAND subd_face_value_tests)
   set(_native_image_libraries cycles_scene cycles_util cycles_bridge)
   cycles_external_libraries_append(_native_image_libraries)
   add_executable(dlss_selection_tests dlss_selection_tests.cpp)

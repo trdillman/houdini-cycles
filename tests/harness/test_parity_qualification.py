@@ -7,6 +7,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import zipfile
 import pytest
 
@@ -18,6 +19,23 @@ spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/har
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 HEAD = "1" * 40
+
+
+@pytest.mark.parametrize("platform,backend", [("windows", "CUDA"), ("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])
+def test_command_plan_covers_every_applicable_gate_and_real_device_argument(tmp_path, monkeypatch, platform, backend):
+    monkeypatch.setattr(runner, "houdini_executable", lambda name: "/native/hfs/bin/" + name)
+    args = SimpleNamespace(package_dir=tmp_path / "package", out_dir=tmp_path / "out", gallery_assets=tmp_path / "assets",
+        catalog=tmp_path / "catalog.json", materialx_corpus_dir=tmp_path / "materialx", aces_config=tmp_path / "aces.ocio",
+        hfs=tmp_path / "hfs", backend=backend)
+    entries = runner.command_plan(args, platform, tmp_path / "renderer", tmp_path / "verifier", tmp_path / "generator", HEAD)
+    assert {entry["name"] for entry in entries} == q.required_gates(platform, backend) - {"native_ctest"}
+    assert len(entries) == len({entry["name"] for entry in entries})
+    for entry in entries:
+        if entry["name"].startswith(("geometry_emitter_weights_", "dome_weights_")):
+            index = entry["command"].index("--device")
+            assert entry["command"][index + 1] == ("CPU" if entry["name"].endswith("_CPU") else backend)
+    controls = next(entry for entry in entries if entry["name"] == "houdini_shader_controls")["command"]
+    assert controls[-4:] == ["--backend", "SVM", "--backend", "OSL"]
 
 
 def payloads(platform, backend, plugins):
@@ -64,6 +82,7 @@ def payloads(platform, backend, plugins):
         "fixture_manifest": {"schema": "cycles_houdini.houdini_shader_controls.v1",
             "cases": [{"id": case} for case in sorted(q.HOUDINI_CONTROL_CASES)], "comparisons": control_pairs},
         "renders": [{"id": case, "backend": shading, "returncode": 0, "timed_out": False,
+                     "backend_verified": True, "translator_verified": True, "finite_components": 160 * 120 * 3,
                      "cleanup": {"errors": []}, "image_sha256": "b" * 64, "fixture_sha256": "c" * 64}
                     for shading in ("SVM", "OSL") for case in sorted(q.HOUDINI_CONTROL_CASES)],
         "comparisons": [{**item, "backend": shading, "rms": .01} for shading in ("SVM", "OSL") for item in control_pairs]}
@@ -84,6 +103,20 @@ def payloads(platform, backend, plugins):
             "stats": {case: {"raw_rc": 0, "finite": 123, "mean": [.1, .1, .1], "max": [1, 1, 1]} for case in q.LIGHT_CASES[name]}}
         if name in {"light_filters", "geometry_lights"}:
             values[name].update(authoring_passed=True, authoring={case: {"cooked": True} for case in q.LIGHT_CASES[name]})
+    for producer in ("geometry_emitter_weights", "dome_weights"):
+        dome = producer == "dome_weights"
+        cases, checks = q.weight_contract(dome)
+        for suffix, device in (("CPU", "CPU"), ("GPU", backend)):
+            data = {"passed": True, "generated_only": False, "device": device, "groups": sorted(q.WEIGHT_GROUPS),
+                "checks": {key: True for key in checks}, "errors": {}, "binary_sha256": plugins,
+                "authoring": {case: {"reopened": True} for case in cases},
+                "stats": {case: {"raw_rc": 0, "finite": 64 * 48 * 4, "mean": [.1] * 4, "max": [1] * 4} for case in cases},
+                "runs": {case: {"returncode": 0, "timed_out": False, "backend_verified": True,
+                                "cleanup": {"errors": []},
+                                "active_backend": device, "image_sha256": "b" * 64} for case in cases}}
+            if dome:
+                data.update(surface_stats={case: {} for case in cases}, primary_pixels={case: [1, 1, 1] for case in cases})
+            values[producer + "_" + suffix] = data
     lpe_runs = ("requested", "off", "reference_a", "reference_b", "holdout_on", "holdout_off",
                 "shadow_black", "shadow_red", "shadow_black_denoised", "shadow_red_denoised")
     image_checks = {"explicit_false_overrides_both_lists", "noisy_alias_reuses_exact_pass", "karma_list_uses_requested_pass",
@@ -254,6 +287,25 @@ def test_lighting_requires_complete_named_checks_and_native_image_cases():
             assert q.result_errors(name, data, "windows", plugins, "OPTIX"), name
 
 
+def test_emitter_and_dome_weights_require_complete_native_cpu_and_gpu_runs():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    values = payloads("windows", "OPTIX", plugins)
+    assert len(q.weight_contract(False)[0]) == 24
+    assert len(q.weight_contract(True)[0]) == 28
+    for producer in ("geometry_emitter_weights", "dome_weights"):
+        for suffix in ("CPU", "GPU"):
+            name = producer + "_" + suffix
+            for mutate in (lambda data: data["runs"].pop(next(iter(data["runs"]))),
+                           lambda data: data["checks"].pop(next(iter(data["checks"]))),
+                           lambda data: data.update(device="HIP"),
+                           lambda data: next(iter(data["runs"].values())).update(backend_verified=False),
+                           lambda data: next(iter(data["runs"].values())).update(cleanup={"errors": ["orphan"]}),
+                           lambda data: next(iter(data["stats"].values())).update(finite=1)):
+                data = deepcopy(values[name])
+                mutate(data)
+                assert q.result_errors(name, data, "windows", plugins, "OPTIX"), name
+
+
 def test_splats_reject_truncated_dense_stack_and_unobserved_backend():
     plugins = {key: "a" * 64 for key in plugin_paths().values()}
     values = payloads("windows", "OPTIX", plugins)
@@ -333,6 +385,7 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
         evidence[relative] = {"sha256": q.digest(artifact), "size_bytes": artifact.stat().st_size}
         return q.digest(artifact)
 
+    retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
         if name == "native_ctest":
             data["registry_sha256"] = retain("native_ctest_registry.json", {"schema": 1, "tests": data["registered_tests"], "targets": data["registered_tests"]})

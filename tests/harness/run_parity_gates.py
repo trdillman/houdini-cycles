@@ -79,6 +79,11 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
                          ("material_override", "material_override_runtime.py")):
         add(name, hython, scripts / script, base + ["--output-dir", str(out / name), "--source-sha", head],
             name + "/" + name + "_receipt.json")
+    for producer in ("geometry_emitter_weights", "dome_weights"):
+        for suffix, device in (("CPU", "CPU"), ("GPU", args.backend)):
+            name = producer + "_" + suffix
+            add(name, hython, scripts / (producer + "_runtime.py"), base + ["--output-dir", str(out / name),
+                "--source-sha", head, "--device", device], name + "/" + producer + "_receipt.json")
     for name, script, receipt in (("bake", "bake_normal_ablation.py", "bake_normal_receipt.json"),
                                    ("splats", "gsplat_motion_ablation.py", "gsplat_motion_receipt.json"),
                                    ("splats_peel", "gsplat_peel_ablation.py", "gsplat_peel_receipt.json"),

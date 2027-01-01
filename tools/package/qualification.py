@@ -21,6 +21,7 @@ MATRIX = {(platform, version): backends for version in ("21.0", "22.0") for plat
     ("windows", ("CUDA", "OPTIX")), ("linux", ("CUDA", "OPTIX", "HIP")), ("macos", ("METAL",)))}
 FEATURE_GATES = ("native_ctest", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "mtlx", "mtlx_full_graph", "mtlx_corpus",
                  "light_filters", "lighting_semantics", "instanced_lights", "geometry_lights", "material_override",
+                 "geometry_emitter_weights_CPU", "geometry_emitter_weights_GPU", "dome_weights_CPU", "dome_weights_GPU",
                  "lpe_denoise", "lightgroups_CPU", "lightgroups_GPU", "bake", "splats", "splats_peel", "splats_light_occlusion", "splats_motion_edges",
                  "splats_dense_CPU", "textures", "gallery_assets")
 GALLERY_SAMPLES = dict(zip(("01_forest", "02_hair", "03_fire_smoke", "04_openpbr", "05_glass_caustics", "06_concert_hall", "07_live_cop"),
@@ -31,6 +32,25 @@ HOUDINI_CONTROL_PAIRS = {("hair_base", "hair_" + control, .0001) for control in
                         ("melanin", "tt", "trt", "seed", "identity", "tint", "thickness", "diffuse")} | {
                         ("principled_base", "principled_variant", .001), ("classic_base", "classic_variant", .001)}
 HOUDINI_CONTROL_CASES = {case for a, b, _ in HOUDINI_CONTROL_PAIRS for case in (a, b)}
+WEIGHT_GROUPS = {"diffuse_nee", "diffuse_path", "glossy_nee", "glossy_path"}
+
+
+def weight_contract(dome: bool) -> tuple[set[str], set[str]]:
+    cases, checks = set(), {"authoring_survives_reopen", "every_component_finite"}
+    for group in WEIGHT_GROUPS:
+        cases |= {group + "_" + suffix for suffix in ("base", "quarter", "twice", "zero", "orthogonal")}
+        checks.add(group + (":observable_surface_and_world" if dome else ":observable"))
+        for suffix in (("quarter", "twice", "orthogonal", "zero") if dome else ("quarter", "twice", "orthogonal")):
+            checks.add(group + "_" + suffix + ":energy_ratio")
+            if dome:
+                checks.add(group + "_" + suffix + ":primary_world_unchanged")
+        if not dome:
+            checks.add(group + ":zero_blocks_selected_lobe")
+        if dome or group.endswith("_nee"):
+            cases |= {group + "_bound_base", group + "_bound_quarter"}
+            checks |= {group + ":bound_world_observable", group + ":bound_world_scales", group + ":bound_primary_unchanged"} if dome else {
+                       group + ":bound_material_observable", group + ":bound_material_scales"}
+    return cases, checks
 TEXTURE_CASES = {"ptex_seams_hdr_alpha", "ptex_footprint", "ptex_triangle_ids", "ptex_ngon_ids_holes",
                  "rat_disk", "rat_udim", "rat_uvtile", "exr_udim", "exr_uvtile", "ptex_reload", "rat_reload",
                  "missing_texture_control"}
@@ -117,7 +137,7 @@ def required_native_tests(platform: str, backend: str) -> set[str]:
               "viewport_wireframe_tests", "geometry_light_scene_index_tests", "aov_engine_contract_tests",
               "direct_device_policy_tests"}
     tests |= {"gsplat_peeling_policy_tests", "denoiser_setting_tests", "lightgroup_aov_tests", "principled_transmission_kernel_tests",
-              "hair_kernel_tests", "houdini_shader_builder_tests"}
+              "hair_kernel_tests", "houdini_shader_builder_tests", "subd_face_value_tests"}
     if backend in {"CUDA", "OPTIX"}:
         tests |= {"ptex_cuda_filter_tests", "ptex_cuda_ablate_footprint", "ptex_cuda_ablate_topology", "ptex_cuda_ablate_triangle"}
     if normalize_platform(platform) == "windows":
@@ -265,7 +285,8 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
             valid = valid and len(renders) == len(cases) and {item["id"] for item in renders} == HOUDINI_CONTROL_CASES
             valid = valid and all(item.get("returncode") == 0 and item.get("timed_out") is False
                 and not item.get("cleanup", {}).get("errors") and bool(item.get("fixture_sha256"))
-                and bool(item.get("image_sha256")) for item in renders)
+                and item.get("backend_verified") is True and item.get("translator_verified") is True
+                and item.get("finite_components", 0) > 0 and bool(item.get("image_sha256")) for item in renders)
             valid = valid and len(checks) == len(comparisons) and {(item["a"], item["b"], item["minimum_rms"]) for item in checks} == pairs
             valid = valid and all(math.isfinite(item["rms"]) and item["rms"] >= item["minimum_rms"] for item in checks)
         valid = valid and len(data.get("renders", [])) == len(cases) * 2 and len(data.get("comparisons", [])) == len(comparisons) * 2
@@ -384,6 +405,26 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
         gap = by_name.get("gap", {}).get("events", [])
         valid = valid and {item.get("frame") for item in gap} == {1, 3} and all(
             item.get("model") == "SPATIAL" and item.get("previous_layers") == 0 for item in gap)
+    elif name.startswith(("geometry_emitter_weights_", "dome_weights_")):
+        dome = name.startswith("dome_weights_")
+        device = "CPU" if name.endswith("_CPU") else backend
+        cases, checks = weight_contract(dome)
+        stats, authoring, runs = data.get("stats", {}), data.get("authoring", {}), data.get("runs", {})
+        valid = (data.get("passed") is True and data.get("generated_only") is False and not data.get("errors")
+                 and data.get("device") == device and set(data.get("groups", [])) == WEIGHT_GROUPS
+                 and set(data.get("checks", {})) == checks and all(value is True for value in data["checks"].values())
+                 and set(stats) == set(authoring) == set(runs) == cases
+                 and primary in {value.lower() for value in data.get("binary_sha256", {}).values()})
+        for case in cases:
+            image, run = stats.get(case, {}), runs.get(case, {})
+            valid = valid and bool(authoring.get(case)) and all(value is True for value in authoring[case].values())
+            valid = valid and image.get("raw_rc") == 0 and len(image.get("mean", [])) >= 3 and image.get("finite") == 64 * 48 * len(image.get("mean", []))
+            valid = valid and all(len(image.get(channel, [])) >= 3 and all(math.isfinite(value) for value in image[channel]) for channel in ("mean", "max"))
+            valid = valid and run.get("returncode") == 0 and run.get("timed_out") is False and run.get("backend_verified") is True
+            valid = valid and run.get("cleanup", {}).get("errors") == []
+            valid = valid and run.get("active_backend") == device and bool(run.get("image_sha256"))
+        if dome:
+            valid = valid and set(data.get("surface_stats", {})) == set(data.get("primary_pixels", {})) == cases
     elif name in {"light_filters", "lighting_semantics", "instanced_lights", "geometry_lights", "material_override"}:
         checks = data.get("checks", {})
         valid = (data.get("passed") is True and data.get("generated_only") is False and not data.get("errors")
@@ -691,6 +732,10 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
                 parity["houdini_version"] != package["build"]["houdini_version"] or
                 parity["python_version"] != package["build"]["python_version"]):
             raise ValueError("Parity native runtime OS/SDK/Python ABI differs from release asset")
+    probe = relative_file(root, "evidence/native_version.log").read_text(encoding="utf-8", errors="replace")
+    if (re.findall(r"HDCYCLES_NATIVE_HOUDINI=(\d+\.\d+\.\d+)", probe) != [parity["houdini_version"]] or
+            re.findall(r"HDCYCLES_NATIVE_PYTHON=(\d+\.\d+)", probe) != [parity["python_version"]]):
+        raise ValueError("retained native runtime probe differs from release SDK/Python ABI")
     for name, identity in parity["evidence_files"].items():
         if files.get("evidence/" + name, "").lower() != identity["sha256"].lower():
             raise ValueError("raw evidence is missing from native packet: " + name)
