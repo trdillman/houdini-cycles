@@ -1738,8 +1738,9 @@ def _ensure_setup_device(node: Any, *, hou_module: Any) -> None:
     if target is None or _node_type_name(target) != TARGET_HDA_TYPE:
         return
     backend = _eval_string(node, "requested_device_type").upper()
-    if backend in {"CUDA", "OPTIX"} and _eval_string(target, "cycles_device").upper() != backend:
-        _set_parm(target, "cycles_device", 0 if backend == "CUDA" else 1)
+    if backend in direct_product_graph.DIRECT_DEVICE_BACKENDS and _eval_string(target, "cycles_device").upper() != backend:
+        from . import direct_ipr
+        _set_parm(target, "cycles_device", direct_ipr.device_backend_index(target, backend, "cycles_device"))
     device_id = _eval_string(node, "requested_device_id")
     if _eval_string(target, "cycles_device_id") != device_id:
         _set_parm(target, "cycles_device_id", device_id)
@@ -2215,7 +2216,7 @@ def direct_device_menu_items(
     saved_id = _eval_string(node, "requested_device_id")
     rop_path = _eval_string(node, "direct_rop_path")
     devices: tuple[direct_ipr.DirectGpuDevice, ...] = ()
-    if backend in {"CUDA", "OPTIX"} and rop_path:
+    if backend in direct_product_graph.DIRECT_DEVICE_BACKENDS and rop_path:
         try:
             binding = direct_ipr.resolve_direct_ipr_rop(hou, rop_path)
             devices = direct_ipr.list_available_devices(binding, backend)
@@ -2260,13 +2261,13 @@ def select_best_gpu(
         raise missing_setup_link("Cycles ROP")
     binding = direct_ipr.resolve_direct_ipr_rop(hou, rop_path)
     requested_backend = str(backend or "").strip().upper()
-    if requested_backend and requested_backend not in {"CUDA", "OPTIX"}:
+    if requested_backend and requested_backend not in direct_product_graph.DIRECT_DEVICE_BACKENDS:
         raise direct_ipr.DirectIprError(
-            f"Cycles GPU API must be CUDA or OPTIX, not {backend!r}"
+            f"Unsupported Cycles device backend: {backend!r}"
         )
     failures: list[str] = []
     for candidate_backend in (
-        (requested_backend,) if requested_backend else ("OPTIX", "CUDA")
+        (requested_backend,) if requested_backend else direct_product_graph.GPU_BACKEND_PREFERENCE
     ):
         try:
             devices = direct_ipr.list_available_devices(binding, candidate_backend)
@@ -2277,7 +2278,7 @@ def select_best_gpu(
             return direct_ipr.select_device(hou, binding, devices[0])
     detail = "; ".join(failures) or "the renderer returned no compatible devices"
     raise direct_ipr.DirectIprError(
-        "Cycles could not select a GPU. Check the NVIDIA driver and packaged GPU "
+        "Cycles could not select a device. Check the backend's driver and packaged "
         f"kernels. {detail}"
     )
 
@@ -2485,7 +2486,11 @@ def _template(hou: Any, spec: DirectParmSpec) -> Any:
     if spec.kind == "toggle":
         return hou.ToggleParmTemplate(spec.name, spec.label, default_value=bool(spec.default))
     if spec.name in {"requested_device_type", "cycles_device"}:
-        return hou.MenuParmTemplate(spec.name, spec.label, ("CUDA", "OPTIX"), menu_labels=("CUDA", "OptiX"), default_value=0)
+        return hou.MenuParmTemplate(
+            spec.name, spec.label, direct_product_graph.DIRECT_DEVICE_BACKENDS,
+            menu_labels=("CUDA", "OptiX", "HIP", "HIP RT", "Metal", "oneAPI", "CPU"),
+            default_value=0,
+        )
     if spec.name == "ipr_update_policy":
         return hou.MenuParmTemplate(
             spec.name, spec.label, ("incremental", "restart"),
