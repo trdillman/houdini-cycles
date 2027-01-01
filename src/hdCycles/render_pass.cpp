@@ -6,6 +6,7 @@
 #include "cycles_bridge/interactive_policy.h"
 #include <pxr/base/tf/getenv.h>
 #include "render_pass.h"
+#include "scene_sync_recovery.h"
 #include "camera.h"
 #include "mesh.h"
 #include "material.h"
@@ -168,12 +169,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   if (session->progress.get_error() &&
       _renderParam->sceneSyncErrors.Resolved(session->progress.get_error_message())) {
     session->wait();
-    if (!session->progress.get_cancel() && !session->device->have_error() &&
-        _renderParam->sceneSyncErrors.Resolved(session->progress.get_error_message())) {
-      const std::string resolved = session->progress.get_error_message();
-      session->progress.reset();
-      _renderParam->sceneSyncErrors.RetireResolved(resolved);
-    }
+    if (!hdcycles::ClearResolvedSceneSyncFailure(_renderParam->sceneSyncErrors, session->progress,
+                                               session->device->have_error())) return;
   }
   // Device/provider failures stay fatal. A corrected algorithm selection owns
   // only its exact Progress error and matching automatic cancellation.

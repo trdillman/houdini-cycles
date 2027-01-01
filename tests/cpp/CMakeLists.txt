@@ -338,6 +338,13 @@ if(HOUDINI_CYCLES_HAS_HDK AND TARGET cycles_hydra)
 endif()
 
 if(TARGET cycles_session AND TARGET cycles_scene)
+  add_executable(scene_sync_recovery_tests scene_sync_recovery_tests.cpp)
+  target_include_directories(scene_sync_recovery_tests PRIVATE
+    "${PROJECT_SOURCE_DIR}/src/hdCycles" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
+  target_compile_features(scene_sync_recovery_tests PRIVATE cxx_std_20)
+  target_compile_definitions(scene_sync_recovery_tests PRIVATE "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+  target_link_libraries(scene_sync_recovery_tests PRIVATE cycles_util)
+  add_test(NAME scene_sync_recovery_tests COMMAND scene_sync_recovery_tests)
   add_executable(aov_engine_contract_tests aov_engine_contract_tests.cpp)
   target_include_directories(aov_engine_contract_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
   target_compile_features(aov_engine_contract_tests PRIVATE cxx_std_20)
