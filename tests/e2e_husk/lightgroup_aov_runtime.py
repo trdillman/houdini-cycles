@@ -222,7 +222,9 @@ def main() -> int:
             images[name] = read_aovs(image)
             log = (out / (name + ".log")).read_text(errors="replace")
             roots = re.findall(r"plugin_before_path_init resource=.*? root=(.*?) user=", log)
-            receipt["checks"].append({"name": name + ":native_backend", "pass": "HDCYCLES_ACTIVE_RENDER backend=" + args.device + " shading=SVM" in log})
+            active = re.findall(r"HDCYCLES_ACTIVE_RENDER backend=(\w+) shading=(\w+)", log)
+            receipt["checks"].append({"name": name + ":native_backend", "pass": bool(active and all(
+                entry == (args.device, "SVM") for entry in active))})
             receipt["checks"].append({"name": name + ":staged_plugin", "pass": bool(roots) and all(Path(p).resolve().is_relative_to(args.package_dir.resolve()) for p in roots)})
             samples = [int(value) for value in re.findall(r"HDCYCLES_AOV_SOURCE [^\n]* samples=(\d+)", log)]
             receipt["checks"].append({"name": name + ":actual_samples", "pass": bool(samples) and max(samples) == 64})
