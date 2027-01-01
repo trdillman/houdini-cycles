@@ -191,6 +191,11 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_link_libraries(shader_expansion_tests PRIVATE cycles_hydra)
     add_test(NAME shader_expansion_tests COMMAND shader_expansion_tests)
 
+    add_executable(gsplat_peeling_policy_tests gsplat_peeling_policy_tests.cpp)
+    target_include_directories(gsplat_peeling_policy_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+    target_link_libraries(gsplat_peeling_policy_tests PRIVATE cycles_hydra)
+    add_test(NAME gsplat_peeling_policy_tests COMMAND gsplat_peeling_policy_tests)
+
     add_executable(export_cycles_node_catalog "${PROJECT_SOURCE_DIR}/tools/export_cycles_node_catalog.cpp")
     target_include_directories(export_cycles_node_catalog PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
     target_link_libraries(export_cycles_node_catalog PRIVATE cycles_hydra)
@@ -212,7 +217,7 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
 
     list(APPEND _native_image_tests dielectric_setting_tests deep_products_tests constant_primvar_tests mesh_face_values_tests
       deep_writer_tests deep_exr_verify houdini_rat_image_tests
-      shader_expansion_tests glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests)
+      shader_expansion_tests gsplat_peeling_policy_tests glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests)
   endif()
   if(WITH_CYCLES_PTEX)
     add_executable(texture_runtime_fixtures texture_runtime_fixtures.cpp)

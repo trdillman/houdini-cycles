@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "gsplat_peeling_policy.h"
+
+#include <iostream>
+
+int main()
+{
+  std::string error;
+  ccl::DeviceInfo device;
+  for (const auto type : {ccl::DEVICE_CPU, ccl::DEVICE_OPTIX}) {
+    device.type = type;
+    if (!hdcycles::ValidateGsplatPeelingDevice(device, error)) return 1;
+  }
+  for (const auto type : {ccl::DEVICE_CUDA, ccl::DEVICE_HIP,
+                          ccl::DEVICE_METAL, ccl::DEVICE_ONEAPI}) {
+    for (const bool hardware : {false, true}) {
+      device.type = type;
+      device.use_hardware_raytracing = hardware;
+      if (hdcycles::ValidateGsplatPeelingDevice(device, error) ||
+          error.find("HDCYCLES_GSPLAT_PEEL_UNSUPPORTED") != 0) return 2;
+    }
+  }
+  ccl::DeviceInfo cpu, optix;
+  optix.type = ccl::DEVICE_OPTIX;
+  device.type = ccl::DEVICE_MULTI;
+  device.multi_devices = {cpu, optix};
+  if (!hdcycles::ValidateGsplatPeelingDevice(device, error)) return 3;
+  ccl::DeviceInfo nested = device;
+  nested.multi_devices[1].type = ccl::DEVICE_METAL;
+  device.multi_devices.push_back(nested);
+  if (hdcycles::ValidateGsplatPeelingDevice(device, error)) return 4;
+  device.multi_devices.clear();
+  if (hdcycles::ValidateGsplatPeelingDevice(device, error)) return 5;
+  std::cout << "active device traversal policy passed\n";
+}

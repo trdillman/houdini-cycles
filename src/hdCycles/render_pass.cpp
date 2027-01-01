@@ -16,6 +16,7 @@
 #include "session.h"
 #include "temporal_denoise.h"
 #include "viewport_overlay.h"
+#include "gsplat_peeling_policy.h"
 
 #include "scene/camera.h"
 #include "scene/bake.h"
@@ -456,6 +457,18 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
     if (product && product->disableMotionBlur) {
       scene->camera->set_shuttertime(0.0f);
       scene->integrator->set_motion_blur(false);
+    }
+
+    // Settings and product overrides are now synchronized. Reject an unsupported
+    // active traversal before reset() can clear the error or start() can render
+    // a stochastic substitute for the requested sorted depth peeling.
+    const bool peeling = renderDelegate->GetRenderSetting(
+        TfToken("cycles:integrator:use_gsplat_peeling")).GetWithDefault(false);
+    std::string peelingError;
+    if (peeling && !hdcycles::ValidateGsplatPeelingDevice(session->device->info, peelingError)) {
+      session->progress.set_error(peelingError);
+      scene->mutex.unlock();
+      return false;
     }
 
     std::string temporalError;
