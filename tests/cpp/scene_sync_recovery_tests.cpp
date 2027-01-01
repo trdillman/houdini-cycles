@@ -17,7 +17,7 @@ int main()
     hdcycles::SceneSyncErrors errors;
     ccl::Progress progress;
     errors.Set("/material", "bad material");
-    progress.set_error(errors.FirstError());
+    Require(hdcycles::PublishSceneSyncFailure(progress, errors.FirstError()), "Initial scene failure not published");
     Require(progress.get_error() && progress.get_cancel(), "Native Progress error must cancel render");
     Require(!hdcycles::ClearResolvedSceneSyncFailure(errors, progress, false),
             "Uncorrected material was recovered");
@@ -32,6 +32,7 @@ int main()
     progress.set_error("bad material");
     errors.Clear("/material");
     progress.set_cancel("User requested cancellation");
+    Require(!hdcycles::PublishSceneSyncFailure(progress, "bad filter"), "Scene failure replaced user cancellation");
     Require(!hdcycles::ClearResolvedSceneSyncFailure(errors, progress, false) && progress.get_cancel(),
             "Independent user cancellation was erased");
     Require(progress.get_cancel_message() == "User requested cancellation", "User cancel reason changed");
@@ -40,6 +41,7 @@ int main()
     Require(progress.get_error() && progress.get_cancel(), "Device failure did not remain terminal");
     for (const char *unowned : {"device allocation failed", "checkpoint identity mismatch", "output write failed"}) {
       progress.set_error(unowned);
+      Require(!hdcycles::PublishSceneSyncFailure(progress, "bad material"), "Scene failure replaced renderer failure");
       Require(!hdcycles::ClearResolvedSceneSyncFailure(errors, progress, false), "Unowned renderer failure was erased");
       Require(progress.get_error_message() == unowned && progress.get_cancel(), "Unowned error was modified");
     }

@@ -6,6 +6,12 @@
 
 namespace hdcycles {
 
+// Publishing a scene failure must not replace a prior renderer error or user cancel.
+inline bool PublishSceneSyncFailure(ccl::Progress &progress, const std::string &message)
+{
+  return progress.set_error_if_clear(message);
+}
+
 // Call only after Session::wait, with the lifecycle lock held and no scene lock.
 // Progress::set_error owns a matching automatic cancel. Its atomic API clears
 // that pair while preserving a later independent cancel or replacement error.
