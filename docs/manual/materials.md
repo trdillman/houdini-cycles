@@ -24,6 +24,22 @@ thin-film and emission inputs. This requires the matching native engine and
 MaterialX libraries. Review the material under the shot's lighting and compare
 the relevant passes; an older package's Principled approximation is different.
 
+## Native coordinate and normal inputs
+
+Native Cycles inputs such as **Normal**, **Tangent**, **Position** and texture
+coordinates keep their connection pins. When unconnected, Cycles supplies the
+appropriate geometry or texture coordinate automatically; the unused stored
+fallback control is hidden. The node help lists the automatic source for each
+input. Connect a compatible shader output to override it. For example, connect
+**Combine XYZ** to Raycast **Direction** to cast along a constant vector such as
+`(0, 0, -1)`, or connect a Bump/Normal Map result to a BSDF **Normal** input.
+
+Texture Coordinate **Object Transform** describes an object-to-world coordinate
+frame. With **Use Transform** enabled, sampling uses its inverse to express the
+shading position in that frame. Translating the frame by `(1, 0, 0)` therefore
+subtracts one from the sampled X coordinate. Disabling **Use Transform** restores
+the shaded object's ordinary local coordinates.
+
 ## Hair and independent transmission roughness
 
 In a Material Library LOP, use Houdini's **Karma Hair** shader (`kma_hair` or

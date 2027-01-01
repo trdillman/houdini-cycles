@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Unsigned socket UI host controls; no native/runtime qualification."""
+"""Native socket UI host controls; no native/runtime qualification."""
 import importlib.util
 import json
 from pathlib import Path
@@ -93,3 +93,41 @@ def test_native_transform_default_uses_houdini_row_vectors(unsigned_authoring):
     assert parm["size"] == 16 and parm["shader_type"] == "matrix4f"
     assert [float(item) for item in parm["default"].split()] == [
         0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1]
+
+
+@pytest.mark.parametrize("flag", ["LINK_TEXTURE_GENERATED", "LINK_TEXTURE_NORMAL", "LINK_TEXTURE_UV",
+    "LINK_TEXTURE_INCOMING", "LINK_INCOMING", "LINK_NORMAL", "LINK_POSITION", "LINK_TANGENT"])
+def test_automatic_input_hides_fallback_but_keeps_connection_pin(unsigned_authoring, flag):
+    _, module = unsigned_authoring
+    socket = node_catalog.CatalogSocket("direction", "Direction", "normal", "input", [0, 0, 0],
+                                       (), ("LINKABLE", flag), True)
+    parm = module._parm_spec("raycast", socket)
+    assert parm["automatic_input"] and "Connection-only" in parm["help"]
+    assert "Combine XYZ" in parm["help"]
+    block = module._parm_block(parm)
+    assert "\n        invisible\n" in block
+    assert "cycles::automatic_input" in block
+    spec = dict(type="cycles::raycast::1.0", shader="cycles_raycast", label="Raycast", shadertype="generic",
+                inputs=(("normal", "direction", "Direction"),), outputs=(), parms=(parm,))
+    assert 'input normal direction "Direction"' in module._dialog_script(spec)
+    assert "Combine XYZ" in module._node_help(spec)
+
+
+def test_actual_raycast_auto_input_keeps_editable_length_and_trace_mask(unsigned_authoring):
+    _, module = unsigned_authoring
+    spec = next(spec for spec in module.NODE_SPECS if spec["type"] == "cycles::raycast::1.0")
+    parms = {parm["runtime_name"]: parm for parm in spec["parms"]}
+    assert parms["direction"]["automatic_input"] == "Geometry / Normal (surface shading normal)"
+    assert parms["position"]["automatic_input"] == "Geometry / Position (world-space shading position)"
+    for name in ("length", "only_local", "trace_set_mask"):
+        assert not parms[name]["automatic_input"]
+        assert "\n        invisible\n" not in module._parm_block(parms[name])
+
+
+def test_backend_specific_osl_input_does_not_hide_svm_fallback(unsigned_authoring):
+    _, module = unsigned_authoring
+    socket = node_catalog.CatalogSocket("normal", "Normal", "normal", "input", [0, 0, 0],
+                                       (), ("LINKABLE", "LINK_NORMAL", "OSL_INTERNAL"), True)
+    parm = module._parm_spec("backend_specific_contract", socket)
+    assert not parm["automatic_input"]
+    assert "\n        invisible\n" not in module._parm_block(parm)

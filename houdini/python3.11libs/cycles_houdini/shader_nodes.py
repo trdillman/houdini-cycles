@@ -37,6 +37,16 @@ _VOP_DATA_TYPES = {
     "vector_array": "vectora",
 }
 _ARRAY_SOCKET_TYPES = {"color_array", "float_array", "int_array", "vector_array"}
+_AUTO_INPUT_SOURCES = {
+    "LINK_TEXTURE_GENERATED": "Texture Coordinate / Generated",
+    "LINK_TEXTURE_NORMAL": "Texture Coordinate / Normal",
+    "LINK_TEXTURE_UV": "Texture Coordinate / UV",
+    "LINK_TEXTURE_INCOMING": "object-space incoming direction",
+    "LINK_INCOMING": "Geometry / Incoming",
+    "LINK_NORMAL": "Geometry / Normal (surface shading normal)",
+    "LINK_POSITION": "Geometry / Position (world-space shading position)",
+    "LINK_TANGENT": "Geometry / Tangent",
+}
 
 
 def is_material_builder(node: Any) -> bool:
@@ -140,6 +150,19 @@ def _parm_spec(node_id: str, socket: node_catalog.CatalogSocket) -> dict[str, An
         )
     else:
         raise node_catalog.CatalogError(f"unsupported Houdini parameter type: {socket.type}")
+    # ShaderGraph::default_inputs supplies these inputs from geometry/texture
+    # coordinates even if a stored fallback value was authored. Keep the input
+    # pin and stored parameter for extraction, but hide the ineffective editor.
+    # OSL-internal inputs are backend-specific and are not unconditional here.
+    automatic_input = next((source for flag, source in _AUTO_INPUT_SOURCES.items()
+                            if flag in socket.flags), "") if "OSL_INTERNAL" not in socket.flags else ""
+    help_text = ("Unsigned 32-bit value: decimal 0..4294967295 or hexadecimal "
+                 "0x00000000..0xFFFFFFFF. All 32 bits are preserved.") if socket.type == "uint" else ""
+    if automatic_input:
+        help_text = (f"Connection-only input. When unconnected, uses {automatic_input}. "
+                     "Connect a compatible shader output to override.")
+        if node_id == "raycast" and socket.name == "direction":
+            help_text += " For a constant direction, connect Combine XYZ."
     return {
         "name": socket.authoring_name,
         "label": socket.label,
@@ -150,8 +173,8 @@ def _parm_spec(node_id: str, socket: node_catalog.CatalogSocket) -> dict[str, An
         "runtime_name": socket.name,
         "menu": tuple(item["name"] for item in socket.enum_values),
         "ui": annotation,
-        "help": ("Unsigned 32-bit value: decimal 0..4294967295 or hexadecimal "
-                 "0x00000000..0xFFFFFFFF. All 32 bits are preserved.") if socket.type == "uint" else "",
+        "help": help_text,
+        "automatic_input": automatic_input,
     }
 
 
@@ -240,6 +263,9 @@ def _parm_block(parm: dict[str, Any]) -> str:
         menu = f"\n        menu {{ {items} }}"
     ramp_range = "\n        range { 1! 10 }" if parm["parm_type"].startswith("ramp_") else ""
     ui = parm.get("ui")
+    automatic_input = parm.get("automatic_input", "")
+    invisible = "\n        invisible" if automatic_input else ""
+    automatic_tag = ("\n        parmtag { cycles::automatic_input " + json.dumps(automatic_input) + " }") if automatic_input else ""
     help_text = "\n        help " + json.dumps(parm["help"], ensure_ascii=True) if parm.get("help") else ""
     if ui is not None:
         if ui.minimum is not None:
@@ -247,14 +273,15 @@ def _parm_block(parm: dict[str, Any]) -> str:
             upper = _number_text(ui.maximum) + ("!" if ui.strict_maximum else "")
             ramp_range = f"\n        range {{ {lower} {upper} }}"
         if ui.help:
-            help_text = "\n        help " + json.dumps(ui.help, ensure_ascii=True)
+            text = ui.help + (" " + parm["help"] if automatic_input else "")
+            help_text = "\n        help " + json.dumps(text, ensure_ascii=True)
     return f'''    parm {{
         name "{parm["name"]}"
         label "{parm["label"]}"
         type {parm["parm_type"]}
-        size {parm["size"]}
+        size {parm["size"]}{invisible}
         parmtag {{ sidefx::shader_parmtype "{parm["shader_type"]}" }}
-        parmtag {{ cycles::socket_name "{parm["runtime_name"]}" }}
+        parmtag {{ cycles::socket_name "{parm["runtime_name"]}" }}{automatic_tag}
         default {{ {parm["default"]} }}{ramp_range}{menu}{help_text}
     }}'''
 
@@ -283,6 +310,18 @@ def _dialog_script(spec: dict[str, Any]) -> str:
 {parms}
 }}
 '''
+
+
+def _node_help(spec: dict[str, Any]) -> str:
+    lines = [f'= {spec["label"]} =', "#type: node", "#context: vop", "",
+             "Native Cycles shader. Connect its inputs and outputs in a Cycles material graph."]
+    automatic = [parm for parm in spec["parms"] if parm.get("automatic_input")]
+    if automatic:
+        lines += ["", "== Automatic inputs ==", "",
+                  "These inputs keep their connection pins. Their unconnected values come from the shader geometry:", ""]
+        for parm in automatic:
+            lines += [f'{parm["label"]}:', "    " + parm["help"], ""]
+    return "\n".join(lines) + "\n"
 
 
 def _definition_for_type(hou: Any, hda_path: Path, type_name: str) -> Any:
@@ -377,6 +416,7 @@ def build_cycles_shader_nodes_hda(
         definition = _definition_for_type(hou, output, spec["type"])
         definition.setIcon(MATERIAL_ICON)
         definition.sections()["DialogScript"].setContents(_dialog_script(spec))
+        definition.addSection("Help", _node_help(spec))
 
     hou.hda.installFile(str(output), change_oplibraries_file=False, force_use_assets=True)
     hou.hda.reloadFile(str(output))
