@@ -79,6 +79,27 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     "${CMAKE_CURRENT_BINARY_DIR}/checkpoint_native_names.bin")
 
   if(TARGET cycles_hydra)
+    add_executable(deep_products_tests deep_products_tests.cpp
+      "${PROJECT_SOURCE_DIR}/src/hdCycles/deep_products.cpp")
+    target_include_directories(deep_products_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+    target_link_libraries(deep_products_tests PRIVATE Houdini
+      Houdini::Dep::pxr_hd Houdini::Dep::pxr_cameraUtil Houdini::Dep::pxr_gf
+      Houdini::Dep::pxr_tf Houdini::Dep::pxr_vt Houdini::Dep::pxr_sdf
+      Houdini::Dep::pxr_arch Houdini::Dep::pxr_work Houdini::Dep::pxr_trace
+      Houdini::Dep::pxr_hf Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET}
+      $<$<BOOL:${HOUDINI_PXR_HGI_LIBRARY}>:${HOUDINI_PXR_HGI_LIBRARY}>)
+    add_test(NAME deep_products_tests COMMAND deep_products_tests)
+
+    add_executable(constant_primvar_tests constant_primvar_tests.cpp
+      "${PROJECT_SOURCE_DIR}/src/hdCycles/attribute.cpp")
+    target_include_directories(constant_primvar_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles"
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/third_party/atomic")
+    target_compile_definitions(constant_primvar_tests PRIVATE
+      "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+    target_link_libraries(constant_primvar_tests PRIVATE ${_native_image_libraries} Houdini
+      Houdini::Dep::pxr_hd Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
+    add_test(NAME constant_primvar_tests COMMAND constant_primvar_tests)
+
     add_executable(deep_writer_tests deep_writer_tests.cpp)
     target_include_directories(deep_writer_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
     target_link_libraries(deep_writer_tests PRIVATE cycles_hydra)
@@ -123,7 +144,8 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
       "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src/kernel/device/cpu/globals.cpp")
     target_link_libraries(dielectric_kernel_tests PRIVATE cycles_util)
 
-    list(APPEND _native_image_tests deep_writer_tests deep_exr_verify houdini_rat_image_tests
+    list(APPEND _native_image_tests deep_products_tests constant_primvar_tests
+      deep_writer_tests deep_exr_verify houdini_rat_image_tests
       shader_expansion_tests glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests)
   endif()
   if(WITH_CYCLES_PTEX)

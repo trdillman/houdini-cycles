@@ -32,6 +32,7 @@ set(SRC_HD_CYCLES_HEADERS
   deep.h
   deep_output.h
   deep_samples.h
+  deep_products.h
   field.h
   file_reader.h
   geometry.h
@@ -67,6 +68,7 @@ set(SRC_HD_CYCLES
   attribute.cpp
   curves.cpp
   deep_output.cpp
+  deep_products.cpp
   camera.cpp
   field.cpp
   file_reader.cpp
