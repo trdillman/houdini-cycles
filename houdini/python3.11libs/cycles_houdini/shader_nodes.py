@@ -68,6 +68,9 @@ def _default_text(socket: node_catalog.CatalogSocket) -> str:
         rows = [list(row) for row in value]
         if len(rows) == 3 and all(len(row) == 4 for row in rows):
             rows.append([0, 0, 0, 1])
+            # Reflection contains Cycles' column-vector 3x4 transform. USD/Houdini
+            # matrix parameters use row vectors, matching the Hydra native setter.
+            rows = [list(column) for column in zip(*rows)]
         return " ".join(_number_text(item) for row in rows for item in row)
     if isinstance(value, list):
         return " ".join(_number_text(item) for item in value)

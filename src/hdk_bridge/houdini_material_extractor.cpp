@@ -144,6 +144,16 @@ MaterialValue evaluate_unconnected_value(const OP_Node &node,
       }
       return values;
     }
+    case MaterialValueType::Transform: {
+      if (node.getParmPtr(socket.authoring_name.c_str())->getVectorSize() != 16) {
+        throw std::invalid_argument("Direct Cycles material transform requires 16 row-major Houdini values");
+      }
+      TransformSnapshot value;
+      for (int index = 0; index < 16; ++index) {
+        value.matrix[size_t(index)] = float(node.evalFloat(socket.authoring_name.c_str(), index, time_seconds));
+      }
+      return value;
+    }
     case MaterialValueType::Float:
       return float(node.evalFloat(socket.authoring_name.c_str(), 0, time_seconds));
     case MaterialValueType::Color:

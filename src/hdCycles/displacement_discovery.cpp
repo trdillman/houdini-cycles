@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 #include "usd_compat.h"
 #include "cycles_node_catalog_generated.h"
+#include "catalog_socket_defaults.h"
 #include "pxr/base/gf/vec3f.h"
 #include "pxr/base/js/json.h"
 #include "pxr/base/plug/plugin.h"
@@ -78,22 +79,14 @@ VtValue Default(const hdcycles_catalog::CatalogSocket &s) {
   if (!std::strcmp(s.type,"boolean") && value.GetType() == JsValue::BoolType) return VtValue(value.GetBool() ? 1 : 0);
   if (!std::strcmp(s.type,"float")) { double x; if (Number(value, &x)) return VtValue(float(x)); }
   if (!std::strcmp(s.type,"int") && value.GetType() == JsValue::IntType) return VtValue(value.GetInt());
+  // Text is deliberate: Houdini/Sdr integer properties cannot represent all UINT bits.
+  if (!std::strcmp(s.type,"uint")) return hdcycles::CatalogUnsignedDefault(s.default_json);
   if ((!std::strcmp(s.type,"string") || !std::strcmp(s.type,"enum")) && value.GetType() == JsValue::StringType) return VtValue(value.GetString());
   if (!std::strcmp(s.type,"color") || !std::strcmp(s.type,"point") || !std::strcmp(s.type,"normal") || !std::strcmp(s.type,"vector")) {
     GfVec3f x; if (Vec3(value, &x)) return VtValue(x);
   }
   if (!std::strcmp(s.type,"transform") && value.IsArray()) {
-    const JsArray &rows = value.GetJsArray();
-    GfMatrix4d result(1.0);
-    if (rows.size() != 3) return VtValue();
-    for (size_t row = 0; row < 3; ++row) {
-      if (!rows[row].IsArray() || rows[row].GetJsArray().size() != 4) return VtValue();
-      for (size_t column = 0; column < 4; ++column) {
-        double x; if (!Number(rows[row].GetJsArray()[column], &x)) return VtValue();
-        result[row][column] = x;
-      }
-    }
-    return VtValue(result);
+    return hdcycles::CatalogTransformDefault(value);
   }
   if (std::strstr(s.type,"_array")) return ArrayDefault(s.type, value);
   return VtValue();

@@ -230,6 +230,7 @@ enum class MaterialValueType {
   Integer,
   UnsignedInteger,
   IntegerArray,
+  Transform,
   Float,
   Color,
   Vector,
@@ -247,7 +248,7 @@ enum class MaterialValueType {
 inline constexpr size_t MATERIAL_RAMP_SAMPLES = 256;
 
 using MaterialValue =
-    std::variant<bool, int, std::uint32_t, float, Float3, std::string, std::vector<int>,
+    std::variant<bool, int, std::uint32_t, float, Float3, TransformSnapshot, std::string, std::vector<int>,
                  std::vector<float>, std::vector<Float3>>;
 
 struct MaterialInputSnapshot {

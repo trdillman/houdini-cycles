@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "node_util.h"
 #include "uint_socket_value.h"
+#include "catalog_socket_defaults.h"
 #include "houdini/material_graph_translator.h"
 #include "houdini/houdini_material_catalog.h"
 #include "scene/shader_graph.h"
@@ -27,6 +28,8 @@ int main()
         auto graph = make_unique<ShaderGraph>();
         ShaderNode *node = graph->create_node(type);
         std::string diagnostic;
+        if (!TrySetNodeValue(node, *socket, hdcycles::CatalogUnsignedDefault(std::to_string(mask).c_str()), &diagnostic) ||
+            node->get_uint(*socket) != mask) throw std::runtime_error("Discovery unsigned default lost bits");
         if (!TrySetNodeValue(node, *socket, VtValue(std::to_string(mask)), &diagnostic) || node->get_uint(*socket) != mask) {
           throw std::runtime_error("Hydra unsigned string input lost bits: " + diagnostic);
         }

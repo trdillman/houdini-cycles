@@ -53,6 +53,10 @@ bool catalog_value_type(const std::string_view type,
     *value_type = MaterialValueType::UnsignedInteger;
     return true;
   }
+  if (type == "transform") {
+    *value_type = MaterialValueType::Transform;
+    return true;
+  }
   if (type == "float") {
     *value_type = MaterialValueType::Float;
     return true;
@@ -161,6 +165,7 @@ bool value_matches_type(const MaterialValueType type, const MaterialValue &value
          (type == MaterialValueType::Integer && std::holds_alternative<int>(value)) ||
          (type == MaterialValueType::UnsignedInteger && std::holds_alternative<std::uint32_t>(value)) ||
          (type == MaterialValueType::IntegerArray && std::holds_alternative<std::vector<int>>(value)) ||
+         (type == MaterialValueType::Transform && std::holds_alternative<TransformSnapshot>(value)) ||
          (type == MaterialValueType::Float && std::holds_alternative<float>(value)) ||
          ((type == MaterialValueType::Color || type == MaterialValueType::Vector) &&
           std::holds_alternative<Float3>(value)) ||
@@ -174,6 +179,9 @@ bool value_matches_type(const MaterialValueType type, const MaterialValue &value
 
 bool finite_value(const MaterialValue &value)
 {
+  if (const auto *matrix = std::get_if<TransformSnapshot>(&value)) {
+    return std::all_of(matrix->matrix.begin(), matrix->matrix.end(), [](float v) { return std::isfinite(v); });
+  }
   if (const float *float_value = std::get_if<float>(&value)) {
     return std::isfinite(*float_value);
   }

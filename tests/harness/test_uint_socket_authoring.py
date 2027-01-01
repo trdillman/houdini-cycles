@@ -82,3 +82,14 @@ def test_image_udim_tiles_keep_integer_multiparm(unsigned_authoring):
     assert parm["parm_type"] == "multiparm_int" and parm["shader_type"] == "intarray"
     block = module._parm_block(parm)
     assert 'name "tiles_item#"' in block and 'cycles::array_type "int"' in block
+
+
+def test_native_transform_default_uses_houdini_row_vectors(unsigned_authoring):
+    _, module = unsigned_authoring
+    # Cycles' column-vector transform: a quarter turn about Z, followed by translation.
+    raw = [[0, -1, 0, 3], [1, 0, 0, 4], [0, 0, 1, 5]]
+    socket = node_catalog.CatalogSocket("ob_tfm", "Object Transform", "transform", "input", raw, (), (), False)
+    parm = module._parm_spec("texture_coordinate", socket)
+    assert parm["size"] == 16 and parm["shader_type"] == "matrix4f"
+    assert [float(item) for item in parm["default"].split()] == [
+        0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 3, 4, 5, 1]

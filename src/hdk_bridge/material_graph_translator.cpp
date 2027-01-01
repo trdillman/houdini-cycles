@@ -9,6 +9,7 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/types.h"
+#include "util/transform.h"
 #include "util/unique_ptr.h"
 
 #include <algorithm>
@@ -90,6 +91,16 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
           array<int> values(items.size());
           std::copy(items.begin(), items.end(), values.data());
           node->set(*socket, values);
+          break;
+        }
+        case MaterialValueType::Transform: {
+          if (socket->type != SocketType::TRANSFORM) {
+            throw std::invalid_argument("Direct Cycles material transform socket type mismatch");
+          }
+          // This is the same row-vector-to-column-vector transpose as Hydra's GfMatrix4 conversion.
+          const auto m = cycles_affine_transform(std::get<TransformSnapshot>(input.value));
+          node->set(*socket, make_transform(m[0], m[1], m[2], m[3], m[4], m[5],
+                                           m[6], m[7], m[8], m[9], m[10], m[11]));
           break;
         }
         case MaterialValueType::Float:
