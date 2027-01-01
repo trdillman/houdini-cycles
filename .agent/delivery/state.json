@@ -1,9 +1,9 @@
 {
   "goal": "Finish all remaining renderer roadmap implementation, then qualify and ship the Windows/Houdini21 release. H22, Linux HIP and macOS Metal native qualification are deferred for now by the owner; preserve their implementation work and report them as unqualified without publishing unverified assets. No hosted GitHub CI or skipped mandatory Windows requirements.",
-  "revision": 6,
+  "revision": 7,
   "owner": "MA",
-  "progress": "Native static Embree4.3.2 rebuilt with Houdini TBB and verified after actual OpenPGL linker collision. Native CUDA BVH2 peeling cubin compilation passed; real Hair TT/TRT and independent Principled transmission roughness contracts passed and source integrated. Shape-aware native SDK polygon mapping and persistent scene error recovery integrated. Windows candidate rebuild, catalog regeneration and packaged causal qualification remain in progress.",
-  "next": "Finish remaining native shader/geometry-light/BVH2 traversal extensions; integrate reviewed exact patches, rebuild immutable complete engine and both frontends, export actual native catalog/regenerate HDAs, stage clean SHA-specific candidate. Run all mandatory causal/native GUI/4K production gates, obtain H22/Linux HIP/macOS authorized native workers, then qualify and publish final release with zero skipped requirements.",
+  "progress": "Verified immutable Cycles38 patch snapshot. Integrated real CPU DLSS same-device recovery, actual native Progress scene-error ownership/recovery, shape-aware concave quad domains and native Karma18-render subdivision domain correction. Current combined36 native SDK build compiling OptiX OSL kernels; final38 rebuild, native catalog/HDA generation and packaged CPU/CUDA/OptiX runtime qualification remain open. Qualification harness rejects foreign SDK/ABI packets and requires complete Hair/VEX control cases.",
+  "next": "Finish native38 build and actual catalog/HDA regeneration; stage clean SHA-bound Windows/Houdini21 candidate, fix every causal runtime failure, complete official MaterialX corpus, native GUI and seven-scene repeated4K GPU galleries. Qualify and publish only after all mandatory Windows CPU/CUDA/OptiX and original release gates pass; preserve explicit owner deferral for other native platforms.",
   "evidence": [
     {
       "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_checkpoint_host_tests.log",
