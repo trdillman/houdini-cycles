@@ -75,7 +75,8 @@ struct NativeFold : ShaderGraph {
   static void Apply(ShaderGraph *graph) { const auto fold = &NativeFold::constant_fold; (graph->*fold)(nullptr); }
 };
 void Literal(const char *space, const char *type = "color3", float alpha = 0.37f,
-             bool working = false, bool preprocess = true, bool libraryDefault = false)
+             bool working = false, bool preprocess = true, bool libraryDefault = false,
+             bool p3 = false)
 {
   auto config = OCIO::Config::Create();
   config->setMajorVersion(2);
@@ -99,6 +100,11 @@ void Literal(const char *space, const char *type = "color3", float alpha = 0.37f
   matrix->setMatrix(customMatrix);
   custom->setTransform(matrix, OCIO::COLORSPACE_DIR_TO_REFERENCE);
   config->addColorSpace(custom);
+  if (p3) {
+    auto configuredP3 = custom->createEditableCopy();
+    configuredP3->setName("srgb_displayp3");
+    config->addColorSpace(configuredP3);
+  }
   if (working) {
     auto target = OCIO::ColorSpace::Create(OCIO::REFERENCE_SPACE_SCENE);
     target->setName("artist_working");
@@ -197,13 +203,20 @@ int main(int argc, char **argv)
     Literal("gamma22", "vector4", 0.29f); Literal("gamma22", "vector4", 0.81f);
     Literal("gamma22", "color3", 0.37f, false, true, true);
     Literal("gamma22", "color4", 0.37f, false, true, true);
+    Literal("srgb_displayp3", "color3", 0.37f, true, false, false, true);
     bool rejected = false;
     try { Literal("missing_artist_profile"); }
     catch (const std::runtime_error &error) {
       rejected = std::string(error.what()).find("unknown color space") != std::string::npos;
     }
     if (!rejected) throw std::runtime_error("Unknown explicit literal colorspace was accepted");
-    std::cout << "Five native image colorspace and fifteen OCIO literal/default/context/alpha/data contracts passed\n";
+    rejected = false;
+    try { Literal("srgb_displayp3", "color3", 0.37f, false, false); }
+    catch (const std::runtime_error &error) {
+      rejected = std::string(error.what()).find("unknown color space srgb_displayp3") != std::string::npos;
+    }
+    if (!rejected) throw std::runtime_error("Missing explicit P3 transform was replaced by sRGB primaries");
+    std::cout << "Five native image colorspace and seventeen OCIO literal/default/context/alpha/data contracts passed\n";
     return 0;
   }
   catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

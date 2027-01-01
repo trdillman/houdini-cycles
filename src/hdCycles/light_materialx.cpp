@@ -1628,9 +1628,11 @@ class Translator {
             ->getDefaultCPUProcessor()->applyRGB(rgb);
         value.c.x = rgb[0]; value.c.y = rgb[1]; value.c.z = rgb[2];
       }
-      else if (mapped == u_colorspace_srgb || mapped == u_colorspace_rec709) {
+      else if ((mapped == u_colorspace_srgb || mapped == u_colorspace_rec709) &&
+               space != "srgb_displayp3") {
         // Cycles' standard spaces also support configurations lacking the
         // MaterialX aliases, using the same working-context conversion as images.
+        // P3 needs its own configured transform; sRGB has different primaries.
         const float alpha = value.c.w;
         ColorSpaceManager::to_scene_linear(mapped, &value.c.x, 1, 1, 4, true, false, true);
         value.c.w = alpha;
