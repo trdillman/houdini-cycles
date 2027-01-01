@@ -1,0 +1,680 @@
+{
+  "provenance": "Native Houdini 21 source authoring at 60c723e; no Cycles image qualification",
+  "rendered": false,
+  "document_sha256": "f1d40decd7b55fde556d4a43736315e53dda54e2d52e44a648316f0aab53f046",
+  "declarations": [
+    {
+      "category": "nodedef",
+      "name": "ND_mymaterial",
+      "node_def": "",
+      "target": "",
+      "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+      "semantic_sha256": "9f2e5648f80c24053db8228542bb8345312c0543a9a4734c6b87d2a193b41b40"
+    },
+    {
+      "category": "nodegraph",
+      "name": "NG_mymaterial",
+      "node_def": "ND_mymaterial",
+      "target": "",
+      "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+      "semantic_sha256": "f79f396d6568d973ccef345884c46e21bd8a37745b41ba4b3904cecc06ead4d5"
+    },
+    {
+      "category": "nodedef",
+      "name": "ND_myshader",
+      "node_def": "",
+      "target": "",
+      "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+      "semantic_sha256": "4ea4013990c8fcb6c91368bb6e0b35248ca781ae9b79862ec5e0715247b70ee4"
+    },
+    {
+      "category": "nodegraph",
+      "name": "NG_myshader",
+      "node_def": "ND_myshader",
+      "target": "",
+      "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+      "semantic_sha256": "e37889b4dbc4c17ed90be77bb8b8dc8f0456c1e0d5432e76ec110d81be06b54f"
+    }
+  ],
+  "element": {
+    "id": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx#mymaterial_instance",
+    "document": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+    "node_def": "ND_mymaterial",
+    "element_path": "mymaterial_instance",
+    "karma_reference": {
+      "scene": "C:\\workspace\\materialx-source-qualification\\material-60c723e\\authoring\\1ae985f535d2f779e1ac\\karma_reference\\scene.usda",
+      "scene_sha256": "e7b6389cae9954b0176c8057a4cd54b197e23c7b7de888fef70b92313e603971",
+      "usd_material_path": "/MaterialX/Materials/corpus_material",
+      "expected_nodes": [
+        {
+          "path": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "identifier": "ND_standard_surface_surfaceshader",
+          "sdr_found": true,
+          "sdr_source_uri": "C:\\workspace\\materialx-source-qualification\\corpus\\libraries\\bxdf\\standard_surface.mtlx",
+          "expected_definition": {
+            "name": "ND_standard_surface_surfaceshader",
+            "source_uri": "C:\\workspace\\materialx-source-qualification\\corpus\\libraries\\bxdf\\standard_surface.mtlx",
+            "semantic_sha256": "76c4ae43981c5a0c8966810aa0c3bc635a43fd62b399c294975a381ae04e5931",
+            "document_sha256": "2211a94bc37644cd420d0ee5de0359db2bc30f7823965676e511287a9fcd487d"
+          },
+          "expected_implementations": [
+            {
+              "name": "IMPL_standard_surface_surfaceshader_101",
+              "source_uri": "C:\\workspace\\materialx-source-qualification\\corpus\\libraries\\bxdf\\standard_surface.mtlx",
+              "semantic_sha256": "15a27b1145fb2903843580ff59b4f8727b936206a227e14df2236509be4a3f79",
+              "document_sha256": "2211a94bc37644cd420d0ee5de0359db2bc30f7823965676e511287a9fcd487d"
+            },
+            {
+              "name": "NG_standard_surface_surfaceshader_100",
+              "source_uri": "C:\\workspace\\materialx-source-qualification\\corpus\\libraries\\bxdf\\standard_surface.mtlx",
+              "semantic_sha256": "decea144f06dbc697426b4ac76244d56a912fac19448aa03b8702665980ae568",
+              "document_sha256": "2211a94bc37644cd420d0ee5de0359db2bc30f7823965676e511287a9fcd487d"
+            }
+          ]
+        }
+      ],
+      "expected_edges": [],
+      "expected_literals": [
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "base",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "base_color",
+          "usd_type": "color3f",
+          "value": [
+            0.2645750045776367,
+            1.0,
+            0.0
+          ],
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat_affect_color",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat_affect_roughness",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat_anisotropy",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat_color",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat_IOR",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat_normal",
+          "usd_type": "float3",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat_rotation",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "coat_roughness",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "diffuse_roughness",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "emission",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "emission_color",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "metalness",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "normal",
+          "usd_type": "float3",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "opacity",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "sheen",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "sheen_color",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "sheen_roughness",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "specular",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "specular_anisotropy",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "specular_color",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "specular_IOR",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "specular_rotation",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "specular_roughness",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "subsurface",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "subsurface_anisotropy",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "subsurface_color",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "subsurface_radius",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "subsurface_scale",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "tangent",
+          "usd_type": "float3",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "thin_film_IOR",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "thin_film_thickness",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "thin_walled",
+          "usd_type": "bool",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "transmission",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "transmission_color",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "transmission_depth",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "transmission_dispersion",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "transmission_extra_roughness",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "transmission_scatter",
+          "usd_type": "color3f",
+          "value": null,
+          "color_space": ""
+        },
+        {
+          "to": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "input": "transmission_scatter_anisotropy",
+          "usd_type": "float",
+          "value": null,
+          "color_space": ""
+        }
+      ],
+      "expected_terminals": [
+        {
+          "terminal": "surface",
+          "node": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946",
+          "output": "surface"
+        }
+      ],
+      "native_import_repairs": [],
+      "native_missing_asset_repairs": [],
+      "native_conversion": "UsdMtlx_file_format",
+      "geometry": "resources/Geometry/sphere.obj",
+      "environment": "resources/Lights/san_giuseppe_bridge.hdr",
+      "source_contract": {
+        "nodes": [
+          {
+            "logical_path": "standard_surface",
+            "identifier": "ND_standard_surface_surfaceshader",
+            "category": "standard_surface",
+            "type": "surfaceshader"
+          }
+        ],
+        "edges": [
+          {
+            "from": "standard_surface",
+            "output": "out",
+            "to": "surfacematerial1",
+            "input": "surfaceshader"
+          }
+        ],
+        "literals": [
+          {
+            "to": "standard_surface",
+            "input": "base_color",
+            "type": "color3",
+            "value": "0.264575,1.0,0.0"
+          }
+        ],
+        "selections": [
+          {
+            "logical_path": "standard_surface",
+            "output": "out",
+            "type": "surfaceshader"
+          }
+        ],
+        "geometric_defaults": [],
+        "authored_paths": {
+          "standard_surface": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946"
+        },
+        "verified": true,
+        "edges_verified": true,
+        "literals_verified": true,
+        "selections_verified": true,
+        "geometric_defaults_verified": true,
+        "units_verified": true,
+        "colorspaces_verified": true,
+        "target_distance_unit": "meter"
+      },
+      "mtlx_sha256": "e5499fcf7458d14fdc1b4448506825614c31b28af638d399a04a5ac7080dfc8c",
+      "normalization": "resolved_single_document_graph",
+      "native_color_space_repairs": [],
+      "asset_contract": {
+        "source_assets": [],
+        "normalized_bindings": [],
+        "usd_bindings": [],
+        "verified": true
+      },
+      "lowering": {
+        "schema": "native_material_nodegraph_v1",
+        "source_document_sha256": "f1d40decd7b55fde556d4a43736315e53dda54e2d52e44a648316f0aab53f046",
+        "source_element_path": "mymaterial_instance",
+        "source_element": {
+          "category": "mymaterial",
+          "name": "mymaterial_instance",
+          "attributes": {
+            "type": "material"
+          },
+          "children": []
+        },
+        "selected_output": "out",
+        "definition": {
+          "category": "nodedef",
+          "name": "ND_mymaterial",
+          "attributes": {
+            "isdefaultversion": "true",
+            "node": "mymaterial",
+            "nodegroup": "material",
+            "version": "1.3"
+          },
+          "children": [
+            {
+              "category": "output",
+              "name": "out",
+              "attributes": {
+                "type": "material"
+              },
+              "children": []
+            }
+          ]
+        },
+        "definition_sha256": "9f2e5648f80c24053db8228542bb8345312c0543a9a4734c6b87d2a193b41b40",
+        "implementation": {
+          "category": "nodegraph",
+          "name": "NG_mymaterial",
+          "attributes": {
+            "nodedef": "ND_mymaterial"
+          },
+          "children": [
+            {
+              "category": "surfacematerial",
+              "name": "surfacematerial1",
+              "attributes": {
+                "type": "material"
+              },
+              "children": [
+                {
+                  "category": "input",
+                  "name": "surfaceshader",
+                  "attributes": {
+                    "nodename": "standard_surface",
+                    "type": "surfaceshader"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "category": "standard_surface",
+              "name": "standard_surface",
+              "attributes": {
+                "type": "surfaceshader"
+              },
+              "children": [
+                {
+                  "category": "input",
+                  "name": "base_color",
+                  "attributes": {
+                    "type": "color3",
+                    "value": "0.264575,1.0,0.0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "category": "output",
+              "name": "out",
+              "attributes": {
+                "nodename": "surfacematerial1",
+                "type": "material"
+              },
+              "children": []
+            }
+          ]
+        },
+        "implementation_sha256": "f79f396d6568d973ccef345884c46e21bd8a37745b41ba4b3904cecc06ead4d5",
+        "body_to_expanded": {
+          "NG_mymaterial/surfacematerial1": "surfacematerial1",
+          "NG_mymaterial/standard_surface": "standard_surface"
+        },
+        "body_contract": {
+          "nodes": [
+            {
+              "logical_path": "NG_mymaterial/standard_surface",
+              "identifier": "ND_standard_surface_surfaceshader",
+              "category": "standard_surface",
+              "type": "surfaceshader"
+            }
+          ],
+          "edges": [
+            {
+              "from": "NG_mymaterial/standard_surface",
+              "output": "out",
+              "to": "NG_mymaterial/surfacematerial1",
+              "input": "surfaceshader"
+            }
+          ],
+          "literals": [
+            {
+              "to": "NG_mymaterial/standard_surface",
+              "input": "base_color",
+              "type": "color3",
+              "value": "0.264575,1.0,0.0"
+            }
+          ],
+          "selections": [
+            {
+              "logical_path": "NG_mymaterial/standard_surface",
+              "output": "out",
+              "type": "surfaceshader"
+            }
+          ],
+          "geometric_defaults": [],
+          "authored_paths": {
+            "NG_mymaterial/standard_surface": "/MaterialX/Materials/corpus_material/source_bc273aa80156363da946"
+          },
+          "verified": true,
+          "edges_verified": true,
+          "literals_verified": true,
+          "selections_verified": true,
+          "geometric_defaults_verified": true,
+          "units_verified": true,
+          "colorspaces_verified": true,
+          "target_distance_unit": "meter"
+        },
+        "expanded_nodes": [
+          {
+            "category": "surfacematerial",
+            "name": "surfacematerial1",
+            "attributes": {
+              "type": "material"
+            },
+            "children": [
+              {
+                "category": "input",
+                "name": "surfaceshader",
+                "attributes": {
+                  "nodename": "standard_surface",
+                  "type": "surfaceshader"
+                },
+                "children": []
+              }
+            ]
+          },
+          {
+            "category": "standard_surface",
+            "name": "standard_surface",
+            "attributes": {
+              "type": "surfaceshader"
+            },
+            "children": [
+              {
+                "category": "input",
+                "name": "base_color",
+                "attributes": {
+                  "type": "color3",
+                  "value": "0.264575,1.0,0.0"
+                },
+                "children": []
+              }
+            ]
+          }
+        ],
+        "native_operation": "MaterialX.GraphElement.flattenSubgraphs"
+      },
+      "custom_library": {
+        "directory": "C:\\workspace\\materialx-source-qualification\\material-60c723e\\authoring\\libraries",
+        "path": "C:\\workspace\\materialx-source-qualification\\material-60c723e\\authoring\\libraries\\corpus_definitions.mtlx",
+        "sha256": "1953d18e73eb2bc98dd5bd49bad966e8361cd6ca354c8302daeb4d5bee734720",
+        "source_document": "C:\\workspace\\materialx-source-qualification\\corpus\\resources\\Materials\\TestSuite\\stdlib\\definition\\surfacematerial_definition.mtlx",
+        "source_document_sha256": "f1d40decd7b55fde556d4a43736315e53dda54e2d52e44a648316f0aab53f046",
+        "declarations": [
+          {
+            "category": "nodedef",
+            "name": "ND_mymaterial",
+            "source_uri": "C:\\workspace\\materialx-source-qualification\\corpus\\resources\\Materials\\TestSuite\\stdlib\\definition\\surfacematerial_definition.mtlx",
+            "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+            "node_def": "",
+            "target": "",
+            "semantic_sha256": "9f2e5648f80c24053db8228542bb8345312c0543a9a4734c6b87d2a193b41b40",
+            "emitted_semantic_sha256": "9f2e5648f80c24053db8228542bb8345312c0543a9a4734c6b87d2a193b41b40"
+          },
+          {
+            "category": "nodegraph",
+            "name": "NG_mymaterial",
+            "source_uri": "C:\\workspace\\materialx-source-qualification\\corpus\\resources\\Materials\\TestSuite\\stdlib\\definition\\surfacematerial_definition.mtlx",
+            "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+            "node_def": "ND_mymaterial",
+            "target": "",
+            "semantic_sha256": "f79f396d6568d973ccef345884c46e21bd8a37745b41ba4b3904cecc06ead4d5",
+            "emitted_semantic_sha256": "f79f396d6568d973ccef345884c46e21bd8a37745b41ba4b3904cecc06ead4d5"
+          },
+          {
+            "category": "nodedef",
+            "name": "ND_myshader",
+            "source_uri": "C:\\workspace\\materialx-source-qualification\\corpus\\resources\\Materials\\TestSuite\\stdlib\\definition\\surfacematerial_definition.mtlx",
+            "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+            "node_def": "",
+            "target": "",
+            "semantic_sha256": "4ea4013990c8fcb6c91368bb6e0b35248ca781ae9b79862ec5e0715247b70ee4",
+            "emitted_semantic_sha256": "4ea4013990c8fcb6c91368bb6e0b35248ca781ae9b79862ec5e0715247b70ee4"
+          },
+          {
+            "category": "nodegraph",
+            "name": "NG_myshader",
+            "source_uri": "C:\\workspace\\materialx-source-qualification\\corpus\\resources\\Materials\\TestSuite\\stdlib\\definition\\surfacematerial_definition.mtlx",
+            "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+            "node_def": "ND_myshader",
+            "target": "",
+            "semantic_sha256": "e37889b4dbc4c17ed90be77bb8b8dc8f0456c1e0d5432e76ec110d81be06b54f",
+            "emitted_semantic_sha256": "e37889b4dbc4c17ed90be77bb8b8dc8f0456c1e0d5432e76ec110d81be06b54f"
+          }
+        ],
+        "asset_contract": {
+          "source_assets": [],
+          "bindings": [],
+          "verified": true
+        },
+        "declarations_sha256": "947e8c756f95498e80591433635e70d0f60d13891ed2de104ca5caa45645c2b9"
+      },
+      "authoring_process_scope_verified": true,
+      "status": "pass"
+    }
+  }
+}
