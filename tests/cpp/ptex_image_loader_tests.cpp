@@ -610,6 +610,13 @@ int main(int argc, char **argv)
         }
       }
     }
+    Require(ptex_polygon_face_id(-3, 0) == 0 && ptex_polygon_face_id(-11, 0) == 4,
+            "polygon quad Ptex IDs retain original offsets");
+    Require(ptex_polygon_face_id(-2, 1) == 0 && ptex_polygon_face_id(-10, 1) == 4,
+            "polygon triangle Ptex IDs retain original face indices");
+    Require(ptex_polygon_face_id(-3, 1) == -1 && ptex_polygon_face_id(-2, 0) == -1 &&
+                ptex_polygon_face_id(-1, 0) == -1 && ptex_polygon_face_id(-1, 1) == -1,
+            "Ptex mesh-type mismatches use missing color instead of another face");
     CheckMixedNgon(directory);
     for (int valence : {3, 4, 5, 8}) {
       CheckCornerValence(directory, valence, false);

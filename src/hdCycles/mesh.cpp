@@ -302,7 +302,7 @@ void PopulatePtexAttributes(Mesh *mesh,
   }
   VtVec2fArray corners;
   VtFloatArray faceIds;
-  int ptexOffset = 0;
+  int64_t ptexOffset = 0;
   size_t unsupported = 0;
   for (const int count : topology.GetFaceVertexCounts()) {
     for (int i = 0; i < count; ++i) {
@@ -310,9 +310,12 @@ void PopulatePtexAttributes(Mesh *mesh,
                         count == 3 ? GfVec2f(float(i == 1), float(i == 2)) :
                                      GfVec2f(0.0f));
     }
-    // Negative triangle IDs are decoded only for triangle-mesh Ptex files.
-    faceIds.push_back(count == 4 ? float(ptexOffset) :
-                      count == 3 ? -float(faceIds.size() + 2) : -1.0f);
+    // Disjoint polygon tags prevent a quad from being mistaken for a diced
+    // triangle subface when a triangle-mesh Ptex file is bound to mixed topology.
+    // Subdivision IDs remain nonnegative. Float tags are exact up to 2^24.
+    const int64_t tag = count == 4 ? 2 * ptexOffset + 3 :
+                        count == 3 ? 2 * int64_t(faceIds.size()) + 2 : 1;
+    faceIds.push_back(tag <= 16777216 ? -float(tag) : -1.0f);
     unsupported += count != 3 && count != 4;
     ptexOffset += count == 4 ? 1 : count;
   }
