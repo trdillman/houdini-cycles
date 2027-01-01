@@ -8,6 +8,7 @@
 #include "material.h"
 #include "output_driver.h"
 #include "deep_output.h"
+#include "temporal_denoise.h"
 #include "cycles_houdini/render_checkpoint.h"
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
 #  include "display_driver.h"
@@ -819,6 +820,7 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     mapping.type = PASS_COMBINED;
     addPass(TfToken(_deepBeautyPass), mapping);
   }
+  SyncTemporalDenoisePass(scene);
 }
 
 namespace {

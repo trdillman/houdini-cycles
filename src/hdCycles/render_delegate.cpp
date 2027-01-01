@@ -17,6 +17,7 @@
 #include "render_buffer.h"
 #include "render_pass.h"
 #include "session.h"
+#include "temporal_denoise.h"
 #include "volume.h"
 #include "bvh/params.h"
 #include "scene/film.h"
@@ -924,6 +925,16 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
     }
     };
     applyDeviceSettings();
+    const auto temporalSeed = settings.find("cycles:seed");
+    if (temporalSeed != settings.end()) {
+      delegate->SetRenderSetting(TfToken("cycles:seed"), temporalSeed->second);
+    }
+    for (const auto &entry : {std::make_pair("cycles:denoising_temporal", VtValue(false)),
+                              std::make_pair("cycles:denoising_history_id", VtValue(0))}) {
+      const auto setting = settings.find(entry.first);
+      delegate->SetRenderSetting(TfToken(entry.first),
+                                setting != settings.end() ? setting->second : entry.second);
+    }
     for (const auto &entry : {std::make_pair("cycles:scene_frame", "houdini:frame"),
                               std::make_pair("cycles:scene_fps", "houdini:fps")}) {
       auto setting = settings.find(entry.first);
@@ -1623,6 +1634,8 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"), VtValue(TfToken(currentDenoiser == DENOISER_OPTIX ? "OPTIX" : "OIDN"))});
   descriptors.push_back({"Denoising Input Passes", TfToken("cycles:denoising_input_passes"), VtValue(TfToken("RGB_ALBEDO_NORMAL"))});
   descriptors.push_back({"Denoising Start Sample", TfToken("cycles:denoising_start_sample"), VtValue(scene->integrator->get_denoise_start_sample())});
+  descriptors.push_back({"Temporal Denoising", TfToken("cycles:denoising_temporal"), VtValue(false)});
+  descriptors.push_back({"Temporal History ID (Change at Cuts)", TfToken("cycles:denoising_history_id"), VtValue(0)});
   descriptors.push_back({"Texture Memory Target (MB)", TfToken("cycles:vram_limit_mb"), VtValue(0)});
   descriptors.push_back({"Out-of-Core Request (Legacy)", TfToken("cycles:out_of_core"), VtValue(true)});
   descriptors.push_back({"Use OSL Shading System", TfToken("cycles:use_osl"), VtValue(scene->params.shadingsystem == SHADINGSYSTEM_OSL)});
@@ -1649,6 +1662,29 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       return;
     }
     lock.scene->integrator->set_guiding_training_samples(samples);
+    lock.scene->integrator->tag_modified();
+    ++_settingsVersion;
+    return;
+  }
+  if (key == TfToken("cycles:denoising_temporal") || key == TfToken("cycles:denoising_history_id")) {
+    const SceneLock lock(_renderParam.get());
+    if (key == TfToken("cycles:denoising_temporal")) {
+      if (!value.IsHolding<bool>()) {
+        TF_RUNTIME_ERROR("Temporal denoising must be a boolean");
+        return;
+      }
+      lock.scene->integrator->denoise_temporal = value.UncheckedGet<bool>();
+      if (value.UncheckedGet<bool>() && _renderParam->session->params.background) {
+        _renderParam->session->params.use_auto_tile = false;
+        _renderParam->session->params.pixel_size = 1;
+      }
+      SyncTemporalDenoisePass(lock.scene);
+    }
+    else if (!value.IsHolding<int>() || value.UncheckedGet<int>() < 0) {
+      TF_RUNTIME_ERROR("Temporal denoising history ID must be a non-negative integer");
+      return;
+    }
+    HdRenderDelegate::SetRenderSetting(key, value);
     lock.scene->integrator->tag_modified();
     ++_settingsVersion;
     return;

@@ -30,7 +30,7 @@ index ccc39106cab3a3fef650629681aafd4b5dc8b124..14d953afa69c0bc9cefd3e0e8154a1e2
     * If false, then OpenImageDenoise will always use CPU regardless of GPU device presence. */
    bool use_gpu = true;
 diff --git a/src/integrator/denoiser_optix.cpp b/src/integrator/denoiser_optix.cpp
-index eb8de80e65edbe83942f82dc88025f0ff293ff15..4b82ee2cb0fa31ee830b411ae6d824d1e32d4777 100644
+index eb8de80e65edbe83942f82dc88025f0ff293ff15..89188b00603d56488bceb1695f44a5dd7801246c 100644
 --- a/src/integrator/denoiser_optix.cpp
 +++ b/src/integrator/denoiser_optix.cpp
 @@ -1,3 +1,7 @@
@@ -41,7 +41,13 @@ index eb8de80e65edbe83942f82dc88025f0ff293ff15..4b82ee2cb0fa31ee830b411ae6d824d1
  /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
-@@ -15,7 +19,9 @@
+@@ -11,11 +15,15 @@
+ #  include "device/optix/queue.h"
+ 
+ #  include <optix_denoiser_tiling.h>
++#  include <cstdio>
++#  include <cstdlib>
+ 
  CCL_NAMESPACE_BEGIN
  
  OptiXDenoiser::OptiXDenoiser(Device *denoiser_device, const DenoiseParams &params)
@@ -52,7 +58,7 @@ index eb8de80e65edbe83942f82dc88025f0ff293ff15..4b82ee2cb0fa31ee830b411ae6d824d1
  {
  }
  
-@@ -47,12 +53,70 @@ bool OptiXDenoiser::denoise_buffer(const BufferParams &buffer_params,
+@@ -47,12 +55,70 @@ bool OptiXDenoiser::denoise_buffer(const BufferParams &buffer_params,
    OptiXDevice *const optix_device = static_cast<OptiXDevice *>(denoiser_device_);
    const CUDAContextScope scope(optix_device);
  
@@ -129,7 +135,7 @@ index eb8de80e65edbe83942f82dc88025f0ff293ff15..4b82ee2cb0fa31ee830b411ae6d824d1
  }
  
  bool OptiXDenoiser::denoise_create_if_needed(DenoiseContext &context)
-@@ -197,7 +261,15 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+@@ -197,7 +263,15 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
    }
  
    /* Previous output. */
@@ -146,7 +152,7 @@ index eb8de80e65edbe83942f82dc88025f0ff293ff15..4b82ee2cb0fa31ee830b411ae6d824d1
      const int64_t pass_stride_in_bytes = context.prev_output.pass_stride * sizeof(float);
  
      prev_output_layer.data = context.prev_output.device_pointer +
-@@ -264,6 +336,63 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+@@ -264,6 +338,63 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
  
    /* Finally run denoising. */
    OptixDenoiserParams params = {}; /* All parameters are disabled/zero. */
@@ -210,10 +216,20 @@ index eb8de80e65edbe83942f82dc88025f0ff293ff15..4b82ee2cb0fa31ee830b411ae6d824d1
  
    optix_device_assert(denoiser_device_,
                        optixUtilDenoiserInvokeTiled(
-@@ -281,6 +410,50 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+@@ -281,6 +412,60 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
                            configured_size_.x,
                            configured_size_.y));
  
++  if (beauty && std::getenv("HDCYCLES_TEMPORAL_DIAGNOSTICS")) {
++    std::fprintf(stderr,
++                 "HDCYCLES_TEMPORAL_DENOISE frame=%d history_id=%d model=%s previous_layers=%u width=%d height=%d\n",
++                 params_.frame, params_.history_id,
++                 use_pass_motion_ ? "TEMPORAL" : "SPATIAL",
++                 params.temporalModeUsePreviousLayers,
++                 context.denoised_buffer_params.width, context.denoised_buffer_params.height);
++    std::fflush(stderr);
++  }
++
 +  /* hdCycles: the denoised beauty (before the sample scaling of the postprocess) is the next
 +   * frame's previous output. One 12 byte row per pixel: the buffer has no row padding. */
 +  if (history_store_ != -1 && pass.type == PASS_COMBINED) {

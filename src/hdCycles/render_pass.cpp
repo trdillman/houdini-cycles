@@ -14,6 +14,7 @@
 #include "render_buffer.h"
 #include "render_delegate.h"
 #include "session.h"
+#include "temporal_denoise.h"
 
 #include "scene/camera.h"
 #include "scene/integrator.h"
@@ -258,6 +259,17 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   }
 
   if (scene->mutex.try_lock()) {
+    std::string temporalError;
+    if (!PrepareTemporalDenoise(session,
+          VtValue::Cast<double>(renderDelegate->GetRenderSetting(TfToken("cycles:scene_frame")))
+              .GetWithDefault(1.0),
+          VtValue::Cast<int>(renderDelegate->GetRenderSetting(TfToken("cycles:denoising_history_id")))
+              .GetWithDefault(0), temporalError)) {
+      session->progress.set_error(temporalError);
+      TF_RUNTIME_ERROR("%s", temporalError.c_str());
+      scene->mutex.unlock();
+      return;
+    }
     RenderPassDiag("render_pass_scene_lock_acquired");
     const unsigned int settingsVersion = renderDelegate->GetRenderSettingsVersion();
     const uint64_t sceneContentVersion = _renderParam->GetSceneContentVersion();
