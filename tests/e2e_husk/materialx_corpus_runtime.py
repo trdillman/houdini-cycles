@@ -65,6 +65,7 @@ def image_diff(args, first: Path, second: Path, log: Path) -> dict:
         if match:
             values[label.lower()] = float(match[1])
     values["valid"] = (run["returncode"] in (0, 1, 2) and not run["timed_out"] and
+                       not run["cleanup"]["errors"] and
                        "rms" in values and all(math.isfinite(v) for v in values.values()))
     values["command"] = run
     return values
@@ -98,6 +99,7 @@ def render(args, scene: Path, output: Path, env: dict, backend: str, shading: st
         data["image_sha256"] = sha(output)
         data["stats"] = image_stats(args, output, output)
     data["pass"] = (run["returncode"] == 0 and not run["timed_out"] and attested and
+                    not run["cleanup"]["errors"] and
                     output.is_file() and data.get("stats", {}).get("finite", False) and not failures)
     return data
 
@@ -146,9 +148,14 @@ def controls(args, out: Path, env: dict) -> list:
                     difference.get("valid") and difference.get("rms", 0) > .005 else "fail",
                     "baseline": baseline, "ablation": ablation, "difference": difference})
     rejection_log = read_log(Path(invalid["command"]["log_path"]))
-    rejected = ("HDCYCLES_MATERIAL_REJECTED" in rejection_log and not invalid["pass"] and
+    invalid_command = invalid["command"]
+    rejected = (isinstance(invalid_command["returncode"], int) and 1 <= invalid_command["returncode"] <= 127 and
+                not invalid_command["timed_out"] and not invalid_command["cleanup"]["errors"] and
+                "HDCYCLES_MATERIAL_REJECTED" in rejection_log and not invalid["pass"] and
                 "ND_corpus_invalid_node_definition" in rejection_log)
-    results.append({"name": "invalid_nodedef_rejected", "status": "pass" if rejected else "fail", "render": invalid})
+    results.append({"name": "invalid_nodedef_rejected", "status": "pass" if rejected else "fail",
+                    "rejection_verified": rejected, "diagnostic": "HDCYCLES_MATERIAL_REJECTED ND_corpus_invalid_node_definition",
+                    "render": invalid})
     return results
 
 
@@ -214,6 +221,8 @@ def main() -> int:
         karma_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
         cpu_env = make_env(args.package_dir, out / "preferences/control", device="CPU")
         cpu_env.update(CYCLES_USE_OSL="0", HDCYCLES_MATERIAL_DIAGNOSTICS="1")
+        cpu_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+        cpu_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
         receipt["controls"] = controls(args, out, cpu_env)
         for element in receipt["inventory"]["renderables"]:
             case_dir = out / "renders" / hashlib.sha256(element["id"].encode()).hexdigest()[:20]
@@ -239,7 +248,8 @@ def main() -> int:
                     actual = render(args, Path(element["scene"]), case_dir / (backend + "_" + shading + ".exr"), env, backend, shading)
                     receipt["executed_case_ids"].append(identifier)
                     run["actual"] = actual
-                    values["native_renderer"] = actual["attested"] and actual["command"]["returncode"] == 0 and not actual["command"]["timed_out"]
+                    values["native_renderer"] = (actual["attested"] and actual["command"]["returncode"] == 0 and
+                                                  not actual["command"]["timed_out"] and not actual["command"]["cleanup"]["errors"])
                     values["finite_image"] = actual.get("stats", {}).get("finite", False)
                     values["materialx_translation"] = actual["translated"] and not actual["failures"]
                     expected_nodes = {(n["path"], n["identifier"]) for n in element["expected_nodes"]}

@@ -292,6 +292,9 @@ def main() -> int:
                        "native_binary_sha256": {str(p): digest(p) for p in sorted(binary_paths) if p.is_file()},
                        "node_defs": [{"name": nd.getName(), "type": nd.getType(),
                                       "node": nd.getNodeString(), "node_group": nd.getNodeGroup(),
+                                      "version": nd.getAttribute("version"),
+                                      "is_default_version": nd.getAttribute("isdefaultversion"),
+                                      "inherit": nd.getAttribute("inherit"),
                                       "source_uri": nd.getActiveSourceUri()} for nd in sdk_library.getNodeDefs()]},
               "inventory": {"documents": [], "renderables": []}, "controls": []}
     for source in sorted((root / "resources/Materials/TestSuite").rglob("*.mtlx")):
