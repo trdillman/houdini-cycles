@@ -14,7 +14,8 @@ from gsplat_peel_ablation import scene
 def variant(count: int, bright: bool) -> str:
     # Each front splat has alpha just above the engine's 1/255 collection floor.
     # A very bright rear splat makes the tiny remaining transmittance measurable.
-    text = scene(True, 256)
+    text = scene(True, 256).replace('float horizontalAperture = 24',
+                                    'token projection = "orthographic"\n        float horizontalAperture = 2\n        float verticalAperture = 2')
     points = ', '.join(f'(0, 0, {0.9 - 1.8*i/count:.9f})' for i in range(count))
     scales = ', '.join(['(2, 2, 0.001)'] * count)
     quats = ', '.join(['(1, 0, 0, 0)'] * count)
@@ -52,12 +53,14 @@ def main() -> int:
             usd.write_text(text)
             ok,_,error=render(usd,out/f'{label}.exr',env,res=(32,32),use_gpu=args.device!='CPU',
                               extra_args=['-s','/Render/Settings'],log_path=out/f'{label}.log')
-            results[label]={'rendered':ok,'error':error}
-        if all(item['rendered'] for item in results.values()):
+            log_text=(out/f'{label}.log').read_text(errors='replace') if (out/f'{label}.log').exists() else ''
+            active=f'HDCYCLES_ACTIVE_RENDER backend={args.device} ' in log_text
+            results[label]={'rendered':ok, 'active_backend_verified':active, 'error':error}
+        if all(item['rendered'] and item['active_backend_verified'] for item in results.values()):
             results['difference']=oiio_diff_metrics(out/'control.exr',out/'rear_bright.exr')
     diff=results.get('difference',{})
     passed=bool(identity and diff.get('rms_reported') and diff.get('rms_error',0)>0.00001)
-    receipt={'pass':passed,'device_requested':args.device,'stack_count':count,'plugin_sha256':identity,'results':results}
+    receipt={'pass':passed,'device_requested':args.device,'stack_count':count,'front_opacity':0.004,'camera_projection':'orthographic', 'horizontal_aperture':2, 'plugin_sha256':identity,'results':results}
     (out/'gsplat_peel_stack_receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
     print(json.dumps(receipt,indent=2));return 0 if passed else 1
 
