@@ -218,7 +218,9 @@ def render(args: argparse.Namespace, directory: Path, env: dict[str, str],
 
 
 def generate(args: argparse.Namespace, fixtures: Path, revision: int) -> dict:
-    result = tool([str(args.fixture_generator), str(fixtures), str(revision)])
+    env = os.environ.copy()
+    env["PATH"] = str(args.husk.parent) + os.pathsep + env.get("PATH", "")
+    result = tool([str(args.fixture_generator), str(fixtures), str(revision)], env=env)
     (fixtures.parent / f"generator_{revision}.log").write_text(result.stdout + result.stderr, encoding="utf-8")
     if result.returncode:
         raise RuntimeError(f"native fixture generator failed: {result.returncode}")
