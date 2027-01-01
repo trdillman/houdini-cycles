@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tools/package"))
 from package_provenance import verify_build, verify_staged_package
 from platform_layout import normalize_platform, plugin_paths
 from qualification import SCHEMA, digest, junit_results, materialx_execution_budget, materialx_lock_errors, required_gates, required_native_tests, result_errors
+from graph_error_qualification import artifact_errors as graph_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
 
 
@@ -34,7 +35,8 @@ def cache_values(build: Path) -> dict[str, str]:
     return values
 
 
-def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Path, head: str) -> list[dict]:
+def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Path, head: str,
+                 recovery_runner: Path = Path("<cmake-exported-graph-recovery-runner>")) -> list[dict]:
     python, hython = sys.executable, houdini_executable("hython")
     husk, oiio = houdini_executable("husk"), houdini_executable("hoiiotool")
     package, out = str(args.package_dir), args.out_dir
@@ -46,6 +48,12 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
                         "receipt": receipt, "timeout": timeout})
 
     base = ["--package-dir", package]
+    add("native_material_errors", hython, scripts / "native_material_errors_runtime.py", base +
+        ["--output-dir", str(out / "native_material_errors"), "--source-sha", head],
+        "native_material_errors/native_material_errors_receipt.json")
+    add("graph_error_recovery", python, scripts / "graph_error_recovery.py", base +
+        ["--output-dir", str(out / "graph_error_recovery"), "--source-sha", head, "--runner", str(recovery_runner)],
+        "graph_error_recovery/graph_error_recovery_receipt.json")
     add("gallery_assets", hython, ROOT / "gallery/production/verify_scenes.py",
         [str(args.gallery_assets), "--receipt", str(out / "gallery_assets.json")], "gallery_assets.json", 7200)
     add("checkpoint", python, scripts / "gate_checkpoint.py", base + ["--out-dir", str(out / "checkpoint"),
@@ -198,7 +206,11 @@ def run(args) -> dict:
                           "texture_runtime_fixtures.path").read_text().strip())
         if not generator.is_file():
             raise ValueError("native texture fixture generator is missing")
-        plan = command_plan(args, host, renderer, verifier, generator, head)
+        recovery_runner = Path((args.native_build_dir / "generated/qualification" / build["configuration"] /
+                                "graph_error_recovery_runner.path").read_text().strip())
+        if not recovery_runner.is_file():
+            raise ValueError("native public graph recovery runner is missing")
+        plan = command_plan(args, host, renderer, verifier, generator, head, recovery_runner)
         for entry in plan:
             check = {"name": entry["name"], "status": "fail", "returncode": None, "skipped_count": 0,
                      "command": entry["command"], "receipt": entry["receipt"], "timeout_seconds": entry["timeout"]}
@@ -236,6 +248,8 @@ def run(args) -> dict:
                 errors = result_errors(entry["name"], payload, host, report["plugins_sha256"], args.backend)
                 if entry["name"] == "mtlx_corpus":
                     errors += materialx_lock_errors(payload, head)
+                if entry["name"] in {"native_material_errors", "graph_error_recovery"}:
+                    errors += graph_artifact_errors(entry["name"], payload, out / entry["name"])
                 if errors:
                     raise ValueError("; ".join(errors))
                 check.update(status="pass", receipt_sha256=digest(receipt))

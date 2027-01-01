@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from platform_layout import normalize_platform, plugin_paths
+from graph_error_qualification import artifact_errors as graph_artifact_errors, material_errors_valid, recovery_valid
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -21,6 +22,7 @@ MATRIX = {(platform, version): backends for version in ("21.0", "22.0") for plat
     ("windows", ("CUDA", "OPTIX")), ("linux", ("CUDA", "OPTIX", "HIP")), ("macos", ("METAL",)))}
 FEATURE_GATES = ("native_ctest", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "mtlx", "mtlx_full_graph", "mtlx_corpus",
                  "light_filters", "lighting_semantics", "instanced_lights", "geometry_lights", "material_override",
+                 "native_material_errors", "graph_error_recovery",
                  "geometry_emitter_weights_CPU", "geometry_emitter_weights_GPU", "dome_weights_CPU", "dome_weights_GPU",
                  "lpe_denoise", "lightgroups_CPU", "lightgroups_GPU", "bake", "splats", "splats_peel", "splats_light_occlusion", "splats_motion_edges",
                  "splats_dense_CPU", "textures", "gallery_assets")
@@ -197,6 +199,10 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
                  and all(value == "pass" for value in tests.values()) and bool(data.get("registry_sha256"))
                  and data.get("gpu_tests_enabled") is True and data.get("matching_build_provenance") is True
                  and bool(data.get("executables_sha256")))
+    elif name == "native_material_errors":
+        valid = material_errors_valid(data, primary)
+    elif name == "graph_error_recovery":
+        valid = recovery_valid(data, primary)
     elif name == "checkpoint":
         runs = data.get("runs", [])
         expected = {kind + "_" + operation for kind in ("uniform", "adaptive") for operation in ("partial", "resumed", "reference", "wrong_scene")}
@@ -812,6 +818,8 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
                                plugins, parity["backend"])
         if check["name"] == "mtlx_corpus":
             errors += materialx_lock_errors(raw_payload, head)
+        if check["name"] in {"native_material_errors", "graph_error_recovery"}:
+            errors += graph_artifact_errors(check["name"], raw_payload, root / "evidence" / check["name"])
         if errors:
             raise ValueError("; ".join(errors))
     if gate4.get("active_backend") != parity["backend"]:

@@ -7,6 +7,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import struct
 from types import SimpleNamespace
 import zipfile
 import pytest
@@ -14,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
 import qualification as q
+import graph_error_qualification as graph_q
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -76,6 +78,28 @@ def payloads(platform, backend, plugins):
         "splats": {"checks": [{"channel": name, "pass": True, "errors": []}
                               for name in ("position", "scale", "rotation", "opacity", "radiance", "displayColor")]},
     }
+    values["native_material_errors"] = {"passed": True, "generated_only": False, "device": "CPU", "binary_sha256": plugins,
+        "checks": {name: True for name in graph_q.MATERIAL_CASES}, "results": {name: {
+            "returncode": 0 if name == "valid" else 1, "process": {"returncode": 0 if name == "valid" else 1,
+                "timed_out": False, "cleanup": {"errors": []}}, "rejection_visible": name != "valid",
+            "backend_verified": True, "actual_device_types": ["CPU"], "log_sha256": "a" * 64,
+            "image_exists": name == "valid", "image_sha256": "b" * 64,
+            "stats": {"raw_rc": 0, "mean": [.125] * 4, "finite": 64 * 48 * 4}}
+            for name in graph_q.MATERIAL_CASES}}
+    values["graph_error_recovery"] = {"schema_version": 1, "gate": "graph_error_recovery", "passed": True, "device": "CPU",
+        "binary_sha256": plugins, "runner_sha256": "a" * 64, "scene_sha256": "b" * 64, "log_sha256": "c" * 64,
+        "author_process": {"returncode": 0, "timed_out": False, "cleanup": {"errors": []}},
+        "process": {"returncode": 0, "timed_out": False, "cleanup": {"errors": []}},
+        "checks": {key: True for key in graph_q.required_recovery_checks()},
+        "trace": {"passed": True, "delegate_creations": 1, "plugin_path": "/synthetic/hdCycles.dll", "phases": [
+            {"name": name, "device": "CPU", "session_generation": 1, "blocked": name in graph_q.BLOCKED,
+             "husk_error_status": 1 if name in graph_q.BLOCKED else 0,
+             **({"blocked_observations": 5, "annotation": graph_q.BLOCKED[name]} if name in graph_q.BLOCKED else {"image": name + ".pfm"})}
+            for name in graph_q.PHASES]},
+        "images": {name: {"sha256": "d" * 64, "width": 96, "height": 72, "channels": 3,
+            "all_components_finite": True, "mean": .25 if name == "color_edit_causal" else .125,
+            **({"baseline_rms": .125 if name == "color_edit_causal" else 0} if name != "valid_initial" else {})}
+            for name in graph_q.PHASES if name not in graph_q.BLOCKED}}
     control_pairs = [{"a": a, "b": b, "minimum_rms": minimum} for a, b, minimum in sorted(q.HOUDINI_CONTROL_PAIRS)]
     values["houdini_shader_controls"] = {"schema": "cycles_houdini.houdini_shader_controls.v1", "status": "pass",
         "gpu_used": False, "backends": ["SVM", "OSL"], "skipped_backends": [],
@@ -302,6 +326,28 @@ def test_lighting_requires_complete_named_checks_and_native_image_cases():
             assert q.result_errors(name, data, "windows", plugins, "OPTIX"), name
 
 
+def test_public_graph_errors_require_same_session_owner_blocking_and_real_images():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    values = payloads("windows", "OPTIX", plugins)
+    for mutation in (lambda data: data["trace"]["phases"].pop(),
+                     lambda data: data["trace"]["phases"][1].update(session_generation=2),
+                     lambda data: data["trace"]["phases"][4].update(annotation="fixed wrong owner"),
+                     lambda data: data["trace"]["phases"][7].update(husk_error_status=0),
+                     lambda data: data["images"]["color_edit_causal"].update(baseline_rms=0),
+                     lambda data: data["images"]["color_restored"].update(baseline_rms=.1),
+                     lambda data: data["process"].update(timed_out=True)):
+        data = deepcopy(values["graph_error_recovery"])
+        mutation(data)
+        assert q.result_errors("graph_error_recovery", data, "windows", plugins, "OPTIX")
+    for mutation in (lambda data: data["results"]["filter_cycle"]["process"].update(timed_out=True),
+                     lambda data: data["results"]["wrong_type"]["process"].update(returncode=139),
+                     lambda data: data["results"]["valid"].update(actual_device_types=["OPTIX"]),
+                     lambda data: data["results"].pop("unknown_node")):
+        data = deepcopy(values["native_material_errors"])
+        mutation(data)
+        assert q.result_errors("native_material_errors", data, "windows", plugins, "OPTIX")
+
+
 def test_emitter_and_dome_weights_require_complete_native_cpu_and_gpu_runs():
     plugins = {key: "a" * 64 for key in plugin_paths().values()}
     values = payloads("windows", "OPTIX", plugins)
@@ -428,6 +474,28 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name == "native_material_errors":
+            for case, result in data["results"].items():
+                text = "HDCYCLES_GPU_DIAGNOSTICS active_session_device type=CPU\n"
+                if case != "valid":
+                    text += "HDCYCLES_MATERIAL_REJECTED /synthetic/invalid\n"
+                result["log_sha256"] = retain(name + "/" + case + ".log", text.encode())
+            data["results"]["valid"]["image_sha256"] = retain(name + "/valid.exr", b"synthetic host-control image")
+        if name == "graph_error_recovery":
+            text = ""
+            for phase in graph_q.PHASES:
+                text += "HDCYCLES_RECOVERY_PHASE_BEGIN " + phase + "\n"
+                for owner in {"materials_ab_invalid": ("/Looks/NativeA", "/Looks/NativeB"),
+                              "material_a_and_filter_invalid": ("/Looks/NativeA", "/World/Light0")}.get(phase, ()):
+                    text += "HDCYCLES_MATERIAL_REJECTED " + owner + "\n"
+                text += "HDCYCLES_RECOVERY_PHASE_END " + phase + "\n"
+            data["log_sha256"] = retain(name + "/runtime.log", text.encode())
+            data["scene_sha256"] = retain(name + "/recovery.usda", b"synthetic host-control scene")
+            retain(name + "/hydra_trace.json", data["trace"])
+            for phase, image in data["images"].items():
+                value = .25 if phase == "color_edit_causal" else .125
+                raw = b"PF\n96 72\n-1.0\n" + struct.pack("<f", value) * (96 * 72 * 3)
+                image["sha256"] = retain(name + "/" + phase + ".pfm", raw)
         if name == "native_ctest":
             data["registry_sha256"] = retain("native_ctest_registry.json", {"schema": 1, "tests": data["registered_tests"], "targets": data["registered_tests"]})
             retain("native_ctest.xml", ('<testsuite>' + ''.join('<testcase name="' + test + '"/>' for test in data["registered_tests"]) + '</testsuite>').encode())
@@ -492,6 +560,18 @@ def test_native_packet_rehashes_zip_plugins_raw_evidence_and_commit(tmp_path):
     evidence.write_bytes(evidence.read_bytes() + b" ")
     with pytest.raises(ValueError, match="file changed"):
         q.validate_native_packet(path, HEAD)
+
+
+def test_recovery_artifact_reader_recomputes_native_pixels_and_phase_logs(tmp_path):
+    packet = synthetic_packet(tmp_path / "packet")
+    data = json.loads((packet.parent / "evidence/graph_error_recovery.json").read_bytes())
+    directory = packet.parent / "evidence/graph_error_recovery"
+    assert not graph_q.artifact_errors("graph_error_recovery", data, directory)
+    image = directory / "color_restored.pfm"
+    image.write_bytes(b"PF\n96 72\n-1.0\n" + struct.pack("<f", .25) * (96 * 72 * 3))
+    data["images"]["color_restored"]["sha256"] = q.digest(image)
+    data["images"]["color_restored"]["mean"] = .25
+    assert graph_q.artifact_errors("graph_error_recovery", data, directory)
 
 
 @pytest.mark.parametrize("field,value", [("houdini_version", "22.0.440"), ("houdini_version", "21.0.999"),
