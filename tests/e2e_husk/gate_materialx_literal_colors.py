@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import array
 import hashlib
 import json
 import math
@@ -11,7 +12,6 @@ from pathlib import Path
 import sys
 
 from gate2_causal_ablations import make_env
-from gate_temporal_denoise import mean_square, rgb_pixels
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
@@ -22,6 +22,30 @@ from runtime_command import run_logged_command  # noqa: E402
 
 def fields(line: str) -> dict[str, str]:
     return dict(part.split("=", 1) for part in line.split() if "=" in part)
+
+
+def read_pixels(tool: Path, image: Path, env: dict, record: dict) -> list[float]:
+    pfm = image.with_suffix(".pfm")
+    result = run_logged_command([str(tool), str(image), "--ch", "R,G,B", "-o", str(pfm)],
+                                image.with_suffix(".pixels.log"), env=env, timeout=30)
+    record["pixel_reader"] = result.receipt()
+    if result.timed_out or result.returncode:
+        raise RuntimeError("Actual EXR pixel reader failed")
+    with pfm.open("rb") as stream:
+        if stream.readline().strip() != b"PF":
+            raise RuntimeError("Expected RGB float PFM")
+        width, height = map(int, stream.readline().split())
+        scale = float(stream.readline())
+        if (width, height) != (160, 120) or abs(scale) != 1:
+            raise RuntimeError("Unexpected literal witness image dimensions or scale")
+        values = array.array("f")
+        values.frombytes(stream.read())
+    if (scale < 0) != (sys.byteorder == "little"):
+        values.byteswap()
+    pfm.unlink()
+    if len(values) != width * height * 3:
+        raise RuntimeError("Incomplete literal witness pixels")
+    return list(values)
 
 
 def main() -> int:
@@ -110,7 +134,7 @@ def main() -> int:
                     raise RuntimeError(case["id"] + ": actual backend/translator/constant evaluation was not observed")
                 if "HDCYCLES_MATERIAL_REJECTED" in log or "HDCYCLES_OSL_FALLBACK" in log:
                     raise RuntimeError(case["id"] + ": shader rejection or backend fallback")
-                pixels = rgb_pixels(args.oiiotool, image)
+                pixels = read_pixels(args.oiiotool, image, env, record)
                 if not pixels or not all(math.isfinite(value) for value in pixels) or max(pixels) < 0.01:
                     raise RuntimeError(case["id"] + ": nonfinite or empty image")
                 record.update(finite_components=len(pixels), image_sha256=hashlib.sha256(image.read_bytes()).hexdigest())
@@ -119,7 +143,7 @@ def main() -> int:
                 a, b = images[comparison["a"]], images[comparison["b"]]
                 if len(a) != len(b):
                     raise RuntimeError("Literal image sizes differ")
-                rms = math.sqrt(mean_square([x - y for x, y in zip(a, b)]))
+                rms = math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)) / len(a))
                 receipt["comparisons"].append(dict(comparison, backend=backend, rms=rms))
                 if rms > comparison.get("maximum_rms", math.inf) or rms < comparison.get("minimum_rms", 0):
                     raise RuntimeError(comparison["a"] + ": OCIO equivalence or operand/alpha effect failed")
