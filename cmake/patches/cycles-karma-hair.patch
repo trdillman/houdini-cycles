@@ -1,0 +1,220 @@
+Cycles native Karma Hair controls, based on official 5.3 plus the immutable add50f6 parity layers.
+Original Cycles SPDX headers and Apache-2.0 license retained.
+Changes: Chiang TT/TRT longitudinal variance controls in evaluation and sampling,
+optional OSL closure keywords preserving old shader calls, and independent colored closure weight.
+
+diff --git a/src/kernel/closure/bsdf_principled_hair_chiang.h b/src/kernel/closure/bsdf_principled_hair_chiang.h
+index b1bfb66..6b5d598 100644
+--- a/src/kernel/closure/bsdf_principled_hair_chiang.h
++++ b/src/kernel/closure/bsdf_principled_hair_chiang.h
+@@ -37,6 +37,9 @@ struct ChiangHairBSDF {
+ 
+   /* Azimuthal offset. */
+   float h;
++  /* Longitudinal variance multipliers: production defaults match Chiang. */
++  float tt_roughness_scale;
++  float trt_roughness_scale;
+ };
+ 
+ static_assert(sizeof(ShaderClosure) >= sizeof(ChiangHairBSDF), "ChiangHairBSDF is too large!");
+@@ -161,6 +164,8 @@ ccl_device int bsdf_hair_chiang_setup(ccl_private ShaderData *sd, ccl_private Ch
+   bsdf->type = CLOSURE_BSDF_HAIR_CHIANG_ID;
+   bsdf->v = clamp(bsdf->v, 0.001f, 1.0f);
+   bsdf->s = clamp(bsdf->s, 0.001f, 1.0f);
++  bsdf->tt_roughness_scale = clamp(bsdf->tt_roughness_scale, 0.0001f, 10000.0f);
++  bsdf->trt_roughness_scale = clamp(bsdf->trt_roughness_scale, 0.0001f, 10000.0f);
+   /* Apply Primary Reflection Roughness modifier. */
+   bsdf->m0_roughness = clamp(bsdf->m0_roughness * bsdf->v, 0.001f, 1.0f);
+ 
+@@ -312,8 +317,8 @@ ccl_device Spectrum bsdf_hair_chiang_eval(KernelGlobals kg,
+                                              angles[2 * i],
+                                              angles[2 * i + 1],
+                                              (i == 0) ? bsdf->m0_roughness :
+-                                             (i == 1) ? 0.25f * bsdf->v :
+-                                                        4.0f * bsdf->v);
++                                             (i == 1) ? bsdf->tt_roughness_scale * bsdf->v :
++                                                        bsdf->trt_roughness_scale * bsdf->v);
+     const float Np = azimuthal_scattering(phi, i, bsdf->s, gamma_o, gamma_t);
+     F += Ap[i] * Mp * Np;
+     F_energy += Ap_energy[i] * Mp * Np;
+@@ -323,7 +328,7 @@ ccl_device Spectrum bsdf_hair_chiang_eval(KernelGlobals kg,
+   /* Residual component (TRRT+). */
+   {
+     const float Mp = longitudinal_scattering(
+-        sin_theta_i, cos_theta_i, sin_theta_o, cos_theta_o, 4.0f * bsdf->v);
++        sin_theta_i, cos_theta_i, sin_theta_o, cos_theta_o, bsdf->trt_roughness_scale * bsdf->v);
+     const float Np = M_1_2PI_F;
+     F += Ap[3] * Mp * Np;
+     F_energy += Ap_energy[3] * Mp * Np;
+@@ -389,10 +394,10 @@ ccl_device int bsdf_hair_chiang_sample(KernelGlobals kg,
+ 
+   float v = bsdf->v;
+   if (p == 1) {
+-    v *= 0.25f;
++    v *= bsdf->tt_roughness_scale;
+   }
+   if (p >= 2) {
+-    v *= 4.0f;
++    v *= bsdf->trt_roughness_scale;
+   }
+ 
+   float angles[6];
+@@ -428,8 +433,8 @@ ccl_device int bsdf_hair_chiang_sample(KernelGlobals kg,
+                                              angles[2 * i],
+                                              angles[2 * i + 1],
+                                              (i == 0) ? bsdf->m0_roughness :
+-                                             (i == 1) ? 0.25f * bsdf->v :
+-                                                        4.0f * bsdf->v);
++                                             (i == 1) ? bsdf->tt_roughness_scale * bsdf->v :
++                                                        bsdf->trt_roughness_scale * bsdf->v);
+     const float Np = azimuthal_scattering(phi, i, bsdf->s, gamma_o, gamma_t);
+     F += Ap[i] * Mp * Np;
+     F_energy += Ap_energy[i] * Mp * Np;
+@@ -439,7 +444,7 @@ ccl_device int bsdf_hair_chiang_sample(KernelGlobals kg,
+   /* Residual component (TRRT+). */
+   {
+     const float Mp = longitudinal_scattering(
+-        sin_theta_i, cos_theta_i, sin_theta_o, cos_theta_o, 4.0f * bsdf->v);
++        sin_theta_i, cos_theta_i, sin_theta_o, cos_theta_o, bsdf->trt_roughness_scale * bsdf->v);
+     const float Np = M_1_2PI_F;
+     F += Ap[3] * Mp * Np;
+     F_energy += Ap_energy[3] * Mp * Np;
+diff --git a/src/kernel/osl/closures_setup.h b/src/kernel/osl/closures_setup.h
+index 053dd0f..bc6e46a 100644
+--- a/src/kernel/osl/closures_setup.h
++++ b/src/kernel/osl/closures_setup.h
+@@ -1370,6 +1370,9 @@ ccl_device void osl_closure_hair_chiang_setup(KernelGlobals kg,
+   bsdf->alpha = closure->alpha;
+   bsdf->eta = closure->eta;
+   bsdf->m0_roughness = closure->m0_roughness;
++  /* Omitted optional keywords keep the legacy closure ABI and appearance. */
++  bsdf->tt_roughness_scale = closure->tt_roughness_scale > 0.0f ? closure->tt_roughness_scale : 0.25f;
++  bsdf->trt_roughness_scale = closure->trt_roughness_scale > 0.0f ? closure->trt_roughness_scale : 4.0f;
+ 
+   sd->runtime_flag |= bsdf_hair_chiang_setup(sd, bsdf);
+ #endif
+diff --git a/src/kernel/osl/closures_template.h b/src/kernel/osl/closures_template.h
+index 24bb6ad..08c26b8 100644
+--- a/src/kernel/osl/closures_template.h
++++ b/src/kernel/osl/closures_template.h
+@@ -303,6 +303,8 @@ OSL_CLOSURE_STRUCT_BEGIN(ChiangHair, hair_chiang)
+   OSL_CLOSURE_STRUCT_MEMBER(ChiangHair, FLOAT, float, m0_roughness, nullptr)
+   OSL_CLOSURE_STRUCT_MEMBER(ChiangHair, FLOAT, float, alpha, nullptr)
+   OSL_CLOSURE_STRUCT_MEMBER(ChiangHair, FLOAT, float, eta, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(ChiangHair, FLOAT, float, tt_roughness_scale, "tt_roughness_scale")
++  OSL_CLOSURE_STRUCT_MEMBER(ChiangHair, FLOAT, float, trt_roughness_scale, "trt_roughness_scale")
+ OSL_CLOSURE_STRUCT_END(ChiangHair, hair_chiang)
+ 
+ OSL_CLOSURE_STRUCT_BEGIN(HuangHair, hair_huang)
+diff --git a/src/kernel/osl/shaders/node_principled_hair_bsdf.osl b/src/kernel/osl/shaders/node_principled_hair_bsdf.osl
+index 0dbcde4..09b527e 100644
+--- a/src/kernel/osl/shaders/node_principled_hair_bsdf.osl
++++ b/src/kernel/osl/shaders/node_principled_hair_bsdf.osl
+@@ -44,6 +44,9 @@ shader node_principled_hair_bsdf(color Color = color(0.017513, 0.005763, 0.00205
+                                  float Rlobe = 1.0,
+                                  float TTlobe = 1.0,
+                                  float TRTlobe = 1.0,
++                                 float TTRoughnessScale = 0.25,
++                                 float TRTRoughnessScale = 4.0,
++                                 color Weight = 1.0,
+ 
+                                  output closure color BSDF = 0)
+ {
+@@ -103,6 +106,9 @@ shader node_principled_hair_bsdf(color Color = color(0.017513, 0.005763, 0.00205
+         major_axis, sigma, roughness, Offset, IOR, AspectRatio, Rlobe, TTlobe, TRTlobe);
+   }
+   else {
+-    BSDF = hair_chiang(Normal, sigma, roughness, radial_roughness, m0_roughness, Offset, IOR);
++    BSDF = hair_chiang(Normal, sigma, roughness, radial_roughness, m0_roughness, Offset, IOR,
++                       "tt_roughness_scale", max(TTRoughnessScale, 0.0001),
++                       "trt_roughness_scale", max(TRTRoughnessScale, 0.0001));
+   }
++  BSDF *= Weight;
+ }
+diff --git a/src/kernel/svm/closure.h b/src/kernel/svm/closure.h
+index 51061ee..8e6eafa 100644
+--- a/src/kernel/svm/closure.h
++++ b/src/kernel/svm/closure.h
+@@ -1420,6 +1420,8 @@ ccl_device
+           const float m0_roughness = 1.0f - clamp(coat, 0.0f, 1.0f);
+ 
+           bsdf->v = roughness;
++          bsdf->tt_roughness_scale = stack_load(stack, hdata.tt_roughness_scale);
++          bsdf->trt_roughness_scale = stack_load(stack, hdata.trt_roughness_scale);
+           bsdf->s = radial_roughness;
+           bsdf->m0_roughness = m0_roughness;
+           bsdf->alpha = alpha;
+diff --git a/src/kernel/svm/node_types.h b/src/kernel/svm/node_types.h
+index 046ccdc..ef85dbd 100644
+--- a/src/kernel/svm/node_types.h
++++ b/src/kernel/svm/node_types.h
+@@ -1346,6 +1346,8 @@ struct SVMNodePrincipledHairBsdfData {
+   SVMInputFloat aspect_ratio;
+   SVMInputFloat radial_roughness;
+   SVMInputFloat random_color;
++  SVMInputFloat tt_roughness_scale;
++  SVMInputFloat trt_roughness_scale;
+   SVMInputFloat R;
+   SVMInputFloat TT;
+   SVMInputFloat TRT;
+diff --git a/src/scene/shader_nodes.cpp b/src/scene/shader_nodes.cpp
+index a504b15..da4df22 100644
+--- a/src/scene/shader_nodes.cpp
++++ b/src/scene/shader_nodes.cpp
+@@ -4386,6 +4386,10 @@ NODE_DEFINE(PrincipledHairBsdfNode)
+   SOCKET_IN_FLOAT(random_color, "Random Color", 0.0f);
+   SOCKET_IN_FLOAT(random, "Random", 0.0f);
+ 
++  SOCKET_IN_FLOAT(tt_roughness_scale, "TT Roughness Scale", 0.25f);
++  SOCKET_IN_FLOAT(trt_roughness_scale, "TRT Roughness Scale", 4.0f);
++  SOCKET_IN_COLOR(closure_weight, "Weight", one_float3());
++
+   SOCKET_IN_FLOAT(R, "R lobe", 1.0f);
+   SOCKET_IN_FLOAT(TT, "TT lobe", 1.0f);
+   SOCKET_IN_FLOAT(TRT, "TRT lobe", 1.0f);
+@@ -4432,11 +4436,14 @@ void PrincipledHairBsdfNode::compile(SVMCompiler &compiler)
+ {
+   const bool is_huang = (model == NODE_PRINCIPLED_HAIR_HUANG);
+   closure = is_huang ? CLOSURE_BSDF_HAIR_HUANG_ID : CLOSURE_BSDF_HAIR_CHIANG_ID;
+-  compiler.add_node(this,
+-                    NODE_CLOSURE_SET_WEIGHT,
+-                    SVMNodeClosureSetWeight{
+-                        .rgb = one_float3(),
+-                    });
++  if (input("Weight")->link) {
++    compiler.add_node(this, NODE_CLOSURE_WEIGHT,
++                      SVMNodeClosureWeight{.weight_offset = compiler.input_link("Weight")});
++  }
++  else {
++    compiler.add_node(this, NODE_CLOSURE_SET_WEIGHT,
++                      SVMNodeClosureSetWeight{.rgb = closure_weight});
++  }
+ 
+   ShaderInput *random_in = input("Random");
+   const int attr_random = random_in->link ? SVM_STACK_INVALID :
+@@ -4464,6 +4471,8 @@ void PrincipledHairBsdfNode::compile(SVMCompiler &compiler)
+           .aspect_ratio = compiler.input_float("Aspect Ratio"),
+           .radial_roughness = compiler.input_float("Radial Roughness"),
+           .random_color = compiler.input_float("Random Color"),
++          .tt_roughness_scale = compiler.input_float("TT Roughness Scale"),
++          .trt_roughness_scale = compiler.input_float("TRT Roughness Scale"),
+           .R = compiler.input_float("R lobe"),
+           .TT = compiler.input_float("TT lobe"),
+           .TRT = compiler.input_float("TRT lobe"),
+diff --git a/src/scene/shader_nodes.h b/src/scene/shader_nodes.h
+index 28b9cf7..a09c8bc 100644
+--- a/src/scene/shader_nodes.h
++++ b/src/scene/shader_nodes.h
+@@ -1117,6 +1117,12 @@ class PrincipledHairBsdfNode : public BsdfBaseNode {
+   /* Aspect Ratio. */
+   NODE_SOCKET_API(float, aspect_ratio)
+ 
++  /* Chiang longitudinal variance multipliers for TT and TRT/residual lobes. */
++  NODE_SOCKET_API(float, tt_roughness_scale)
++  NODE_SOCKET_API(float, trt_roughness_scale)
++  /* Multiplicative surface tint, separate from absorption dye. */
++  NODE_SOCKET_API(float3, closure_weight)
++
+   /* Optional modulation factors for the lobes. */
+   NODE_SOCKET_API(float, R)
+   NODE_SOCKET_API(float, TT)

@@ -76,8 +76,8 @@ class HoudiniShaderMapping {
 /* Karma Hair (kma_hair, Chiang et al.) as the Chiang Principled Hair BSDF with melanin, with
  * Karma's defaults. Base Color is a dye like the Principled Hair Tint, Base darkens it, Thickness
  * Scale scales the absorption, Diffuse mixes in a Diffuse BSDF and Tint weights the result.
- * Absorption and the hair ID and seed have no Cycles input and are ignored, Cycles' TT/TRT
- * roughness scales are fixed at Karma's defaults. */
+ * Advanced TT/TRT variance and colored surface weighting use native Chiang extensions.
+ * Hair identity and seed feed the real white-noise node, retaining the default curve random. */
 class UsdToCyclesKarmaHair : public HoudiniShaderMapping {
  public:
   using HoudiniShaderMapping::HoudiniShaderMapping;
@@ -98,6 +98,9 @@ class UsdToCyclesKarmaHair : public HoudiniShaderMapping {
     if (name == HoudiniShaderTokens->roughnessAzimuthal) {
       return GetParameter(params, HoudiniShaderTokens->roughnessAnisotropic, 0) != 0;
     }
+    if (name == TfToken("roughness_ttscale") || name == TfToken("roughness_trtscale"))
+      return GetParameter(params, HoudiniShaderTokens->roughness_advanced, 0) != 0;
+    if (name == TfToken("hairID")) return GetParameter(params, TfToken("customHairID"), 0) != 0;
     return hasParameterMapping(name);
   }
 
@@ -140,9 +143,29 @@ class UsdToCyclesKarmaHair : public HoudiniShaderMapping {
       const float azimuthal = std::clamp(hair->get_radial_roughness(), 0.0f, 1.0f);
       hair->set_radial_roughness(powf(azimuthal, 1.25f));
     }
-    if (GetParameter(params, HoudiniShaderTokens->roughness_advanced, 0) != 0) {
-      LightGraphWarning("Karma Hair TT and TRT roughness scales are fixed at 0.25 and 4 in Cycles");
+    /* Keep native default identity when neither override is requested. A custom ID or seed
+     * changes the actual curve-random input used by both melanin and roughness randomization. */
+    const bool customId = GetParameter(params, TfToken("customHairID"), 0) != 0;
+    const int seed = GetParameter(params, TfToken("randSeed"), 0);
+    if (customId || seed != 0) {
+      auto *identity = graph->create_node<CombineXYZNode>();
+      if (customId) {
+        if (auto *source = hair->input("Random")->link) graph->connect(source, identity->input("X"));
+        else identity->set_x(GetParameter(params, TfToken("hairID"), 0.0f));
+      }
+      else {
+        graph->connect(graph->create_node<HairInfoNode>()->output("Random"), identity->input("X"));
+      }
+      auto *random = graph->create_node<WhiteNoiseTextureNode>();
+      random->set_dimensions(4);
+      random->set_w(float(seed));
+      graph->connect(identity->output("Vector"), random->input("Vector"));
+      graph->disconnect(hair->input("Random"));
+      graph->connect(random->output("Value"), hair->input("Random"));
     }
+    const GfVec3f tint = GetParameter(params, HoudiniShaderTokens->tint, GfVec3f(1.0f));
+    const float3 surfaceTint = make_float3(tint[0], tint[1], tint[2]);
+    hair->set_closure_weight(surfaceTint);
 
     /* Base scales the dye towards black. Thickness Scale k scales the absorption, which is
      * -log(1 - melanin) for the melanin and log(dye)^2 / f(roughness) for the dye: melanin
@@ -171,7 +194,7 @@ class UsdToCyclesKarmaHair : public HoudiniShaderMapping {
       const GfVec3f color = GetParameter(
           params, HoudiniShaderTokens->diffuseColor, GfVec3f(1.0f));
       DiffuseBsdfNode *bsdf = graph->create_node<DiffuseBsdfNode>();
-      bsdf->set_color(make_float3(color[0], color[1], color[2]));
+      bsdf->set_color(make_float3(color[0], color[1], color[2]) * surfaceTint);
       MixClosureNode *mix = graph->create_node<MixClosureNode>();
       mix->set_fac(diffuse);
       graph->connect(closure, mix->input("Closure1"));
@@ -180,17 +203,6 @@ class UsdToCyclesKarmaHair : public HoudiniShaderMapping {
     }
     closure = wetness(graph, params, closure);
 
-    /* Tint multiplies the lighting.
-     * shortcut: closures only have scalar weights in Cycles, so the average of Tint weights the
-     * closure and values above 1 are clamped; a colored Tint only darkens. */
-    const GfVec3f tint = GetParameter(params, HoudiniShaderTokens->tint, GfVec3f(1.0f));
-    const float weight = std::clamp((tint[0] + tint[1] + tint[2]) / 3.0f, 0.0f, 1.0f);
-    if (weight < 1.0f) {
-      MixClosureNode *mix = graph->create_node<MixClosureNode>();
-      mix->set_fac(weight);
-      graph->connect(closure, mix->input("Closure2"));
-      closure = mix->output("Closure");
-    }
     node = closure->parent;
   }
 
@@ -1481,7 +1493,10 @@ const HoudiniShaderMapping &Mapping(HoudiniShaderKind kind)
       {TfToken("melaninRandomize"), ustring("random_color")}, {TfToken("shift"), ustring("offset")},
       {TfToken("ior"), ustring("ior")}, {TfToken("roughness"), ustring("roughness")},
       {TfToken("roughnessAzimuthal"), ustring("radial_roughness")},
-      {TfToken("roughnessRandomize"), ustring("random_roughness")}, {TfToken("coat"), ustring("coat")}}};
+      {TfToken("roughnessRandomize"), ustring("random_roughness")}, {TfToken("coat"), ustring("coat")},
+      {TfToken("roughness_ttscale"), ustring("tt_roughness_scale")},
+      {TfToken("roughness_trtscale"), ustring("trt_roughness_scale")},
+      {TfToken("hairID"), ustring("random")}}};
   static const UsdToCyclesVexPrincipled principled{"principled_bsdf", {}};
   static const UsdToCyclesVexClassic classic{"principled_bsdf", {}};
   static const UsdToCyclesVexPrincipledDisplacement displacement{"displacement", {}};

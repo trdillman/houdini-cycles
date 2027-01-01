@@ -65,6 +65,19 @@ int main()
     Require(hairNode->get_model() == NODE_PRINCIPLED_HAIR_CHIANG, "Hair uses the Chiang closure");
     Require(std::abs(hairNode->get_melanin() - 0.7f) < 1e-5f, "Hair melanin is not retained");
     Require(hair->output()->input("Surface")->link != nullptr, "Hair terminal is disconnected");
+    auto advancedHair = HdCycles::BuildHoudiniShaderGraph(SdfPath("/advancedHair"), Network("kma_hair", {
+        {TfToken("roughness_advanced"), VtValue(1)}, {TfToken("roughness_ttscale"), VtValue(1.5f)},
+        {TfToken("roughness_trtscale"), VtValue(0.7f)}, {TfToken("customHairID"), VtValue(1)},
+        {TfToken("hairID"), VtValue(42.0f)}, {TfToken("randSeed"), VtValue(7)},
+        {TfToken("tint"), VtValue(GfVec3f(0.2f, 0.5f, 1.4f))}}), nullptr);
+    auto *advancedNode = Find<PrincipledHairBsdfNode>(advancedHair.get());
+    Require(advancedNode->get_tt_roughness_scale() == 1.5f &&
+            advancedNode->get_trt_roughness_scale() == 0.7f, "Advanced Hair lobe controls were dropped");
+    Require(advancedNode->get_closure_weight().z == 1.4f &&
+            advancedNode->get_closure_weight().x == 0.2f, "Colored Hair tint became a clamped gray weight");
+    Require(advancedNode->input("Random")->link != nullptr &&
+            Find<WhiteNoiseTextureNode>(advancedHair.get())->get_w() == 7.0f,
+            "Hair identity and seed do not feed native randomization");
     auto principled = HdCycles::BuildHoudiniShaderGraph(SdfPath("/principled"), Network("", {
         {TfToken("metallic"), VtValue(0.6f)}, {TfToken("rough"), VtValue(0.2f)},
         {TfToken("transparency"), VtValue(0.35f)}, {TfToken("emitint"), VtValue(3.0f)}},
