@@ -32,9 +32,17 @@ bool IsMaterialXNetwork(const PXR_NS::HdMaterialNetworkSchema &network);
 // Evidence is produced by successful translator evaluation and actual input reads,
 // then checked against native terminal links. It describes translation, before
 // Cycles optimization/code generation; a constant is not a native execution claim.
+struct MaterialXSourceEvidence {
+  // element_v1: SHA256 of recursive length-framed UTF-8 category/name,
+  // sorted attribute names/values, and declaration-order child elements.
+  // uri identifies the selected source; document_sha256 hashes readable bytes.
+  std::string uri, element_sha256, document_sha256;
+};
 struct MaterialXNodeEvidence {
   std::string node, identifier, output, evaluation, representation, native_type, resolved_identifier;
   bool native_reachable = false;
+  MaterialXSourceEvidence definition_source, implementation_source;
+  std::string implementation, implementation_kind;
 };
 struct MaterialXEdgeEvidence { std::string from, output, to, input; };
 struct MaterialXTerminalEvidence { std::string terminal, node, output; };

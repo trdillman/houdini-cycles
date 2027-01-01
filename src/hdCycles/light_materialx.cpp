@@ -6,6 +6,7 @@
  * Changes: separate auxiliary light graph module and local support APIs. */
 
 #include "light_materialx.h"
+#include "cycles_houdini/sha256.h"
 #include "materialx_network_validation.h"
 #include "light_graph_support.h"
 #include "node_util.h"
@@ -35,6 +36,8 @@
 #include <cctype>
 #include <cstdlib>
 #include <deque>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -230,6 +233,59 @@ struct PeakIES : IESFile {
 static constexpr const char *kSourcePath = "hdcycles_source_path";
 static constexpr const char *kSourceIdentifier = "hdcycles_source_identifier";
 
+std::string HexIdentity(const std::string &text)
+{
+  static const char hex[] = "0123456789abcdef";
+  if (text.empty()) return "none";
+  std::string result;
+  for (const unsigned char c : text) { result += hex[c >> 4]; result += hex[c & 15]; }
+  return result;
+}
+
+// Length-framed UTF-8 fields, sorted attributes and declaration-order children
+// make this independent of XML indentation or attribute ordering. Source URIs
+// are provenance fields, not part of the element content digest.
+void AppendElementIdentity(const mx::ElementPtr &element, std::string &bytes)
+{
+  const auto append = [&](const std::string &value) {
+    bytes += std::to_string(value.size()) + ":" + value;
+  };
+  append(element->getCategory());
+  append(element->getName());
+  auto attributes = element->getAttributeNames();
+  std::sort(attributes.begin(), attributes.end());
+  append(std::to_string(attributes.size()));
+  for (const auto &attribute : attributes) { append(attribute); append(element->getAttribute(attribute)); }
+  const auto children = element->getChildren();
+  append(std::to_string(children.size()));
+  for (const auto &child : children) AppendElementIdentity(child, bytes);
+}
+
+// Hash the actual resolved element, including its inputs/defaults or graph body.
+// A file digest is additional provenance; generated definitions have no file.
+MaterialXSourceEvidence SourceIdentity(const mx::ElementPtr &element,
+    std::map<std::string, std::string> &documentHashes)
+{
+  MaterialXSourceEvidence result;
+  if (!element) return result;
+  std::string bytes;
+  AppendElementIdentity(element, bytes);
+  result.element_sha256 = cycles_houdini::Sha256(bytes);
+  result.uri = element->getActiveSourceUri();
+  if (!result.uri.empty()) {
+    const mx::FilePath resolved = HdMtlxSearchPaths().find(result.uri);
+    if (!resolved.isEmpty()) result.uri = resolved.asString();
+    auto found = documentHashes.find(result.uri);
+    if (found == documentHashes.end()) {
+      std::ifstream file(result.uri, std::ios::binary);
+      const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+      found = documentHashes.emplace(result.uri, file.bad() || !file.is_open() ? "" : cycles_houdini::Sha256(bytes)).first;
+    }
+    result.document_sha256 = found->second;
+  }
+  return result;
+}
+
 class TranslationTrace {
  public:
   struct InputRead { mx::NodePtr node; std::string input; };
@@ -239,6 +295,14 @@ class TranslationTrace {
   std::vector<std::tuple<std::string, std::string, std::string, std::string>> edges;
   std::vector<MaterialXTerminalEvidence> terminals;
   std::set<std::tuple<std::string, std::string, std::string>> expansions;
+  struct Implementation { mx::InterfaceElementPtr element; std::string kind; };
+  std::map<const mx::Node *, Implementation> implementations;
+
+  void implementation(const mx::NodePtr &node, const mx::InterfaceElementPtr &element,
+                      const char *kind)
+  {
+    implementations[node.get()] = {element, kind};
+  }
 
   void value(const mx::NodePtr &node, const std::string &output, const Val &v,
              const std::string &evaluation, const mx::NodePtr &instance = nullptr)
@@ -282,6 +346,7 @@ class TranslationTrace {
       for (const auto *input : out->parent->inputs) if (input->link) pending.push_back(input->link);
     }
     std::set<std::tuple<std::string, std::string, std::string>> emitted;
+    std::map<std::string, std::string> documentHashes;
     for (const auto &value : values) {
       const auto node = value.node;
       const std::string source = node->getAttribute(kSourcePath);
@@ -298,12 +363,26 @@ class TranslationTrace {
       const std::string nativeType = v.out ? v.out->parent->type->name.string() : "none";
       const auto resolvedDef = NodeDef(node);
       const std::string resolved = resolvedDef ? resolvedDef->getName() : "none";
-      evidence.nodes.push_back({source, identifier, value.output, value.evaluation,
-                                representation, nativeType, resolved, live});
+      MaterialXNodeEvidence record{source, identifier, value.output, value.evaluation,
+                                  representation, nativeType, resolved, live};
+      record.definition_source = SourceIdentity(resolvedDef, documentHashes);
+      const auto selected = implementations.find(node.get());
+      record.implementation_kind = selected == implementations.end() ? "native_builtin" : selected->second.kind;
+      if (selected != implementations.end()) {
+        record.implementation = selected->second.element->getName();
+        record.implementation_source = SourceIdentity(selected->second.element, documentHashes);
+      }
+      evidence.nodes.push_back(record);
       if (diagnostics) std::fprintf(stderr,
-          "HDCYCLES_MATERIAL_NODE material=%s node=%s identifier=%s output=%s evaluation=%s representation=%s native_type=%s native_reachable=%d resolved_identifier=%s phase=translation\n",
+          "HDCYCLES_MATERIAL_NODE material=%s node=%s identifier=%s output=%s evaluation=%s representation=%s native_type=%s native_reachable=%d resolved_identifier=%s identity_schema=element_v1 definition_uri_hex=%s definition_sha256=%s definition_document_sha256=%s implementation=%s implementation_kind=%s implementation_uri_hex=%s implementation_sha256=%s implementation_document_sha256=%s phase=translation\n",
           material.GetText(), source.c_str(), identifier.c_str(), value.output.c_str(),
-          value.evaluation.c_str(), representation.c_str(), nativeType.c_str(), int(live), resolved.c_str());
+          value.evaluation.c_str(), representation.c_str(), nativeType.c_str(), int(live), resolved.c_str(),
+          HexIdentity(record.definition_source.uri).c_str(), record.definition_source.element_sha256.c_str(),
+          record.definition_source.document_sha256.empty() ? "none" : record.definition_source.document_sha256.c_str(),
+          record.implementation.empty() ? "none" : record.implementation.c_str(), record.implementation_kind.c_str(),
+          HexIdentity(record.implementation_source.uri).c_str(),
+          record.implementation_source.element_sha256.empty() ? "none" : record.implementation_source.element_sha256.c_str(),
+          record.implementation_source.document_sha256.empty() ? "none" : record.implementation_source.document_sha256.c_str());
     }
     std::set<std::tuple<std::string, std::string, std::string, std::string>> uniqueEdges;
     for (const auto &edge : edges) {
@@ -1397,7 +1476,7 @@ class Translator {
   }
 
   template<typename InputFn>
-  std::optional<Val> InlineStructured(const mx::NodeDefPtr &definition,
+  std::optional<Val> InlineStructured(const mx::NodePtr &node, const mx::NodeDefPtr &definition,
                                        const std::string &outType, const InputFn &input)
   {
     bool structured = TypeKind(outType) == Kind::Struct;
@@ -1441,6 +1520,7 @@ class Translator {
       value = std::move(selected);
     }
     if (selectedType != outType) Reject("inline structured member result type does not match " + outType);
+    if (_trace) _trace->implementation(node, implementation, "inline_struct");
     return value;
   }
 
@@ -1680,7 +1760,7 @@ class Translator {
       return Input(node, name, scope);
     };
     NoteAuthored(node, nodeDef, scope);
-    if (std::optional<Val> structured = InlineStructured(nodeDef, outType, input)) return *structured;
+    if (std::optional<Val> structured = InlineStructured(node, nodeDef, outType, input)) return *structured;
 
     /* Surface shaders map to the Principled BSDF, even when MaterialX defines them as node
      * graphs of its own BSDFs: Cycles has no layering of BSDFs. OpenPBR has a node of its own,
@@ -1713,6 +1793,7 @@ class Translator {
       implementation = impl->getDocument()->getNodeGraph(impl->getNodeGraph());
     }
     if (implementation && implementation->isA<mx::NodeGraph>()) {
+      if (_trace) _trace->implementation(node, implementation, "nodegraph");
       _unchecked.insert(node.get());
       const mx::NodeGraphPtr nodeGraph = implementation->asA<mx::NodeGraph>();
       mx::OutputPtr graphOutput = defOutput ? nodeGraph->getOutput(defOutput->getName()) : nullptr;

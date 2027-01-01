@@ -217,6 +217,32 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_include_directories(materialx_translation_evidence_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
     target_link_libraries(materialx_translation_evidence_tests PRIVATE cycles_hydra)
     add_test(NAME materialx_translation_evidence_tests COMMAND materialx_translation_evidence_tests)
+    foreach(_scope IN ITEMS a b)
+      set(_collision_dir "${PROJECT_SOURCE_DIR}/tests/fixtures/materialx_collision/${_scope}")
+      if(_scope STREQUAL "a")
+        set(_collision_value 0.05)
+      else()
+        set(_collision_value 0.6)
+      endif()
+      add_test(NAME materialx_definition_scope_${_scope} COMMAND materialx_translation_evidence_tests
+        --collision "${_collision_dir}/definition.mtlx" ${_collision_value})
+      set_tests_properties(materialx_definition_scope_${_scope} PROPERTIES ENVIRONMENT
+        "PXR_MTLX_STDLIB_SEARCH_PATHS=${HOUDINI_ROOT}/houdini/materialx/libraries;PXR_MTLX_PLUGIN_SEARCH_PATHS=${_collision_dir}")
+      set_tests_properties(materialx_definition_scope_${_scope} PROPERTIES LABELS "native;files")
+      if(WIN32)
+        set_tests_properties(materialx_definition_scope_${_scope} PROPERTIES ENVIRONMENT_MODIFICATION
+          "PATH=path_list_prepend:${HOUDINI_ROOT}/bin;PATH=path_list_prepend:${HOUDINI_CYCLES_RUNTIME_BIN_DIR}")
+      endif()
+    endforeach()
+    add_test(NAME materialx_definition_scope_rejection COMMAND materialx_translation_evidence_tests
+      --reject-collision "${PROJECT_SOURCE_DIR}/tests/fixtures/materialx_collision/b/definition.mtlx" 0.6)
+    set_tests_properties(materialx_definition_scope_rejection PROPERTIES
+      LABELS "native;files"
+      ENVIRONMENT "PXR_MTLX_STDLIB_SEARCH_PATHS=${HOUDINI_ROOT}/houdini/materialx/libraries;PXR_MTLX_PLUGIN_SEARCH_PATHS=${PROJECT_SOURCE_DIR}/tests/fixtures/materialx_collision/a")
+    if(WIN32)
+      set_tests_properties(materialx_definition_scope_rejection PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:${HOUDINI_ROOT}/bin;PATH=path_list_prepend:${HOUDINI_CYCLES_RUNTIME_BIN_DIR}")
+    endif()
     if(EXISTS "${HOUDINI_ROOT}/houdini/materialx/libraries")
       set_tests_properties(materialx_translation_evidence_tests materialx_struct_tests PROPERTIES ENVIRONMENT
         "PXR_MTLX_STDLIB_SEARCH_PATHS=${HOUDINI_ROOT}/houdini/materialx/libraries;PXR_MTLX_PLUGIN_SEARCH_PATHS=${PROJECT_SOURCE_DIR}/tests/fixtures/materialx_trace")

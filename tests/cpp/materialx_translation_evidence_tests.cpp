@@ -1,6 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Houdini Cycles contributors
  * SPDX-License-Identifier: Apache-2.0 */
 #include "light_materialx.h"
+#include "cycles_houdini/sha256.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include <pxr/imaging/hd/materialConnectionSchema.h>
@@ -8,6 +9,10 @@
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <algorithm>
+#include <MaterialXCore/Document.h>
+#include <MaterialXFormat/XmlIo.h>
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <stdexcept>
 
@@ -87,11 +92,67 @@ float BaseColor(ShaderGraph *graph)
     return static_cast<PrincipledBsdfNode *>(node)->get_base_color().x;
   throw std::runtime_error("Translated native surface missing");
 }
+std::string DefinitionDigest(const MaterialX::ElementPtr &element)
+{
+  std::string bytes;
+  const auto append = [&](const std::string &value) { bytes += std::to_string(value.size()) + ":" + value; };
+  const auto encode = [&](auto &&self, const MaterialX::ElementPtr &current) -> void {
+    append(current->getCategory()); append(current->getName());
+    auto attributes = current->getAttributeNames();
+    std::sort(attributes.begin(), attributes.end());
+    append(std::to_string(attributes.size()));
+    for (const auto &name : attributes) { append(name); append(current->getAttribute(name)); }
+    append(std::to_string(current->getChildren().size()));
+    for (const auto &child : current->getChildren()) self(self, child);
+  };
+  encode(encode, element);
+  return cycles_houdini::Sha256(bytes);
+}
+void CollisionDefinition(const char *path, const char *expectedValue)
+{
+  auto expected = MaterialX::createDocument();
+  MaterialX::readFromXmlFile(expected, path);
+  std::ifstream file(path, std::ios::binary);
+  Require(file.is_open(), "Expected collision source file missing");
+  const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  HdCycles::MaterialXTranslationEvidence trace;
+  auto graph = HdCycles::BuildMaterialXShaderGraph(SdfPath("/World/Material"),
+      Network({{"surface", Surface("custom")}, {"custom", SourceNode("ND_collision_color3")}}), nullptr, &trace);
+  const auto *node = Find(trace, "/World/Material/custom");
+  Require(node && node->identifier == "ND_collision_color3" && node->resolved_identifier == "ND_collision_color3",
+          "Colliding source identity lost");
+  Require(node->definition_source.uri.find("definition.mtlx") != std::string::npos &&
+          node->definition_source.document_sha256 == cycles_houdini::Sha256(bytes),
+          "Wrong colliding NodeDef document was selected");
+  Require(node->definition_source.element_sha256 == DefinitionDigest(expected->getNodeDef("ND_collision_color3")),
+          "Actual resolved NodeDef content differs from the per-document declaration");
+  Require(node->implementation_kind == "nodegraph" && node->implementation == "NG_collision" &&
+          node->implementation_source.element_sha256 == DefinitionDigest(expected->getNodeGraph("NG_collision")) &&
+          node->implementation_source.document_sha256 == cycles_houdini::Sha256(bytes),
+          "Actual expanded implementation differs from the per-document graph");
+  NativeFoldAccess::Fold(graph.get());
+  Require(std::abs(BaseColor(graph.get()) - std::stof(expectedValue)) < 1e-6f,
+          "Colliding definition/implementation produced the wrong actual native value");
+  std::cout << "Per-document colliding NodeDef/implementation provenance and native value passed\n";
+}
 }
 
-int main()
+int main(int argc, char **argv)
 {
   try {
+    if (argc == 4 && std::string(argv[1]) == "--collision") {
+      CollisionDefinition(argv[2], argv[3]);
+      return 0;
+    }
+    if (argc == 4 && std::string(argv[1]) == "--reject-collision") {
+      try { CollisionDefinition(argv[2], argv[3]); }
+      catch (const std::runtime_error &error) {
+        if (std::string(error.what()) != "Wrong colliding NodeDef document was selected") throw;
+        std::cout << "Wrong same-named custom definition rejected by actual provenance\n";
+        return 0;
+      }
+      throw std::runtime_error("Wrong same-named custom definition was accepted");
+    }
     const auto constants = [](float value) {
       return Network({{"surface", Surface("multiply")},
           {"multiply", SourceNode("ND_multiply_color3", {}, {{TfToken("in1"), "a/value"}, {TfToken("in2"), "b/value"}})},
