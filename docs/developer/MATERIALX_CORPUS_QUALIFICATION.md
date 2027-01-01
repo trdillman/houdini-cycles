@@ -63,14 +63,16 @@ processes, rather than one fixed short timeout for the complete corpus.
 Authoring uses the SDK's registered `.mtlx` file format and native typed USD
 authoring where that importer omits a source port or cannot represent a typed
 literal. The conversion mode and repairs are recorded. Both delegates receive
-the same frozen USD scene. Source images, stock sphere mesh,
+the same frozen USD scene, with the explicitly guarded material-valued reference
+lowering described below. Source images, stock sphere mesh,
 environment, official libraries, SDK libraries, source documents, generated
 graphs, scenes, native executables, renderer and kernels are hash-bound. Explicit
 standard/custom MaterialX search paths avoid a compiled-in, nonexistent SDK build
 path. Original material/surface renderables retain their actual graph. Numeric
 and color/vector outputs use an unlit display adapter. Matrix outputs evaluate
 the original matrix against basis vectors in spatial panels (4x4 W is displayed
-on the upper hemisphere, XYZ below). Displacement outputs attach to a real
+on the upper hemisphere, XYZ below). Color4/vector4 adapters likewise expose W
+through a real index-3 extraction on the upper hemisphere. Displacement outputs attach to a real
 surface material as displacement. These adapters are recorded per renderable;
 they never replace the original computation with a constant.
 
@@ -94,7 +96,7 @@ preservation does not qualify the renderer's missing-image/default-value behavio
 exact Cartesian backend matrix. Every run must pass native renderer/shading
 attestation, finite image checks, actual MaterialX translation without rejection
 or fallback, actual consumed node/edge/terminal translation diagnostics and comparison
-against Karma's rendering of that same USD. The relative RMS limit defaults to
+against Karma's rendering of the bound reference USD. The relative RMS limit defaults to
 0.15 and cannot be loosened beyond that value. It is an initial acceptance limit,
 not evidence that an unrun case agrees. Valid black arithmetic results are
 allowed; a generic nonblack image is not accepted as corpus proof.
@@ -113,6 +115,26 @@ types, absent dependencies and rejected shader nodes retain the failing case ID;
 they prevent a whole-corpus pass. A successful inventory, a partial authoring run,
 or the focused four-material gate cannot qualify this corpus. GPU dispatch and
 runtime acceptance remain the qualification owner's responsibility.
+
+H21 Karma rejects a custom material-valued Shader terminal, including the
+official `ND_mymaterial`. Cycles keeps and evaluates that original custom node.
+For this case, `karma_reference` records a separate scene produced through native
+MaterialX `flattenSubgraphs` of the exact selected NodeGraph implementation.
+The `native_material_nodegraph_v1` lowering record retains the original root and
+output, complete definition/implementation descriptors and hashes, every body
+node mapping, dependency and typed operand, and the actual reference scene SHA.
+The strict consumer independently derives the body contract from the pinned
+implementation and verifies the reopened reference USD. Interfaces are rejected
+until an independent interface-lowering replay is implemented; the pinned
+material-valued case has none. Alternate reference scenes cannot qualify from a
+producer boolean alone.
+
+`tests/e2e_husk/materialx_material_reference_contract.py` exercises this boundary
+in two fresh SDK processes. It changes an implementation color operand, checks
+both the original Cycles scope and lowered USD, and rejects a substituted default
+reference. Optional explicit `--husk` and `--oiiotool` arguments add two bounded
+Karma CPU renders and a required pixel difference. Its receipt labels this as a
+focused regression; it does not replace the complete corpus/backend matrix.
 
 `tests/e2e_husk/materialx_native_author_contract.py` provides a separate native
 authoring regression: it verifies the actual UV0 edge, severs that composed USD
