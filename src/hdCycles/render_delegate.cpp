@@ -22,6 +22,7 @@
 #include "scene/film.h"
 #include "scene/integrator.h"
 #include "scene/scene.h"
+#include "scene/scene_attributes.h"
 #include "session/session.h"
 
 #include <pxr/base/tf/getenv.h>
@@ -37,6 +38,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <limits>
 #include <sstream>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -918,6 +920,12 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
     }
     };
     applyDeviceSettings();
+    for (const auto &entry : {std::make_pair("cycles:scene_frame", "houdini:frame"),
+                              std::make_pair("cycles:scene_fps", "houdini:fps")}) {
+      auto setting = settings.find(entry.first);
+      if (setting == settings.end()) setting = settings.find(entry.second);
+      if (setting != settings.end()) delegate->SetRenderSetting(TfToken(entry.first), setting->second);
+    }
     cyclesSession->SetDeepOutput(ResolveDeepProduct(GetRenderProducts()));
   }
 };
@@ -1612,12 +1620,40 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Use OSL Shading System", TfToken("cycles:use_osl"), VtValue(scene->params.shadingsystem == SHADINGSYSTEM_OSL)});
   descriptors.push_back({"Viewport HUD", TfToken("cycles:hud:enabled"), VtValue(true)});
   descriptors.push_back({"Viewport Pixel Size", TfToken("cycles:viewport:pixel_size"), VtValue(1)});
+  descriptors.push_back({"Scene Frame", TfToken("cycles:scene_frame"), VtValue(1.0)});
+  descriptors.push_back({"Scene Frames Per Second", TfToken("cycles:scene_fps"), VtValue(24.0)});
+  descriptors.push_back({"Houdini Frame", TfToken("houdini:frame"), VtValue(1.0)});
+  descriptors.push_back({"Houdini Frames Per Second", TfToken("houdini:fps"), VtValue(24.0)});
 
   return descriptors;
 }
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
+  if (key == TfToken("cycles:scene_frame") || key == TfToken("cycles:scene_fps") ||
+      key == TfToken("houdini:frame") || key == TfToken("houdini:fps")) {
+    const bool isFrame = key == TfToken("cycles:scene_frame") || key == TfToken("houdini:frame");
+    const TfToken canonical(isFrame ? "cycles:scene_frame" : "cycles:scene_fps");
+    const double number = VtValue::Cast<double>(value).GetWithDefault(
+        std::numeric_limits<double>::quiet_NaN());
+    if (!std::isfinite(number) || (!isFrame && number <= 0.0)) {
+      TF_RUNTIME_ERROR("Cycles scene frame must be finite and frame rate must be positive");
+      return;
+    }
+    const SceneLock lock(_renderParam.get());
+    HdRenderDelegate::SetRenderSetting(canonical, VtValue(number));
+    const double frame = VtValue::Cast<double>(HdRenderDelegate::GetRenderSetting(
+        TfToken("cycles:scene_frame"))).GetWithDefault(1.0);
+    const double fps = VtValue::Cast<double>(HdRenderDelegate::GetRenderSetting(
+        TfToken("cycles:scene_fps"))).GetWithDefault(24.0);
+    auto *attributes = lock.scene->scene_attribute;
+    attributes->set_frame(float(frame));
+    attributes->set_time(float((frame - 1.0) / fps));
+    attributes->tag_update(lock.scene, SceneAttributes::UPDATE_ALL);
+    _renderParam->TagSceneContentChanged();
+    ++_settingsVersion;
+    return;
+  }
   if (key.GetString().rfind("cycles:checkpoint_", 0) == 0) {
     if (HdRenderDelegate::GetRenderSetting(key) != value) {
       HdRenderDelegate::SetRenderSetting(key, value);
@@ -1892,6 +1928,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
 {
+  if (key == TfToken("cycles:scene_frame") || key == TfToken("cycles:scene_fps") ||
+      key == TfToken("houdini:frame") || key == TfToken("houdini:fps")) {
+    const bool isFrame = key == TfToken("cycles:scene_frame") || key == TfToken("houdini:frame");
+    return HdRenderDelegate::GetRenderSetting(TfToken(isFrame ? "cycles:scene_frame" : "cycles:scene_fps"));
+  }
   if (key.GetString().rfind("cycles:checkpoint_", 0) == 0) {
     return HdRenderDelegate::GetRenderSetting(key);
   }
