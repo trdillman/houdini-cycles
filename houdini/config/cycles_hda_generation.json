@@ -1,0 +1,350 @@
+{
+  "assets": {
+    "cycles_direct_light.hda": {
+      "definitions": [
+        "cycles::light::1.0"
+      ],
+      "sha256": "616462cff67dd0bfc9621d029e7f58694ad6c32a46a48a8d645c91d124357f0f"
+    },
+    "cycles_direct_render_setup.hda": {
+      "definitions": [
+        "cycles::render_setup::3.0"
+      ],
+      "sha256": "48ba453303fb766d578e32db6154cd50654a378ef1137887ae5bdf1aba742d37"
+    },
+    "cycles_direct_render_target.hda": {
+      "definitions": [
+        "cycles::render_target::2.0"
+      ],
+      "sha256": "4489360964bb34c594d311d559038f6a07902b9ca175efa69f69b86e5e69759b"
+    },
+    "cycles_glass_material.hda": {
+      "definitions": [
+        "cycles::glass_material::1.0"
+      ],
+      "sha256": "e6b47b343f68c2991ce6daeaa5bcafd5e0c211286c809168516389ffc6627ab3"
+    },
+    "cycles_lookdev_stage.hda": {
+      "definitions": [
+        "cycles::lookdev_stage::1.0"
+      ],
+      "sha256": "b4cc3759937372fc1293bcb26a6e3156c762fc663f97864f6d8e46a4414ae1fa"
+    },
+    "cycles_material.hda": {
+      "definitions": [
+        "cycles::material::1.0"
+      ],
+      "sha256": "8e49a447ecd072201a870a75831c2ebc18891256342c45c5df088f1a1be6fcb9"
+    },
+    "cycles_material_builder.hda": {
+      "definitions": [
+        "cycles::material_builder::1.0"
+      ],
+      "sha256": "7afd7e54a4f95677fbf075f4d9551707e331224a38f95955c892bc421976683f"
+    },
+    "cycles_native_sop_gallery.hda": {
+      "definitions": [
+        "cycles::native_sop_gallery::1.0"
+      ],
+      "sha256": "a827c7f541359972a7435da861d3104b7741ffc64e588fede52ba538bf3db29f"
+    },
+    "cycles_object_render_setup.hda": {
+      "definitions": [
+        "cycles::render_setup::2.0"
+      ],
+      "sha256": "b1af6fd62ac3f9433b51d5d1e4c52b2fd3a64f50429d8fe6f0da76905a25a772"
+    },
+    "cycles_quick_material.hda": {
+      "definitions": [
+        "cycles::quick_material::1.0"
+      ],
+      "sha256": "b042540c3ca9292f6d2b1f55bcccd47dc3601427556c4b18b6faf83fee71d50f"
+    },
+    "cycles_render_setup.hda": {
+      "definitions": [
+        "cycles::render_setup::1.0"
+      ],
+      "sha256": "98d9839c28e2dc3fb6c20c549bb7d941540b7dc79c28f0c377222eef5996b244"
+    },
+    "cycles_render_target_graph.hda": {
+      "definitions": [
+        "cycles::aov_group::1.0",
+        "cycles::camera_settings::1.0",
+        "cycles::environment::1.0",
+        "cycles::imager::1.0",
+        "cycles::kernel::1.0",
+        "cycles::output_settings::1.0",
+        "cycles::render_target::1.0"
+      ],
+      "sha256": "c68dbb1d4e168359ddecf1f53bf223e60f6ae796fbc025e56d83251be9f26de9"
+    },
+    "cycles_rop.hda": {
+      "definitions": [
+        "cycles::rop::1.0"
+      ],
+      "sha256": "ffba5944c6a6ba6544ba30a4bc0edd125328962970641e398ec67d9f900c44d0"
+    },
+    "cycles_shader_nodes.hda": {
+      "definitions": [
+        "cycles::absorption_volume::1.0",
+        "cycles::add_closure::1.0",
+        "cycles::ambient_occlusion::1.0",
+        "cycles::aov_output::1.0",
+        "cycles::attribute::1.0",
+        "cycles::background_shader::1.0",
+        "cycles::bevel::1.0",
+        "cycles::blackbody::1.0",
+        "cycles::boolean_math::1.0",
+        "cycles::brick_texture::1.0",
+        "cycles::brightness_contrast::1.0",
+        "cycles::bump::1.0",
+        "cycles::camera_info::1.0",
+        "cycles::checker_texture::1.0",
+        "cycles::clamp::1.0",
+        "cycles::color::1.0",
+        "cycles::combine_color::1.0",
+        "cycles::combine_xyz::1.0",
+        "cycles::diffuse_bsdf::1.0",
+        "cycles::displacement::1.0",
+        "cycles::dome_texture::1.0",
+        "cycles::emission::1.0",
+        "cycles::environment_texture::1.0",
+        "cycles::float_curve::1.0",
+        "cycles::fresnel::1.0",
+        "cycles::gabor_texture::1.0",
+        "cycles::gamma::1.0",
+        "cycles::geometry::1.0",
+        "cycles::get_vector_component::1.0",
+        "cycles::glass_bsdf::1.0",
+        "cycles::glint_bsdf::1.0",
+        "cycles::glossy_bsdf::1.0",
+        "cycles::gradient_texture::1.0",
+        "cycles::hair_bsdf::1.0",
+        "cycles::hair_info::1.0",
+        "cycles::holdout::1.0",
+        "cycles::hsv::1.0",
+        "cycles::ies_light::1.0",
+        "cycles::image_texture::1.0",
+        "cycles::integer_math::1.0",
+        "cycles::invert::1.0",
+        "cycles::layer_weight::1.0",
+        "cycles::layered_bsdf::1.0",
+        "cycles::light_falloff::1.0",
+        "cycles::light_filter_link::1.0",
+        "cycles::light_path::1.0",
+        "cycles::magic_texture::1.0",
+        "cycles::map_range::1.0",
+        "cycles::mapping::1.0",
+        "cycles::material_builder::1.0",
+        "cycles::material_output::1.0",
+        "cycles::math::1.0",
+        "cycles::metallic_bsdf::1.0",
+        "cycles::mix::1.0",
+        "cycles::mix_closure_weight::1.0",
+        "cycles::mix_color::1.0",
+        "cycles::mix_float::1.0",
+        "cycles::mix_shader::1.0",
+        "cycles::mix_vector::1.0",
+        "cycles::mix_vector_non_uniform::1.0",
+        "cycles::mx_flake::1.0",
+        "cycles::mx_hextile::1.0",
+        "cycles::mx_noise::1.0",
+        "cycles::noise_texture::1.0",
+        "cycles::normal::1.0",
+        "cycles::normal_map::1.0",
+        "cycles::object_info::1.0",
+        "cycles::open_pbr_bsdf::1.0",
+        "cycles::outline::1.0",
+        "cycles::parallax_occlusion::1.0",
+        "cycles::particle_info::1.0",
+        "cycles::point_info::1.0",
+        "cycles::principled_hair_bsdf::1.0",
+        "cycles::principled_surface::1.0",
+        "cycles::principled_volume::1.0",
+        "cycles::radial_tiling::1.0",
+        "cycles::ray_portal_bsdf::1.0",
+        "cycles::raycast::1.0",
+        "cycles::refraction_bsdf::1.0",
+        "cycles::rgb_curves::1.0",
+        "cycles::rgb_ramp::1.0",
+        "cycles::rgb_to_bw::1.0",
+        "cycles::scatter_volume::1.0",
+        "cycles::scene_time::1.0",
+        "cycles::separate_color::1.0",
+        "cycles::separate_xyz::1.0",
+        "cycles::set_normal::1.0",
+        "cycles::sheen_bsdf::1.0",
+        "cycles::sky_texture::1.0",
+        "cycles::subsurface_scattering::1.0",
+        "cycles::tangent::1.0",
+        "cycles::texture_coordinate::1.0",
+        "cycles::toon_bsdf::1.0",
+        "cycles::translucent_bsdf::1.0",
+        "cycles::transparent_bsdf::1.0",
+        "cycles::uvmap::1.0",
+        "cycles::value::1.0",
+        "cycles::vector_curves::1.0",
+        "cycles::vector_displacement::1.0",
+        "cycles::vector_map_range::1.0",
+        "cycles::vector_math::1.0",
+        "cycles::vector_rotate::1.0",
+        "cycles::vector_transform::1.0",
+        "cycles::vertex_color::1.0",
+        "cycles::volume_coefficients::1.0",
+        "cycles::volume_info::1.0",
+        "cycles::voronoi_texture::1.0",
+        "cycles::wave_texture::1.0",
+        "cycles::wavelength::1.0",
+        "cycles::white_noise_texture::1.0",
+        "cycles::wireframe::1.0"
+      ],
+      "sha256": "7125786ffd4395882fddc62d4113ed7bbaca2521b110892e542bdefb6959bc8b"
+    },
+    "cycles_universal_light.hda": {
+      "definitions": [
+        "cycles::universal_light::1.0"
+      ],
+      "sha256": "4f003d46e73d3f6ef53fd19bfdb64db53746a79f7cbba2b737ecc0bdd3160cd5"
+    },
+    "cycles_vop_quick_material.hda": {
+      "definitions": [
+        "cycles::quick_material::1.0",
+        "cycles::quick_material_shader::1.0"
+      ],
+      "sha256": "aaeb2a85a8e6f6f694ba3d3f6735c47d1954d15c570bc07bf650363561457317"
+    },
+    "lop_cycles_brushedmetal.hda": {
+      "definitions": [
+        "cycles::brushedmetal::1.0"
+      ],
+      "sha256": "2cabf9979fcde2c5e85aa0079ab7968ae426abe0e6e13aa8b8ed92264a8bfdbd"
+    },
+    "lop_cycles_cameraglass.hda": {
+      "definitions": [
+        "cycles::cameraglass::1.0"
+      ],
+      "sha256": "f0c85746c60d7551cd31c12ebf720bcd3a9b5a02af836f6029c93261cf726c3f"
+    },
+    "lop_cycles_camerasettings.hda": {
+      "definitions": [
+        "cycles::camerasettings::1.0"
+      ],
+      "sha256": "0ba12ec0acda18535802a859a18b33e822ea595f421b5e8e7a0b5145324c63e4"
+    },
+    "lop_cycles_cryptomatte.hda": {
+      "definitions": [
+        "cycles::cryptomatte::1.0"
+      ],
+      "sha256": "6f96dbbd8cfada1ab4586786581470e6ae13a577c98a21315df001b08f14d09b"
+    },
+    "lop_cycles_geomsettings.hda": {
+      "definitions": [
+        "cycles::geomsettings::1.0"
+      ],
+      "sha256": "1fa41536b1131112b6a42fae539f1cc9fa2aeda3814605b432768738cf954015"
+    },
+    "lop_cycles_rendersettings.hda": {
+      "definitions": [
+        "cycles::rendersettings::1.0"
+      ],
+      "sha256": "b19d6f7cec194501a45b2082b51309253feeaa34d28ff4133ba54c90c584cc99"
+    },
+    "lop_cycles_sunsky.hda": {
+      "definitions": [
+        "cycles::sunsky::1.0"
+      ],
+      "sha256": "eb4cc64dc9e5f4f7823dc6ffa30bcd6c43d238309a6d82f51015063d30375685"
+    },
+    "lop_cycles_water.hda": {
+      "definitions": [
+        "cycles::water::1.0"
+      ],
+      "sha256": "fa6d6c3f0c01a46d7352745eaf44ab2815a30ffc75c1ddb54dfd014a71599eaa"
+    },
+    "lop_cycles_world.hda": {
+      "definitions": [
+        "cycles::world::1.0"
+      ],
+      "sha256": "a2052d19beb02b774d3fc5eedd9f6dff218c0499a6832ab792a65a75317e1771"
+    },
+    "vop_cycles_materialbuilder.hda": {
+      "definitions": [
+        "cycles::materialbuilder::1.0"
+      ],
+      "sha256": "3412670e4dc1220076db62b5f96310c74a9962a7b4fcc5263c57016fb9ebf233"
+    }
+  },
+  "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
+  "houdini_version": "21.0.440",
+  "inputs": {
+    "houdini/python3.11libs/cycles_houdini/__init__.py": "fe8a6a5b07c7171afc27ce5303bb6776afbb90b700fc3901303e79e74a606a6b",
+    "houdini/python3.11libs/cycles_houdini/about_support.py": "a39675888a66e2aebc1bd8f06ff97750eda1834d942a3d4667cf139e78b3f95e",
+    "houdini/python3.11libs/cycles_houdini/artist_messages.py": "6befe941a6096a34879fb0959347a89981084e1b2b29de279c3cff4b06b6d014",
+    "houdini/python3.11libs/cycles_houdini/artist_tools.py": "b42cabc218c99d68e7ce0c4ea555cb0bc6be706bfcfb44cb802b37d0442eebcb",
+    "houdini/python3.11libs/cycles_houdini/bake_controls.py": "8fbef3c9d5f130310d3418c811ce31ef7bf683ec28a2d7fcb1971c28c8806005",
+    "houdini/python3.11libs/cycles_houdini/brushedmetal_lookdev.py": "22f7b5ab1029e2f460dcdcf139ddce589ab29d82ce4295b8425dc53bb7b5aa4d",
+    "houdini/python3.11libs/cycles_houdini/camera_glass.py": "1ac1a296cee80af7dc60cddc22a194a19326b6b022c3bc62af225f44ff3b3fff",
+    "houdini/python3.11libs/cycles_houdini/camera_settings_bridge.py": "965e0c4fbcfd5b9e2d72ccffa4fa60678ea354004bfc8b12d38d29b04e048232",
+    "houdini/python3.11libs/cycles_houdini/checkpoint.py": "d2b77d2a602a0386d4c408ba3fbbac5840b11f31c681c11164494315c4b035e2",
+    "houdini/python3.11libs/cycles_houdini/device_selection.py": "26da543a8025bd384b590ca24e5f5d3579cb8d5397834ed6eb8ab21a25e56ce4",
+    "houdini/python3.11libs/cycles_houdini/direct_camera.py": "f96403171c1caeb9d6b8d171519963fcb7c5b8bbbc437fb44d43f269bd319576",
+    "houdini/python3.11libs/cycles_houdini/direct_hdas.py": "131acd94c37a013a89cc111b13c38a2d1396dd6aef9c1f299af276053321eef7",
+    "houdini/python3.11libs/cycles_houdini/direct_hotkeys.py": "e97a6ae4f83724b8ee8a929fb36355c30083aa602d5398a15454008d2c590749",
+    "houdini/python3.11libs/cycles_houdini/direct_ipr.py": "7e143be6b14751353e73fbcd7fd5a3635a8872bba75ec01108d4f167c2bb7ffd",
+    "houdini/python3.11libs/cycles_houdini/direct_ipr_panel.py": "365d62d20d088ced2c7c77e29436ae6f3e5a319a25dab9445636e3694245429d",
+    "houdini/python3.11libs/cycles_houdini/direct_ipr_scene_lifecycle.py": "f45c2a9d9c49ad51c651e8a45ef3c7021e1d5f759756685e425e5f606e7b46fd",
+    "houdini/python3.11libs/cycles_houdini/direct_light.py": "dec7eff1e6a8365e4a5f02c5d71dfece88f7f4522911108a9be628a0642de34e",
+    "houdini/python3.11libs/cycles_houdini/direct_product_graph.py": "3a8bae77264c05e5a3b0c6204a05515b01bb175f78209b61bcb1cc1624acccc4",
+    "houdini/python3.11libs/cycles_houdini/geometry_settings_bridge.py": "b620fe347a2dedbe6e8e05a85e52548092bf1f50a90a2fe8b3a2329ca281ccf3",
+    "houdini/python3.11libs/cycles_houdini/guided_scene_startup.py": "2685c32e729db47ac4c692ccf414967c738f0ad69645598d0c793225b5a6c603",
+    "houdini/python3.11libs/cycles_houdini/hda_registry.py": "484995c506955ee6657a2d7d559ed4ce6b207218464a1be876a21ddd7ced4024",
+    "houdini/python3.11libs/cycles_houdini/hda_tools.py": "0eee76c96141d379ae0d8afc9e88a6af71e4200fca3f89841990cf2be1560c80",
+    "houdini/python3.11libs/cycles_houdini/ipr_tools.py": "75474aa8794465fdf27dcca31c8120132af1c1fe3042f14adc463112afada146",
+    "houdini/python3.11libs/cycles_houdini/light_controls.py": "c67959ff2e75348448bb39052a8bda05381f300141b7b7892040cf528db368f3",
+    "houdini/python3.11libs/cycles_houdini/light_mixer.py": "5dc330534d04f884477f128ccf5a6e3e5d38e523b86514a6b08c7582b9cbcf60",
+    "houdini/python3.11libs/cycles_houdini/light_settings_bridge.py": "a5a97c7f79b236c1915a803a83f5e74c72530a7a68d91b0190e5bde6f8f55d5b",
+    "houdini/python3.11libs/cycles_houdini/lookdev_lops.py": "610c33404a0cf83deb31533931d15fa5d9ab7f5e0ac102ce91fa5f2e3276979f",
+    "houdini/python3.11libs/cycles_houdini/material_builder.py": "c89eee0ce7b4685792179205615a06f11a43c44bf448c2857be99731d0e5bd72",
+    "houdini/python3.11libs/cycles_houdini/material_target.py": "29c561b265da9296a64860587570dcdb23a4ad47c837d862655a2a1293f9c3a7",
+    "houdini/python3.11libs/cycles_houdini/material_workflow.py": "38af2a0f0a88b661513c8db4c71cc3ee7a0a1ec3d8a15e7bdfceb363b1760462",
+    "houdini/python3.11libs/cycles_houdini/node_catalog.py": "8063ae7e9b506c335829932a9e9541e147a2cc353753f6b3af5740588174cb47",
+    "houdini/python3.11libs/cycles_houdini/object_render_setup.py": "632f0c208c48e017e8ee4150e0b7c7a54b3a1a46aa3d4421d882ff943c7a8983",
+    "houdini/python3.11libs/cycles_houdini/osl_cache.py": "b5ce5036be9c27bff66a1c371c97c07fa032c59c4d0ab800a70f1e3c41a17d13",
+    "houdini/python3.11libs/cycles_houdini/package_paths.py": "7ac1451992159f755af2def405e04b7fad864eddb05398e76c7afa5386bd7744",
+    "houdini/python3.11libs/cycles_houdini/pbr_builder.py": "184c8cbc329ceca3fe493891f75d2a586847ffc895e83d4ff0143f5bdec12804",
+    "houdini/python3.11libs/cycles_houdini/product_graph.py": "f480d2e17cad0acac6298a664773ccf3c9f0bed091a8425babfaf3e7473ebadb",
+    "houdini/python3.11libs/cycles_houdini/product_shell.py": "bf099a7fd29cbe23d4026465e730ad0582b585273fdafedee950855e40be6505",
+    "houdini/python3.11libs/cycles_houdini/qt_compat.py": "1bc82d72f3b575ee270da7cae3f3cfbe4357ea93e82b2d687243a16aa77682b6",
+    "houdini/python3.11libs/cycles_houdini/queue_controls.py": "e1f4c7e65105e5a8d84e9c3f82618edbd10eb37accc6fe2ed3c28ed31903cac8",
+    "houdini/python3.11libs/cycles_houdini/quick_material.py": "0b89d6461f4c58da1d1fe3c8dd676074d179ee5af7add9530fd23c3b97c991d4",
+    "houdini/python3.11libs/cycles_houdini/render_controls_panel.py": "72a06dcf77a8c270961f9e5802bc73aeb26e0e75b77bef12da8f74cb566acc4a",
+    "houdini/python3.11libs/cycles_houdini/render_output.py": "db398ffeecff581508475dd64d0c14f1424b53a23444e3979bf555b48e810680",
+    "houdini/python3.11libs/cycles_houdini/render_preferences.py": "0d76625b96517c3f2eea9b8c3c6446b9710b7eb08cc1492e05f85d804b872497",
+    "houdini/python3.11libs/cycles_houdini/render_presets.py": "bde11c12ecbac7be598be087415336476c4b8224a708190269d50dba5d539bf5",
+    "houdini/python3.11libs/cycles_houdini/render_settings_bridge.py": "33a007e2e2b73e22ec654a8635b3b023438cc90f9456faff5adf84157a1681b4",
+    "houdini/python3.11libs/cycles_houdini/render_setup.py": "9d3f5cdaa6b3aef70850a388e5b4d888316757a567923805540e31c325a3ffce",
+    "houdini/python3.11libs/cycles_houdini/render_target_graph.py": "f445792bd0e662d0968d02aecb70637f232aae99cc4d3abb7216a5567ecf2869",
+    "houdini/python3.11libs/cycles_houdini/shader_nodes.py": "3e12b214a95c2393614aa139e67e0af9c3853c3ea69c4bca2a9764d85f1ad0df",
+    "houdini/python3.11libs/cycles_houdini/solaris_authoring.py": "09ec40e439f435ba0074b1dc4621d82e5fd65cf386ed67bd006c220cb026c159",
+    "houdini/python3.11libs/cycles_houdini/solaris_primary_ux.py": "a6743ceb5bf421db849c5faba3288e1fa825628e3c2b3d8110a3f1aa3f1b7781",
+    "houdini/python3.11libs/cycles_houdini/universal_light.py": "2ed70614bda91af79bb48b95871a98e762b2fcd0d19798993b9a6d71c8cb9354",
+    "houdini/python3.11libs/cycles_houdini/usd_shader_translator.py": "3ff3991432158c99cc054a3317c78a11ff9846627bca5d0bdb13a51e42fc31be",
+    "houdini/python3.11libs/cycles_houdini/vop_quick_material.py": "284c65fed5ba50703c63013917c2e8515fd10b451d85624056675c81d4174c30",
+    "houdini/python3.11libs/cycles_houdini/water_lookdev.py": "f775b8cb8feabf7293849b95e926fe0df752d81e74ac81cccfb56ac4b9bfc740",
+    "src/hdCycles/resources/cycles_node_catalog.json": "89cce95e699fe9abfefac779085bcf59a6a644a9eef148ce6d025b0baedf3ec8",
+    "src/hdCycles/resources/cycles_node_ui_annotations.json": "b0a7d5d84dbc53c4696e5911a4e9a5b5090c4115a46aeead29c0ac6cde24cda1",
+    "tools/package/build_lookdev_hdas.py": "34e68e0000fccdf5bb018144e73fda49d389386470df45d8686fe8b18a844bf4",
+    "tools/package/build_solaris_hdas.py": "28827efbb33eb496be1ca081c9931ef838f4a3f2aeba30067b89fae506aea421",
+    "tools/package/hda_provenance.py": "48b0e562684b9761122b8f6fb7941078fba5b5b4543f90a8b47fd6dfbce65c81",
+    "tools/package/rebuild_source_hdas.py": "5273df9782aca697d770c6dad36a03ac0a3ca32a07fa258fdaf1cbf5b21c445d"
+  },
+  "schema": "cycles_houdini.source_hda_generation.v1",
+  "shader_manifest": {
+    "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
+    "cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
+    "hda_sha256": "7125786ffd4395882fddc62d4113ed7bbaca2521b110892e542bdefb6959bc8b",
+    "operator_count": 110,
+    "schema": "cycles_houdini.shader_nodes_hda.v1"
+  },
+  "status": "generated_not_qualified"
+}
