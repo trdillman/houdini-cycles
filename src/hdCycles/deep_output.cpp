@@ -116,14 +116,18 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
 
   /* Samples per pixel: the sample count pass holds the fraction of the tile's samples. */
   const float tileSamples = float(tile.get_num_samples());
+  if (!(tileSamples > 0.0f)) {
+    LOG_WARNING << "Deep output " << path << ": tile has no completed samples";
+    return false;
+  }
   for (float &count : samples) {
     count = std::round(count * tileSamples);
   }
 
-  /* The beauty's alpha, which holds the shadows of shadow catchers (Film's approximate shadow
-   * catcher). Without it, shadow catchers are samples without coverage. */
+  /* The beauty alpha is required for the shadow coverage that Cycles composites. */
   if (!beautyPass.empty() && !beautyRead) {
-    std::fill(beauty.begin(), beauty.end(), 0.0f);
+    LOG_WARNING << "Deep output " << path << ": missing beauty pass " << beautyPass;
+    return false;
   }
 
   /* Cycles' rows go up, the file's down: the data window flipped in the display window. Karma's
