@@ -106,7 +106,7 @@ bool PopulateGaussianSplats(PointCloud *cloud, const SdfPath &id, const Gaussian
 bool PopulateGaussianSplatMotion(PointCloud *cloud, HdSceneDelegate *delegate, const SdfPath &id,
                                  double shutterOpen, double shutterClose, bool midpoint)
 {
-  for (const auto standard : {ATTR_STD_POSITION, ATTR_STD_GSPLAT_SCALE,
+  for (const auto standard : {ATTR_STD_POSITION, ATTR_STD_RADIUS, ATTR_STD_GSPLAT_SCALE,
                               ATTR_STD_GSPLAT_ROTATION, ATTR_STD_GSPLAT_RADIANCE_BASE}) {
     if (Attribute *attribute = cloud->attributes.find(standard)) attribute->remove_motion();
   }
@@ -202,6 +202,9 @@ bool PopulateGaussianSplatMotion(PointCloud *cloud, HdSceneDelegate *delegate, c
   }
   cloud->set_motion_steps(steps);
   cloud->set_use_motion_blur(true);
+  // Cycles derives splat bounds from scale and opacity at each motion step.
+  // Allocate radius motion storage so its update can write those endpoint bounds.
+  cloud->attributes.find(ATTR_STD_RADIUS)->add_motion(cloud);
   const AttributeStandard standards[] = {ATTR_STD_POSITION, ATTR_STD_GSPLAT_SCALE,
                                         ATTR_STD_GSPLAT_ROTATION, ATTR_STD_GSPLAT_RADIANCE_BASE};
   Attribute *attrs[4];
