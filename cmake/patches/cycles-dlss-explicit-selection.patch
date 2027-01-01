@@ -1,0 +1,62 @@
+diff --git a/src/integrator/denoiser.cpp b/src/integrator/denoiser.cpp
+--- a/src/integrator/denoiser.cpp
++++ b/src/integrator/denoiser.cpp
+@@ -152,6 +152,15 @@
+     }
+   }
+ 
++  /* An explicit DLSS request must never become spatial OIDN. Keep the requested
++   * type so every caller sees the rejected algorithm, and use the normal device
++   * error channel to terminate the render without substituting another denoiser. */
++  if (params.type == DENOISER_DLSS) {
++    denoiser_device->set_error(
++        "Requested DLSS Ray Reconstruction is unsupported by the selected device or this build");
++    return effective_denoise_params;
++  }
++
+   /* Always fallback to OIDN on CPU. */
+   effective_denoise_params.type = DENOISER_OPENIMAGEDENOISE;
+   effective_denoise_params.use_gpu = false;
+@@ -169,6 +178,10 @@
+   Device *single_denoiser_device;
+   const DenoiseParams effective_denoiser_params = get_effective_denoise_params(
+       denoiser_device, cpu_fallback_device, params, interop_device, single_denoiser_device);
++
++  if (params.type == DENOISER_DLSS && denoiser_device->have_error()) {
++    return nullptr;
++  }
+ 
+   const bool is_cpu_denoiser_device = single_denoiser_device->info.type == DEVICE_CPU;
+   if (is_cpu_denoiser_device == false) {
+diff --git a/src/integrator/denoiser.h b/src/integrator/denoiser.h
+--- a/src/integrator/denoiser.h
++++ b/src/integrator/denoiser.h
+@@ -51,6 +51,7 @@
+    * - The device might be MultiDevice.
+    * - If Denoiser from params is not supported by provided denoise device, then Blender will
+    *   fallback on the OIDN CPU denoising and use provided cpu_fallback_device.
++   *   Explicit DLSS requests instead set a device error and return nullptr if unsupported.
+    * - Specifying the graphics interop device helps pick a more efficient denoising device.*/
+   static unique_ptr<Denoiser> create(Device *denoiser_device,
+                                      Device *cpu_fallback_device,
+diff --git a/src/integrator/path_trace.cpp b/src/integrator/path_trace.cpp
+--- a/src/integrator/path_trace.cpp
++++ b/src/integrator/path_trace.cpp
+@@ -688,6 +688,17 @@
+   Device *cpu_fallback_device = cpu_device_.get();
+   const DenoiseParams effective_denoise_params = get_effective_denoise_params(
+       denoise_device_, cpu_fallback_device, params, interop_device, effective_denoise_device);
++
++  if (params.type == DENOISER_DLSS && denoise_device_->have_error()) {
++    /* Do not retain a previous spatial denoiser through the CPU fast path below. */
++    denoiser_.reset();
++    if (progress_) {
++      const string error = denoise_device_->error_message();
++      progress_->set_error(error);
++      progress_->set_cancel(error);
++    }
++    return;
++  }
+ 
+   bool need_to_recreate_denoiser = false;
+   if (denoiser_) {
