@@ -18,6 +18,7 @@
 #include "parallax_occlusion.h"
 #include "cycles_houdini/tx_cache.h"
 #include "material_catalog_util.h"
+#include "houdini_ramp_parameters.h"
 #include "node_util.h"
 #include "session.h"
 #include "usd_texture_colorspace.h"
@@ -1933,7 +1934,19 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
 {
   std::string ratWrap;
   bool authoredExtension = false;
-  for (const auto &param : parameters) {
+  hdcycles_ramps::Parameters normalized;
+  if (nodeDesc.strict_native) {
+    try {
+      normalized = hdcycles_ramps::Normalize(*nodeDesc.node->type, parameters);
+    }
+    catch (const std::exception &error) {
+      TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED material=%s node=%s runtimeType=%s "
+                       "reason=invalid_houdini_ramp detail=%s",
+                       GetId().GetText(), nodePath.GetText(), nodeDesc.runtime_type.c_str(), error.what());
+      return false;
+    }
+  }
+  for (const auto &param : nodeDesc.strict_native ? normalized : parameters) {
     // OpenUSD 25.05 synthesizes `typeName:<param>` metadata entries inside
     // HdMaterialNode2.parameters during HdMaterialNetworkMap conversion; they
     // describe USD attribute types, not Cycles shader sockets.

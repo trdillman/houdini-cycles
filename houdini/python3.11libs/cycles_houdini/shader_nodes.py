@@ -273,7 +273,7 @@ def _dialog_script(spec: dict[str, Any]) -> str:
     name "{_operator_name(spec["type"])}"
     script "{spec["shader"]}"
     label "{spec["label"]}"
-    rendermask USD
+    rendermask cycles
     shadertype {spec["shadertype"]}
     externalshader 1
 

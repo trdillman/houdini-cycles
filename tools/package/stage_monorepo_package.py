@@ -60,7 +60,7 @@ def cmake_paths(build_dir: Path) -> dict[str, Path]:
 
 def stage_houdini_assets(repo_root: Path, houdini_dir: Path, python_version: str = "3.11") -> None:
     dirs = {"otls", "python3.11libs", "toolbar", "python_panels", "config", "desktop",
-            "help", "scenes", "viewer_states"}
+            "help", "scenes", "viewer_states", "husdplugins"}
     descriptors = {"UsdRenderers.json", "MainMenuCommon.xml", "OPmenu.xml", "NetworkViewMenu.xml"}
     names = git(repo_root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "houdini")
     for name in names.split(b"\0"):
