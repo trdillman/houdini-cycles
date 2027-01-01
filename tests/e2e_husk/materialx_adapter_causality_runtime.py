@@ -95,10 +95,15 @@ def main():
                 env['CYCLES_OPTIX_OSL'] = '1' if backend == 'OPTIX' and shading == 'OSL' else '0'
                 env['HDCYCLES_MATERIAL_DIAGNOSTICS'] = '1'
                 env['PXR_MTLX_STDLIB_SEARCH_PATHS'] = str(args.corpus_dir / 'libraries')
-                env['PXR_MTLX_PLUGIN_SEARCH_PATHS'] = os.pathsep.join(sorted({str(p.parent) for p in
-                    (args.corpus_dir / 'resources/Materials/TestSuite').rglob('*.mtlx')}))
                 runs = {}
                 for variant, scene_name in (('baseline', 'baseline'), ('repeat', 'baseline'), ('ablation', 'ablation')):
+                    native = case['variants'][scene_name]['native']
+                    scope = native['custom_library']
+                    if (native.get('authoring_process_scope_verified') is not True or
+                            not Path(scope['directory']).is_dir() or
+                            not Path(scope['path']).is_file() or sha(Path(scope['path'])) != scope['sha256']):
+                        raise RuntimeError('Native isolated custom scope is missing or changed: ' + case['id'])
+                    env['PXR_MTLX_PLUGIN_SEARCH_PATHS'] = str(scope['directory'])
                     runs[variant] = render(args, scenes[scene_name], case_out / (delegate + '_' + variant + '.exr'),
                                            env, backend, shading, karma=(delegate == 'karma'))
                     if not runs[variant]['pass'] or (delegate != 'karma' and not runs[variant]['translated']):
