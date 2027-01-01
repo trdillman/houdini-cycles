@@ -48,7 +48,9 @@ def Xform "World" {{
         point3f[] points = [(-1.8,-1,0),(1.8,-1,0),(1.8,1,0),(-1.8,1,0)]
         rel material:binding = </World/Material>
     }}
-    def DomeLight "BlackEnvironment" {{ float inputs:intensity = 0 }}
+    def DomeLight "BlackEnvironment" {{
+        float inputs:intensity = 0
+    }}
 }}
 def Scope "Render" {{
     def RenderSettings "Settings" {{
