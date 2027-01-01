@@ -73,6 +73,10 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
         [str(args.gallery_assets), "--receipt", str(out / "gallery_assets.json")], "gallery_assets.json", 7200)
     add("checkpoint", python, scripts / "gate_checkpoint.py", base + ["--out-dir", str(out / "checkpoint"),
         "--hython", hython, "--husk", husk, "--oiiotool", oiio], "checkpoint/gate_checkpoint.json")
+    if args.backend in {"CUDA", "OPTIX"}:
+        add("checkpoint_hybrid", python, scripts / "checkpoint_hybrid_runtime.py", base +
+            ["--out-dir", str(out / "checkpoint_hybrid"), "--hython", hython, "--husk", husk,
+             "--oiiotool", oiio, "--backend", args.backend], "checkpoint_hybrid/checkpoint_hybrid_receipt.json")
     add("deep", python, scripts / "gate_deep.py", base + ["--out-dir", str(out / "deep"), "--husk", husk,
         "--verifier", str(verifier), "--renderer-library", str(renderer), "--hython", hython], "deep/gate_deep.json")
     add("native_shaders", python, scripts / "gate_native_shader_parity.py", base + ["--out-dir", str(out / "native_shaders"),
