@@ -69,7 +69,7 @@ def make_plan(inventory: dict, device: str, identity: dict) -> dict:
     if len(ids) != EXPECTED_RENDERABLES or len(set(ids)) != EXPECTED_RENDERABLES:
         raise ValueError("The original 752 distinct renderable identities are required")
     required = ("source_commit", "source_sha256", "authoring_sha256", "corpus_sha256",
-                "renderer_sha256", "kernel_sha256", "sdk_sha256")
+                "renderer_sha256", "kernel_sha256", "sdk_sha256", "package_manifest_sha256")
     if any(not identity.get(key) for key in required):
         raise ValueError("Incomplete immutable source, authoring, corpus, package, kernel or SDK identity")
     matrix = backends(device)
@@ -95,6 +95,48 @@ def validate_plan(plan: dict) -> None:
                           plan["device"], plan["identity"])
     if canonical != plan:
         raise ValueError("Shard plan is not the canonical complete inventory and backend matrix")
+
+
+def verify_render_artifacts(render: dict) -> None:
+    """Require retained native image and log bytes, with clean bounded execution."""
+    command = render["command"]
+    if (render.get("pass") is not True or command.get("returncode") != 0 or
+            command.get("timed_out") is not False or command.get("cleanup", {}).get("errors") != []):
+        raise ValueError("Native render did not complete cleanly")
+    for path, expected in ((render.get("image"), render.get("image_sha256")),
+                           (command.get("log_path"), render.get("log_sha256"))):
+        if not path or not expected or not Path(path).is_file() or file_sha(Path(path)) != expected:
+            raise ValueError("Native render image or trace is missing or changed")
+
+
+def verify_run_artifacts(runs: list[dict]) -> None:
+    for run in runs:
+        verify_render_artifacts(run["karma"])
+        verify_render_artifacts(run["actual"])
+        difference = run["difference"]
+        diff_command = difference["command"]
+        if (difference.get("valid") is not True or diff_command.get("returncode") not in (0, 1, 2) or
+                diff_command.get("timed_out") is not False or
+                diff_command.get("cleanup", {}).get("errors") != [] or
+                not Path(diff_command["log_path"]).is_file()):
+            raise ValueError("Native comparison evidence is missing or failed")
+
+
+def seal_run_artifacts(runs: list[dict]) -> dict[str, str]:
+    """Bind every render, statistics and comparison file to its actual bytes."""
+    paths = set()
+    for run in runs:
+        for render in (run["karma"], run["actual"]):
+            paths.add(render["image"])
+            paths.add(render["command"]["log_path"])
+            paths.add(render["stats"]["command"]["log_path"])
+        paths.add(run["difference"]["command"]["log_path"])
+    return {str(Path(path).resolve()): file_sha(Path(path)) for path in sorted(paths)}
+
+
+def verify_artifact_seal(runs: list[dict], seal: dict[str, str]) -> None:
+    if not seal or seal_run_artifacts(runs) != seal:
+        raise ValueError("Retained native artifact set changed")
 
 
 def validate_shards(plan: dict, shards: list[dict]) -> list[dict]:
