@@ -61,12 +61,14 @@ int main(int argc,char **argv)
     NativeSlotTile tile;
     for (int repeat=0;repeat<2;++repeat) {
       Require(HdCycles::WriteDeepOutput(tile,2,"DeepSampleCount","DeepBeauty",1,
-        ccl::make_int2(0,0),ccl::make_int2(2,2),true,"","",path),"native writer failed");
+        ccl::make_int2(0,0),ccl::make_int2(2,2),true,"","",path,1.25f),"native writer failed");
     }
     auto input=OIIO::ImageInput::open(path);
     Require(bool(input),"deep EXR did not reopen");
     Require(input->spec().deep,"writer produced flat storage");
     Require(input->spec().nchannels==10,"RGB opacity channel count");
+    Require(input->spec().get_float_attribute("PixelAspectRatio")==1.25f,
+      "product pixel aspect metadata changed");
     OIIO::DeepData data;
     Require(input->read_native_deep_image(0,0,data),"cannot read native deep samples");
     Require(input->close(),"close deep EXR");

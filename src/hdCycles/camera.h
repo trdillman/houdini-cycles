@@ -12,6 +12,7 @@
 #include <pxr/imaging/hd/timeSampleArray.h>
 
 #include <string>
+#include <optional>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -21,11 +22,19 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
   ~HdCyclesCamera() override;
 
   void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam, CCL_NS::Camera *cam) const;
+  void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam, CCL_NS::Camera *cam,
+                           const std::optional<PXR_NS::CameraUtilConformWindowPolicy> &policy,
+                           float pixelAspectRatio) const;
+
 
   static void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam,
                                   const PXR_NS::GfCamera &dataUnconformedWindow,
                                   PXR_NS::CameraUtilConformWindowPolicy windowPolicy,
                                   CCL_NS::Camera *cam);
+  static void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam,
+                                  const PXR_NS::GfCamera &dataUnconformedWindow,
+                                  PXR_NS::CameraUtilConformWindowPolicy windowPolicy,
+                                  CCL_NS::Camera *cam, float pixelAspectRatio);
   static void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam,
                                   const PXR_NS::GfMatrix4d &worldToViewMatrix,
                                   const PXR_NS::GfMatrix4d &projectionMatrix,

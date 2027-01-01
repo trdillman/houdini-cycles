@@ -359,7 +359,13 @@ void HdCyclesCamera::Finalize(HdRenderParam *renderParam)
 
 void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam) const
 {
-  ApplyCameraSettings(renderParam, _data, _windowPolicy, cam);
+  ApplyCameraSettings(renderParam, cam, std::nullopt, 1.0f);
+}
+
+void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam,
+    const std::optional<CameraUtilConformWindowPolicy> &policy, const float pixelAspectRatio) const
+{
+  ApplyCameraSettings(renderParam, _data, policy.value_or(_windowPolicy), cam, pixelAspectRatio);
 
   auto *const renderSession = static_cast<HdCyclesSession *>(renderParam);
   const float metersPerUnit = renderSession->GetStageMetersPerUnit();
@@ -455,16 +461,25 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam
   }
 }
 
+
 void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
                                          const GfCamera &dataUnconformedWindow,
                                          CameraUtilConformWindowPolicy windowPolicy,
                                          Camera *cam)
 {
+  ApplyCameraSettings(renderParam, dataUnconformedWindow, windowPolicy, cam, 1.0f);
+}
+
+void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
+                                         const GfCamera &dataUnconformedWindow,
+                                         CameraUtilConformWindowPolicy windowPolicy,
+                                         Camera *cam, const float pixelAspectRatio)
+{
   const float width = cam->get_full_width();
   const float height = cam->get_full_height();
 
   auto data = dataUnconformedWindow;
-  CameraUtilConformWindow(&data, windowPolicy, width / height);
+  CameraUtilConformWindow(&data, windowPolicy, width * pixelAspectRatio / height);
 
   if (data.GetProjection() == GfCamera::Orthographic) {
     cam->set_camera_type(CAMERA_ORTHOGRAPHIC);

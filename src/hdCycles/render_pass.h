@@ -7,6 +7,8 @@
 
 #include "config.h"
 #include "session/buffers.h"
+#include "deep_products.h"
+#include "viewport_resolution.h"
 
 #include <cstdint>
 
@@ -29,9 +31,14 @@ class HdCyclesRenderPass final : public PXR_NS::HdRenderPass {
   void _Execute(const PXR_NS::HdRenderPassStateSharedPtr &renderPassState,
                 const PXR_NS::TfTokenVector &renderTags) override;
 
+  bool _ExecuteSingle(const PXR_NS::HdRenderPassStateSharedPtr &renderPassState,
+                      const PXR_NS::TfTokenVector &renderTags, CCL_NS::Session *session,
+                      const DeepRenderProduct *product);
+
   void _MarkCollectionDirty() override;
 
   HdCyclesSession *_renderParam;
+  NavigationResolutionState _navigationResolution;
   unsigned int _lastSettingsVersion = 0;
   uint64_t _lastSceneContentVersion = 0;
   uint64_t _lastMeshMotionVersion = 0;

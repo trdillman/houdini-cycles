@@ -82,10 +82,12 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
                      const bool colorOpacity,
                      const std::string &sourceColorSpace,
                      const std::string &outputColorSpace,
-                     const std::string &path)
+                     const std::string &path,
+                     const float pixelAspectRatio)
 {
   if (slots < 1 || slots > 64 || path.empty() || tile.size.x <= 0 || tile.size.y <= 0 ||
-      displaySize.x <= 0 || displaySize.y <= 0) {
+      displaySize.x <= 0 || displaySize.y <= 0 ||
+      !std::isfinite(pixelAspectRatio) || pixelAspectRatio <= 0.0f) {
     LOG_WARNING << "Invalid deep output configuration";
     return false;
   }
@@ -149,6 +151,7 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
   spec.z_channel = 4 + opacity;
   spec.deep = true;
   spec.attribute("compression", "zips");
+  spec.attribute("PixelAspectRatio", pixelAspectRatio);
 
   /* The colors in the space husk writes the beauty in, tagged. A linear conversion of each
    * sample's share of the pixel keeps the flattened sum the converted beauty. */

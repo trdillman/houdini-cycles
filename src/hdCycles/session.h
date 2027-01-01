@@ -12,6 +12,7 @@
 #include "viewport_hud.h"
 #include "deep.h"
 #include "viewport_wireframe.h"
+#include "deep_products.h"
 
 #include <atomic>
 #include <cstdint>
@@ -40,6 +41,7 @@ struct CyclesPassMapping {
 
 struct DeepRasterWindow {
   int x = 0, y = 0, width = 0, height = 0, full_width = 0, full_height = 0;
+  float pixel_aspect_ratio = 1.0f;
 };
 
 inline std::string LpeUnoccludedPassName(const std::string &name)
@@ -183,6 +185,16 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
                          double interval,
                          int maxPayloadMb);
   void SetDeepOutput(const DeepOutput &output);
+  bool SetDeepProducts(const std::vector<DeepRenderProduct> &products);
+  std::vector<DeepRenderProduct> GetDeepProducts() const;
+  // Caller owns SessionLifecycleLock; takes only the scene mutex internally.
+  bool ActivateDeepOutputLocked(const DeepOutput &output);
+  bool DeepProductsNeedRender(uint64_t sceneVersion, unsigned settingsVersion) const;
+  void MarkDeepProductsRendered(uint64_t sceneVersion, unsigned settingsVersion);
+  bool IsRenderingDeepProducts() const { return _renderingDeepProducts.load(); }
+  void SetRenderingDeepProducts(bool value) { _renderingDeepProducts.store(value); }
+
+
   DeepOutput GetDeepOutput() const;
   void SetDeepRasterWindow(const DeepRasterWindow &window);
   DeepRasterWindow GetDeepRasterWindow() const;
@@ -223,7 +235,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   PXR_NS::HdRenderPassAovBinding _displayAovBinding;
   std::string _checkpointConfiguration;
   mutable CCL_NS::thread_mutex _deepMutex;
+  bool SetDeepOutputUnderSceneLock(const DeepOutput &output, bool notifyContentChanged);
   DeepOutput _deepOutput;
+  std::vector<DeepRenderProduct> _deepProducts;
+  std::atomic<bool> _renderingDeepProducts{false};
+  uint64_t _deepProductsVersion = 0;
+  uint64_t _renderedDeepProductsVersion = 0;
+  uint64_t _renderedDeepSceneVersion = 0;
+  unsigned _renderedDeepSettingsVersion = 0;
+
   DeepRasterWindow _deepRasterWindow;
   std::string _deepSampleCountPass;
   std::string _deepBeautyPass;

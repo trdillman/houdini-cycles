@@ -966,25 +966,28 @@ DeepRasterWindow HdCyclesSession::GetDeepRasterWindow() const
 void HdCyclesSession::SetDeepOutput(const DeepOutput &output)
 {
   const SceneLock sceneLock(this);
+  SetDeepOutputUnderSceneLock(output, true);
+}
+
+bool HdCyclesSession::ActivateDeepOutputLocked(const DeepOutput &output)
+{
+  const thread_scoped_lock sceneLock(session->scene->mutex);
+  return SetDeepOutputUnderSceneLock(output, false);
+}
+
+bool HdCyclesSession::SetDeepOutputUnderSceneLock(const DeepOutput &output, const bool notifyContentChanged)
+{
   {
     const thread_scoped_lock lock(_deepMutex);
-    if (std::tie(_deepOutput.path, _deepOutput.slots, _deepOutput.zTolerance, _deepOutput.zBias,
-                 _deepOutput.worldDepth, _deepOutput.excludeHoldouts, _deepOutput.colorOpacity,
-                 _deepOutput.sourceColorSpace, _deepOutput.outputColorSpace, _deepOutput.cameraPath,
-                 _deepOutput.resolution, _deepOutput.dataWindow) ==
-        std::tie(output.path, output.slots, output.zTolerance, output.zBias, output.worldDepth,
-                 output.excludeHoldouts, output.colorOpacity, output.sourceColorSpace,
-                 output.outputColorSpace, output.cameraPath, output.resolution, output.dataWindow)) {
-      return;
-    }
+    if (DeepOutputsEqual(_deepOutput, output)) return true;
     if (session->is_session_thread_rendering()) {
-      session->progress.set_error("Cycles deep output cannot change during rendering; restart the delegate");
-      return;
+      session->progress.set_error("Cycles deep output cannot change during rendering");
+      return false;
     }
     if (output.slots < 0 || output.slots > 64 ||
         (output.slots > 0 && (output.path.empty() || !session->params.background))) {
       session->progress.set_error("Cycles deep output requires a named final-render product with 1..64 slots");
-      return;
+      return false;
     }
     _deepOutput = output;
   }
@@ -993,7 +996,47 @@ void HdCyclesSession::SetDeepOutput(const DeepOutput &output)
     session->params.pixel_size = 1;
   }
   SyncAovBindings(_aovBindings);
+  if (notifyContentChanged) TagSceneContentChanged();
+  return _aovBindingsError.empty();
+}
+
+bool HdCyclesSession::SetDeepProducts(const std::vector<DeepRenderProduct> &products)
+{
+  const SceneLock sceneLock(this);
+  {
+    const thread_scoped_lock lock(_deepMutex);
+    if (_deepProducts == products) return true;
+    if (session->is_session_thread_rendering() || (!products.empty() && !session->params.background)) {
+      session->progress.set_error("Cycles deep products require an idle final-render session");
+      return false;
+    }
+    _deepProducts = products;
+    ++_deepProductsVersion;
+  }
+  if (!SetDeepOutputUnderSceneLock({}, false)) return false;
   TagSceneContentChanged();
+  return true;
+}
+
+std::vector<DeepRenderProduct> HdCyclesSession::GetDeepProducts() const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepProducts;
+}
+
+bool HdCyclesSession::DeepProductsNeedRender(const uint64_t sceneVersion, const unsigned settingsVersion) const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepProductsVersion != _renderedDeepProductsVersion ||
+         sceneVersion != _renderedDeepSceneVersion || settingsVersion != _renderedDeepSettingsVersion;
+}
+
+void HdCyclesSession::MarkDeepProductsRendered(const uint64_t sceneVersion, const unsigned settingsVersion)
+{
+  const thread_scoped_lock lock(_deepMutex);
+  _renderedDeepProductsVersion = _deepProductsVersion;
+  _renderedDeepSceneVersion = sceneVersion;
+  _renderedDeepSettingsVersion = settingsVersion;
 }
 
 void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)

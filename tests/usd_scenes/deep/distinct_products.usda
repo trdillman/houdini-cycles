@@ -1,0 +1,64 @@
+#usda 1.0
+(
+    subLayers = [@transparent_layers.usda@]
+    defaultPrim = "World"
+    renderSettingsPrimPath = "/Render/Settings"
+)
+
+# The two deep files must retain independent native accumulation, camera depths,
+# full/data windows and pixel aspect. Their matching beauty products are used by
+# the independent deep EXR flatten verifier after an actual husk render.
+over "World" {
+    def Camera "CameraFar" {
+        float focalLength = 35
+        float horizontalAperture = 24
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 9)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+over "Render" {
+    over "Settings" {
+        rel products = [</Render/BeautyFront>, </Render/BeautyFar>,
+                        </Render/DeepFront>, </Render/DeepFar>]
+    }
+    def RenderProduct "BeautyFront" {
+        token productName = "distinct_front.beauty.exr"
+        token productType = "raster"
+        rel camera = </World/Camera>
+        int2 resolution = (64, 64)
+        rel orderedVars = [</Render/Color>]
+    }
+    def RenderProduct "BeautyFar" {
+        token productName = "distinct_far.beauty.exr"
+        token productType = "raster"
+        rel camera = </World/CameraFar>
+        int2 resolution = (96, 64)
+        float4 dataWindowNDC = (0.25, 0.125, 0.75, 0.875)
+        float pixelAspectRatio = 1.25
+        token aspectRatioConformPolicy = "expandAperture"
+        rel orderedVars = [</Render/Color>]
+    }
+    def RenderProduct "DeepFront" {
+        token productName = "distinct_front.deep.exr"
+        token productType = "deepRaster"
+        rel camera = </World/Camera>
+        int2 resolution = (64, 64)
+        custom int cycles:deep_slots = 16
+        custom float cycles:deep_z_tolerance = 0.001
+        rel orderedVars = [</Render/Color>]
+    }
+    def RenderProduct "DeepFar" {
+        token productName = "distinct_far.deep.exr"
+        token productType = "deepRaster"
+        rel camera = </World/CameraFar>
+        int2 resolution = (96, 64)
+        float4 dataWindowNDC = (0.25, 0.125, 0.75, 0.875)
+        float pixelAspectRatio = 1.25
+        token aspectRatioConformPolicy = "expandAperture"
+        custom int cycles:deep_slots = 16
+        custom float cycles:deep_z_tolerance = 0.001
+        rel orderedVars = [</Render/Color>]
+    }
+}

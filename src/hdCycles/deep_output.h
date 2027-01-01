@@ -36,6 +36,7 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
                      bool colorOpacity,
                      const std::string &sourceColorSpace,
                      const std::string &outputColorSpace,
-                     const std::string &path);
+                     const std::string &path,
+                     float pixelAspectRatio = 1.0f);
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

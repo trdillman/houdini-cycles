@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "render_delegate.h"
+#include "deep_products.h"
 #include "device_selection_util.h"
 #include "camera.h"
 #include "curves.h"
@@ -638,80 +639,6 @@ std::string GetNamespacedSettingString(const VtDictionary &settings, const char 
   return {};
 }
 
-VtValue DeepProductSetting(const VtDictionary &settings, const char *name)
-{
-  for (const std::string key : {std::string("cycles:") + name, std::string(name)}) {
-    const auto found = settings.find(key);
-    if (found != settings.end()) return found->second;
-  }
-  const std::string suffix = std::string(":") + name;
-  for (const auto &setting : settings) {
-    if (setting.first.size() >= suffix.size() &&
-        setting.first.compare(setting.first.size() - suffix.size(), suffix.size(), suffix) == 0) {
-      return setting.second;
-    }
-  }
-  return VtValue();
-}
-
-std::string DeepSettingString(const VtValue &value)
-{
-  if (value.IsHolding<TfToken>()) return value.UncheckedGet<TfToken>().GetString();
-  return VtValue::Cast<std::string>(value).GetWithDefault(std::string());
-}
-
-DeepOutput ResolveDeepProduct(const HdRenderSettings::RenderProducts &products)
-{
-  DeepOutput result;
-  for (const auto &product : products) {
-    const std::string type = product.type.GetString();
-    const auto storage = product.namespacedSettings.find("driver:parameters:OpenEXR:storage");
-    const bool deepStorage = storage != product.namespacedSettings.end() &&
-                             DeepSettingString(storage->second) == "deep";
-    if (type != "cycles:deep" && type != "karma:deep" && type != "deepRaster" &&
-        type != "deep" && !deepStorage) continue;
-    if (result.slots > 0) {
-      TF_RUNTIME_ERROR("Several Cycles deep products require separate render executions");
-      result.slots = -1;
-      break;
-    }
-    const VtDictionary &settings = product.namespacedSettings;
-    result.path = product.name.GetString();
-    result.cameraPath = product.cameraPath.GetString();
-    result.resolution = {product.resolution[0], product.resolution[1]};
-    if (!product.dataWindowNDC.IsEmpty()) {
-      result.dataWindow = {product.dataWindowNDC.GetMin()[0], product.dataWindowNDC.GetMin()[1],
-                           product.dataWindowNDC.GetMax()[0], product.dataWindowNDC.GetMax()[1]};
-    }
-    result.slots = std::clamp(VtValue::Cast<int>(DeepProductSetting(settings, "deep_slots"))
-                                  .GetWithDefault(8), 1, 64);
-    const VtValue tolerance = DeepProductSetting(settings, "deep_z_tolerance");
-    result.zTolerance = VtValue::Cast<float>(tolerance).GetWithDefault(1e-3f);
-    if (!std::isfinite(result.zTolerance) || result.zTolerance <= 0.0f) {
-      TF_RUNTIME_ERROR("Cycles deep_z_tolerance must be finite and positive");
-      result.path.clear();
-    }
-    result.zTolerance = std::max(1e-6f, result.zTolerance);
-    if (tolerance.IsEmpty()) {
-      result.zBias = VtValue::Cast<float>(DeepProductSetting(settings, "dcmzbias")).GetWithDefault(0.0f);
-    }
-    result.worldDepth = VtValue::Cast<float>(DeepProductSetting(settings, "deep_world_depth"))
-                            .GetWithDefault(3.0f);
-    if (!std::isfinite(result.zBias) || result.zBias < 0.0f ||
-        !std::isfinite(result.worldDepth) || result.worldDepth < 0.0f) {
-      TF_RUNTIME_ERROR("Cycles deep depth bias and volume range must be finite and nonnegative");
-      result.path.clear();
-    }
-    result.excludeHoldouts = VtValue::Cast<bool>(DeepProductSetting(settings, "deep_exclude_holdouts"))
-                                 .GetWithDefault(false);
-    result.colorOpacity = VtValue::Cast<int>(DeepProductSetting(settings, "dcmofsize"))
-                              .GetWithDefault(1) == 3;
-    result.sourceColorSpace = DeepSettingString(DeepProductSetting(settings, "sourceColorSpace"));
-    result.outputColorSpace = DeepSettingString(DeepProductSetting(settings, "outputColorSpace"));
-  }
-  return result;
-}
-
 class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
  public:
   HdCyclesRenderSettingsProbe(const SdfPath &id, std::atomic<size_t> &count)
@@ -941,7 +868,13 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
       if (setting == settings.end()) setting = settings.find(entry.second);
       if (setting != settings.end()) delegate->SetRenderSetting(TfToken(entry.first), setting->second);
     }
-    cyclesSession->SetDeepOutput(ResolveDeepProduct(GetRenderProducts()));
+    std::vector<DeepRenderProduct> deepProducts;
+    std::string deepError;
+    if (!ResolveDeepProducts(GetRenderProducts(), deepProducts, deepError)) {
+      cyclesSession->session->progress.set_error(deepError);
+      TF_RUNTIME_ERROR("%s", deepError.c_str());
+    }
+    else cyclesSession->SetDeepProducts(deepProducts);
   }
 };
 
