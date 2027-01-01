@@ -47,8 +47,8 @@ inline uint32_t ApplyUsdLightControls(HdSceneDelegate *delegate, const SdfPath &
   if (diffuse == 0) mask &= ~PATH_RAY_VISIBILITY_DIFFUSE;
   if (specular == 0) mask &= ~PATH_RAY_VISIBILITY_GLOSSY;
   if (light) {
-    light->set_diffuse_factor(dome ? 1.0f : diffuse);
-    light->set_specular_factor(dome ? 1.0f : specular);
+    light->set_diffuse_factor(diffuse);
+    light->set_specular_factor(specular);
     // A non-shadowing light still needs bounce-ray energy. A white shadow tint
     // adds the occluded part through NEE without losing that energy or its MIS.
     light->set_cast_shadow(true);
@@ -61,10 +61,6 @@ inline uint32_t ApplyUsdLightControls(HdSceneDelegate *delegate, const SdfPath &
   if (!input("shadow:enable").GetWithDefault(true)) color = GfVec3f(1);
   object->set_shadow_color(make_float3(std::max(0.0f, color[0]), std::max(0.0f, color[1]),
                                       std::max(0.0f, color[2])));
-  if (dome && ((diffuse != 0 && diffuse != 1) || (specular != 0 && specular != 1))) {
-    TF_WARN("Light %s: dome diffuse/specular multipliers support 0 or 1",
-            id.GetText());
-  }
   return mask;
 }
 

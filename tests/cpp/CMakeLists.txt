@@ -304,6 +304,13 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
 endif()
 
 if(HOUDINI_CYCLES_HAS_HDK AND TARGET cycles_hydra)
+  add_executable(light_emitter_weights_tests light_emitter_weights_tests.cpp)
+  get_target_property(emitter_kernel_source cycles_kernel SOURCE_DIR)
+  target_include_directories(light_emitter_weights_tests PRIVATE "${emitter_kernel_source}/..")
+  target_compile_features(light_emitter_weights_tests PRIVATE cxx_std_20)
+  target_compile_definitions(light_emitter_weights_tests PRIVATE
+    "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+  add_test(NAME light_emitter_weights_tests COMMAND light_emitter_weights_tests)
   add_executable(geometry_light_scene_index_tests
     geometry_light_scene_index_tests.cpp
     ../../src/hdCycles/geometry_light_scene_index.cpp
