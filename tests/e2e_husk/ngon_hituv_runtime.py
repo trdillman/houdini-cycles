@@ -1,6 +1,6 @@
 #!/usr/bin/env hython
 # SPDX-License-Identifier: Apache-2.0
-"""Compare convex polygon ray:hituv to actual native Karma CPU images.
+"""Compare polygon ray:hituv and hit positions to native Karma CPU images.
 
 Run --renderer karma first to capture an independent reference, then run
 --renderer cycles --reference-dir <karma output> on the candidate package.
@@ -33,6 +33,10 @@ def cases() -> dict[str, list[tuple[float, float, float]]]:
         "heptagon_cyclic": heptagon[2:] + heptagon[:2],
         "octagon_affine": [(1.05 * x + .2 * y, .85 * y, 0) for x, y, _ in regular(8)],
         "nonagon": regular(9),
+        "concave5": [(-1, -1, 0), (1, -1, 0), (-.3, 0, 0), (1, 1, 0), (-1, 1, 0)],
+        "concave7": [(-1, -1, 0), (1, -1, 0), (.3, -.25, 0), (1, 1, 0),
+                     (.1, .6, 0), (-1, 1, 0), (-.7, 0, 0)],
+        "nonplanar_quad": [(-1, -1, 0), (1, -1, -.7), (.2, .7, .6), (-1, 1, .3)],
     }
 
 
@@ -55,6 +59,27 @@ def reference_triangles(count: int) -> list[tuple[tuple[int, int, int], tuple]]:
     return result
 
 
+def case_triangles(name: str, count: int) -> list[tuple[tuple[int, int, int], tuple]]:
+    # Independently established by actual H21 Karma CPU images and the SDK's
+    # Divide/GU convex(maxpts=4, flipedges=false) operation. Concave faces do
+    # not use the convex fixed strip. The renderer adapter owns decomposition.
+    patches = {
+        "concave5": [(2, 3, 4), (0, 2, 4), (0, 1, 2)],
+        "concave7": [(4, 5, 6), (0, 1, 2, 6), (2, 3, 4, 6)],
+    }.get(name)
+    if patches is None:
+        return reference_triangles(count)
+    result = []
+    for patch in patches:
+        if len(patch) == 3:
+            result.append((patch, ((0, 0), (1, 0), (0, 1))))
+        else:
+            a, b, c, d = patch
+            result.extend([((a, b, d), ((0, 0), (1, 0), (0, 1))),
+                           ((c, d, b), ((1, 1), (0, 1), (1, 0)))])
+    return result
+
+
 def make_scene(path: Path, points: list, query: str, fan_control: bool = False) -> None:
     from pxr import Sdf, Usd, UsdGeom, UsdShade
     make_quad_scene(path, "corrected")
@@ -74,12 +99,12 @@ def make_scene(path: Path, points: list, query: str, fan_control: bool = False) 
         add = UsdShade.Shader.Define(stage, "/Looks/UV/Add")
         add.CreateIdAttr("ND_add_vector3")
         add.CreateInput("in1", Sdf.ValueTypeNames.Vector3f).ConnectToSource(source.GetOutput("out"))
-        add.CreateInput("in2", Sdf.ValueTypeNames.Vector3f).Set((1, 1, 0))
+        add.CreateInput("in2", Sdf.ValueTypeNames.Vector3f).Set((1, 1, 1))
         scale = UsdShade.Shader.Define(stage, "/Looks/UV/Scale")
         scale.CreateIdAttr("ND_multiply_vector3")
         scale.CreateInput("in1", Sdf.ValueTypeNames.Vector3f).ConnectToSource(
             add.CreateOutput("out", Sdf.ValueTypeNames.Vector3f))
-        scale.CreateInput("in2", Sdf.ValueTypeNames.Vector3f).Set((.5, .5, 1))
+        scale.CreateInput("in2", Sdf.ValueTypeNames.Vector3f).Set((.5, .5, .5))
         UsdShade.Shader(stage.GetPrimAtPath("/Looks/UV/Surface")).GetInput(
             "emission_color").ConnectToSource(scale.CreateOutput("out", Sdf.ValueTypeNames.Vector3f))
     stage.GetRootLayer().Save()
@@ -113,12 +138,14 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     env = make_env(package, out / "prefs")
     env["CYCLES_DEVICE"] = "CPU"
-    images, stats, errors, checks, metrics, witnesses, scene_hashes = {}, {}, {}, {}, {}, {}, {}
+    images, stats, errors, checks, metrics, witnesses, scene_hashes, resolutions = {}, {}, {}, {}, {}, {}, {}, {}
     jobs = [(name, points, query, False) for name, points in cases().items()
-            for query in (("uv", "position") if args.renderer == "karma" else ("uv",))]
+            for query in ("uv", "position")]
     jobs.append(("pentagon_fan_control", cases()["pentagon"], "uv", True))
     for name, points, query, fan_control in jobs:
         key = name + "_" + query
+        resolution = 384 if name == "concave7" else 96
+        resolutions[key] = resolution
         scene, image, log = (out / (key + suffix) for suffix in (".usda", ".exr", ".log"))
         make_scene(scene, points, query, fan_control)
         scene_hashes[key] = sha256(scene)
@@ -126,13 +153,13 @@ def main() -> int:
             continue
         start = time.perf_counter()
         if args.renderer == "karma":
-            result = subprocess.run([HUSK_EXE, "-R", "BRAY_HdKarma", "-j", "2", "-r", "96", "96",
+            result = subprocess.run([HUSK_EXE, "-R", "BRAY_HdKarma", "-j", "2", "-r", str(resolution), str(resolution),
                                      "-s", "/Render/Settings", "-o", str(image), str(scene)],
                                     env=env, capture_output=True, text=True, timeout=150, check=False)
             log.write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
             ok, error = result.returncode == 0 and image.is_file(), "Native Karma render failed"
         else:
-            ok, _, error = render(scene, image, env, res=(96, 96), use_gpu=False, log_path=log)
+            ok, _, error = render(scene, image, env, res=(resolution, resolution), use_gpu=False, log_path=log)
         diagnostics = log.read_text(encoding="utf-8", errors="replace")
         if not ok or any(text in diagnostics for text in (
                 "HDCYCLES_MATERIAL_REJECTED", "HDCYCLES_SHADER_FALLBACK", "could not be translated",
@@ -144,8 +171,8 @@ def main() -> int:
               f"({(time.perf_counter() - start):.1f}s)", flush=True)
     if not args.generate_only and not errors:
         checks["finite_nonblack"] = all(value["raw_rc"] == 0 and value["mean"] and
-                                        value["finite"] == 96 * 96 * len(value["mean"]) and
-                                        max(value["mean"][:3]) > .005 for value in stats.values())
+                                        value["finite"] == resolutions[key] ** 2 * len(value["mean"]) and
+                                        max(value["mean"][:3]) > .005 for key, value in stats.items())
         metrics["fan_control"] = oiio_diff_metrics(images["pentagon_uv"], images["pentagon_fan_control_uv"])
         checks["fan_control_changes_actual_pixels"] = (metrics["fan_control"]["rms_reported"] and
                                                         metrics["fan_control"]["rms_error"] > .015)
@@ -160,6 +187,7 @@ def main() -> int:
                 checks["same_usd_scenes"] = all(reference["scene_sha256"].get(key) == value
                                                  for key, value in scene_hashes.items())
                 checks["same_husk"] = reference["husk_sha256"] == sha256(Path(HUSK_EXE))
+                checks["same_resolutions"] = reference["resolutions"] == resolutions
                 checks["reference_image_hashes"] = all(
                     reference.get("image_sha256", {}).get(key) == sha256(args.reference_dir / (key + ".exr"))
                     for key in images)
@@ -167,31 +195,41 @@ def main() -> int:
             if args.renderer == "cycles" and reference is None:
                 continue
             values = []
-            for indices, uvs in reference_triangles(len(points)):
+            resolution = resolutions[name + "_uv"]
+            for indices, uvs in case_triangles(name, len(points)):
                 centroid = [sum(points[i][axis] for i in indices) / 3 for axis in (0, 1)]
-                px = round((centroid[0] + 1.5) * 96 / 3 - .5)
-                py = round((1.5 - centroid[1]) * 96 / 3 - .5)
+                px = round((centroid[0] + 1.5) * resolution / 3 - .5)
+                py = round((1.5 - centroid[1]) * resolution / 3 - .5)
                 actual = oiio_stats(images[name + "_uv"], f"1x1+{px}+{py}")["mean"][:2]
+                encoded = oiio_stats(images[name + "_position"], f"1x1+{px}+{py}")["mean"][:3]
+                position = tuple(2 * value - 1 for value in encoded)
                 if args.renderer == "karma":
-                    encoded = oiio_stats(images[name + "_position"], f"1x1+{px}+{py}")["mean"][:2]
-                    position = tuple(2 * value - 1 for value in encoded)
-                    expected = expected_uv(position, [points[i] for i in indices], uvs)
+                    triangle = [points[i] for i in indices]
+                    expected = expected_uv(position[:2], triangle, uvs)
+                    u, v = expected_uv(position[:2], triangle, ((0, 0), (1, 0), (0, 1)))
+                    expected_z = (1 - u - v) * triangle[0][2] + u * triangle[1][2] + v * triangle[2][2]
+                    position_error = abs(position[2] - expected_z)
                 else:
                     expected = oiio_stats(args.reference_dir / (name + "_uv.exr"),
                                           f"1x1+{px}+{py}")["mean"][:2]
+                    reference_position = oiio_stats(args.reference_dir / (name + "_position.exr"),
+                                                     f"1x1+{px}+{py}")["mean"][:3]
+                    position_error = max(abs(a - (2 * b - 1)) for a, b in zip(position, reference_position))
                 values.append(dict(triangle=indices, pixel=[px, py], actual=actual, expected=expected,
+                                   position=position, position_error=position_error,
                                    error=max(abs(a - b) for a, b in zip(actual, expected))))
             witnesses[name] = values
             checks[name + ":native_coordinates"] = max(value["error"] for value in values) < .025
+            checks[name + ":native_surface_position"] = max(value["position_error"] for value in values) < .025
             if args.renderer == "cycles":
                 metrics[name] = oiio_diff_metrics(images[name + "_uv"], args.reference_dir / (name + "_uv.exr"))
     receipt = dict(source_sha=args.source_sha, renderer=args.renderer, device="CPU",
                    binary_sha256={str(path.relative_to(package)): sha256(path) for path in package.rglob("hdCycles.dll")},
                    fixture_sha256=sha256(Path(__file__)), husk_sha256=sha256(Path(HUSK_EXE)),
                    image_sha256={key: sha256(path) for key, path in images.items()},
-                   scene_sha256=scene_hashes, checks=checks, metrics=metrics, witnesses=witnesses,
+                   scene_sha256=scene_hashes, resolutions=resolutions, checks=checks, metrics=metrics, witnesses=witnesses,
                    errors=errors, stats=stats, generated_only=args.generate_only,
-                   limits="Convex planar 5-9 corner polygons only; concave, holes, nonplanar and subdivision unqualified",
+                   limits="Measured convex5-9, concave5/7 and nonplanarquad fixtures; other degeneracies, holes and subdivision unqualified",
                    passed=not args.generate_only and not errors and bool(checks) and all(checks.values()))
     (out / ("ngon_hituv_" + args.renderer + "_receipt.json")).write_text(json.dumps(receipt, indent=2), encoding="utf-8")
     return 0 if args.generate_only or receipt["passed"] else 1
