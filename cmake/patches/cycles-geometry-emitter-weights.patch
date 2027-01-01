@@ -1,0 +1,319 @@
+diff --git a/src/kernel/film/light_passes.h b/src/kernel/film/light_passes.h
+index 0ef18c1d..b9851ed6 100644
+--- a/src/kernel/film/light_passes.h
++++ b/src/kernel/film/light_passes.h
+@@ -465,7 +465,8 @@ ccl_device_inline void film_write_emission_or_background_pass(
+     const int pass,
+     const int lightgroup = LIGHTGROUP_NONE,
+     const FilmVisibleLight visible_light = FILM_VISIBLE_LIGHT_NONE,
+-    const ccl_global KernelLight *klight = nullptr)
++    const ccl_global KernelLight *klight = nullptr,
++    const int emitter_object = OBJECT_NONE)
+ {
+   if (!(kernel_data.film.light_pass_flag & PASS_ANY)) {
+     return;
+@@ -527,11 +528,13 @@ ccl_device_inline void film_write_emission_or_background_pass(
+       Spectrum glossy_weight = INTEGRATOR_STATE(state, path, pass_glossy_weight);
+       /* A light hit after one bounce is scaled by that bounce's lobes, the split of these
+        * weights. Deeper bounces keep the first bounce's split. */
+-      if (klight && (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) &&
++      if ((klight || emitter_object != OBJECT_NONE) &&
++          (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) &&
+           INTEGRATOR_STATE(state, path, bounce) == 1)
+       {
++        const float2 factors = light_emission_factors(kg, klight, emitter_object);
+         light_pass_weights_mul_diffuse_glossy(
+-            &diffuse_weight, &glossy_weight, klight->diffuse_fac, klight->glossy_fac);
++            &diffuse_weight, &glossy_weight, factors.x, factors.y);
+       }
+ 
+       /* Glossy */
+@@ -846,7 +849,8 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
+                                                    ccl_global float *ccl_restrict render_buffer,
+                                                    const int lightgroup = LIGHTGROUP_NONE,
+                                                    const bool is_light = false,
+-                                                   const ccl_global KernelLight *klight = nullptr)
++                                                   const ccl_global KernelLight *klight = nullptr,
++                                                   const int emitter_object = OBJECT_NONE)
+ {
+   Spectrum contribution = INTEGRATOR_STATE(state, path, throughput) * L * mis_weight;
+   film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, path, bounce) - 1);
+@@ -861,10 +865,10 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
+     film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+   }
+   film_write_lpe_hit(kg, state, is_light ? LPE_EVENT_L : LPE_EVENT_O,
+-                     lightgroup, contribution, buffer, klight);
++                     lightgroup, contribution, buffer, klight, emitter_object);
+   film_write_emission_or_background_pass(kg, state, contribution, buffer,
+       kernel_data.film.pass_emission, lightgroup,
+-      is_light ? FILM_VISIBLE_LIGHT_INSTEAD : FILM_VISIBLE_LIGHT_NONE, klight);
++      is_light ? FILM_VISIBLE_LIGHT_INSTEAD : FILM_VISIBLE_LIGHT_NONE, klight, emitter_object);
+ }
+ 
+ CCL_NAMESPACE_END
+diff --git a/src/kernel/film/lpe.h b/src/kernel/film/lpe.h
+index dac60078..a6583d37 100644
+--- a/src/kernel/film/lpe.h
++++ b/src/kernel/film/lpe.h
+@@ -91,25 +91,27 @@ ccl_device_inline int lpe_rule_mask(const uint32_t path_flag, const int normal_m
+  * class that bounce picked. Path start and volume scatter zero the lobe weights, no change then. */
+ ccl_device_inline Spectrum lpe_light_multiplier(KernelGlobals kg,
+                                                 ConstIntegratorState state,
+-                                                const ccl_global KernelLight *klight)
++                                                const ccl_global KernelLight *klight,
++                                                const int object = OBJECT_NONE)
+ {
+ #ifdef KERNEL_FEATURE_LIGHT_MULTIPLIERS
+-  if (!klight || !(kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS)) {
++  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS)) {
+     return one_spectrum();
+   }
+   const Spectrum diffuse = INTEGRATOR_STATE(state, path, light_mult_diffuse_weight);
+   const Spectrum glossy = INTEGRATOR_STATE(state, path, light_mult_glossy_weight);
+   const uint kind = INTEGRATOR_STATE(state, path, lpe_kind);
++  const float2 factors = light_emission_factors(kg, klight, object);
+   float fac = 1.0f;
+   if ((kind == LPE_EVENT_RD || kind == LPE_EVENT_TD) && !is_zero(diffuse)) {
+-    fac = klight->diffuse_fac;
++    fac = factors.x;
+   }
+   else if (kind == LPE_EVENT_RG && !is_zero(glossy)) {
+-    fac = klight->glossy_fac;
++    fac = factors.y;
+   }
+   /* As light_path_multiplier. */
+-  const Spectrum mix = max(one_spectrum() + (klight->diffuse_fac - 1.0f) * diffuse +
+-                               (klight->glossy_fac - 1.0f) * glossy,
++  const Spectrum mix = max(one_spectrum() + (factors.x - 1.0f) * diffuse +
++                               (factors.y - 1.0f) * glossy,
+                            zero_spectrum());
+   return safe_divide(make_spectrum(fac), mix);
+ #else
+@@ -145,7 +147,8 @@ ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
+                                           const int lightgroup,
+                                           const Spectrum contribution,
+                                           ccl_global float *ccl_restrict buffer,
+-                                          const ccl_global KernelLight *klight = nullptr)
++                                          const ccl_global KernelLight *klight = nullptr,
++                                          const int object = OBJECT_NONE)
+ {
+   if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE)) {
+     return;
+@@ -164,7 +167,7 @@ ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
+     film_write_lpe(kg,
+                    s,
+                    contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) *
+-                       lpe_light_multiplier(kg, state, klight),
++                       lpe_light_multiplier(kg, state, klight, object),
+                    buffer,
+                    rule_mask);
+   }
+diff --git a/src/kernel/geom/object.h b/src/kernel/geom/object.h
+index 162459c3..7cab00ab 100644
+--- a/src/kernel/geom/object.h
++++ b/src/kernel/geom/object.h
+@@ -330,6 +330,22 @@ ccl_device_inline int object_lightgroup(KernelGlobals kg, const int object)
+   return kernel_data_fetch(objects, object).lightgroup;
+ }
+ 
++/* Common emitter factors for analytic and geometric lights. Keeping the
++ * selection shared makes NEE, forward hits, light passes and LPE agree. */
++ccl_device_inline float2 light_emission_factors(KernelGlobals kg,
++                                               const ccl_global KernelLight *klight,
++                                               const int object = OBJECT_NONE)
++{
++  if (klight) {
++    return make_float2(klight->diffuse_fac, klight->glossy_fac);
++  }
++  if (object != OBJECT_NONE) {
++    const ccl_global KernelObject *kobject = &kernel_data_fetch(objects, object);
++    return make_float2(kobject->light_diffuse_fac, kobject->light_glossy_fac);
++  }
++  return make_float2(1.0f, 1.0f);
++}
++
+ /* Per object random number for shader variation */
+ 
+ ccl_device_inline float object_random_number(KernelGlobals kg, const int object)
+diff --git a/src/kernel/integrator/shade_dedicated_light.h b/src/kernel/integrator/shade_dedicated_light.h
+index 85a62736..b39dff9b 100644
+--- a/src/kernel/integrator/shade_dedicated_light.h
++++ b/src/kernel/integrator/shade_dedicated_light.h
+@@ -190,9 +190,9 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
+   const bool is_constant_light_shader = light_sample_shader_eval_nee_constant(
+       kg, shader_id, isect.prim, isect.type == PRIMITIVE_LAMP, light_eval);
+   light_eval *= light_weight;
+-  if (isect.type == PRIMITIVE_LAMP) {
+-    light_eval *= light_path_multiplier(kg, state, &kernel_data_fetch(lights, isect.prim));
+-  }
++  const ccl_global KernelLight *klight = isect.type == PRIMITIVE_LAMP ?
++                                           &kernel_data_fetch(lights, isect.prim) : nullptr;
++  light_eval *= light_path_multiplier(kg, state, klight, isect.object);
+ 
+   if (is_zero(light_eval)) {
+     return;
+@@ -233,13 +233,13 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
+     /* A lamp hit after one bounce is scaled by that bounce's lobes, split as in
+      * film_write_surface_emission. */
+     if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) &&
+-        isect.type == PRIMITIVE_LAMP && INTEGRATOR_STATE(state, path, bounce) == 1)
++        INTEGRATOR_STATE(state, path, bounce) == 1)
+     {
+-      const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
++      const float2 factors = light_emission_factors(kg, klight, isect.object);
+       Spectrum diffuse_weight = INTEGRATOR_STATE(state, path, pass_diffuse_weight);
+       Spectrum glossy_weight = INTEGRATOR_STATE(state, path, pass_glossy_weight);
+       light_pass_weights_mul_diffuse_glossy(
+-          &diffuse_weight, &glossy_weight, klight->diffuse_fac, klight->glossy_fac);
++          &diffuse_weight, &glossy_weight, factors.x, factors.y);
+       INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, pass_diffuse_weight) = diffuse_weight;
+       INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, pass_glossy_weight) = glossy_weight;
+     }
+@@ -250,9 +250,7 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
+                                   lpe_light_kind(kg, LIGHT_TRIANGLE, isect.object);
+     lpe_shadow_single(state, shadow_state,
+                       lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, light_group),
+-                      lpe_light_multiplier(kg, state,
+-                                           (isect.type == PRIMITIVE_LAMP) ?
+-                                               &kernel_data_fetch(lights, isect.prim) : nullptr));
++                      lpe_light_multiplier(kg, state, klight, isect.object));
+     /* Main-path hits must not recover blocked energy already covered by light samples. */
+     if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
+       INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 0.0f;
+diff --git a/src/kernel/integrator/shade_surface.h b/src/kernel/integrator/shade_surface.h
+index 6621707e..5e435f2f 100644
+--- a/src/kernel/integrator/shade_surface.h
++++ b/src/kernel/integrator/shade_surface.h
+@@ -238,7 +238,8 @@ ccl_device_forceinline void integrate_surface_emission(KernelGlobals kg,
+ #endif
+ 
+   /* Evaluate emissive closure. */
+-  const Spectrum L = surface_shader_emission(sd);
++  const Spectrum L = surface_shader_emission(sd) *
++                     light_path_multiplier(kg, state, nullptr, sd->object);
+ 
+   const float mis_weight = light_sample_mis_weight_forward_surface(
+       kg, state, path_visibility, path_flag, sd);
+@@ -250,7 +251,9 @@ ccl_device_forceinline void integrate_surface_emission(KernelGlobals kg,
+                               mis_weight,
+                               render_buffer,
+                               object_lightgroup(kg, sd->object),
+-                              (sd->object_flag & SD_OBJECT_GEOMETRY_LIGHT) != 0);
++                              (sd->object_flag & SD_OBJECT_GEOMETRY_LIGHT) != 0,
++                              nullptr,
++                              sd->object);
+ }
+ 
+ ccl_device int integrate_surface_ray_portal(KernelGlobals kg,
+@@ -504,12 +507,13 @@ ccl_device
+ 
+   /* The light's diffuse and glossy multipliers. Not on an MNEE caustic: its last event before the
+    * light is a refraction through the caster, which is unscaled like the forward path's. */
+-  if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) && mnee_vertex_count == 0 &&
+-      ls.type != LIGHT_TRIANGLE)
++  if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) && mnee_vertex_count == 0)
+   {
+-    const ccl_global KernelLight *klight = &kernel_data_fetch(lights, ls.prim);
+-    if (klight->diffuse_fac != 1.0f || klight->glossy_fac != 1.0f) {
+-      bsdf_eval_mul_diffuse_glossy(&bsdf_eval, klight->diffuse_fac, klight->glossy_fac);
++    const ccl_global KernelLight *klight = ls.type == LIGHT_TRIANGLE ? nullptr :
++                                                                   &kernel_data_fetch(lights, ls.prim);
++    const float2 factors = light_emission_factors(kg, klight, ls.object);
++    if (factors.x != 1.0f || factors.y != 1.0f) {
++      bsdf_eval_mul_diffuse_glossy(&bsdf_eval, factors.x, factors.y);
+     }
+   }
+ 
+diff --git a/src/kernel/light/light.h b/src/kernel/light/light.h
+index 9b324b7c..cc7ad432 100644
+--- a/src/kernel/light/light.h
++++ b/src/kernel/light/light.h
+@@ -35,16 +35,18 @@ ccl_device_inline bool light_select_reached_max_bounces(KernelGlobals kg,
+  * scattering unscaled). */
+ ccl_device_inline Spectrum light_path_multiplier(KernelGlobals kg,
+                                                  ConstIntegratorState state,
+-                                                 const ccl_global KernelLight *klight)
++                                                 const ccl_global KernelLight *klight,
++                                                 const int object = OBJECT_NONE)
+ {
+   if (!(kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS)) {
+     return one_spectrum();
+   }
+   const Spectrum diffuse = INTEGRATOR_STATE(state, path, light_mult_diffuse_weight);
+   const Spectrum glossy = INTEGRATOR_STATE(state, path, light_mult_glossy_weight);
++  const float2 factors = light_emission_factors(kg, klight, object);
+   /* max: rounding of the split must not go negative with a multiplier of 0. */
+-  return max(one_spectrum() + (klight->diffuse_fac - 1.0f) * diffuse +
+-                 (klight->glossy_fac - 1.0f) * glossy,
++  return max(one_spectrum() + (factors.x - 1.0f) * diffuse +
++                 (factors.y - 1.0f) * glossy,
+              zero_spectrum());
+ }
+ 
+diff --git a/src/kernel/types.h b/src/kernel/types.h
+index 90d432cb..ba6303e9 100644
+--- a/src/kernel/types.h
++++ b/src/kernel/types.h
+@@ -1642,6 +1642,10 @@ struct KernelObject {
+   /* Shadow color of a light or geometry light object, black is a regular shadow (fills the tail
+    * padding, the struct does not grow). */
+   float shadow_color[3];
++  /* Class multipliers of geometric emitters; camera, transmission and volume
++   * paths retain their unscaled emission. */
++  float light_diffuse_fac;
++  float light_glossy_fac;
+ };
+ static_assert_align(KernelObject, 16);
+ 
+diff --git a/src/scene/object.cpp b/src/scene/object.cpp
+index 241ce764..bc6b2f6c 100644
+--- a/src/scene/object.cpp
++++ b/src/scene/object.cpp
+@@ -104,6 +104,8 @@ NODE_DEFINE(Object)
+   SOCKET_BOOLEAN(is_bake_target, "Bake Target", false);
+ 
+   SOCKET_BOOLEAN(is_geometry_light, "Geometry Light", false);
++  SOCKET_FLOAT(light_diffuse_factor, "Light Diffuse Factor", 1.0f);
++  SOCKET_FLOAT(light_specular_factor, "Light Specular Factor", 1.0f);
+ 
+   SOCKET_NODE(particle_system, "Particle System", ParticleSystem::get_node_type());
+   SOCKET_INT(particle_index, "Particle Index", 0);
+@@ -762,6 +764,8 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
+   kobject.shadow_color[0] = max(ob->shadow_color.x, 0.0f);
+   kobject.shadow_color[1] = max(ob->shadow_color.y, 0.0f);
+   kobject.shadow_color[2] = max(ob->shadow_color.z, 0.0f);
++  kobject.light_diffuse_fac = max(ob->light_diffuse_factor, 0.0f);
++  kobject.light_glossy_fac = max(ob->light_specular_factor, 0.0f);
+ 
+   /* Object shadow caustics flag */
+   if (ob->is_caustics_caster) {
+diff --git a/src/scene/object.h b/src/scene/object.h
+index 3de38fe1..787de2a7 100644
+--- a/src/scene/object.h
++++ b/src/scene/object.h
+@@ -65,6 +65,9 @@ class Object : public Node {
+ 
+   /* The emission is a light's: the visible lights pass gets it instead of the emission pass. */
+   NODE_SOCKET_API(bool, is_geometry_light)
++  /* Per-lobe emission factors of mesh and other geometric emitters. */
++  NODE_SOCKET_API(float, light_diffuse_factor)
++  NODE_SOCKET_API(float, light_specular_factor)
+ 
+   NODE_SOCKET_API(float3, dupli_generated)
+   NODE_SOCKET_API(float2, dupli_uv)
+diff --git a/src/scene/scene.cpp b/src/scene/scene.cpp
+index e66ba932..3b260af2 100644
+--- a/src/scene/scene.cpp
++++ b/src/scene/scene.cpp
+@@ -625,6 +625,11 @@ void Scene::update_kernel_features()
+         kernel_features |= KERNEL_FEATURE_SHADOW_DISTANCE;
+       }
+     }
++    if (object->get_light_diffuse_factor() != 1.0f ||
++        object->get_light_specular_factor() != 1.0f)
++    {
++      kernel_features |= KERNEL_FEATURE_LIGHT_MULTIPLIERS;
++    }
+     if (reduce_max(object->get_shadow_color()) > 0.0f) {
+       kernel_features |= KERNEL_FEATURE_SHADOW_COLOR;
+     }
