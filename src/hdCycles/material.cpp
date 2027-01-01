@@ -10,6 +10,7 @@
 #include "light_color_space.h"
 #include "light_graph_support.h"
 #include <pxr/imaging/hd/materialSchema.h>
+#include <pxr/imaging/hd/materialNodeSchema.h>
 #include "houdini_image.h"
 #include "outline.h"
 #include "dome_texture.h"
@@ -1595,9 +1596,20 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         _shader->set_graph(std::move(graph));
         _shader->tag_update(lock.scene);
         static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
-        if (std::getenv("HDCYCLES_MATERIAL_DIAGNOSTICS"))
+        if (std::getenv("HDCYCLES_MATERIAL_DIAGNOSTICS")) {
           std::fprintf(stderr, "HDCYCLES_MATERIAL_GRAPH material=%s translator=%s nodes=%zu\n",
                        id.GetText(), houdiniShader ? "Houdini" : "MaterialX", _shader->graph->nodes.size());
+          if (!houdiniShader) {
+            for (const TfToken &name : materialXNetwork.GetNodes().GetNames()) {
+              const auto node = materialXNetwork.GetNodes().Get(name);
+              const auto identifier = node.GetNodeIdentifier();
+              std::fprintf(stderr, "HDCYCLES_MATERIAL_NODE material=%s node=%s identifier=%s\n",
+                           id.GetText(), name.GetText(), identifier ?
+                               identifier->GetTypedValue(0.0f).GetText() : "<sourceAsset>");
+            }
+          }
+          std::fflush(stderr);
+        }
       }
       catch (const std::exception &exception) {
         const std::string message = std::string(houdiniShader ? "Houdini" : "MaterialX") +
