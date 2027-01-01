@@ -24,5 +24,6 @@
   "cmake/patches/cycles-ptex-face-kind.patch",
   "cmake/patches/cycles-world-linking.patch",
   "cmake/patches/cycles53-osl-output-path.patch",
-  "cmake/patches/cycles-checkpoint-state.patch"
+  "cmake/patches/cycles-checkpoint-state.patch",
+  "cmake/patches/cycles-lpe-final-interactions.patch"
 ]

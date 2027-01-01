@@ -1,0 +1,170 @@
+diff --git a/src/integrator/denoise_diagnostics.h b/src/integrator/denoise_diagnostics.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..90b67272ae5a51c8900ecc226af0ba263fdc0969
+--- /dev/null
++++ b/src/integrator/denoise_diagnostics.h
+@@ -0,0 +1,45 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++#pragma once
++
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++
++#include "session/buffers.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* Hex keeps arbitrary authored labels/expressions unambiguous in opt-in logs. */
++inline std::string denoise_diagnostic_hex(const std::string &value)
++{
++  constexpr char digits[] = "0123456789abcdef";
++  std::string result;
++  for (const unsigned char c : value) {
++    result += digits[c >> 4];
++    result += digits[c & 15];
++  }
++  return result;
++}
++
++inline void denoise_pass_diagnostic(const char *engine,
++                                    const BufferPass &noisy,
++                                    const BufferPass &denoised,
++                                    const int samples)
++{
++  if (std::getenv("HDCYCLES_DENOISE_DIAGNOSTICS") == nullptr) {
++    return;
++  }
++  std::fprintf(stderr,
++               "HDCYCLES_DENOISE_PASS event=complete engine=%s name_hex=%s lpe_hex=%s "
++               "group_hex=%s noisy_offset=%d denoised_offset=%d samples=%d\n",
++               engine,
++               denoise_diagnostic_hex(denoised.name.string()).c_str(),
++               denoise_diagnostic_hex(denoised.lpe.string()).c_str(),
++               denoise_diagnostic_hex(denoised.lightgroup.string()).c_str(),
++               noisy.offset,
++               denoised.offset,
++               samples);
++  std::fflush(stderr);
++}
++
++CCL_NAMESPACE_END
+diff --git a/src/integrator/denoiser_gpu.cpp b/src/integrator/denoiser_gpu.cpp
+index 8fd5b216c16ada6d3cc0a48c964868536014935a..da44b78d3018e182377f5eb10a6ddb373d221ac7 100644
+--- a/src/integrator/denoiser_gpu.cpp
++++ b/src/integrator/denoiser_gpu.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "session/buffers.h"
+ 
++#include "integrator/denoise_diagnostics.h"
++
+ #include "util/log.h"
+ 
+ CCL_NAMESPACE_BEGIN
+@@ -466,6 +468,7 @@ bool DenoiserGPU::denoise_on_request_passes(DenoiseContext &context)
+     if (!denoise_pass(context, DenoisePass(*noisy_pass, denoised_pass))) {
+       return false;
+     }
++    denoise_pass_diagnostic(context.denoise_params.type == DENOISER_OPTIX ? "OPTIX" : "OIDN_GPU", *noisy_pass, denoised_pass, context.num_samples);
+   }
+   return true;
+ }
+diff --git a/src/integrator/denoiser_oidn.cpp b/src/integrator/denoiser_oidn.cpp
+index 5e84224adde5b1ae8e6568973459f0d9b401452d..d7283c06e33362f5751d4c3ac407463d683d7521 100644
+--- a/src/integrator/denoiser_oidn.cpp
++++ b/src/integrator/denoiser_oidn.cpp
+@@ -13,6 +13,8 @@
+ #include "integrator/pass_accessor_cpu.h"
+ #include "session/buffers.h"
+ #include "util/array.h"
++#include "integrator/denoise_diagnostics.h"
++
+ #include "util/log.h"
+ #include "util/openimagedenoise.h"
+ #include "util/path.h"
+@@ -205,6 +207,7 @@ class OIDNDenoiseContext {
+       if (!denoise_pass(oidn_color_pass, oidn_output_pass)) {
+         return false;
+       }
++      denoise_pass_diagnostic("OIDN", *noisy_pass, pass, num_samples_);
+     }
+     return true;
+   }
+diff --git a/src/kernel/film/light_passes.h b/src/kernel/film/light_passes.h
+index 1fa39cce7db0f6e9d2901d16e7397c76098f4ea9..0ef18c1df90464087e4cb3503442fb78cf02fda4 100644
+--- a/src/kernel/film/light_passes.h
++++ b/src/kernel/film/light_passes.h
+@@ -125,6 +125,7 @@ ccl_device_inline void bsdf_eval_mul_diffuse_glossy(ccl_private BsdfEval *eval,
+   eval->sum = rest + eval->diffuse * diffuse_fac + eval->glossy * glossy_fac;
+   eval->diffuse *= diffuse_fac;
+   eval->glossy *= glossy_fac;
++  eval->coat *= glossy_fac;
+ }
+ 
+ ccl_device_inline Spectrum bsdf_eval_sum(const ccl_private BsdfEval *eval)
+@@ -508,8 +509,8 @@ ccl_device_inline void film_write_emission_or_background_pass(
+       if (visible_light == FILM_VISIBLE_LIGHT_INSTEAD) {
+         pass_offset = kernel_data.film.pass_visible_lights;
+       }
+-      else if (!(path_flag & PATH_RAY_SHADOW_CATCHER_BACKGROUND)) {
+-        /* Not the background filled in behind a shadow catcher, which the camera does not see. */
++      else {
++        /* CL composites wherever the world background is written, including behind catchers. */
+         film_write_pass_spectrum(buffer + kernel_data.film.pass_visible_lights, contribution);
+       }
+     }
+diff --git a/src/kernel/integrator/shade_background.h b/src/kernel/integrator/shade_background.h
+index 6b5cdcd85eb0d6553c987f49defabde63c526a14..bba92393d6102e07f17eacd7b9b4de73cc765d86 100644
+--- a/src/kernel/integrator/shade_background.h
++++ b/src/kernel/integrator/shade_background.h
+@@ -285,7 +285,7 @@ ccl_device void integrator_shade_background(KernelGlobals kg,
+   const uint32_t deep_flag = INTEGRATOR_STATE(state, path, flag);
+   const bool deep = (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
+                     INTEGRATOR_STATE(state, path, bounce) == 0 &&
+-                    !(deep_flag & PATH_RAY_SHADOW_CATCHER_BACKGROUND);
++                    !(deep_flag & (PATH_RAY_LPE_HOLDOUT | PATH_RAY_SHADOW_CATCHER_BACKGROUND));
+   if (deep) {
+     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = film_deep_slot(
+         kg,
+diff --git a/src/kernel/integrator/shade_dedicated_light.h b/src/kernel/integrator/shade_dedicated_light.h
+index bb706920db247f71e27a108ef48d80ac480a2470..85a62736b076e9d7fb857c4a8c35dd305e5b0e76 100644
+--- a/src/kernel/integrator/shade_dedicated_light.h
++++ b/src/kernel/integrator/shade_dedicated_light.h
+@@ -253,6 +253,10 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
+                       lpe_light_multiplier(kg, state,
+                                            (isect.type == PRIMITIVE_LAMP) ?
+                                                &kernel_data_fetch(lights, isect.prim) : nullptr));
++    /* Main-path hits must not recover blocked energy already covered by light samples. */
++    if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
++      INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 0.0f;
++    }
+   }
+   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
+       state, path, visibility);
+diff --git a/src/kernel/integrator/shade_shadow.h b/src/kernel/integrator/shade_shadow.h
+index 947f52ee2d581a261b55864869fb467ada5af924..68a600c9fb0582ff24155f4b790779cf4cd1c013 100644
+--- a/src/kernel/integrator/shade_shadow.h
++++ b/src/kernel/integrator/shade_shadow.h
+@@ -189,10 +189,6 @@ integrate_transparent_volume_shadow(KernelGlobals kg,
+     volume_shadow_null_scattering(kg, state, &ray, shadow_sd, throughput);
+   }
+ 
+-  if (is_zero(*throughput)) {
+-    return TRANSPARENT_SHADOW_EVAL_OPAQUE;
+-  }
+-
+   if (shadow_sd->runtime_flag & SR_CACHE_MISS) {
+     /* Store resume state at current hit. */
+     INTEGRATOR_STATE_WRITE(state, shadow_path, packed_num_hits) = shadow_num_hits_pack(
+@@ -200,6 +196,10 @@ integrate_transparent_volume_shadow(KernelGlobals kg,
+     return TRANSPARENT_SHADOW_EVAL_CACHE_MISS;
+   }
+ 
++  if (is_zero(*throughput)) {
++    return TRANSPARENT_SHADOW_EVAL_OPAQUE;
++  }
++
+   return TRANSPARENT_SHADOW_EVAL_CONTINUE;
+ }
+ #  endif
