@@ -987,29 +987,31 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const bool visTransmission = readRayVisibility("transmission", "transmission");
     const bool visShadow = readRayVisibility("shadow", "shadow");
     const bool visVolumeScatter = readRayVisibility("volume_scatter", "volume_scatter");
+    const bool visRaycast = readRayVisibility("raycast", "raycast");
 
-    // Intersection tests match any bit. REFLECT/SINGULAR/TRANSPARENT are path
-    // classification tags, not independent artist visibility classes; retaining
-    // those bits would let secondary rays bypass disabled diffuse/glossy masks.
-    uint32_t visMask = PATH_RAY_CAMERA | PATH_RAY_DIFFUSE | PATH_RAY_GLOSSY |
-                       PATH_RAY_TRANSMIT | PATH_RAY_VOLUME_SCATTER | PATH_RAY_SHADOW;
+    // Cycles 5.3 keeps path classification separate from ray visibility.
+    // Include the Raycast node class too, so camera panes can opt out of it.
+    uint32_t visMask = PATH_RAY_VISIBILITY_OBJECT_ALL;
     if (!visCamera) {
-      visMask &= ~PATH_RAY_CAMERA;
+      visMask &= ~PATH_RAY_VISIBILITY_CAMERA;
     }
     if (!visDiffuse) {
-      visMask &= ~PATH_RAY_DIFFUSE;
+      visMask &= ~PATH_RAY_VISIBILITY_DIFFUSE;
     }
     if (!visGlossy) {
-      visMask &= ~PATH_RAY_GLOSSY;
+      visMask &= ~PATH_RAY_VISIBILITY_GLOSSY;
     }
     if (!visTransmission) {
-      visMask &= ~PATH_RAY_TRANSMIT;
+      visMask &= ~PATH_RAY_VISIBILITY_TRANSMIT;
     }
     if (!visShadow) {
-      visMask &= ~PATH_RAY_SHADOW;
+      visMask &= ~PATH_RAY_VISIBILITY_SHADOW;
     }
     if (!visVolumeScatter) {
-      visMask &= ~PATH_RAY_VOLUME_SCATTER;
+      visMask &= ~PATH_RAY_VISIBILITY_VOLUME_SCATTER;
+    }
+    if (!visRaycast) {
+      visMask &= ~PATH_RAY_VISIBILITY_RAYCAST;
     }
 
     for (Object *instance : _instances) {

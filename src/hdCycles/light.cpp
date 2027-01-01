@@ -395,10 +395,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                                _tokens->visibleInPrimaryRay);
     if (!value.IsEmpty()) {
       if (value.Get<bool>()) {
-        _object->set_visibility(_object->get_visibility() | PATH_RAY_CAMERA);
+        _object->set_visibility(_object->get_visibility() | PATH_RAY_VISIBILITY_CAMERA);
       }
       else {
-        _object->set_visibility(_object->get_visibility() & ~PATH_RAY_CAMERA);
+        _object->set_visibility(_object->get_visibility() & ~PATH_RAY_VISIBILITY_CAMERA);
       }
     }
 
@@ -963,7 +963,7 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
 
   _object->set_geometry(_light);
   _object->set_random_id(hash_uint2(hash_string(_light->name.c_str()), 0));
-  _object->set_visibility(PATH_RAY_ALL_VISIBILITY & ~PATH_RAY_CAMERA);
+  _object->set_visibility(PATH_RAY_VISIBILITY_OBJECT_ALL & ~PATH_RAY_VISIBILITY_CAMERA);
 
   Shader *const shader = lock.scene->create_node<Shader>();
   _defaultShader = shader;
