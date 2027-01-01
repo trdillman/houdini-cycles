@@ -230,6 +230,10 @@ def source_contract(element) -> dict:
     if isinstance(element, mx.Node):
         visit(element)
         if element.getType() == "material":
+            if element.getCategory() not in ("surfacematerial", "volumematerial"):
+                definition = element.getNodeDef()
+                outputs = definition.getActiveOutputs() if definition is not None else []
+                select(element, outputs[0].getName() if len(outputs) == 1 else "out", "material")
             for port in element.getInputs():
                 source, output, _ = resolve_source(port)
                 if source is not None:
@@ -626,6 +630,7 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
     material = UsdShade.Material.Define(stage, "/MaterialX/Materials/" + material_name)
     registry, shaders = Sdr.Registry(), {}
     original = document.getNode(material_name)
+    wrapper = original.getCategory() in ("surfacematerial", "volumematerial")
     def native_type(property, port):
         canonical_types = {"float": Sdf.ValueTypeNames.Float, "integer": Sdf.ValueTypeNames.Int,
             "boolean": Sdf.ValueTypeNames.Bool, "string": Sdf.ValueTypeNames.String,
@@ -640,7 +645,7 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
             return property.GetTypeAsSdfType().GetSdfType()
         # MaterialX closure values have native USD token ports even when Sdr's
         # renderer-specific BSDF/EDF/VDF indicator has no registered Sdf type.
-        if property and port.getType() in ("BSDF", "EDF", "VDF", "surfaceshader", "displacementshader", "volumeshader"):
+        if property and port.getType() in ("BSDF", "EDF", "VDF", "surfaceshader", "displacementshader", "volumeshader", "material"):
             return Sdf.ValueTypeNames.Token
         raise RuntimeError("Native Sdr has no typed original port " + port.getNamePath())
     def typed_value(port):
@@ -662,7 +667,7 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
             raise RuntimeError("No native typed multi-surface USD value author for " + kind)
         return constructors[kind](*numbers)
     for node in document.getNodes():
-        if node == original:
+        if node == original and wrapper:
             continue
         definition = node.getNodeDef()
         identifier = definition.getName() if definition is not None else ""
@@ -692,13 +697,20 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
             upstream = shaders[source.getName()].GetOutput(output_name)
             if not upstream:
                 raise RuntimeError("Native USD lost original selected multi-surface output")
-            if node == original:
+            if node == original and wrapper:
                 names = {"surfaceshader": "surface", "displacementshader": "displacement", "volumeshader": "volume"}
                 if port.getName() not in names:
                     raise RuntimeError("Unexpected native material terminal " + port.getName())
                 material.GetPrim().CreateAttribute("outputs:mtlx:" + names[port.getName()], Sdf.ValueTypeNames.Token).SetConnections([upstream.GetAttr().GetPath()])
             elif not shaders[node.getName()].GetInput(port.getName()).ConnectToSource(upstream):
                 raise RuntimeError("Native USD rejected original multi-surface dependency")
+    if not wrapper:
+        definition = original.getNodeDef()
+        outputs = definition.getActiveOutputs() if definition is not None else []
+        if len(outputs) != 1 or outputs[0].getType() != "material":
+            raise RuntimeError("Selected original material requires an unambiguous material output")
+        source = shaders[original.getName()].GetOutput(outputs[0].getName())
+        material.CreateSurfaceOutput("mtlx").ConnectToSource(source)
     stage.GetRootLayer().Save()
 
 
