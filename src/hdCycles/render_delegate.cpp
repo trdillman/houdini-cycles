@@ -1885,18 +1885,18 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
         passes = value.UncheckedGet<TfToken>().GetString();
       }
       std::transform(passes.begin(), passes.end(), passes.begin(), ::toupper);
+      DenoiserPassMask passMask = scene->integrator->get_denoiser_passes() &
+                                 ~(DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL);
       if (passes == "RGB") {
-        scene->integrator->set_use_denoise_pass_albedo(false);
-        scene->integrator->set_use_denoise_pass_normal(false);
+        // Keep any separately requested temporal/depth passes.
       }
       else if (passes == "RGB_ALBEDO") {
-        scene->integrator->set_use_denoise_pass_albedo(true);
-        scene->integrator->set_use_denoise_pass_normal(false);
+        passMask |= DENOISER_PASS_ALBEDO;
       }
       else {
-        scene->integrator->set_use_denoise_pass_albedo(true);
-        scene->integrator->set_use_denoise_pass_normal(true);
+        passMask |= DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL;
       }
+      scene->integrator->set_denoiser_passes(passMask);
       ++_settingsVersion;
     }
     else if (keyString == "cycles:vram_limit_mb") {

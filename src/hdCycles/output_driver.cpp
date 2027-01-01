@@ -9,6 +9,9 @@
 #include "session.h"
 
 #include "integrator/path_trace_tile.h"
+#include "session/session.h"
+#include "scene/scene.h"
+#include "scene/film.h"
 
 #include <cstdio>
 #include <cstdlib>

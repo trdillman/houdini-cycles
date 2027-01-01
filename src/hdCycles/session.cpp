@@ -705,7 +705,7 @@ void HdCyclesSession::UpdateScene()
     else {
       scene->background->set_shader(background_light->get_shader());
       scene->background->set_transparent(
-          (background_object->get_visibility() & PATH_RAY_CAMERA) == 0);
+          (background_object->get_visibility() & PATH_RAY_VISIBILITY_CAMERA) == 0);
     }
 
     scene->background->tag_update(scene);
