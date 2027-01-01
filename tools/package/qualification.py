@@ -19,6 +19,7 @@ from materialx_adapter_qualification import artifact_errors as adapter_artifact_
 from checkpoint_qualification import artifact_errors as checkpoint_artifact_errors
 from mx_pattern_qualification import receipt_errors as pattern_receipt_errors, artifact_errors as pattern_artifact_errors
 from subdivision_hituv_qualification import receipt_errors as subd_receipt_errors, artifact_errors as subd_artifact_errors
+from checkpoint_hybrid_qualification import receipt_errors as hybrid_receipt_errors, artifact_errors as hybrid_artifact_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -221,6 +222,8 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
         valid = not pattern_receipt_errors(data, primary)
     elif name == "subdivision_hituv":
         valid = not subd_receipt_errors(data, primary)
+    elif name == "checkpoint_hybrid":
+        valid = not hybrid_receipt_errors(data, backend)
     elif name == "native_material_errors":
         valid = material_errors_valid(data, primary)
     elif name == "graph_error_recovery":
@@ -739,6 +742,7 @@ def required_gates(platform: str, backend: str) -> set[str]:
     if backend not in MATRIX[(normalize_platform(platform), "21.0")]:
         raise ValueError("backend is outside the declared native asset contract")
     return (set(FEATURE_GATES) | {"gallery_" + backend} | ({"gpu_osl", "temporal_denoise"} if backend == "OPTIX" else set())
+            | ({"checkpoint_hybrid"} if backend in {"CUDA", "OPTIX"} else set())
             | ({name + "_" + backend for name in GPU_SPLAT_GATES} if backend in {"CUDA", "OPTIX"} else set()))
 
 
@@ -955,6 +959,8 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
             errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters", source_materialx_library_lock(head))
         if check["name"] == "checkpoint":
             errors += checkpoint_artifact_errors(raw_payload, root / "evidence/checkpoint")
+        if check["name"] == "checkpoint_hybrid":
+            errors += hybrid_artifact_errors(raw_payload, root / "evidence/checkpoint_hybrid")
         if check["name"] == "mx_patterns":
             errors += pattern_artifact_errors(raw_payload, root / "evidence/mx_patterns")
             with zipfile.ZipFile(root / "release.zip") as archive:

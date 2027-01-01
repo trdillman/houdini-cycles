@@ -22,6 +22,7 @@ import native_catalog_qualification as catalog_q
 import test_materialx_adapter_qualification as adapter_fixtures
 import test_checkpoint_qualification as checkpoint_fixtures
 import test_native_pattern_evidence as native_pattern_fixtures
+import test_checkpoint_hybrid_qualification as hybrid_fixtures
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -58,6 +59,12 @@ def native_image_gate_payloads():
         base = Path(temporary)
         return {"mx_patterns": native_pattern_fixtures.pattern_packet(base / "patterns"),
                 "subdivision_hituv": native_pattern_fixtures.subd_packet(base / "subd")}
+
+
+@lru_cache(maxsize=2)
+def native_hybrid_payload(backend):
+    with tempfile.TemporaryDirectory(prefix="platform-hybrid-controls-") as temporary:
+        return hybrid_fixtures.packet(Path(temporary), backend)
 
 
 @pytest.mark.parametrize("platform,backend", [("windows", "CUDA"), ("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])
@@ -120,6 +127,8 @@ def payloads(platform, backend, plugins):
     for name, payload in native_image_gate_payloads().items():
         values[name] = deepcopy(payload)
         values[name]["renderer_sha256"] = primary
+    if backend in {"CUDA", "OPTIX"}:
+        values["checkpoint_hybrid"] = deepcopy(native_hybrid_payload(backend))
     helpers = {"graph_error_recovery_runner": "a" * 64, "texture_runtime_fixtures": "5" * 64, "export_cycles_node_catalog": "e" * 64}
     values["native_ctest"].update(auxiliary_executables_sha256=helpers)
     values["native_ctest"]["executables_sha256"].update(helpers)
@@ -615,6 +624,12 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name == "checkpoint_hybrid":
+            data = hybrid_fixtures.packet(directory / "evidence" / name, backend)
+            data.update(build=json.loads(contents["cycles/package_manifest.json"])["build"], package_manifest_sha256=package_sha)
+            for path in (directory / "evidence" / name).rglob("*"):
+                if path.is_file():
+                    retain(path.relative_to(directory / "evidence").as_posix(), path.read_bytes())
         if name in {"mx_patterns", "subdivision_hituv"}:
             (directory / "evidence" / name).mkdir(parents=True)
             data = (native_pattern_fixtures.pattern_packet if name == "mx_patterns" else native_pattern_fixtures.subd_packet)(directory / "evidence" / name)

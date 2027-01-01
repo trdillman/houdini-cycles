@@ -28,6 +28,7 @@ from qualification import materialx_adapter_budget, materialx_adapter_lock_error
 from checkpoint_qualification import artifact_errors as checkpoint_artifact_errors
 from mx_pattern_qualification import artifact_errors as pattern_artifact_errors
 from subdivision_hituv_qualification import artifact_errors as subd_artifact_errors
+from checkpoint_hybrid_qualification import artifact_errors as hybrid_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
 from native_runtime_environment import configure_native_runtime
 
@@ -76,7 +77,7 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
     if args.backend in {"CUDA", "OPTIX"}:
         add("checkpoint_hybrid", python, scripts / "checkpoint_hybrid_runtime.py", base +
             ["--out-dir", str(out / "checkpoint_hybrid"), "--hython", hython, "--husk", husk,
-             "--oiiotool", oiio, "--backend", args.backend], "checkpoint_hybrid/checkpoint_hybrid_receipt.json")
+             "--oiiotool", oiio, "--backend", args.backend], "checkpoint_hybrid/checkpoint_hybrid_receipt.json", 5 * (300 + 10) + 2 * (60 + 10) + 600)
     add("deep", python, scripts / "gate_deep.py", base + ["--out-dir", str(out / "deep"), "--husk", husk,
         "--verifier", str(verifier), "--renderer-library", str(renderer), "--hython", hython], "deep/gate_deep.json")
     add("native_shaders", python, scripts / "gate_native_shader_parity.py", base + ["--out-dir", str(out / "native_shaders"),
@@ -299,6 +300,8 @@ def run(args) -> dict:
                     errors += adapter_artifact_errors(payload, out / entry["name"], source_materialx_library_lock(head))
                 if entry["name"] == "checkpoint":
                     errors += checkpoint_artifact_errors(payload, out / "checkpoint")
+                if entry["name"] == "checkpoint_hybrid":
+                    errors += hybrid_artifact_errors(payload, out / "checkpoint_hybrid")
                 if entry["name"] == "mx_patterns":
                     errors += pattern_artifact_errors(payload, out / "mx_patterns")
                     if digest(out / "mx_patterns/catalog.json") != digest(args.package_dir / "cycles/runtime_stage/config/cycles_node_catalog.json"):

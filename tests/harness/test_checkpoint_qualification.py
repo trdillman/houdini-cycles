@@ -14,21 +14,23 @@ import checkpoint_qualification as checkpoint
 from test_materialx_adapter_qualification import synthetic_exr
 
 
+def synthetic_film(samples, value):
+    count = 128 * 96 * 4
+    return struct.pack("<8sIIIIQQfIIIQI", b"HCYCCP02", 2, 128, 96, 4, samples, 0, 0., int(samples >= 512), 1, 1, count, 0) + b"il" + struct.pack("<" + "f" * count, *([value] * count)) + b"checksum"
+
+
 def populate(data, directory):
     directory.mkdir(parents=True, exist_ok=True)
     def write(name, value):
         path = directory / name
         path.write_bytes(value)
         return hashlib.sha256(value).hexdigest()
-    def film(samples, value):
-        count = 128 * 96 * 4
-        return struct.pack("<8sIIIIQQfIIIQI", b"HCYCCP02", 2, 128, 96, 4, samples, 0, 0., int(samples == 512), 1, 1, count, 0) + b"il" + struct.pack("<" + "f" * count, *([value] * count)) + b"checksum"
     parse = checkpoint.film_reader()
     for kind in ("uniform", "adaptive"):
         partial_name, final_name, reference_name = kind + "_partial.film", kind + ".film", kind + "_reference.film"
-        partial_hash = write(partial_name, film(32, .03125))
-        final_hash = write(final_name, film(512, .125))
-        write(reference_name, film(512, .125))
+        partial_hash = write(partial_name, synthetic_film(32, .03125))
+        final_hash = write(final_name, synthetic_film(512, .125))
+        write(reference_name, synthetic_film(512, .125))
         for record in [run for run in data["runs"] if run["name"].startswith(kind + "_")]:
             name = record["name"]
             operation = name.removeprefix(kind + "_")
