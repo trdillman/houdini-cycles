@@ -769,6 +769,12 @@ def zip_digest(archive: zipfile.ZipFile, name: str) -> str:
     return value.hexdigest()
 
 
+def final_package_identity_valid(gate4, build, manifest_sha, plugins):
+    return (gate4.get("final_package_identity_error", "missing") is None and
+            gate4.get("final_package_identity") == {"build": build,
+                "package_manifest_sha256": manifest_sha, "plugins_sha256": plugins})
+
+
 def required_gates(platform: str, backend: str) -> set[str]:
     if backend not in MATRIX[(normalize_platform(platform), "21.0")]:
         raise ValueError("backend is outside the declared native asset contract")
@@ -937,6 +943,8 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
         errors = parity_errors(parity, head, package_sha, plugins)
         if errors:
             raise ValueError("; ".join(errors))
+        if not final_package_identity_valid(gate4, package["build"], package_sha, plugins):
+            raise ValueError("Gate 4 final staged payload/build identity differs from the release ZIP")
         if (normalize_platform(gate4["platform"]) != native_platform or
                 gate4["houdini_version"] != package["build"]["houdini_version"]):
             raise ValueError("Gate 4 native runtime OS/SDK differs from release asset")

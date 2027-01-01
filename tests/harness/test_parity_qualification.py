@@ -856,6 +856,9 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
              "houdini_version": version + ".440", "active_backend": backend, "plugins_sha256": plugins,
              "gates": [{"gate": name, "status": "pass", "returncode": 0, "skipped_count": 0}
                        for name in ("gate_abi_audit", "gate_1", "gate_2", "gate_3", "gate_parity", "gate_clean_install_zip")]}
+    gate4.update(final_package_identity_error=None, final_package_identity={
+        "build": json.loads(contents["cycles/package_manifest.json"])["build"],
+        "package_manifest_sha256": package_sha, "plugins_sha256": plugins})
     (directory / "gate_4.json").write_text(json.dumps(gate4))
     files = {path.relative_to(directory).as_posix(): q.digest(path) for path in directory.rglob("*") if path.is_file()}
     packet = directory / "native_packet.json"
@@ -970,3 +973,18 @@ def test_windows_release_profile_records_deferral_without_passing_other_platform
 def test_packet_paths_cannot_escape_evidence_root(tmp_path):
     with pytest.raises(ValueError, match="escapes"):
         q.relative_file(tmp_path, "../foreign")
+
+
+def test_gate4_final_full_package_identity_is_required_and_exact():
+    build, plugins = {"source": {"git_head": HEAD}}, {"module": "a" * 64}
+    data = {"final_package_identity_error": None, "final_package_identity": {
+        "build": build, "package_manifest_sha256": "b" * 64, "plugins_sha256": plugins}}
+    assert q.final_package_identity_valid(data, build, "b" * 64, plugins)
+    for mutate in (lambda item: item.pop("final_package_identity_error"),
+                   lambda item: item.update(final_package_identity_error="staged payload changed"),
+                   lambda item: item["final_package_identity"].update(build={}),
+                   lambda item: item["final_package_identity"].update(package_manifest_sha256="c" * 64),
+                   lambda item: item["final_package_identity"].update(plugins_sha256={})):
+        changed = deepcopy(data)
+        mutate(changed)
+        assert not q.final_package_identity_valid(changed, build, "b" * 64, plugins)
