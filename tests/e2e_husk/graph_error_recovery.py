@@ -167,6 +167,8 @@ def main() -> int:
         env["CYCLES_KERNEL_PATH"] = str(runtime / "source")
         env["CYCLES_OSL_PATH"] = str(runtime / "osl")
         hfsbin = Path(houdini_executable("hython")).parent
+        env["HFS"] = str(hfsbin.parent)
+        env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(hfsbin.parent / "houdini/materialx")
         env["PATH"] = os.pathsep.join((str(runtime / "bin"), str(hfsbin), env.get("PATH", "")))
         scene = out / "recovery.usda"
         author = run_logged_command([houdini_executable("hython"), str(Path(__file__).resolve()),
