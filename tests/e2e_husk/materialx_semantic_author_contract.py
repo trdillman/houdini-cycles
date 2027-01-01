@@ -78,15 +78,34 @@ def main() -> int:
                 "diagnostic": str(error)})
         else:
             raise RuntimeError("Actual USD semantic ablation was incorrectly accepted")
-    # The original pinned XML has no authored legacy channels attributes. Any
-    # upgraded channel computations are covered by original native graph edges.
+    # The one legacy channel attribute lives inside a custom implementation.
+    # Prove the native upgrader retained its scalar-to-color computation and
+    # bind that whole upgraded implementation to the independent scope lock.
     channels = []
     documents = sorted((root / "resources/Materials/TestSuite").rglob("*.mtlx"))
     for source in documents:
         for match in re.finditer(r'\bchannels\s*=\s*[\'"]([^\'"]*)[\'"]', source.read_text(encoding="utf-8")):
             channels.append({"document": source.relative_to(root).as_posix(), "channels": match[1]})
-    if channels:
-        raise RuntimeError("Authored channel semantics require an explicit native preservation contract")
+    legacy = "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_37.mtlx"
+    if channels != [{"document": legacy, "channels": "rrr"}]:
+        raise RuntimeError("Unexpected legacy channel inventory requires a reviewed preservation contract")
+    original = mx.createDocument(); mx.readFromXmlFile(original, str(root / legacy), search)
+    original.setDataLibrary(library)
+    graph = original.getNodeGraph("NG_example_surface")
+    converted = graph.getNode("swizzle")
+    consumer = graph.getNode("dielectric_bsdf__layer_top").getInput("color0")
+    if (converted is None or converted.getNodeDef().getName() != "ND_convert_float_color3" or
+            converted.getInput("in").getConnectedNode().getName() != "F0" or
+            converted.getInput("in").getType() != "float" or consumer.getConnectedNode() != converted):
+        raise RuntimeError("Native legacy rrr upgrade lost its actual scalar-to-color computation")
+    scope = author.prepare_document_scope(original, root / legacy, out / "legacy_channels", root)
+    scope_lock = json.loads((Path(__file__).resolve().parents[1] / "fixtures/materialx/custom_scopes_1_39_3.json").read_text())
+    locked = next(value["declarations"] for value in scope_lock["documents"] if value["id"] == legacy)
+    fields = ("category", "name", "node_def", "target", "source_asset", "semantic_sha256")
+    if [{key: value[key] for key in fields} for value in scope["declarations"]] != locked:
+        raise RuntimeError("Native upgraded channel implementation differs from original locked source")
+    channels[0].update(native_identifier=converted.getNodeDef().getName(), native_input="F0",
+                       native_consumer=consumer.getNamePath(), scope_locked=True)
     receipt = {"status": "pass", "scope": "native_semantic_authoring_contract", "rendered": False,
         "materialx_version": mx.getVersionString(), "source_sha256": author.digest(Path(__file__)),
         "author_source_sha256": author.digest(Path(author.__file__)), "checks": results,
