@@ -1,8 +1,8 @@
 {
-  "goal": "Finish every remaining V0.3.0_ROADMAP item, establish full hcycles parity and beyond, qualify every supported platform and Houdini version on authorized native workers, and ship the final v1.0.0 release with real SHA-specific receipts. No hosted GitHub CI and no skipped mandatory requirements.",
-  "revision": 5,
+  "goal": "Finish all remaining renderer roadmap implementation, then qualify and ship the Windows/Houdini21 release. H22, Linux HIP and macOS Metal native qualification are deferred for now by the owner; preserve their implementation work and report them as unqualified without publishing unverified assets. No hosted GitHub CI or skipped mandatory Windows requirements.",
+  "revision": 6,
   "owner": "MA",
-  "progress": "Advanced27 native CUDA sm89 and OptiX/OSL kernels compiled; dual Houdini frontends compiling. Current host contracts passed15/15. Immutable31-layer engine snapshot final-engine-add50f6 verified, not yet compiled. Native Karma polygon references passed18 checks including concave/nonplanar witnesses; production mapping correction in progress. Classic/Solaris menus now expose actual backend catalogs and preserve selections; fresh isolated package acceptance remains required. Persistent multi-prim shader failure ownership corrected and native tested.",
+  "progress": "Native static Embree4.3.2 rebuilt with Houdini TBB and verified after actual OpenPGL linker collision. Native CUDA BVH2 peeling cubin compilation passed; real Hair TT/TRT and independent Principled transmission roughness contracts passed and source integrated. Shape-aware native SDK polygon mapping and persistent scene error recovery integrated. Windows candidate rebuild, catalog regeneration and packaged causal qualification remain in progress.",
   "next": "Finish remaining native shader/geometry-light/BVH2 traversal extensions; integrate reviewed exact patches, rebuild immutable complete engine and both frontends, export actual native catalog/regenerate HDAs, stage clean SHA-specific candidate. Run all mandatory causal/native GUI/4K production gates, obtain H22/Linux HIP/macOS authorized native workers, then qualify and publish final release with zero skipped requirements.",
   "evidence": [
     {
@@ -19,6 +19,13 @@
     }
   ],
   "holds": [],
-  "decisions": [],
+  "decisions": [
+    {
+      "decision": "Current release profile Windows/Houdini21; defer H22/Linux HIP/macOS Metal native qualification for now",
+      "owner_quote": "pass for now",
+      "context": "Reply to request for authorized H22 SDK / Linux HIP / macOS Metal worker locations",
+      "effect": "Other platforms remain unqualified and are not release assets; all applicable mandatory Windows CPU/CUDA/OptiX gates remain required."
+    }
+  ],
   "findings": []
 }
