@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "houdini/python3.11libs"))
 from cycles_houdini import direct_ipr
+from cycles_houdini import direct_hdas
 from cycles_houdini.direct_product_graph import DIRECT_DEVICE_BACKENDS, DirectDeviceSelection
 
 
@@ -57,6 +58,25 @@ def test_older_native_dso_cannot_alias_unsupported_backend_to_optix():
     with pytest.raises(direct_ipr.DirectIprError, match="does not expose METAL"):
         direct_ipr.list_available_devices(direct_ipr.DirectIprBinding("/out/test", node), "METAL")
     assert node.writes == []
+
+
+def test_setup_rejects_old_dso_before_mirroring_any_target_parameters(monkeypatch):
+    from types import SimpleNamespace
+    rop = CatalogNode(("cuda", "optix"), {})
+    rop.type = lambda: SimpleNamespace(name=lambda: "cycles::rop::2.0")
+    setup = SimpleNamespace(values={"requested_device_type": "METAL", "direct_rop_path": "/out/test"})
+    monkeypatch.setattr(direct_hdas, "_eval_string", lambda node, name: node.values[name])
+    lookups = []
+
+    def lookup(path):
+        lookups.append(path)
+        assert path == "/out/test", "Target must not be touched before backend validation"
+        return rop
+
+    with pytest.raises(direct_ipr.DirectIprError, match="does not expose METAL"):
+        direct_hdas._ensure_setup_device(setup, hou_module=SimpleNamespace(node=lookup))
+    assert lookups == ["/out/test"]
+    assert rop.writes == []
 
 
 def test_empty_backend_catalog_does_not_fall_back_to_another_device():

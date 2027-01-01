@@ -1272,7 +1272,7 @@ def apply_setup_to_rop(
     hou = hou_module
     if hou is None:
         import hou as hou  # type: ignore[no-redef]
-    from . import direct_light
+    from . import direct_light, direct_ipr
 
     _ensure_setup_device(node, hou_module=hou)
     _refresh_source_sops(node, hou_module=hou)
@@ -1284,6 +1284,7 @@ def apply_setup_to_rop(
         raise RuntimeError(
             f"Direct Render Setup links an invalid Cycles ROP: {links.direct_rop_path}"
         )
+    backend_index = direct_ipr.device_backend_index(rop, links.device.backend)
 
     linked_target = hou.node(links.material_target_path)
     target_settings: DirectTargetSettings | None = None
@@ -1351,7 +1352,7 @@ def apply_setup_to_rop(
         ("light", resolved_lights[0]),
         ("environment", environment_path),
         ("material", material_path),
-        ("device_type", 0 if links.device.backend == "CUDA" else 1),
+        ("device_type", backend_index),
         ("device_id", links.device.device_id),
         ("ipr_region_enable", links.ipr_region_enabled),
         ("ipr_region_x", links.ipr_region_x),
@@ -1727,6 +1728,14 @@ def apply_setup_ipr_update(
 
 def _ensure_setup_device(node: Any, *, hou_module: Any) -> None:
     """Resolve first-use GPU selection without replacing an explicit artist choice."""
+    from . import direct_ipr
+    backend = _eval_string(node, "requested_device_type").upper()
+    rop_path = _eval_string(node, "direct_rop_path")
+    rop = hou_module.node(rop_path) if rop_path else None
+    if rop is not None and _node_type_name(rop) == direct_product_graph.OUTPUT_TYPE and backend:
+        # Validate before mirroring any selection into the Target. An older
+        # native DSO must never reinterpret a new backend as its OptiX entry.
+        direct_ipr.device_backend_index(rop, backend)
     if not _eval_string(node, "requested_device_id"):
         select_best_gpu(
             node, backend=_eval_string(node, "requested_device_type"), hou_module=hou_module
@@ -1739,7 +1748,6 @@ def _ensure_setup_device(node: Any, *, hou_module: Any) -> None:
         return
     backend = _eval_string(node, "requested_device_type").upper()
     if backend in direct_product_graph.DIRECT_DEVICE_BACKENDS and _eval_string(target, "cycles_device").upper() != backend:
-        from . import direct_ipr
         _set_parm(target, "cycles_device", direct_ipr.device_backend_index(target, backend, "cycles_device"))
     device_id = _eval_string(node, "requested_device_id")
     if _eval_string(target, "cycles_device_id") != device_id:
