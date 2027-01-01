@@ -24,13 +24,14 @@ from materialx_corpus_qualification import contract_errors as corpus_contract_er
 from classic_artist_socket_qualification import receipt_errors as classic_receipt_errors, artifact_errors as classic_artifact_errors
 from phase2_artist_qualification import receipt_errors as phase2_receipt_errors
 from artist_runtime_qualification import classic_package_errors, phase2_zip_errors
+from materialx_literal_qualification import receipt_errors as literal_receipt_errors, artifact_errors as literal_artifact_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
 SCHEMA = "cycles_houdini.parity_qualification.v1"
 MATRIX = {(platform, version): backends for version in ("21.0", "22.0") for platform, backends in (
     ("windows", ("CUDA", "OPTIX")), ("linux", ("CUDA", "OPTIX", "HIP")), ("macos", ("METAL",)))}
-FEATURE_GATES = ("native_ctest", "native_catalog", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "houdini_connected_controls", "mx_patterns", "subdivision_hituv", "mtlx", "mtlx_full_graph", "mtlx_corpus", "mtlx_adapters",
+FEATURE_GATES = ("native_ctest", "native_catalog", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "houdini_connected_controls", "materialx_literal_colors", "mx_patterns", "subdivision_hituv", "mtlx", "mtlx_full_graph", "mtlx_corpus", "mtlx_adapters",
                  "light_filters", "lighting_semantics", "instanced_lights", "geometry_lights", "material_override",
                  "native_material_errors", "graph_error_recovery",
                  "geometry_emitter_weights_CPU", "geometry_emitter_weights_GPU", "dome_weights_CPU", "dome_weights_GPU",
@@ -229,6 +230,8 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
         valid = bool(classic) and not classic_receipt_errors(data, classic)
     elif name == "phase2_artist":
         valid = not phase2_receipt_errors(data, primary, backend)
+    elif name == "materialx_literal_colors":
+        valid = not literal_receipt_errors(data)
     elif name == "mtlx_adapters":
         valid = not adapter_receipt_errors(data, backend) and primary in {value.lower() for value in data.get("renderer_sha256", {}).values()}
     elif name == "mx_patterns":
@@ -981,9 +984,10 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
                 raise ValueError("native CTest registry differs from executed denominator")
             if junit_results(relative_file(root, "evidence/native_ctest.xml"), set(raw_payload["registered_tests"])) != raw_payload["tests"]:
                 raise ValueError("raw native CTest JUnit results differ from qualification")
-        if check["name"] in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls"}:
+        if check["name"] in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls", "materialx_literal_colors"}:
             directory = check["name"]
-            filename = "native_shader_parity.json" if directory == "native_shaders" else "gate_houdini_shader_controls.json"
+            filename = ("native_shader_parity.json" if directory == "native_shaders" else
+                        "gate_materialx_literal_colors.json" if directory == "materialx_literal_colors" else "gate_houdini_shader_controls.json")
             raw_receipt = relative_file(root, "evidence/" + directory + "/" + filename)
             fixture_manifest = relative_file(root, "evidence/" + directory + "/fixtures/manifest.json")
             original = {key: value for key, value in raw_payload.items() if key not in {"fixture_manifest", "raw_receipt_sha256"}}
@@ -1003,6 +1007,8 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
             if raw_payload.get("source_version") != head:
                 errors.append("Phase2 GUI producer source differs from candidate")
             errors += phase2_zip_errors(raw_payload, root / "evidence/phase2_artist", root / "release.zip", package["files"])
+        if check["name"] == "materialx_literal_colors":
+            errors += literal_artifact_errors(raw_payload, root / "evidence/materialx_literal_colors")
         if check["name"] == "mtlx_adapters":
             errors += materialx_adapter_lock_errors(raw_payload, head)
             errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters", source_materialx_library_lock(head))

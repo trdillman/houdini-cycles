@@ -33,6 +33,7 @@ from checkpoint_hybrid_qualification import artifact_errors as hybrid_artifact_e
 from classic_artist_socket_qualification import artifact_errors as classic_artifact_errors
 from phase2_artist_qualification import artifact_errors as phase2_artifact_errors
 from artist_runtime_qualification import classic_package_errors
+from materialx_literal_qualification import artifact_errors as literal_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
 from native_runtime_environment import configure_native_runtime
 
@@ -105,6 +106,9 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
         ["--out-dir", str(out / "houdini_connected_controls"), "--husk", husk, "--hython", hython,
          "--oiiotool", oiio, "--backend", "SVM", "--backend", "OSL", "--connected-inputs"],
         "houdini_connected_controls/gate_houdini_shader_controls.json", 16 * (180 + 10) + 600)
+    add("materialx_literal_colors", python, scripts / "gate_materialx_literal_colors.py", base +
+        ["--out-dir", str(out / "materialx_literal_colors"), "--husk", husk, "--hython", hython, "--oiiotool", oiio],
+        "materialx_literal_colors/gate_materialx_literal_colors.json", 16 * (180 + 30 + 10) + 180)
     if args.backend == "OPTIX":
         add("gpu_osl", python, scripts / "gate_gpu_osl.py", base + ["--out-dir", str(out / "gpu_osl"),
             "--husk", husk, "--oiiotool", oiio], "gpu_osl/gate_gpu_osl.json")
@@ -296,7 +300,7 @@ def run(args) -> dict:
                         receipt.write_text(json.dumps({"summary": json.loads((directory / "summary.json").read_bytes()),
                             "verified_assets": json.loads((out / "gallery_assets.json").read_bytes()),
                             "trials": [json.loads(path.read_bytes()) for path in sorted(directory.glob("*/trial-*/receipt.json"))]}, indent=2) + "\n")
-                if entry["name"] in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls"}:
+                if entry["name"] in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls", "materialx_literal_colors"}:
                     raw = json.loads(receipt.read_bytes())
                     directory = out / entry["name"]
                     raw["fixture_manifest"] = json.loads((directory / "fixtures/manifest.json").read_bytes())
@@ -328,6 +332,8 @@ def run(args) -> dict:
                     if payload.get("source_version") != head:
                         errors.append("Phase2 GUI producer source differs from candidate")
                     errors += phase2_artifact_errors(payload, out / entry["name"], args.package_dir)
+                if entry["name"] == "materialx_literal_colors":
+                    errors += literal_artifact_errors(payload, out / entry["name"])
                 if entry["name"] == "mtlx_adapters":
                     errors += materialx_adapter_lock_errors(payload, head)
                     errors += adapter_artifact_errors(payload, out / entry["name"], source_materialx_library_lock(head))

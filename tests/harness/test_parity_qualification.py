@@ -29,6 +29,7 @@ import test_checkpoint_hybrid_qualification as hybrid_fixtures
 import test_materialx_corpus_qualification as corpus_fixtures
 import test_phase2_artist_qualification as artist_fixtures
 import test_classic_artist_socket_qualification as classic_fixtures
+import test_materialx_literal_qualification as literal_fixtures
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -230,6 +231,7 @@ def payloads(platform, backend, plugins):
     connected["comparisons"] = [{**item, "backend": shading, "rms": .01}
         for shading in ("SVM", "OSL") for item in connected["fixture_manifest"]["comparisons"]]
     values["houdini_connected_controls"] = connected
+    values["materialx_literal_colors"] = literal_fixtures.metadata()[0]
     for check in values["deep"]["checks"]:
         if check["name"].startswith("camera_frame_"):
             check["expected_camera_z"] = 7 if check["name"].endswith("1") else 8
@@ -729,6 +731,11 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name == "materialx_literal_colors":
+            data = literal_fixtures.packet(directory / "evidence" / name)
+            for path in (directory / "evidence" / name).rglob("*"):
+                if path.is_file():
+                    retain(path.relative_to(directory / "evidence").as_posix(), path.read_bytes())
         if name == "mtlx_corpus":
             actual, _ = corpus_fixtures.fixture(directory / "evidence" / name, backend)
             native = {**actual["inventory"]["renderables"][0], **data["inventory"]["renderables"][0]}
@@ -823,9 +830,10 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
         if name == "native_ctest":
             data["registry_sha256"] = retain("native_ctest_registry.json", {"schema": 1, "tests": data["registered_tests"], "targets": data["registered_tests"]})
             retain("native_ctest.xml", ('<testsuite>' + ''.join('<testcase name="' + test + '"/>' for test in data["registered_tests"]) + '</testsuite>').encode())
-        if name in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls"}:
+        if name in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls", "materialx_literal_colors"}:
             retain(name + "/fixtures/manifest.json", data["fixture_manifest"])
-            filename = "native_shader_parity.json" if name == "native_shaders" else "gate_houdini_shader_controls.json"
+            filename = ("native_shader_parity.json" if name == "native_shaders" else
+                        "gate_materialx_literal_colors.json" if name == "materialx_literal_colors" else "gate_houdini_shader_controls.json")
             data["raw_receipt_sha256"] = retain(name + "/" + filename, {key: value for key, value in data.items() if key != "fixture_manifest"})
         relative = name + ".json"
         path = directory / "evidence" / relative
