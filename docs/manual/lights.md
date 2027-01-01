@@ -35,10 +35,35 @@ different values; use the simple set controls unless you need multiple set
 memberships. Test shadow linking independently with a visible receiver and
 occluder before applying it to a large hierarchy.
 
-The **Cycles Light Mixer** Python Panel discovers lights on the active stage
-and provides intensity, exposure, color, group, mute and solo controls. Confirm
-the panel is observing the intended stage. Solo/mute is useful for diagnosing
-which light contributes to a [light-group AOV](aovs.md).
+Open **Cycles Light Mixer** from the Cycles shelf/menu or select its Python
+Panel interface. **Refresh Stage** reads the displayed Solaris LOP. Each row
+offers **Intensity**, **Exposure**, **Tint RGB**, **M** (mute) and **S** (solo).
+Tint is linear RGB and accepts values above one. Exposure is measured in stops;
+it stays separate from intensity, so applying twice does not double it.
+
+With **Live** enabled, changing a row immediately cooks the mixer edit LOP.
+Disable **Live** to prepare several changes, then press **Apply to Stage**.
+Select a group above the table, enter **Group Exposure** and **Group Tint**,
+then press **Apply Group** to set those values on every member. **Mute Group**
+and **Solo Group** toggle the selected members together. Solo suppresses lights
+outside the solo selection; muting a soloed light still suppresses it. Use this
+to inspect a [light-group AOV](aovs.md).
+
+The first apply creates a downstream **cycles_light_mixer_edits** Python LOP
+and displays it. Further applies reuse that LOP, including when the displayed
+LOP is farther downstream. The original light LOPs remain editable upstream.
+The edit LOP owns the authored intensity, exposure, color and light-group
+opinions; bypass or delete it to return to upstream lighting. Its saved base
+intensity lets Refresh retain a muted light's value instead of replacing it
+with zero. The edit layer and controls persist in the HIP file. Confirm the
+panel's **Applied …** status names the intended edit LOP and the Scene Viewer
+is rendering that branch. A pinned viewer on another branch will not show it.
+
+For a quick check, start Cycles IPR on a scene with separate key/fill groups.
+Raise the key exposure by one stop, tint it blue, mute it, then undo the mute
+and solo the fill. Check the actual viewport after each edit and reopen the
+saved HIP. Packaged viewport qualification of this workflow is pending the
+candidate's live artist gate; author/cook tests alone do not establish it.
 
 ## Geometry emitters and dome lobe weights
 

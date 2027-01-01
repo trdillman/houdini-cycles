@@ -27,10 +27,32 @@ Object selections use <code>cycles:object:receiver_light_set</code> and
 different values; use the simple set controls unless you need multiple set
 memberships. Test shadow linking independently with a visible receiver and
 occluder before applying it to a large hierarchy.</p>
-<p>The <strong>Cycles Light Mixer</strong> Python Panel discovers lights on the active stage
-and provides intensity, exposure, color, group, mute and solo controls. Confirm
-the panel is observing the intended stage. Solo/mute is useful for diagnosing
-which light contributes to a <a href="aovs.html">light-group AOV</a>.</p>
+<p>Open <strong>Cycles Light Mixer</strong> from the Cycles shelf/menu or select its Python
+Panel interface. <strong>Refresh Stage</strong> reads the displayed Solaris LOP. Each row
+offers <strong>Intensity</strong>, <strong>Exposure</strong>, <strong>Tint RGB</strong>, <strong>M</strong> (mute) and <strong>S</strong> (solo).
+Tint is linear RGB and accepts values above one. Exposure is measured in stops;
+it stays separate from intensity, so applying twice does not double it.</p>
+<p>With <strong>Live</strong> enabled, changing a row immediately cooks the mixer edit LOP.
+Disable <strong>Live</strong> to prepare several changes, then press <strong>Apply to Stage</strong>.
+Select a group above the table, enter <strong>Group Exposure</strong> and <strong>Group Tint</strong>,
+then press <strong>Apply Group</strong> to set those values on every member. <strong>Mute Group</strong>
+and <strong>Solo Group</strong> toggle the selected members together. Solo suppresses lights
+outside the solo selection; muting a soloed light still suppresses it. Use this
+to inspect a <a href="aovs.html">light-group AOV</a>.</p>
+<p>The first apply creates a downstream <strong>cycles_light_mixer_edits</strong> Python LOP
+and displays it. Further applies reuse that LOP, including when the displayed
+LOP is farther downstream. The original light LOPs remain editable upstream.
+The edit LOP owns the authored intensity, exposure, color and light-group
+opinions; bypass or delete it to return to upstream lighting. Its saved base
+intensity lets Refresh retain a muted light's value instead of replacing it
+with zero. The edit layer and controls persist in the HIP file. Confirm the
+panel's <strong>Applied …</strong> status names the intended edit LOP and the Scene Viewer
+is rendering that branch. A pinned viewer on another branch will not show it.</p>
+<p>For a quick check, start Cycles IPR on a scene with separate key/fill groups.
+Raise the key exposure by one stop, tint it blue, mute it, then undo the mute
+and solo the fill. Check the actual viewport after each edit and reopen the
+saved HIP. Packaged viewport qualification of this workflow is pending the
+candidate's live artist gate; author/cook tests alone do not establish it.</p>
 <h2 id="geometry-emitters-and-dome-lobe-weights">Geometry emitters and dome lobe weights</h2>
 <p>On standard Solaris lights, <strong>Diffuse</strong> and <strong>Specular</strong> author the USD LightAPI
 <code>inputs:diffuse</code> and <code>inputs:specular</code> float inputs. The same controls apply to
