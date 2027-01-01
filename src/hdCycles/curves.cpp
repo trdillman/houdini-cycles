@@ -32,15 +32,15 @@ bool CurveTopologyDiagnosticsEnabled()
   return value && value[0] != '\0' && value[0] != '0';
 }
 
-bool PointsDiffer(const VtVec3fArray &samplePoints, const array<float3> &centerPoints)
+bool PointsDiffer(const VtVec3fArray &samplePoints, const packed_float3 *centerPoints, size_t numPoints)
 {
-  if (samplePoints.size() != centerPoints.size()) {
+  if (samplePoints.size() != numPoints) {
     return true;
   }
 
-  for (size_t i = 0; i < centerPoints.size(); ++i) {
+  for (size_t i = 0; i < numPoints; ++i) {
     const GfVec3f &samplePoint = samplePoints[i];
-    const float3 &centerPoint = centerPoints[i];
+    const packed_float3 &centerPoint = centerPoints[i];
     if (samplePoint[0] != centerPoint.x || samplePoint[1] != centerPoint.y ||
         samplePoint[2] != centerPoint.z)
     {
@@ -53,7 +53,11 @@ bool PointsDiffer(const VtVec3fArray &samplePoints, const array<float3> &centerP
 
 void ResetCurveMotion(Hair *hair)
 {
-  hair->attributes.remove(ATTR_STD_MOTION_VERTEX_POSITION);
+  for (const auto standard : {ATTR_STD_POSITION, ATTR_STD_RADIUS, ATTR_STD_VERTEX_NORMAL}) {
+    if (Attribute *attribute = hair->attributes.find(standard)) {
+      attribute->remove_motion();
+    }
+  }
   hair->set_motion_steps(1);
   hair->set_use_motion_blur(false);
 }
@@ -61,9 +65,9 @@ void ResetCurveMotion(Hair *hair)
 void PopulateCurveMotion(Hair *hair,
                          HdSceneDelegate *sceneDelegate,
                          const SdfPath &id,
-                         const array<float3> &centerPoints,
                          double shutterOpen, double shutterClose, bool midpoint)
 {
+  const size_t numPoints = hair->num_keys();
   HdTimeSampleArray<VtValue, kCurveMotionSteps> boxedSamples;
   if (shutterClose > shutterOpen) {
     sceneDelegate->SamplePrimvar(id, HdTokens->points, float(shutterOpen), float(shutterClose), &boxedSamples);
@@ -85,33 +89,36 @@ void PopulateCurveMotion(Hair *hair,
   const auto closePoints = sample(closeTime);
   if (midpoint && shutterClose > shutterOpen) {
     const auto middle = sample((openTime + closeTime) * 0.5f);
-    if (middle.size() != centerPoints.size()) return;
-    array<float3> points;
-    points.reserve(middle.size());
-    for (const auto &p : middle) points.push_back_reserved(make_float3(p[0], p[1], p[2]));
-    hair->set_curve_keys(points);
+    if (middle.size() != numPoints) return;
+    auto *positions = hair->get_position_for_write();
+    for (size_t i = 0; i < middle.size(); ++i) {
+      const auto &p = middle[i];
+      positions[i] = make_float3(p[0], p[1], p[2]);
+    }
   }
 
-  if (openPoints.size() != centerPoints.size() || closePoints.size() != centerPoints.size()) {
+  if (openPoints.size() != numPoints || closePoints.size() != numPoints) {
     TF_WARN("Ignoring BasisCurves motion with changing point count for %s", id.GetText());
     return;
   }
 
-  if (!PointsDiffer(openPoints, centerPoints) && !PointsDiffer(closePoints, centerPoints)) {
+  const auto *centerPoints = hair->get_position();
+  if (!PointsDiffer(openPoints, centerPoints, numPoints) &&
+      !PointsDiffer(closePoints, centerPoints, numPoints)) {
     return;
   }
 
   hair->set_motion_steps(kCurveMotionSteps);
   hair->set_use_motion_blur(true);
-  Attribute *motionPoints = hair->attributes.add(ATTR_STD_MOTION_VERTEX_POSITION);
-  float3 *motionData = motionPoints->data_float3();
-
-  for (size_t i = 0; i < centerPoints.size(); ++i) {
+  Attribute *motionPoints = hair->attributes.find(ATTR_STD_POSITION);
+  motionPoints->add_motion(hair);
+  auto *openData = motionPoints->data_for_write<packed_float3>(1);
+  auto *closeData = motionPoints->data_for_write<packed_float3>(2);
+  for (size_t i = 0; i < numPoints; ++i) {
     const GfVec3f &openPoint = openPoints[i];
     const GfVec3f &closePoint = closePoints[i];
-    motionData[i] = make_float3(openPoint[0], openPoint[1], openPoint[2]);
-    motionData[centerPoints.size() + i] =
-        make_float3(closePoint[0], closePoint[1], closePoint[2]);
+    openData[i] = make_float3(openPoint[0], openPoint[1], openPoint[2]);
+    closeData[i] = make_float3(closePoint[0], closePoint[1], closePoint[2]);
   }
 
   if (CurveMotionDiagnosticsEnabled()) {
@@ -121,7 +128,7 @@ void PopulateCurveMotion(Hair *hair,
                  id.GetText(),
                  pointSamples.count,
                  kCurveMotionSteps,
-                 centerPoints.size(),
+                 numPoints,
                  openTime,
                  closeTime);
   }
@@ -182,7 +189,7 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate,
       double open, close;
       session->GetShutterInterval(open, close);
       if (_useMotionBlur) {
-        PopulateCurveMotion(_geom, sceneDelegate, GetId(), _geom->get_curve_keys(), open, close,
+        PopulateCurveMotion(_geom, sceneDelegate, GetId(), open, close,
                             static_cast<const Scene *>(_geom->get_owner())->need_motion() == Scene::MOTION_BLUR);
       }
     }
@@ -192,7 +199,7 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate,
     PopulatePrimvars(sceneDelegate);
   }
 
-  rebuild = (_geom->curve_keys_is_modified()) || (_geom->curve_radius_is_modified());
+  rebuild = (_geom->position_is_modified()) || (_geom->radius_is_modified());
 }
 
 bool HdCyclesCurves::PopulatePoints(HdSceneDelegate *sceneDelegate)
@@ -236,7 +243,8 @@ bool HdCyclesCurves::PopulatePoints(HdSceneDelegate *sceneDelegate)
     pointsDataCycles.push_back_reserved(make_float3(point[0], point[1], point[2]));
   }
 
-  _geom->set_curve_keys(pointsDataCycles);
+  auto *positions = _geom->get_position_for_write();
+  std::copy(pointsDataCycles.begin(), pointsDataCycles.end(), positions);
   return true;
 }
 
@@ -305,7 +313,7 @@ bool HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
     return false;
   }
 
-  _geom->set_curve_radius(radiusDataCycles);
+  std::copy(radiusDataCycles.begin(), radiusDataCycles.end(), _geom->get_radius_for_write());
   return true;
 }
 
@@ -405,7 +413,7 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
   const CurveSampling sampling(topology);
   _geom->resize_curves(sampling.starts.size(), sampling.keys.size());
   std::copy(sampling.starts.begin(), sampling.starts.end(), _geom->get_curve_first_key().data());
-  std::fill_n(_geom->get_curve_radius().data(), sampling.keys.size(), 0.0f);
+  std::fill_n(_geom->get_radius_for_write(), sampling.keys.size(), 0.0f);
 
   std::fill_n(_geom->get_curve_shader().data(), _geom->get_curve_shader().size(), 0);
 
@@ -418,7 +426,7 @@ void HdCyclesCurves::RefreshMotionForShutter(HdSceneDelegate *delegate, double o
   if (!_geom || !_useMotionBlur || IsReusedPrototype()) return;
   auto *self = const_cast<HdCyclesCurves *>(this);
   if (self->PopulatePoints(delegate)) {
-    PopulateCurveMotion(_geom, delegate, GetId(), _geom->get_curve_keys(), open, close,
+    PopulateCurveMotion(_geom, delegate, GetId(), open, close,
                         scene->need_motion() == Scene::MOTION_BLUR);
     _geom->tag_update(scene, false);
   }
