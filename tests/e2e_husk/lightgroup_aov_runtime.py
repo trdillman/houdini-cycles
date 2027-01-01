@@ -187,8 +187,8 @@ def main() -> int:
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     kinds = ["lights", "splats"] if args.kind == "all" else [args.kind]
-    if "splats" in kinds and args.device not in {"CPU", "OPTIX"}:
-        parser.error("Peeled splat traversal is qualified only for CPU/Embree and OptiX; use --kind lights")
+    if "splats" in kinds and args.device not in {"CPU", "CUDA", "OPTIX"}:
+        parser.error("Peeled splat witness supports CPU, CUDA, and OptiX; use --kind lights for this device")
     if not args.prepare_only and (args.package_dir is None or args.husk is None):
         parser.error("Native execution requires --package-dir and --husk")
     out = args.out_dir.resolve()
@@ -222,7 +222,7 @@ def main() -> int:
             images[name] = read_aovs(image)
             log = (out / (name + ".log")).read_text(errors="replace")
             roots = re.findall(r"plugin_before_path_init resource=.*? root=(.*?) user=", log)
-            receipt["checks"].append({"name": name + ":native_backend", "pass": "HDCYCLES_ACTIVE_RENDER backend=" + args.device + " " in log})
+            receipt["checks"].append({"name": name + ":native_backend", "pass": "HDCYCLES_ACTIVE_RENDER backend=" + args.device + " shading=SVM" in log})
             receipt["checks"].append({"name": name + ":staged_plugin", "pass": bool(roots) and all(Path(p).resolve().is_relative_to(args.package_dir.resolve()) for p in roots)})
             samples = [int(value) for value in re.findall(r"HDCYCLES_AOV_SOURCE [^\n]* samples=(\d+)", log)]
             receipt["checks"].append({"name": name + ":actual_samples", "pass": bool(samples) and max(samples) == 64})

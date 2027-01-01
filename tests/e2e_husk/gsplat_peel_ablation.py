@@ -7,7 +7,8 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
-from gate2_causal_ablations import make_env, oiio_diff_metrics, oiio_stats, render, write_scene
+from gate2_causal_ablations import make_env, write_scene
+from gsplat_gate_support import oiio_diff_metrics, oiio_stats, render
 
 
 def scene(peeling: bool, samples: int) -> str:
@@ -55,19 +56,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package-dir', type=Path, required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
+    parser.add_argument('--device', choices=('CPU', 'CUDA', 'OPTIX'), default='CPU')
     args = parser.parse_args()
     out = args.out_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
     from native_gate_artifacts import renderer_binary_hashes
     identity = renderer_binary_hashes(args.package_dir)
     results = {}
     with tempfile.TemporaryDirectory(prefix='hc_peel_') as tmp:
-        env = make_env(args.package_dir, Path(tmp), device='CPU')
+        env = make_env(args.package_dir, Path(tmp), device=args.device)
         for label, enabled, samples in (('peel_low', True, 16), ('peel_high', True, 256), ('stochastic', False, 256)):
-            usd = write_scene(out / f'{label}.usda', scene(enabled, samples))
+            usd = write_scene(out / f'{label}.usda', scene(enabled, samples).replace('cycles:device_type = "CPU"', f'cycles:device_type = "{args.device}"'))
             image = out / f'{label}.exr'
-            ok, _, error = render(usd, image, env, res=(96, 96), use_gpu=False,
+            ok, _, error = render(usd, image, env, res=(96, 96), use_gpu=args.device != 'CPU',
                                   extra_args=['-s', '/Render/Settings'], log_path=out / f'{label}.log')
-            results[label] = {'rendered': ok, 'error': error}
+            results[label] = {'rendered': ok, 'error': error,
+                              'command': json.loads((out / f'{label}.log.command.json').read_text())}
             if ok: results[label]['center'] = oiio_stats(image, '8x8+44+44')
         if all(r['rendered'] for r in results.values()):
             results['on_off'] = oiio_diff_metrics(out / 'peel_high.exr', out / 'stochastic.exr')
@@ -79,7 +82,7 @@ def main() -> int:
     onoff = results.get('on_off', {}); sampling = results.get('sampling', {})
     passed = bool(identity and center_ok and onoff.get('rms_reported') and onoff.get('rms_error', 0) > 0.002 and
                   sampling.get('rms_reported') and sampling.get('rms_error', 1) < 0.04)
-    receipt = {'pass': passed, 'device_requested': 'CPU', 'plugin_sha256': identity,
+    receipt = {'pass': passed, 'device_requested': args.device, 'plugin_sha256': identity,
                'center_ok': center_ok, 'results': results}
     (out / 'gsplat_peel_receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps(receipt, indent=2))

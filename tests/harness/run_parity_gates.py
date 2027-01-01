@@ -75,7 +75,7 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
         "--husk", husk, "--denoiser", "OPTIX" if args.backend == "OPTIX" else "OIDN"], "lpe_denoise/receipt.json")
     for name, device in (("lightgroups_CPU", "CPU"), ("lightgroups_GPU", args.backend)):
         add(name, hython, scripts / "lightgroup_aov_runtime.py", base + ["--out-dir", str(out / name), "--husk", husk,
-            "--device", device, "--kind", "all" if device in {"CPU", "OPTIX"} else "lights"], name + "/lightgroup_aov_receipt.json")
+            "--device", device, "--kind", "all" if device in {"CPU", "CUDA", "OPTIX"} else "lights"], name + "/lightgroup_aov_receipt.json")
     add("mtlx", python, scripts / "karma_mtlx_parity.py", base + ["--out-dir", str(out / "mtlx")], "mtlx.json")
     add("mtlx_full_graph", python, scripts / "gate_materialx_full_graph.py", base + ["--out-dir", str(out / "mtlx_full_graph"),
         "--husk", husk, "--oiiotool", oiio], "mtlx_full_graph/gate_materialx_full_graph.json")
@@ -95,14 +95,21 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
             name = producer + "_" + suffix
             add(name, hython, scripts / (producer + "_runtime.py"), base + ["--output-dir", str(out / name),
                 "--source-sha", head, "--device", device], name + "/" + producer + "_receipt.json")
-    for name, script, receipt in (("bake", "bake_normal_ablation.py", "bake_normal_receipt.json"),
-                                   ("splats", "gsplat_motion_ablation.py", "gsplat_motion_receipt.json"),
+    add("bake", python, scripts / "bake_normal_ablation.py", base + ["--out-dir", str(out / "bake")], "bake/bake_normal_receipt.json")
+    for name, script, receipt in (("splats", "gsplat_motion_ablation.py", "gsplat_motion_receipt.json"),
                                    ("splats_peel", "gsplat_peel_ablation.py", "gsplat_peel_receipt.json"),
                                    ("splats_light_occlusion", "gsplat_peel_light_occlusion.py", "gsplat_peel_light_receipt.json")):
-        add(name, python, scripts / script, base + ["--out-dir", str(out / name)], name + "/" + receipt)
+        add(name, python, scripts / script, base + ["--out-dir", str(out / name), "--device", "CPU"], name + "/" + receipt)
+        if args.backend in {"CUDA", "OPTIX"}:
+            gpu_name = name + "_" + args.backend
+            add(gpu_name, python, scripts / script, base + ["--out-dir", str(out / gpu_name), "--device", args.backend], gpu_name + "/" + receipt)
     add("splats_motion_edges", python, scripts / "gsplat_motion_edge_ablation.py", base +
         ["--out-dir", str(out / "splats_motion_edges"), "--aces-config", str(args.aces_config)], "splats_motion_edges/gsplat_motion_edges_receipt.json")
-    for device in (["CPU", "OPTIX"] if args.backend == "OPTIX" else ["CPU"]):
+    if args.backend in {"CUDA", "OPTIX"}:
+        gpu_name = "splats_motion_edges_" + args.backend
+        add(gpu_name, python, scripts / "gsplat_motion_edge_ablation.py", base +
+            ["--out-dir", str(out / gpu_name), "--aces-config", str(args.aces_config), "--device", args.backend], gpu_name + "/gsplat_motion_edges_receipt.json")
+    for device in (["CPU", args.backend] if args.backend in {"CUDA", "OPTIX"} else ["CPU"]):
         name = "splats_dense_" + device
         add(name, python, scripts / "gsplat_peel_dense_stack.py", base + ["--out-dir", str(out / name), "--device", device], name + "/gsplat_peel_stack_receipt.json")
     add("textures", python, scripts / "texture_runtime.py", base + ["--out-dir", str(out / "textures"),

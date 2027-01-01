@@ -5,10 +5,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import subprocess
 from pathlib import Path
 import tempfile
-from gate2_causal_ablations import HUSK_EXE, make_env, oiio_diff_metrics, render, write_scene
+from gate2_causal_ablations import HUSK_EXE, make_env, write_scene
+from gsplat_gate_support import oiio_diff_metrics, render
+from runtime_command import run_logged_command
 from gsplat_motion_ablation import scene
 
 
@@ -44,6 +45,7 @@ def main() -> int:
     parser.add_argument("--package-dir", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--aces-config", type=Path, required=True, help="OCIO config whose scene_linear role is ACEScg")
+    parser.add_argument('--device', choices=('CPU', 'CUDA', 'OPTIX'), default='CPU')
     args = parser.parse_args()
     if not args.aces_config.is_file():
         parser.error("ACES OCIO config does not exist")
@@ -53,7 +55,7 @@ def main() -> int:
     identity = renderer_binary_hashes(args.package_dir)
     results = {}
     with tempfile.TemporaryDirectory(prefix="hc_gsplat_edges_") as tmp:
-        env = make_env(args.package_dir, Path(tmp), device="CPU")
+        env = make_env(args.package_dir, Path(tmp), device=args.device)
         env["OCIO"] = str(args.aces_config.resolve())
         # Blender's color manager derives the scene transform through the ACES
         # interchange role. Refuse a mislabeled or unrelated OCIO config.
@@ -61,11 +63,11 @@ def main() -> int:
                       "s=c.getColorSpace('scene_linear'); "
                       "print(json.dumps({'scene_linear': s.getName() if s else '', "
                       "'aces_interchange': c.hasRole('aces_interchange')}))")
-        proc = subprocess.run([str(Path(HUSK_EXE).parent / executable_name("hython")), "-c", ocio_probe],
-                              env=env, text=True, capture_output=True, timeout=60, check=False)
-        if proc.returncode:
-            raise RuntimeError("OCIO role probe failed: " + proc.stderr)
-        config_roles = json.loads(proc.stdout.strip().splitlines()[-1])
+        proc = run_logged_command([str(Path(HUSK_EXE).parent / executable_name("hython")), "-c", ocio_probe],
+                                  out / 'ocio_probe.log', env=env, timeout=60).receipt()
+        if proc['returncode'] != 0 or proc['timed_out'] or proc['cleanup']['errors']:
+            raise RuntimeError("OCIO role probe failed")
+        config_roles = json.loads((out / 'ocio_probe.log').read_text(encoding='utf-8').strip().splitlines()[-1])
         role_name = config_roles["scene_linear"].lower().replace(" ", "").replace("-", "")
         if "acescg" not in role_name or not config_roles["aces_interchange"]:
             raise ValueError("OCIO config must use ACEScg as scene_linear and define aces_interchange")
@@ -75,17 +77,19 @@ def main() -> int:
                 case_env["OCIO"] = str(args.aces_config.resolve())
             for variant in variants:
                 label = f"{group}_{variant}"
-                usd = write_scene(out / f"{label}.usda", sh_scene(variant) if group == "sh" else aces_scene(variant))
-                ok, _, error = render(usd, out / f"{label}.exr", case_env, res=(96, 96), use_gpu=False,
+                text = sh_scene(variant) if group == "sh" else aces_scene(variant)
+                usd = write_scene(out / f"{label}.usda", text.replace('cycles:device_type = "CPU"', f'cycles:device_type = "{args.device}"'))
+                ok, _, error = render(usd, out / f"{label}.exr", case_env, res=(96, 96), use_gpu=args.device != 'CPU',
                                       extra_args=["-f", "1", "-s", "/Render/Settings"], log_path=out / f"{label}.log")
-                results[label] = {"rendered": ok, "error": error}
+                results[label] = {"rendered": ok, "error": error,
+                                  "command": json.loads((out / f'{label}.log.command.json').read_text())}
             if all(results[f"{group}_{v}"]["rendered"] for v in variants):
                 results[group + "_match"] = oiio_diff_metrics(out / f"{group}_{variants[0]}.exr", out / f"{group}_{variants[1]}.exr")
                 results[group + "_control"] = oiio_diff_metrics(out / f"{group}_{variants[0]}.exr", out / f"{group}_{variants[2]}.exr")
     def passed(group: str) -> bool:
         same = results.get(group + "_match", {}); diff = results.get(group + "_control", {})
         return bool(same.get("rms_reported") and same.get("rms_error", 1) < 0.002 and diff.get("rms_reported") and diff.get("rms_error", 0) > 0.002)
-    receipt = {"pass": bool(identity and passed("sh") and passed("aces")), "plugin_sha256": identity,
+    receipt = {"pass": bool(identity and passed("sh") and passed("aces")), "device_requested": args.device, "plugin_sha256": identity,
                "ocio_config": str(args.aces_config.resolve()), "ocio_roles": config_roles, "ocio_sha256": hashlib.sha256(args.aces_config.read_bytes()).hexdigest(), "results": results}
     (out / "gsplat_motion_edges_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt, indent=2))

@@ -7,7 +7,8 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
-from gate2_causal_ablations import make_env, oiio_diff_metrics, oiio_stats, render, write_scene
+from gate2_causal_ablations import make_env, write_scene
+from gsplat_gate_support import oiio_diff_metrics, oiio_stats, render
 from gsplat_peel_ablation import scene
 
 
@@ -33,24 +34,26 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package-dir', required=True, type=Path)
     parser.add_argument('--out-dir', required=True, type=Path)
+    parser.add_argument('--device', choices=('CPU', 'CUDA', 'OPTIX'), default='CPU')
     args = parser.parse_args(); out = args.out_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
     from native_gate_artifacts import renderer_binary_hashes
     identity = renderer_binary_hashes(args.package_dir)
     results = {}
     with tempfile.TemporaryDirectory(prefix='hc_peel_light_') as tmp:
-        env = make_env(args.package_dir, Path(tmp), device='CPU')
+        env = make_env(args.package_dir, Path(tmp), device=args.device)
         for label, enabled in (('control', False), ('splats_behind', True)):
-            usd = write_scene(out / f'{label}.usda', variant(enabled))
-            ok, _, error = render(usd, out / f'{label}.exr', env, res=(96,96), use_gpu=False,
+            usd = write_scene(out / f'{label}.usda', variant(enabled).replace('cycles:device_type = "CPU"', f'cycles:device_type = "{args.device}"'))
+            ok, _, error = render(usd, out / f'{label}.exr', env, res=(96,96), use_gpu=args.device != 'CPU',
                                   extra_args=['-s','/Render/Settings'], log_path=out / f'{label}.log')
-            results[label] = {'rendered': ok, 'error': error}
+            results[label] = {'rendered': ok, 'error': error,
+                              'command': json.loads((out / f'{label}.log.command.json').read_text())}
         if all(v['rendered'] for v in results.values()):
             results['difference'] = oiio_diff_metrics(out / 'control.exr', out / 'splats_behind.exr')
             results['center'] = oiio_stats(out / 'control.exr', '8x8+44+44')
     center = results.get('center', {}).get('mean', [])
     diff = results.get('difference', {})
     passed = bool(identity and len(center)>=3 and center[1] > 0.01 and diff.get('rms_reported') and diff.get('rms_error', 1) < 0.002)
-    receipt = {'pass':passed, 'plugin_sha256':identity, 'results':results}
+    receipt = {'pass':passed, 'device_requested': args.device, 'plugin_sha256':identity, 'results':results}
     (out / 'gsplat_peel_light_receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')
     print(json.dumps(receipt,indent=2)); return 0 if passed else 1
 

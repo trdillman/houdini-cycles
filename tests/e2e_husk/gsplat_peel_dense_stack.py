@@ -7,7 +7,8 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
-from gate2_causal_ablations import make_env, oiio_diff_metrics, render, write_scene
+from gate2_causal_ablations import make_env, write_scene
+from gsplat_gate_support import oiio_diff_metrics, render
 from gsplat_peel_ablation import scene
 
 
@@ -40,7 +41,7 @@ def variant(count: int, bright: bool) -> str:
 def main() -> int:
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--package-dir',type=Path,required=True);ap.add_argument('--out-dir',type=Path,required=True)
-    ap.add_argument('--device',choices=('CPU','OPTIX'),default='CPU')
+    ap.add_argument('--device',choices=('CPU','CUDA','OPTIX'),default='CPU')
     args=ap.parse_args();out=args.out_dir.resolve();out.mkdir(parents=True,exist_ok=True)
     count=4200 if args.device=='CPU' else 1600
     from native_gate_artifacts import renderer_binary_hashes
@@ -56,7 +57,8 @@ def main() -> int:
                               extra_args=['-s','/Render/Settings'],log_path=out/f'{label}.log')
             log_text=(out/f'{label}.log').read_text(errors='replace') if (out/f'{label}.log').exists() else ''
             active=f'HDCYCLES_ACTIVE_RENDER backend={args.device} ' in log_text
-            results[label]={'rendered':ok, 'active_backend_verified':active, 'error':error}
+            results[label]={'rendered':ok, 'active_backend_verified':active, 'error':error,
+                            'command':json.loads((out/f'{label}.log.command.json').read_text())}
         if all(item['rendered'] and item['active_backend_verified'] for item in results.values()):
             results['difference']=oiio_diff_metrics(out/'control.exr',out/'rear_bright.exr')
     diff=results.get('difference',{})

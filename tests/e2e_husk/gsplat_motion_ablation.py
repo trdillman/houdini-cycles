@@ -7,7 +7,8 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
-from gate2_causal_ablations import make_env, oiio_diff_metrics, render, write_scene
+from gate2_causal_ablations import make_env, write_scene
+from gsplat_gate_support import oiio_diff_metrics, render
 
 
 def scene(channel: str, enabled: bool) -> str:
@@ -67,23 +68,25 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package-dir', type=Path, required=True)
     parser.add_argument('--out-dir', type=Path, required=True)
+    parser.add_argument('--device', choices=('CPU', 'CUDA', 'OPTIX'), default='CPU')
     args = parser.parse_args()
     out = args.out_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
     from native_gate_artifacts import renderer_binary_hashes
     identity = renderer_binary_hashes(args.package_dir)
     results = []
     with tempfile.TemporaryDirectory(prefix='hc_gsplat_motion_') as tmp:
-        env = make_env(args.package_dir, Path(tmp), device='CPU')
+        env = make_env(args.package_dir, Path(tmp), device=args.device)
         for channel in ('position', 'scale', 'rotation', 'opacity', 'radiance', 'displayColor'):
-            images, errors = [], []
+            images, errors, commands = [], [], {}
             for enabled in (False, True):
                 label = 'animated' if enabled else 'control'
-                usd = write_scene(out / f'{channel}_{label}.usda', scene(channel, enabled))
+                usd = write_scene(out / f'{channel}_{label}.usda', scene(channel, enabled).replace('cycles:device_type = "CPU"', f'cycles:device_type = "{args.device}"'))
                 image = out / f'{channel}_{label}.exr'
-                ok, _, error = render(usd, image, env, res=(96, 96), use_gpu=False,
+                ok, _, error = render(usd, image, env, res=(96, 96), use_gpu=args.device != 'CPU',
                                       extra_args=['-f', '1', '-s', '/Render/Settings'],
                                       log_path=out / f'{channel}_{label}.log')
                 images.append(image); errors.append('' if ok else error)
+                commands[label] = json.loads((out / f'{channel}_{label}.log.command.json').read_text())
             diff = oiio_diff_metrics(*images) if not any(errors) else {}
             disabled_diff = {}
             if channel != 'displayColor' and not any(errors):
@@ -91,20 +94,22 @@ def main() -> int:
                 # the static center sample; otherwise the ON difference is not causal.
                 disabled_image = out / f'{channel}_motion_disabled.exr'
                 ok, _, error = render(out / f'{channel}_animated.usda', disabled_image, env,
-                                      res=(96, 96), use_gpu=False,
+                                      res=(96, 96), use_gpu=args.device != 'CPU',
                                       extra_args=['-f', '1', '-s', '/Render/Settings', '--disable-motionblur'],
                                       log_path=out / f'{channel}_motion_disabled.log')
                 if ok:
                     disabled_diff = oiio_diff_metrics(images[0], disabled_image)
                 else:
                     errors.append(error or 'motion-disabled render failed')
+                commands['motion_disabled'] = json.loads((out / f'{channel}_motion_disabled.log.command.json').read_text())
             causal = (channel == 'displayColor' or
                       (disabled_diff.get('rms_reported') and disabled_diff.get('rms_error', 1) < 0.002))
             passed = bool(not any(errors) and causal and diff.get('rms_reported') and
                           diff.get('rms_error', 0) > 0.002)
             results.append({'channel': channel, 'pass': passed, 'errors': errors,
+                            'commands': commands,
                             'difference': diff, 'motion_disabled_difference': disabled_diff})
-    receipt = {'device_requested': 'CPU', 'plugin_sha256': identity, 'checks': results}
+    receipt = {'device_requested': args.device, 'plugin_sha256': identity, 'checks': results}
     (out / 'gsplat_motion_receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps(receipt, indent=2))
     return 0 if identity and all(result['pass'] for result in results) else 1
