@@ -337,17 +337,10 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
   }
 
   if (scene->mutex.try_lock()) {
-    std::string temporalError;
-    if (!PrepareTemporalDenoise(session,
-          VtValue::Cast<double>(renderDelegate->GetRenderSetting(TfToken("cycles:scene_frame")))
-              .GetWithDefault(1.0),
-          VtValue::Cast<int>(renderDelegate->GetRenderSetting(TfToken("cycles:denoising_history_id")))
-              .GetWithDefault(0), temporalError)) {
-      session->progress.set_error(temporalError);
-      TF_RUNTIME_ERROR("%s", temporalError.c_str());
-      scene->mutex.unlock();
-      return false;
-    }
+    // Camera synchronization may have preceded the temporal setting change.
+    // Establish vector demand before applying the authoritative pass camera;
+    // validate its resulting motion mode below, rather than stale scene state.
+    SyncTemporalDenoisePass(scene);
     RenderPassDiag("render_pass_scene_lock_acquired");
     const unsigned int settingsVersion = renderDelegate->GetRenderSettingsVersion();
     const uint64_t sceneContentVersion = _renderParam->GetSceneContentVersion();
@@ -427,6 +420,18 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
     if (product && product->disableMotionBlur) {
       scene->camera->set_shuttertime(0.0f);
       scene->integrator->set_motion_blur(false);
+    }
+
+    std::string temporalError;
+    if (!PrepareTemporalDenoise(session,
+          VtValue::Cast<double>(renderDelegate->GetRenderSetting(TfToken("cycles:scene_frame")))
+              .GetWithDefault(1.0),
+          VtValue::Cast<int>(renderDelegate->GetRenderSetting(TfToken("cycles:denoising_history_id")))
+              .GetWithDefault(0), temporalError)) {
+      session->progress.set_error(temporalError);
+      TF_RUNTIME_ERROR("%s", temporalError.c_str());
+      scene->mutex.unlock();
+      return false;
     }
 
     const std::string overlayAov = VtValue::Cast<std::string>(renderDelegate->GetRenderSetting(
