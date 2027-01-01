@@ -1604,6 +1604,18 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       return;
     }
 
+    const auto rejectMaterial = [&](const std::string &reason) {
+      const std::string message = "Cycles material " + id.GetString() + ": " + reason;
+      // Descriptors contain graph-owned pointers. Clear them before replacing
+      // the rejected graph so a subsequent valid edit builds fresh nodes.
+      _nodes.clear();
+      _shader->set_graph(make_unique<ShaderGraph>());
+      _shader->set_displacement_method(DISPLACE_BUMP);
+      _shader->tag_modified();
+      static_cast<HdCyclesSession *>(renderParam)->session->progress.set_error(message);
+      TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
+    };
+    try {
     value = sceneDelegate->GetMaterialResource(id);
     if (VolumeDiagnosticsEnabled()) {
       std::fprintf(stderr,
@@ -1771,7 +1783,10 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       // HdMaterialNetwork2, as supporting HdMaterialNetworkMap for parameters only is trivial.
       if (!_nodes.empty() && !dirtyResource && !dome_material_has_texture(_shader)) {
         for (const auto &networkEntry : networkOld.map) {
-          UpdateParameters(networkEntry.second);
+          if (!UpdateParameters(networkEntry.second)) {
+            rejectMaterial("parameter translation failed");
+            break;
+          }
         }
         _shader->tag_modified();
       }
@@ -1868,10 +1883,8 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
                   dirtyResource ? "true" : "false");
       }
       if (!_nodes.empty() && !dirtyResource && !dome_material_has_texture(_shader)) {
-        UpdateParameters(*network);
-        if (!ApplyMaterialSettings(_shader, *network)) {
-          _nodes.clear();
-          _shader->set_graph(make_unique<ShaderGraph>());
+        if (!UpdateParameters(*network) || !ApplyMaterialSettings(_shader, *network)) {
+          rejectMaterial("parameter or material setting translation failed");
         }
         _shader->tag_modified();
       }
@@ -1880,12 +1893,13 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
           _shader->tag_modified();
         }
         else {
-          _nodes.clear();
-          _shader->set_graph(make_unique<ShaderGraph>());
-          _shader->set_displacement_method(DISPLACE_BUMP);
-          _shader->tag_modified();
+          rejectMaterial("shader graph translation failed");
         }
       }
+    }
+    }
+    catch (const std::exception &exception) {
+      rejectMaterial(exception.what());
     }
   }
 
@@ -2173,7 +2187,7 @@ bool HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
   return true;
 }
 
-void HdCyclesMaterial::UpdateParameters(const HdMaterialNetwork &network)
+bool HdCyclesMaterial::UpdateParameters(const HdMaterialNetwork &network)
 {
   for (const HdMaterialNode &nodeEntry : network.nodes) {
     const SdfPath &nodePath = nodeEntry.path;
@@ -2181,14 +2195,15 @@ void HdCyclesMaterial::UpdateParameters(const HdMaterialNetwork &network)
     const auto nodeIt = _nodes.find(nodePath);
     if (nodeIt == _nodes.end()) {
       TF_RUNTIME_ERROR("Could not update parameters on missing node '%s'", nodePath.GetText());
-      continue;
+      return false;
     }
 
-    UpdateParameters(nodeIt->second, nodeEntry.parameters, nodePath);
+    if (!UpdateParameters(nodeIt->second, nodeEntry.parameters, nodePath)) return false;
   }
+  return true;
 }
 
-void HdCyclesMaterial::UpdateParameters(const HdMaterialNetwork2 &network)
+bool HdCyclesMaterial::UpdateParameters(const HdMaterialNetwork2 &network)
 {
   for (const auto &nodeEntry : network.nodes) {
     const SdfPath &nodePath = nodeEntry.first;
@@ -2196,11 +2211,12 @@ void HdCyclesMaterial::UpdateParameters(const HdMaterialNetwork2 &network)
     const auto nodeIt = _nodes.find(nodePath);
     if (nodeIt == _nodes.end()) {
       TF_RUNTIME_ERROR("Could not update parameters on missing node '%s'", nodePath.GetText());
-      continue;
+      return false;
     }
 
-    UpdateParameters(nodeIt->second, nodeEntry.second.parameters, nodePath);
+    if (!UpdateParameters(nodeIt->second, nodeEntry.second.parameters, nodePath)) return false;
   }
+  return true;
 }
 
 bool HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,

@@ -60,8 +60,8 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
                         const std::map<PXR_NS::TfToken, PXR_NS::VtValue> &parameters,
                         const PXR_NS::SdfPath &nodePath);
 
-  void UpdateParameters(const PXR_NS::HdMaterialNetwork &network);
-  void UpdateParameters(const PXR_NS::HdMaterialNetwork2 &network);
+  bool UpdateParameters(const PXR_NS::HdMaterialNetwork &network);
+  bool UpdateParameters(const PXR_NS::HdMaterialNetwork2 &network);
 
   bool UpdateConnections(NodeDesc &nodeDesc,
                          const PXR_NS::HdMaterialNode2 &matNode,
