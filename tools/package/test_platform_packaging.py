@@ -88,6 +88,10 @@ def test_native_stage_preserves_layout_hashes_and_sdk_activation(platform, suffi
         with pytest.raises(ProvenanceError, match="conflicts with recorded build platform"):
             build_release(release_args)
         release_args.platform = None
+        release_args.version = "9.9.9"
+        with pytest.raises(ProvenanceError, match="conflicts with recorded project version"):
+            build_release(release_args)
+        release_args.version = None
         release = build_release(release_args)
         assert platform in Path(release["zip_path"]).name
         binary = fixture.package / plugin_paths(platform)["hdCycles"]

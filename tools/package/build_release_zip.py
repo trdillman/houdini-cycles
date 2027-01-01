@@ -50,6 +50,10 @@ def matching_receipts(directory: Path, git_head: str, package_sha256: str) -> di
 def build_release(args: argparse.Namespace) -> dict:
     package, paths, package_bytes = verify_staged_package(args.repo_root, args.package_dir)
     build = package["build"]
+    recorded_version = build["project_version"]
+    if args.version is not None and args.version != recorded_version:
+        raise ProvenanceError(f"Release version {args.version!r} conflicts with recorded project version {recorded_version}")
+    args.version = recorded_version
     source = build["source"]
     native_platform = normalize_platform(build.get("platform", "windows"))
     platform = args.platform or {"windows": "win64", "linux": "linux", "macos": "macos"}[native_platform]
@@ -154,7 +158,7 @@ def main() -> int:
     parser.add_argument("--package-dir", type=Path)
     parser.add_argument("--receipts-dir", type=Path)
     parser.add_argument("--out-dir", type=Path)
-    parser.add_argument("--version", default="0.3.2")
+    parser.add_argument("--version", help="Default: recorded native project version; must match if provided")
     parser.add_argument("--houdini-version", help="Default: recorded SDK major.minor")
     parser.add_argument("--platform", help="Default: recorded native build platform")
     parser.add_argument("--require-qualification", action="store_true", help="Require complete native parity evidence before packaging")
