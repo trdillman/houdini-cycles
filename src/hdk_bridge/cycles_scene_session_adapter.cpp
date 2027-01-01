@@ -553,39 +553,45 @@ DeviceType cycles_device_type(const DirectDeviceType type)
   switch (type) {
     case DirectDeviceType::CUDA:
       return DEVICE_CUDA;
-    case DirectDeviceType::OPTIX:
-      return DEVICE_OPTIX;
+    case DirectDeviceType::OPTIX: return DEVICE_OPTIX;
+    case DirectDeviceType::HIP:
+    case DirectDeviceType::HIPRT: return DEVICE_HIP;
+    case DirectDeviceType::METAL: return DEVICE_METAL;
+    case DirectDeviceType::ONEAPI: return DEVICE_ONEAPI;
+    case DirectDeviceType::CPU: return DEVICE_CPU;
   }
   throw std::invalid_argument("Unsupported direct Cycles device type");
 }
 
-DirectDeviceType direct_device_type(const DeviceType type)
+DirectDeviceType direct_device_type(const DeviceInfo &info)
 {
-  switch (type) {
-    case DEVICE_CUDA:
-      return DirectDeviceType::CUDA;
-    case DEVICE_OPTIX:
-      return DirectDeviceType::OPTIX;
-    default:
-      throw std::runtime_error("Direct Cycles Session reported a non-CUDA/OptiX device");
+  switch (info.type) {
+    case DEVICE_CUDA: return DirectDeviceType::CUDA;
+    case DEVICE_OPTIX: return DirectDeviceType::OPTIX;
+    case DEVICE_HIP: return info.use_hardware_raytracing ? DirectDeviceType::HIPRT : DirectDeviceType::HIP;
+    case DEVICE_METAL: return DirectDeviceType::METAL;
+    case DEVICE_ONEAPI: return DirectDeviceType::ONEAPI;
+    case DEVICE_CPU: return DirectDeviceType::CPU;
+    default: throw std::runtime_error("Direct Cycles Session reported an unsupported device");
   }
 }
 
 AvailableDevice available_device(const DeviceInfo &info)
 {
-  return {direct_device_type(info.type), info.id, info.description};
+  return {direct_device_type(info), info.id, info.description};
 }
 
 DeviceInfo find_exact_device(const AvailableDevice &requested)
 {
   const DeviceType type = cycles_device_type(requested.type);
   const vector<DeviceInfo> devices = Device::available_devices(DEVICE_MASK(type));
-  for (const DeviceInfo &device : devices) {
-    if (device.type == type && device.id == requested.id) {
+  for (DeviceInfo device : devices) {
+    if (device.type == type && device.id == requested.id && device.meets_driver_requirement) {
+      if (requested.type == DirectDeviceType::HIPRT && !device.use_hardware_raytracing) continue;
+      if (requested.type == DirectDeviceType::HIP) device.use_hardware_raytracing = false;
       return device;
     }
   }
-
   throw std::invalid_argument(std::string("Requested direct Cycles ") +
                               direct_device_type_name(requested.type) + " device '" +
                               requested.id + "' is unavailable at Session creation");
@@ -2717,16 +2723,20 @@ NativeCyclesSceneSessionAdapter::~NativeCyclesSceneSessionAdapter() = default;
 
 std::vector<AvailableDevice> NativeCyclesSceneSessionAdapter::available_devices()
 {
-  /* Device discovery checks for precompiled kernels before any adapter instance exists. Initialize
-   * the package runtime root first so a portable install does not incorrectly require nvcc just to
-   * enumerate CUDA/OptiX devices. */
+  /* Initialize the portable runtime before discovery and advertise only real, usable devices. */
   ensure_cycles_runtime_initialized();
   std::vector<AvailableDevice> result;
-  const vector<DeviceInfo> devices = Device::available_devices(DEVICE_MASK_CUDA |
-                                                               DEVICE_MASK_OPTIX);
-  result.reserve(devices.size());
+  const vector<DeviceInfo> devices = Device::available_devices(DEVICE_MASK_ALL);
   for (const DeviceInfo &device : devices) {
-    if (device.type == DEVICE_CUDA || device.type == DEVICE_OPTIX) {
+    if (!device.meets_driver_requirement || device.id.empty()) continue;
+    if (device.type == DEVICE_HIP) {
+      DeviceInfo software = device;
+      software.use_hardware_raytracing = false;
+      result.push_back(available_device(software));
+      if (device.use_hardware_raytracing) result.push_back(available_device(device));
+    }
+    else if (device.type == DEVICE_CPU || device.type == DEVICE_CUDA || device.type == DEVICE_OPTIX ||
+             device.type == DEVICE_METAL || device.type == DEVICE_ONEAPI) {
       result.push_back(available_device(device));
     }
   }

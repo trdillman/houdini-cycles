@@ -241,3 +241,10 @@ if(TARGET cycles_session AND TARGET cycles_scene)
   target_link_libraries(aov_engine_contract_tests PRIVATE cycles_session cycles_scene)
   add_test(NAME aov_engine_contract_tests COMMAND aov_engine_contract_tests)
 endif()
+
+add_executable(direct_device_policy_tests
+  direct_device_policy_tests.cpp
+  ../../src/hdk_bridge/device_policy.cpp
+)
+target_include_directories(direct_device_policy_tests PRIVATE ../../src/hdk_bridge)
+add_test(NAME direct_device_policy_tests COMMAND direct_device_policy_tests)
