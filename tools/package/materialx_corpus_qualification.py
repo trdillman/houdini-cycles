@@ -14,6 +14,7 @@ import zlib
 from materialx_adapter_qualification import SOURCE_FLAGS, TRANSLATION_FLAGS, translation_checker, normalized_path
 from native_image_evidence import read_exr, rms
 from materialx_reference_qualification import reference_errors
+from materialx_source_evidence import literal_checker, literal_errors
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,9 +35,11 @@ def contract_errors(data, scopes, library):
             errors.append("corpus source documents were not authored in the complete isolated native process sequence")
         fields = ("category", "name", "node_def", "target", "source_asset", "semantic_sha256")
         references = []
+        verify_literal = literal_checker()
         original_assets = {item["path"]: item for item in data["corpus"]["assets"]}
         for element in elements:
             custom = element["custom_library"]
+            errors.extend(literal_errors(element, verify_literal))
             if (element.get("authoring_process_scope_verified") is not True or
                     any(element.get("source_contract", {}).get(field) is not True for field in SOURCE_FLAGS) or
                     element.get("asset_contract", {}).get("verified") is not True or
@@ -52,6 +55,7 @@ def contract_errors(data, scopes, library):
                         reference.get("authoring_process_scope_verified") is not True or
                         [{key: item[key] for key in fields} for item in reference_custom["declarations"]] != documents[element["document"]]):
                     errors.append("Karma reference asset/custom scope differs from independently locked original source: " + element["id"])
+                errors.extend(literal_errors(reference, verify_literal))
                 references.append(reference)
             if element.get("type") in {"vector4", "color4"} and element.get("display_adapter") != "four_component_panels":
                 errors.append("corpus four-component output drops its W/alpha display witness: " + element["id"])
