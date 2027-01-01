@@ -299,6 +299,21 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_include_directories(lightgroup_aov_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
     target_link_libraries(lightgroup_aov_tests PRIVATE cycles_hydra)
     add_test(NAME lightgroup_aov_tests COMMAND lightgroup_aov_tests)
+    set(_houdini_ramp_fixtures "${CMAKE_CURRENT_BINARY_DIR}/houdini_ramp_fixtures")
+    add_test(NAME houdini_ramp_authoring_fixture COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tests/e2e_husk/houdini_ramp_authoring_fixture.py"
+      --hython "${HOUDINI_ROOT}/bin/hython${CMAKE_EXECUTABLE_SUFFIX}"
+      --python-version "${HOUDINI_CYCLES_PYTHON_VERSION}"
+      --out-dir "${_houdini_ramp_fixtures}")
+    set_tests_properties(houdini_ramp_authoring_fixture PROPERTIES
+      FIXTURES_SETUP native_houdini_ramps LABELS "native;houdini;authoring" TIMEOUT 110)
+    add_executable(houdini_ramp_parameter_tests houdini_ramp_parameter_tests.cpp)
+    target_include_directories(houdini_ramp_parameter_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+    target_link_libraries(houdini_ramp_parameter_tests PRIVATE cycles_hydra Houdini::Dep::pxr_usd
+      Houdini::Dep::pxr_usdShade Houdini::Dep::pxr_js)
+    add_test(NAME houdini_ramp_parameter_tests COMMAND houdini_ramp_parameter_tests "${_houdini_ramp_fixtures}")
+    set_tests_properties(houdini_ramp_parameter_tests PROPERTIES FIXTURES_REQUIRED native_houdini_ramps)
+    list(APPEND _native_image_tests houdini_ramp_parameter_tests)
     if(TARGET cycles_houdini_runtime)
       add_executable(uint_socket_native_tests uint_socket_native_tests.cpp)
       target_include_directories(uint_socket_native_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
