@@ -175,8 +175,8 @@ def resolve_source(port, seen=None):
     # retaining named multi-output selections and interface-owned values.
     if port.getInterfaceName():
         parent = port.getParent()
-        graph = parent if isinstance(parent, mx.NodeGraph) else parent.getParent()
-        interface = graph.getInput(port.getInterfaceName()) if isinstance(graph, mx.NodeGraph) else None
+        graph = parent if isinstance(parent, (mx.NodeGraph, mx.Document)) else parent.getParent()
+        interface = graph.getInput(port.getInterfaceName()) if isinstance(graph, (mx.NodeGraph, mx.Document)) else None
         if interface is None and isinstance(graph, mx.NodeGraph):
             definition = graph.getNodeDef()
             interface = definition.getActiveInput(port.getInterfaceName()) if definition is not None else None
