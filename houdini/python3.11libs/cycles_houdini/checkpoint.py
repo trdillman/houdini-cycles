@@ -107,7 +107,7 @@ def prepare_render(
 
     if not math.isfinite(interval) or interval < 0:
         raise ValueError("Checkpoint interval must be finite and nonnegative")
-    if isinstance(max_payload_mb, bool) or not 1 <= max_payload_mb <= 262144:
+    if isinstance(max_payload_mb, bool) or not isinstance(max_payload_mb, int) or not 1 <= max_payload_mb <= 262144:
         raise ValueError("Checkpoint memory budget must be between 1 and 262144 MiB")
     if time_limit is not None and (not math.isfinite(time_limit) or time_limit < 0):
         raise ValueError("Render time limit must be finite and nonnegative")
@@ -131,6 +131,8 @@ def prepare_render(
     render_stage = Usd.Stage.Open(prepared)
     settings = render_stage.GetPrimAtPath(settings_path)
     for name, value, type_name in (
+        ("cycles:scene_frame", float(frame), Sdf.ValueTypeNames.Double),
+        ("cycles:scene_fps", stage.GetTimeCodesPerSecond(), Sdf.ValueTypeNames.Double),
         ("cycles:checkpoint_file", str(Path(checkpoint_file).resolve()), Sdf.ValueTypeNames.String),
         ("cycles:checkpoint_identity", identity, Sdf.ValueTypeNames.String),
         ("cycles:checkpoint_resume", bool(resume), Sdf.ValueTypeNames.Bool),
