@@ -278,12 +278,13 @@ VtValue ComputeTriangulatedFaceVaryingPrimvar(VtValue value,
                                               const HdType valueType,
                                               HdMeshUtil &meshUtil,
                                               const HdMeshTopology &topology,
-                                              const VtIntArray &primitiveParams)
+                                              const VtIntArray &primitiveParams,
+                                              const VtVec3fArray *points)
 {
   if (meshUtil.ComputeTriangulatedFaceVaryingPrimvar(
           HdGetValueData(value), value.GetArraySize(), valueType, &value))
   {
-    return RemapMeshQuadCorners(topology, primitiveParams, value);
+    return RemapMeshQuadCorners(topology, primitiveParams, value, points);
   }
 
   return VtValue();
@@ -296,7 +297,8 @@ VtValue ComputeTriangulatedFaceVaryingPrimvar(VtValue value,
 void PopulatePtexAttributes(Mesh *mesh,
                             const HdMeshTopology &topology,
                             HdMeshUtil &meshUtil,
-                            const VtIntArray &primitiveParams)
+                            const VtIntArray &primitiveParams,
+                            const VtVec3fArray *points)
 {
   mesh->attributes.remove(ATTR_STD_PTEX_UV);
   mesh->attributes.remove(ATTR_STD_PTEX_FACE_ID);
@@ -323,7 +325,7 @@ void PopulatePtexAttributes(Mesh *mesh,
     ptexOffset += count == 4 ? 1 : count;
   }
   const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
-      VtValue(corners), HdTypeFloatVec2, meshUtil, topology, primitiveParams);
+      VtValue(corners), HdTypeFloatVec2, meshUtil, topology, primitiveParams, points);
   if (!triangulated.IsHolding<VtVec2fArray>() ||
       triangulated.UncheckedGet<VtVec2fArray>().size() != primitiveParams.size() * 3)
   {
@@ -345,6 +347,20 @@ void PopulatePtexAttributes(Mesh *mesh,
   }
 }
 #endif
+
+VtValue ReadMeshPoints(HdSceneDelegate *sceneDelegate, const SdfPath &id)
+{
+  for (const HdExtComputationPrimvarDescriptor &desc :
+       sceneDelegate->GetExtComputationPrimvarDescriptors(id, HdInterpolationVertex)) {
+    if (desc.name == HdTokens->points) {
+      auto values = HdExtComputationUtils::GetComputedPrimvarValues({desc}, sceneDelegate);
+      const auto value = values.find(desc.name);
+      if (value != values.end() && !value->second.IsEmpty()) return value->second;
+      break;
+    }
+  }
+  return sceneDelegate->Get(id, HdTokens->points);
+}
 
 }  // namespace
 
@@ -393,6 +409,13 @@ HdDirtyBits HdCyclesMesh::GetInitialDirtyBitsMask() const
 
 HdDirtyBits HdCyclesMesh::_PropagateDirtyBits(HdDirtyBits bits) const
 {
+  if ((bits & HdChangeTracker::DirtyPoints) && _geom &&
+      _geom->get_subdivision_type() == Mesh::SUBDIVISION_NONE &&
+      std::any_of(_topology.GetFaceVertexCounts().begin(), _topology.GetFaceVertexCounts().end(),
+                  [](int count) { return count > 4; })) {
+    // Shape-aware n-gon convexing can change its corner map as points deform.
+    bits |= HdChangeTracker::DirtyTopology;
+  }
   if (bits & (HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyNormals)) {
     // Update used shaders from geometry subsets if any exist in the topology
     bits |= HdChangeTracker::DirtyTopology;
@@ -446,12 +469,12 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate,
     // this Rprim. Keep geometry facts available before shader demand changes;
     // Cycles uploads requested attributes when the shader attribute map changes.
     PopulateMeshFaceValues(_geom, _topology, _util, _primitiveParams, _visibleFaces,
-                           _visibleCorners, true, true);
+                           _visibleCorners, true, true, &_triangulationPoints);
   }
 
 #ifdef WITH_PTEX
   if (HdChangeTracker::IsTopologyDirty(dirtyBits, GetId())) {
-    PopulatePtexAttributes(_geom, _topology, _util, _primitiveParams);
+    PopulatePtexAttributes(_geom, _topology, _util, _primitiveParams, &_triangulationPoints);
   }
 #endif
 
@@ -465,24 +488,7 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, HdRenderParam 
 {
   ResetMeshMotion(_geom);
 
-  VtValue value;
-
-  for (const HdExtComputationPrimvarDescriptor &desc :
-       sceneDelegate->GetExtComputationPrimvarDescriptors(GetId(), HdInterpolationVertex))
-  {
-    if (desc.name == HdTokens->points) {
-      auto valueStore = HdExtComputationUtils::GetComputedPrimvarValues({desc}, sceneDelegate);
-      const auto valueStoreIt = valueStore.find(desc.name);
-      if (valueStoreIt != valueStore.end()) {
-        value = std::move(valueStoreIt->second);
-      }
-      break;
-    }
-  }
-
-  if (value.IsEmpty()) {
-    value = GetPoints(sceneDelegate);
-  }
+  VtValue value = ReadMeshPoints(sceneDelegate, GetId());
 
   if (!value.IsHolding<VtVec3fArray>()) {
     TF_WARN("Invalid points data for %s", GetId().GetText());
@@ -636,7 +642,7 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate) const
         !corners.IsHolding<VtVec3fArray>() || corners.GetArraySize() != _geom->num_verts()) {
       return;
     }
-    corners = RemapMeshQuadCorners(_topology, _primitiveParams, corners);
+    corners = RemapMeshQuadCorners(_topology, _primitiveParams, corners, &_triangulationPoints);
     const auto &values = corners.UncheckedGet<VtVec3fArray>();
     auto *dst = _geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>();
     for (size_t i = 0; i < values.size(); ++i) {
@@ -719,7 +725,8 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
           }
           else if (interpolation.first == HdInterpolationFaceVarying) {
             value = ComputeTriangulatedFaceVaryingPrimvar(value, valueType, _util,
-                                                         _topology, _primitiveParams);
+                                                         _topology, _primitiveParams,
+                                                         &_triangulationPoints);
             if (value.IsEmpty()) {
               continue;
             }
@@ -832,9 +839,12 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   const VtIntArray vertCounts = _topology.GetFaceVertexCounts();
 
   if (!subdivision) {
+    const VtValue value = ReadMeshPoints(sceneDelegate, GetId());
+    _triangulationPoints = value.IsHolding<VtVec3fArray>() ? value.UncheckedGet<VtVec3fArray>() :
+                                                         VtVec3fArray();
     VtVec3iArray triangles;
     _util.ComputeTriangleIndices(&triangles, &_primitiveParams);
-    RemapMeshQuadTriangles(_topology, _primitiveParams, triangles);
+    RemapMeshQuadTriangles(_topology, _primitiveParams, triangles, &_triangulationPoints);
 
     // Cycles stores smooth normals on vertices. Split only meshes with authored
     // corner normals and use this same index map for points, motion and primvars.

@@ -7,6 +7,8 @@
 #include "scene/mesh.h"
 
 #include <limits>
+#include <cmath>
+#include <pxr/base/gf/vec3d.h>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/gf/vec4f.h>
@@ -22,7 +24,37 @@ struct PolygonCorner {
   GfVec2f uv;
 };
 
-std::vector<PolygonCorner> PolygonCorners(int count, bool reversed)
+bool ConvexPolygon(const HdMeshTopology &topology, size_t offset, int count,
+                   const VtVec3fArray *points)
+{
+  if (!points || points->empty()) return false;
+  const auto &indices = topology.GetFaceVertexIndices();
+  if (offset + count > indices.size()) return false;
+  GfVec3d normal(0);
+  for (int i = 0; i < count; ++i) {
+    const int a = indices[offset + i], b = indices[offset + (i + 1) % count];
+    if (a < 0 || b < 0 || size_t(a) >= points->size() || size_t(b) >= points->size()) return false;
+    normal += GfCross(GfVec3d((*points)[a]), GfVec3d((*points)[b]));
+  }
+  const double length = normal.GetLength();
+  if (!std::isfinite(length) || length < 1.e-20) return false;
+  normal /= length;
+  bool positive = false;
+  for (int i = 0; i < count; ++i) {
+    const GfVec3d a((*points)[indices[offset + i]]),
+                  b((*points)[indices[offset + (i + 1) % count]]),
+                  c((*points)[indices[offset + (i + 2) % count]]);
+    const double turn = GfDot(GfCross(b - a, c - b), normal);
+    const double epsilon = 1.e-8 * (b - a).GetLength() * (c - b).GetLength();
+    if (!std::isfinite(turn) || turn < -epsilon) return false;
+    positive |= turn > epsilon;
+  }
+  return positive;
+}
+
+std::vector<PolygonCorner> PolygonCorners(int count, bool reversed,
+                                        const HdMeshTopology &topology, size_t offset,
+                                        const VtVec3fArray *points)
 {
   std::vector<PolygonCorner> result;
   auto triangle = [&](PolygonCorner a, PolygonCorner b, PolygonCorner c) {
@@ -36,6 +68,7 @@ std::vector<PolygonCorner> PolygonCorners(int count, bool reversed)
     triangle(corners[0], corners[1], corners[3]);
     triangle(corners[2], corners[3], corners[1]);
   };
+  if (count > 4 && !ConvexPolygon(topology, offset, count, points)) return result;
   if (count >= 4) {
     // Native Karma's index strip starts at corner zero and alternates its
     // two sides inward. Every quad uses diagonal 1-3 and its own UV domain.
@@ -56,7 +89,8 @@ std::vector<PolygonCorner> PolygonCorners(int count, bool reversed)
 }
 
 template<typename Function>
-void ForEachPolygon(const HdMeshTopology &topology, const VtIntArray &params, Function function)
+void ForEachPolygon(const HdMeshTopology &topology, const VtIntArray &params,
+                    const VtVec3fArray *points, Function function)
 {
   const auto &counts = topology.GetFaceVertexCounts();
   std::vector<size_t> offsets(counts.size());
@@ -76,14 +110,16 @@ void ForEachPolygon(const HdMeshTopology &topology, const VtIntArray &params, Fu
     {
       function(i,
                offsets[face],
-               PolygonCorners(counts[face], topology.GetOrientation() == HdTokens->leftHanded));
+               PolygonCorners(counts[face], topology.GetOrientation() == HdTokens->leftHanded,
+                              topology, offsets[face], points));
     }
     i = end;
   }
 }
 
 template<typename Array>
-VtValue RemapCorners(const HdMeshTopology &topology, const VtIntArray &params, const Array &source)
+VtValue RemapCorners(const HdMeshTopology &topology, const VtIntArray &params, const Array &source,
+                    const VtVec3fArray *points)
 {
   if (source.size() != params.size() * 3)
     return VtValue();
@@ -110,7 +146,7 @@ VtValue RemapCorners(const HdMeshTopology &topology, const VtIntArray &params, c
     if (id < lookup.size())
       lookup[id] = i;
   }
-  ForEachPolygon(topology, params, [&](size_t triangle, size_t offset, const auto &corners) {
+  ForEachPolygon(topology, params, points, [&](size_t triangle, size_t offset, const auto &corners) {
     for (size_t j = 0; j < corners.size(); ++j) {
       const size_t index = lookup[offset + corners[j].index];
       if (index < source.size())
@@ -124,12 +160,13 @@ VtValue RemapCorners(const HdMeshTopology &topology, const VtIntArray &params, c
 
 void RemapMeshQuadTriangles(const HdMeshTopology &topology,
                             const VtIntArray &params,
-                            VtVec3iArray &triangles)
+                            VtVec3iArray &triangles,
+                            const VtVec3fArray *points)
 {
   if (triangles.size() != params.size())
     return;
   const auto &indices = topology.GetFaceVertexIndices();
-  ForEachPolygon(topology, params, [&](size_t i, size_t offset, const auto &corners) {
+  ForEachPolygon(topology, params, points, [&](size_t i, size_t offset, const auto &corners) {
     for (size_t j = 0; j < corners.size(); ++j)
       triangles[i + j / 3][j % 3] = indices[offset + corners[j].index];
   });
@@ -137,18 +174,19 @@ void RemapMeshQuadTriangles(const HdMeshTopology &topology,
 
 VtValue RemapMeshQuadCorners(const HdMeshTopology &topology,
                              const VtIntArray &params,
-                             const VtValue &value)
+                             const VtValue &value,
+                             const VtVec3fArray *points)
 {
   if (value.IsHolding<VtFloatArray>())
-    return RemapCorners(topology, params, value.UncheckedGet<VtFloatArray>());
+    return RemapCorners(topology, params, value.UncheckedGet<VtFloatArray>(), points);
   if (value.IsHolding<VtVec2fArray>())
-    return RemapCorners(topology, params, value.UncheckedGet<VtVec2fArray>());
+    return RemapCorners(topology, params, value.UncheckedGet<VtVec2fArray>(), points);
   if (value.IsHolding<VtVec3fArray>())
-    return RemapCorners(topology, params, value.UncheckedGet<VtVec3fArray>());
+    return RemapCorners(topology, params, value.UncheckedGet<VtVec3fArray>(), points);
   if (value.IsHolding<VtVec4fArray>())
-    return RemapCorners(topology, params, value.UncheckedGet<VtVec4fArray>());
+    return RemapCorners(topology, params, value.UncheckedGet<VtVec4fArray>(), points);
   if (value.IsHolding<VtIntArray>())
-    return RemapCorners(topology, params, value.UncheckedGet<VtIntArray>());
+    return RemapCorners(topology, params, value.UncheckedGet<VtIntArray>(), points);
   return value;
 }
 
@@ -159,7 +197,8 @@ void PopulateMeshFaceValues(Mesh *mesh,
                             const VtIntArray &visibleFaces,
                             const VtIntArray &visibleCorners,
                             bool needFaceIndex,
-                            bool needHitUv)
+                            bool needHitUv,
+                            const VtVec3fArray *points)
 {
   const bool subdivision = mesh->get_subdivision_type() != Mesh::SUBDIVISION_NONE;
   AttributeSet &attributes = subdivision ? mesh->subd_attributes : mesh->attributes;
@@ -192,7 +231,14 @@ void PopulateMeshFaceValues(Mesh *mesh,
   }
   else {
     uv.resize(params.size() * 3);
-    ForEachPolygon(topology, params, [&](size_t i, size_t, const auto &patchCorners) {
+    // Unsupported/non-convex faces retain their existing emitted triangle
+    // domains until native shape-aware decomposition is installed.
+    for (size_t i = 0; i < params.size(); ++i) {
+      uv[3 * i] = GfVec2f(0, 0);
+      uv[3 * i + 1] = GfVec2f(1, 0);
+      uv[3 * i + 2] = GfVec2f(0, 1);
+    }
+    ForEachPolygon(topology, params, points, [&](size_t i, size_t, const auto &patchCorners) {
       for (size_t j = 0; j < patchCorners.size(); ++j)
         uv[3 * i + j] = patchCorners[j].uv;
     });

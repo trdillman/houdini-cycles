@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
+#include <cmath>
 
 using namespace ccl;
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -26,7 +27,8 @@ void CheckCorners(const HdMeshTopology &topology,
                   const VtIntArray &params,
                   const VtVec3iArray &triangles,
                   const Array &source,
-                  HdType type)
+                  HdType type,
+                  const VtVec3fArray *points = nullptr)
 {
   VtValue result;
   if constexpr (std::is_same_v<Array, VtIntArray>) {
@@ -46,7 +48,7 @@ void CheckCorners(const HdMeshTopology &topology,
         util.ComputeTriangulatedFaceVaryingPrimvar(source.cdata(), source.size(), type, &result),
         "native Hydra triangulates authored corner values");
   }
-  result = HdCycles::RemapMeshQuadCorners(topology, params, result);
+  result = HdCycles::RemapMeshQuadCorners(topology, params, result, points);
   Require(result.IsHolding<Array>(), "corner remapping preserves its native value type");
   const auto &values = result.UncheckedGet<Array>();
   for (size_t i = 0; i < triangles.size(); ++i)
@@ -147,10 +149,15 @@ void CheckNgon(int count, bool reversed, bool hole)
                           authored,
                           hole ? VtIntArray{0} : VtIntArray{});
   HdMeshUtil util(&topology, SdfPath("/Ngon"));
+  VtVec3fArray points{GfVec3f(-3,0,0), GfVec3f(-2,0,0), GfVec3f(-3,1,0)};
+  for (int i = 0; i < count; ++i) {
+    const float angle = 6.28318530718f * i / count;
+    points.push_back(GfVec3f(std::cos(angle), std::sin(angle), 0));
+  }
   VtVec3iArray triangles;
   VtIntArray params;
   util.ComputeTriangleIndices(&triangles, &params);
-  HdCycles::RemapMeshQuadTriangles(topology, params, triangles);
+  HdCycles::RemapMeshQuadTriangles(topology, params, triangles, &points);
   const auto &expected = strips[count - 5];
   const size_t first = hole ? 0 : 1;
   for (size_t i = 0; i < expected.size(); i += 3)
@@ -161,10 +168,10 @@ void CheckNgon(int count, bool reversed, bool hole)
   VtVec3fArray values;
   for (int i = 0; i < count + 3; ++i)
     values.push_back(GfVec3f(i, -i, i + .5f));
-  CheckCorners(topology, util, params, triangles, values, HdTypeFloatVec3);
+  CheckCorners(topology, util, params, triangles, values, HdTypeFloatVec3, &points);
   Mesh mesh;
   mesh.resize_mesh(count + 3, triangles.size());
-  HdCycles::PopulateMeshFaceValues(&mesh, topology, util, params, {}, {}, true, true);
+  HdCycles::PopulateMeshFaceValues(&mesh, topology, util, params, {}, {}, true, true, &points);
   const auto *face = mesh.attributes.find(ustring("hdcycles:face_index"));
   const auto *uv = mesh.attributes.find(ustring("hdcycles:hituv"));
   const GfVec2f canonical[] = {
@@ -207,6 +214,23 @@ void CheckRepeatedPointCorners(bool reversed)
               "point-index reuse preserves independent indexed face-varying seams");
 }
 
+void CheckConcaveGuard()
+{
+  HdMeshTopology topology(PxOsdOpenSubdivTokens->none, HdTokens->rightHanded,
+                          VtIntArray{5}, VtIntArray{0,1,2,3,4});
+  const VtVec3fArray points{GfVec3f(0,0,0), GfVec3f(2,0,0), GfVec3f(1,.5,0),
+                           GfVec3f(2,2,0), GfVec3f(0,2,0)};
+  HdMeshUtil util(&topology, SdfPath("/Concave"));
+  VtVec3iArray triangles;
+  VtIntArray params;
+  util.ComputeTriangleIndices(&triangles, &params);
+  const auto original = triangles;
+  HdCycles::RemapMeshQuadTriangles(topology, params, triangles, &points);
+  Require(triangles == original, "convex strip is never applied to an actual concave face");
+  HdCycles::RemapMeshQuadTriangles(topology, params, triangles);
+  Require(triangles == original, "missing actual points cannot silently authorize a convex strip");
+}
+
 int main()
 {
   try {
@@ -218,6 +242,7 @@ int main()
       }
     for (bool reversed : {false, true})
       CheckRepeatedPointCorners(reversed);
+    CheckConcaveGuard();
     std::cout << "mesh_face_values_tests: actual quad/n-gon strip, typed corner streams, indexed "
                  "seams, native face IDs/UV, holes and winding passed\n";
     return 0;
