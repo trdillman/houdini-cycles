@@ -104,6 +104,15 @@ add_test(NAME viewport_wireframe_tests COMMAND viewport_wireframe_tests)
 if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
   set(_native_image_libraries cycles_scene cycles_util cycles_bridge)
   cycles_external_libraries_append(_native_image_libraries)
+  if(WITH_DLSS AND WIN32)
+    add_executable(dlss_capability_probe "${PROJECT_SOURCE_DIR}/tools/dlss_capability_probe.cpp")
+    target_include_directories(dlss_capability_probe PRIVATE "${DLSS_INCLUDE_DIR}" "${CUDA_TOOLKIT_INCLUDE}")
+    target_compile_features(dlss_capability_probe PRIVATE cxx_std_20)
+    target_compile_options(dlss_capability_probe PRIVATE /Zc:preprocessor)
+    target_link_libraries(dlss_capability_probe PRIVATE "${CUDA_CUDA_LIBRARY}" advapi32)
+    # This performs real GPU/NGX discovery and is deliberately not an automatic CTest.
+  endif()
+
   add_executable(checkpoint_film_layout_tests checkpoint_film_layout_tests.cpp)
   target_include_directories(checkpoint_film_layout_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/src/hdCycles" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")

@@ -25,5 +25,6 @@
   "cmake/patches/cycles-checkpoint-state.patch",
   "cmake/patches/cycles-lpe-final-interactions.patch",
   "cmake/patches/cycles-dielectric-priority.patch",
-  "cmake/patches/cycles-light-graph-dependencies.patch"
+  "cmake/patches/cycles-light-graph-dependencies.patch",
+  "cmake/patches/cycles-dlss-provider-headers.patch"
 ]
