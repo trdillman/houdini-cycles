@@ -15,6 +15,8 @@ from texture_runtime import sha
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
 from materialx_corpus_qualification import artifact_errors, contract_errors
+from materialx_shard_qualification import artifact_errors as shard_artifact_errors
+from materialx_source_evidence import DEPENDENCIES, source_errors
 
 
 def verify_execution(execution: dict, shard: dict, plan: dict) -> None:
@@ -83,7 +85,9 @@ def aggregate(args) -> None:
                   shard_receipts=[{"path": str(path), "sha256": sha(path)} for path in paths])
     scopes = json.loads((ROOT / "tests/fixtures/materialx/custom_scopes_1_39_3.json").read_text(encoding="utf-8"))
     library = json.loads((ROOT / "tests/fixtures/materialx/library_declarations_1_39_3.json").read_text(encoding="utf-8"))
-    errors = contract_errors(result, scopes, library) + artifact_errors(result, packet, library)
+    errors = (contract_errors(result, scopes, library) + artifact_errors(result, packet, library) +
+              shard_artifact_errors(result, packet, lock, plan["identity"]["source_commit"]) +
+              source_errors(result, packet, {relative: (ROOT / relative).read_bytes() for relative in DEPENDENCIES}))
     if errors:
         raise ValueError("Independent full-corpus replay failed: " + "; ".join(errors[:10]))
     verify_inputs(author, plan, args.package_dir.resolve(), args.corpus_dir.resolve(), author_path)
