@@ -53,7 +53,7 @@ def check_tx_pixel() -> tuple[bool, str]:
         return len(values) == 3 and all(abs(v - expected) < 0.001 for v in values), str(values)
 
 
-def run_inner() -> dict:
+def run_inner(package_dir: Path) -> dict:
     import hou  # type: ignore
     from pxr import UsdGeom  # type: ignore
 
@@ -319,6 +319,34 @@ def run_inner() -> dict:
     quick = hou.node("/obj").createNode("geo").createNode(quick_material.HDA_TYPE_NAME)
     record("quick_material_sop", quick.type().name() == quick_material.HDA_TYPE_NAME, quick.path())
     check_tab_menu_creators(hou, record)
+    import hashlib
+    package_dir = package_dir.resolve()
+    manifest = json.loads((package_dir / "cycles/package_manifest.json").read_bytes())
+    definitions = []
+    for node in hou.node("/").allSubChildren():
+        if not node.type().name().startswith("cycles::"):
+            continue
+        definition = node.type().definition()
+        library = Path(definition.libraryFilePath()).resolve() if definition else None
+        relative = library.relative_to(package_dir).as_posix() if library and library.is_relative_to(package_dir) else None
+        actual = hashlib.sha256(library.read_bytes()).hexdigest() if library and library.is_file() else None
+        expected = manifest["files"].get(relative, {}).get("sha256", "").lower()
+        definitions.append({"node": node.path(), "type": node.type().name(), "library": str(library),
+                            "sha256": actual, "candidate_definition": bool(relative and actual == expected)})
+    record("staged_hda_definitions", bool(definitions) and all(item["candidate_definition"] for item in definitions),
+           json.dumps(definitions))
+    modules = []
+    for name, module in sorted(sys.modules.items()):
+        if name != "cycles_houdini" and not name.startswith("cycles_houdini."):
+            continue
+        filename = getattr(module, "__file__", None)
+        source = Path(filename).resolve() if filename else None
+        relative = source.relative_to(package_dir).as_posix() if source and source.is_relative_to(package_dir) else None
+        actual = hashlib.sha256(source.read_bytes()).hexdigest() if source and source.is_file() else None
+        expected = manifest["files"].get(relative, {}).get("sha256", "").lower()
+        modules.append({"module": name, "path": str(source), "sha256": actual,
+                        "candidate_module": bool(relative and actual == expected)})
+    record("staged_python_modules", bool(modules) and all(item["candidate_module"] for item in modules), json.dumps(modules))
     failed = [c for c in checks if c["status"] != "pass"]
     return {
         "gate": "gate_1_ui_plumbing",
@@ -371,7 +399,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.inner:
-        result = run_inner()
+        result = run_inner(args.package_dir)
         args.receipt.parent.mkdir(parents=True, exist_ok=True)
         args.receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result, indent=2))
@@ -388,7 +416,8 @@ def main() -> int:
         env["HC_GATE_EXPECTED_DELEGATE_CACHE"] = os.environ.get("HOUDINI_ACTIVE_RENDER_DELEGATE_COUNT", "2")
         env.pop("PXR_PLUGINPATH_NAME", None)
         proc = subprocess.run(
-            [args.hython, str(Path(__file__).resolve()), "--inner", "--receipt", str(args.receipt.resolve())],
+            [args.hython, str(Path(__file__).resolve()), "--inner", "--package-dir", str(args.package_dir.resolve()),
+             "--receipt", str(args.receipt.resolve())],
             env=env,
             capture_output=True,
             text=True,
@@ -452,4 +481,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from gate_identity import run_identified_gate
+    raise SystemExit(run_identified_gate(main, "gate_1.json"))

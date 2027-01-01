@@ -1,0 +1,403 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Synthetic host controls for the qualification verifier; no native claims/runs."""
+from __future__ import annotations
+from copy import deepcopy
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import zipfile
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/package"))
+import qualification as q
+from platform_layout import plugin_paths
+spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+HEAD = "1" * 40
+
+
+def payloads(platform, backend, plugins):
+    primary = next(value for key, value in plugins.items() if "/hdCycles/hdCycles." in key)
+    shader_rows = [{"id": feature, "feature": feature, "backend": shading, "status": "pass", "returncode": 0,
+                    "fixture_sha256": "b" * 64, "image_sha256": "c" * 64, "missing_native_backend_nodes": []}
+                   for feature in q.SHADER_FEATURES for shading in ("SVM", "OSL")]
+    shader_specifications = [{"feature": feature, "case": feature, "minimum_mean": 0} for feature in q.SHADER_FEATURES]
+    values = {
+        "native_ctest": {"tests": {name: "pass" for name in q.required_native_tests(platform, backend)},
+                          "registered_tests": sorted(q.required_native_tests(platform, backend)), "registry_sha256": "a" * 64,
+                          "gpu_tests_enabled": True, "matching_build_provenance": True, "executables_sha256": {"test": "2" * 64}},
+        "checkpoint": {"status": "pass", "runs": [{"name": kind + "_" + operation, "timed_out": False, "cleanup": {"errors": []},
+                           "returncode": 1 if operation == "wrong_scene" else 0, "expected_success": operation != "wrong_scene",
+                           "failed": operation == "wrong_scene", "rejection_verified": True, "checkpoint_unchanged": True,
+                           "checkpoint_sha256_before": "b" * 64, "checkpoint_sha256_after": "b" * 64}
+                           for kind in ("uniform", "adaptive") for operation in ("partial", "resumed", "reference", "wrong_scene")],
+                       **{kind: {"partial_samples": 32, "difference": {"rms_reported": True, "rms_error": 0},
+                                 "raw_film_identical": True, "resumed_film_sha256": "b" * 64, "reference_film_sha256": "b" * 64}
+                          for kind in ("uniform", "adaptive")}},
+        "deep": {"status": "pass", "renders": [{"id": name, "status": "pass", "returncode": 0}
+                 for name in ("transparent", "volume", "distinct", "camera_sequence", "checkpoint_save")] +
+                 [{"id": "checkpoint_rejected", "status": "pass", "returncode": 1, "expected_rejection": True}],
+                 "checks": [{"name": name, "status": "pass", "returncode": 0,
+                             "metrics": {"native_deep": True, "multiple_depth_pixels": 4,
+                                         "flatten_max_error": .001, "volume_samples": 3}}
+                            for name in ("transparent_layers", "volume_intervals", "distinct_front", "distinct_far", "camera_frame_1", "camera_frame_2", "camera_frame_3")]},
+        "native_shaders": {"status": "pass", "selected_features": sorted(q.SHADER_FEATURES),
+                           "backends": ["SVM", "OSL"], "checks": [{**item, "backend": shading, "status": "pass"}
+                               for item in shader_specifications for shading in ("SVM", "OSL")], "renders": shader_rows,
+                           "fixture_manifest": {"schema": "cycles_houdini.native_shader_cases.v1",
+                               "cases": [{"id": feature, "feature": feature} for feature in q.SHADER_FEATURES],
+                               "comparisons": [], "conditions": shader_specifications}, "renderer_sha256": primary},
+        "mtlx": {"status": "pass", "max_rms": .15, "shaders": {str(i): {"status": "pass"} for i in range(4)}},
+        "mtlx_full_graph": {"status": "pass", "context_rms": 0, "frequency_ablation_rms": .01,
+            "runs": [{"name": name, "returncode": 0, "image_sha256": "b" * 64} for name in ("mtlx", "kma", "ablation")]},
+        "bake": {"pass": True, "self_normal_ok": True, "projected_normal_ok": True, "invalid_source_rejected": True},
+        "splats": {"checks": [{"channel": name, "pass": True, "errors": []}
+                              for name in ("position", "scale", "rotation", "opacity", "radiance", "displayColor")]},
+    }
+    for check in values["deep"]["checks"]:
+        if check["name"].startswith("camera_frame_"):
+            check["expected_camera_z"] = 7 if check["name"].endswith("1") else 8
+    values["deep"]["checks"].extend([
+        {"name": "same_session_repeated_execute", "status": "pass", "same_session": True,
+         "unchanged_frame_reused": True, "completed_batches": [["pointer", "1"], ["pointer", "2"]],
+         "cached_executes": ["pointer"], "unchanged_deep_sha256": "1" * 64,
+         "frame2_file": {"mtime_ns": 1, "bytes": 5}, "frame3_file": {"mtime_ns": 1, "bytes": 5}},
+        {"name": "checkpoint_wrong_scene_rejected", "status": "pass", "returncode": 1,
+         "visible_identity_error": True, "stored_film_unchanged": True,
+         "checkpoint_sha256": {"film": "2" * 64}, "deep_sha256": "3" * 64}])
+    for name in q.LIGHT_CHECKS:
+        values[name] = {"passed": True, "generated_only": False, "checks": {key: True for key in q.LIGHT_CHECKS[name]},
+            "errors": {}, "binary_sha256": plugins,
+            "stats": {case: {"raw_rc": 0, "finite": 123, "mean": [.1, .1, .1], "max": [1, 1, 1]} for case in q.LIGHT_CASES[name]}}
+        if name in {"light_filters", "geometry_lights"}:
+            values[name].update(authoring_passed=True, authoring={case: {"cooked": True} for case in q.LIGHT_CASES[name]})
+    lpe_runs = ("requested", "off", "reference_a", "reference_b", "holdout_on", "holdout_off",
+                "shadow_black", "shadow_red", "shadow_black_denoised", "shadow_red_denoised")
+    image_checks = {"explicit_false_overrides_both_lists", "noisy_alias_reuses_exact_pass", "karma_list_uses_requested_pass",
+        "cycles_list_uses_requested_pass", "noisy_beauty_preserved", "different_expressions_preserve_distinct_images",
+        "shadow_uses_matching_noisy_sources", "shadow_uses_matching_denoised_sources", "holdout_alpha_not_denoised",
+        "holdout_has_coverage_range", "shadowcolor_preserves_unoccluded", "red_shadowcolor_changes_only_red_direct",
+        "black_shadowcolor_shadow_ratio", "red_shadowcolor_shadow_ratio", "actual_noisy_and_denoised_sources_distinct",
+        "black_shadowcolor_denoised_shadow_ratio", "red_shadowcolor_denoised_shadow_ratio", "shadowcolor_preserves_denoised_unoccluded"}
+    image_checks |= {stem + suffix for stem in ("diffuse", "glossy", "direct", "unoccluded", "color")
+                     for suffix in ("_reference_nonempty", "_stable_reference", "_denoising_improves_reference_error")}
+    values["lpe_denoise"] = {"status": "pass", "runs": [{"name": name, "returncode": 0, "image_sha256": "b" * 64} for name in lpe_runs],
+                             "checks": [{"name": name, "pass": True} for name in image_checks]}
+    for name in lpe_runs:
+        invocation = {"engine_completed_requested_expressions", "requested_native_denoiser_invoked", "engine_noisy_denoised_offsets_are_distinct"} if name in {
+            "requested", "holdout_on", "shadow_black_denoised", "shadow_red_denoised"} else {"disabled_has_no_engine_denoise_invocations"}
+        values["lpe_denoise"]["checks"].extend({"run": name, "name": check, "pass": True} for check in invocation |
+            {"actual_render_sample_count", "native_backend_active", "active_plugin_resources_from_staged_package"})
+    for name, device in (("lightgroups_CPU", "CPU"), ("lightgroups_GPU", backend)):
+        kinds = {"lights", "splats"} if device in {"CPU", "OPTIX"} else {"lights"}
+        values[name] = {"schema": 1, "gate": "hydra_lightgroup_aovs", "status": "pass", "device_requested": device,
+            "kinds": sorted(kinds), "unchanged": True, "runs": [{"name": kind + "_" + case, "returncode": 0,
+                "timed_out": False, "cleanup": {"errors": []}, "image_sha256": "b" * 64} for kind in kinds for case in ("base", "retagged")],
+            "checks": [{"name": check, "pass": True} for check in q.lightgroup_checks(kinds)],
+            "invalid_empty_group": {"returncode": 1, "timed_out": False, "cleanup": {"errors": []}, "image_created": False}}
+    runs = [("CPU", "SVM"), ("CPU", "OSL"), (backend, "SVM")] + ([("OPTIX", "OSL")] if backend == "OPTIX" else [])
+    corpus_runs = [{"id": "surface.mtlx#material@" + device + "/" + shading, "renderable_id": "surface.mtlx#material",
+                   "backend": device, "shading": shading, "status": "pass", "checks": [{"name": name, "status": "pass"}
+                   for name in ("native_renderer", "finite_image", "materialx_translation", "node_identity", "karma_comparison")]}
+                  for device, shading in runs]
+    values["mtlx_corpus"] = {"schema": 1, "gate": "materialx_official_corpus", "status": "pass", "artifact_stable": True,
+        "corpus": {"repository": "https://github.com/AcademySoftwareFoundation/MaterialX", "revision": "c" * 40, "tree_sha256": "d" * 64,
+                   "assets": [{"path": "surface.mtlx", "sha256": "a" * 64}, {"path": "utility.mtlx", "sha256": "b" * 64}]},
+        "sdk": {"node_defs": [{"name": "synthetic"}], "library_sha256": "e" * 64, "materialx_version": "1.39.3"},
+        "inventory": {"document_count": 2, "renderable_count": 1, "inventory_sha256": "f" * 64,
+            "documents": [{"id": "surface.mtlx", "status": "pass", "sha256": "a" * 64, "renderable_ids": ["surface.mtlx#material"]},
+                          {"id": "utility.mtlx", "status": "pass", "sha256": "b" * 64, "renderable_ids": []}],
+            "renderables": [{"id": "surface.mtlx#material", "document": "surface.mtlx", "status": "pass"}]},
+        "runs": corpus_runs, "expected_case_ids": [run["id"] for run in corpus_runs], "executed_case_ids": [run["id"] for run in corpus_runs],
+        "controls": [{"name": name, "status": "pass"} for name in ("invalid_nodedef_rejected", "parameter_causality")],
+        "renderer_sha256": plugins, "kernel_sha256": {"kernel": "b" * 64}, "native_binary_sha256": {"husk": "c" * 64}}
+    values["textures"] = {"schema": 1, "status": "pass", "device_requested": backend,
+        "renderer_sha256": plugins, "kernel_sha256": {"kernel": "3" * 64}, "coverage": sorted(q.TEXTURE_CASES), "artifact_stable": True,
+        "fixture_generator_sha256": "5" * 64, "runs": [{"backend": device, "shading": shading, "attested": True, "status": "pass",
+            "fixture_sha256": {"before": {"fixture": "4" * 64}, "after": {"fixture": "5" * 64}},
+            "checks": [{"name": name, "status": "pass"} for name in sorted(q.TEXTURE_CASES)]} for device, shading in runs]}
+    values["splats_peel"] = {"pass": True, "plugin_sha256": plugins, "device_requested": "CPU", "center_ok": True,
+        "results": {**{name: {"rendered": True, "error": ""} for name in ("peel_low", "peel_high", "stochastic")},
+                    "on_off": {"rms_reported": True, "rms_error": .01}, "sampling": {"rms_reported": True, "rms_error": .01}}}
+    values["splats_light_occlusion"] = {"pass": True, "plugin_sha256": plugins,
+        "results": {**{name: {"rendered": True, "error": ""} for name in ("control", "splats_behind")},
+                    "difference": {"rms_reported": True, "rms_error": .001}, "center": {"mean": [0, .1, 0]}}}
+    values["splats_motion_edges"] = {"pass": True, "plugin_sha256": plugins, "ocio_sha256": "b" * 64,
+        "ocio_roles": {"scene_linear": "ACEScg", "aces_interchange": True}, "results": {
+            **{name: {"rendered": True, "error": ""} for name in ("sh_sampled", "sh_midpoint", "sh_frame", "aces_fallback", "aces_reference", "aces_naive")},
+            **{name: {"rms_reported": True, "rms_error": .001 if name.endswith("match") else .01}
+               for name in ("sh_match", "sh_control", "aces_match", "aces_control")}}}
+    for device in (["CPU", "OPTIX"] if backend == "OPTIX" else ["CPU"]):
+        values["splats_dense_" + device] = {"pass": True, "plugin_sha256": plugins, "device_requested": device,
+            "stack_count": 4200 if device == "CPU" else 1600, "front_opacity": .004, "camera_projection": "orthographic", "horizontal_aperture": 2,
+            "results": {**{name: {"rendered": True, "active_backend_verified": True, "error": ""} for name in ("control", "rear_bright")},
+                        "difference": {"rms_reported": True, "rms_error": .001}}}
+    values["gallery_assets"] = {"verifier_sha256": "a" * 64, "scenes": [{"scene": name, "samples": samples,
+        "resolution": [3840, 2160], "verdict": "native_scene_generation_pass", "assets": [{"path": "scene.usdc", "sha256": "b" * 64}],
+        "generator_sha256": "c" * 64, "scene_contract": {"scene": name, "contract": {"samples": samples}},
+        "instances": {"01_forest": 2_000_000, "06_concert_hall": 240_000, "07_live_cop": 60_000}.get(name, 0),
+        "hair_strands": 1_050_000, "curve_points": 8_400_000, "shader_models": ["kma_hair"],
+        "vdb_fields": ["density", "temperature", "flame"], "vdb_active_voxels": {"density": 1_000_001, "temperature": 500_001, "flame": 1_000_001},
+        "sphere_count": 49 if name == "04_openpbr" else 144, "area_lights": 48}
+        for name, samples in q.GALLERY_SAMPLES.items()]}
+    gallery = {"summary": {"resolution": [3840, 2160], "scenes": [
+        {"scene": name, "all_trials_valid": True, "trials": 3} for name in q.GALLERY_SAMPLES]},
+        "verified_assets": values["gallery_assets"], "trials": [
+        {"scene": name, "scene_contract": {"scene": name, "contract": {"samples": samples}}, "exit_code": 0, "errors": [], "exr_exists": True, "image_is_4k": True,
+         "nonconstant_rgb": True, "active_backends": [backend], "loaded_module_hashes": {"module": primary},
+         "image_stats": {"all_components_finite": True, "returncode": 0},
+         "vram": [{"available": True, "dedicated_mb": 1000}] * 3,
+         "output_hashes": {"hero.exr": "6" * 64, "hero.png": "7" * 64}} for name, samples in q.GALLERY_SAMPLES.items() for trial in range(3)]}
+    values["gallery_" + backend] = gallery
+    if backend == "OPTIX":
+        values["temporal_denoise"] = {"status": "pass", "cut_reset_rms": 0,
+            "reference_corrected_flicker_mse": {"spatial": .1, "temporal": .08}, "invalid_cpu": {"image_created": False, "returncode": 1},
+            "runs": [{"name": name, "returncode": 0, "image_sha256": ["9" * 64], "events": [
+                {"frame": frame, "model": "SPATIAL" if frame in (1, 4) or name == "gap" else "TEMPORAL",
+                 "previous_layers": 0 if frame in (1, 4) or name == "gap" else 1}
+                for frame in ([1, 3] if name == "gap" else range(1, 7))]}
+                for name in ("temporal", "spatial", "reference", "gap", "cut_independent")]}
+        values["gpu_osl"] = {"status": "pass", "runs": [{"name": name, "actual_optix_osl": True, "fallback": False,
+            "returncode": 0, "timed_out": False, "cleanup": {"errors": []}, "image_sha256": "8" * 64, "optix_cache_verified": True}
+            for name in ("cold", "warm", "ablation", "precompiled")]}
+    return values
+
+
+@pytest.fixture(autouse=True)
+def synthetic_source_corpus_locks(monkeypatch):
+    # Packet unit fixtures use tiny explicit data, never a native qualification.
+    # The production loader reads the complete source-owned locks from Git HEAD.
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    data = payloads("windows", "OPTIX", plugins)["mtlx_corpus"]
+    monkeypatch.setattr(q, "source_materialx_locks", lambda head: (deepcopy(data["corpus"]), deepcopy(data["inventory"])))
+
+
+@pytest.mark.parametrize("platform,backend", [("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])
+def test_backend_contract_positive_and_negative_controls(platform, backend):
+    plugins = {key: "a" * 64 for key in plugin_paths(platform).values()}
+    values = payloads(platform, backend, plugins)
+    assert set(values) == q.required_gates(platform, backend)
+    for name, data in values.items():
+        assert not q.result_errors(name, data, platform, plugins, backend), name
+        bad = deepcopy(data)
+        bad["skipped_count"] = 1
+        assert q.result_errors(name, bad, platform, plugins, backend), name
+    assert ("gpu_osl" in values) == (backend == "OPTIX")
+    assert ("ptex_cuda_filter_tests" in q.required_native_tests(platform, backend)) == (backend in {"CUDA", "OPTIX"})
+    assert ("viewport_wireframe_gl_tests" in q.required_native_tests(platform, backend)) == (platform == "windows")
+
+
+def test_rejects_native_shader_partial_and_texture_backend_omissions():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    values = payloads("windows", "OPTIX", plugins)
+    for key in ("selected_features", "renders", "checks"):
+        data = deepcopy(values["native_shaders"])
+        data[key] = data[key][:-1] if key != "checks" else []
+        assert q.result_errors("native_shaders", data, "windows", plugins, "OPTIX")
+    data = deepcopy(values["textures"])
+    data["runs"].pop()
+    assert q.result_errors("textures", data, "windows", plugins, "OPTIX")
+    data = deepcopy(values["textures"])
+    data["runs"][0]["checks"].pop()
+    assert q.result_errors("textures", data, "windows", plugins, "OPTIX")
+
+
+def test_lpe_and_temporal_require_native_invocation_and_causal_checks():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    values = payloads("windows", "OPTIX", plugins)
+    for mutate in (lambda data: data.update(status="prepared_not_run"), lambda data: data["runs"].pop(),
+                   lambda data: data.update(checks=[item for item in data["checks"] if item["name"] != "requested_native_denoiser_invoked"])):
+        data = deepcopy(values["lpe_denoise"])
+        mutate(data)
+        assert q.result_errors("lpe_denoise", data, "windows", plugins, "OPTIX")
+    data = deepcopy(values["temporal_denoise"])
+    data["runs"][0]["events"][2]["model"] = "SPATIAL"
+    assert q.result_errors("temporal_denoise", data, "windows", plugins, "OPTIX")
+
+
+def test_lighting_requires_complete_named_checks_and_native_image_cases():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    values = payloads("windows", "OPTIX", plugins)
+    for name in q.LIGHT_CHECKS:
+        for mutate in (lambda data: data.update(checks={"unrelated": True}), lambda data: data["stats"].pop(next(iter(data["stats"]))),
+                       lambda data: data.update(binary_sha256={})):
+            data = deepcopy(values[name])
+            mutate(data)
+            assert q.result_errors(name, data, "windows", plugins, "OPTIX"), name
+
+
+def test_splats_reject_truncated_dense_stack_and_unobserved_backend():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    values = payloads("windows", "OPTIX", plugins)
+    for name in ("splats_dense_CPU", "splats_dense_OPTIX"):
+        for change in (lambda data: data.update(stack_count=3), lambda data: data["results"]["rear_bright"].update(active_backend_verified=False)):
+            data = deepcopy(values[name])
+            change(data)
+            assert q.result_errors(name, data, "windows", plugins, "OPTIX")
+
+
+def test_corpus_accounts_for_utility_documents_and_all_native_runs():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    source = payloads("windows", "OPTIX", plugins)["mtlx_corpus"]
+    for change in (lambda data: data["inventory"]["documents"].pop(), lambda data: data["runs"].pop(),
+                   lambda data: data["controls"].pop(), lambda data: data["runs"][0]["checks"].pop()):
+        data = deepcopy(source)
+        change(data)
+        assert q.result_errors("mtlx_corpus", data, "windows", plugins, "OPTIX")
+
+
+def test_corpus_is_bound_to_an_independent_source_owned_lock():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    data = payloads("windows", "OPTIX", plugins)["mtlx_corpus"]
+    assert not q.materialx_lock_errors(data, HEAD)
+    data["corpus"]["assets"].pop()
+    assert q.materialx_lock_errors(data, HEAD)
+
+
+def test_newly_registered_native_tests_cannot_disappear_from_execution():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    data = payloads("windows", "OPTIX", plugins)["native_ctest"]
+    data["registered_tests"].append("new_native_feature_tests")
+    assert q.result_errors("native_ctest", data, "windows", plugins, "OPTIX")
+    data["tests"]["new_native_feature_tests"] = "pass"
+    assert not q.result_errors("native_ctest", data, "windows", plugins, "OPTIX")
+
+
+def test_gallery_requires_real_backend_loaded_hash_telemetry_and_complete_4k_trials():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    original = payloads("windows", "OPTIX", plugins)["gallery_OPTIX"]
+    for key, value in (("active_backends", ["CPU"]), ("loaded_module_hashes", {}), ("vram", []),
+                       ("image_is_4k", False), ("output_hashes", {}), ("errors", ["export failed"])):
+        data = deepcopy(original)
+        data["trials"][0][key] = value
+        assert q.result_errors("gallery_OPTIX", data, "windows", plugins, "OPTIX"), key
+    data = deepcopy(original)
+    data["trials"].pop()
+    assert q.result_errors("gallery_OPTIX", data, "windows", plugins, "OPTIX")
+
+
+def test_junit_rejects_missing_skipped_failed_and_duplicate_cases(tmp_path):
+    path = tmp_path / "junit.xml"
+    path.write_text('<testsuite><testcase name="a"/><testcase name="b"/></testsuite>')
+    assert runner.junit_results(path, {"a", "b"}) == {"a": "pass", "b": "pass"}
+    for body in ('<testcase name="a"/>', '<testcase name="a"/><testcase name="a"/>',
+                 '<testcase name="a"/><testcase name="b"><skipped/></testcase>',
+                 '<testcase name="a"/><testcase name="b"><failure/></testcase>'):
+        path.write_text('<testsuite>' + body + '</testsuite>')
+        with pytest.raises(ValueError):
+            runner.junit_results(path, {"a", "b"})
+
+
+def synthetic_packet(directory: Path, platform="windows", version="21.0", backend="OPTIX"):
+    directory.mkdir(parents=True)
+    plugins_bytes = {key: b"synthetic unit-test payload " + key.encode() for key in plugin_paths(platform).values()}
+    plugins = {key: hashlib.sha256(data).hexdigest() for key, data in plugins_bytes.items()}
+    contents = {**plugins_bytes, "cycles/package_manifest.json": json.dumps({"build": {
+        "source": {"git_head": HEAD, "git_dirty": False}, "platform": platform, "houdini_version": version + ".440"},
+        "files": {key: {"sha256": value} for key, value in plugins.items()}}).encode()}
+    package_sha = hashlib.sha256(contents["cycles/package_manifest.json"]).hexdigest()
+    checks, evidence = [], {}
+
+    def retain(relative, value):
+        artifact = directory / "evidence" / relative
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_bytes(value) if isinstance(value, bytes) else artifact.write_text(json.dumps(value))
+        evidence[relative] = {"sha256": q.digest(artifact), "size_bytes": artifact.stat().st_size}
+        return q.digest(artifact)
+
+    for name, data in payloads(platform, backend, plugins).items():
+        if name == "native_ctest":
+            data["registry_sha256"] = retain("native_ctest_registry.json", {"schema": 1, "tests": data["registered_tests"], "targets": data["registered_tests"]})
+            retain("native_ctest.xml", ('<testsuite>' + ''.join('<testcase name="' + test + '"/>' for test in data["registered_tests"]) + '</testsuite>').encode())
+        if name == "native_shaders":
+            retain("native_shaders/fixtures/manifest.json", data["fixture_manifest"])
+            data["raw_receipt_sha256"] = retain("native_shaders/native_shader_parity.json", {key: value for key, value in data.items() if key != "fixture_manifest"})
+        relative = name + ".json"
+        path = directory / "evidence" / relative
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(data))
+        sha = q.digest(path)
+        evidence[relative] = {"sha256": sha, "size_bytes": path.stat().st_size}
+        checks.append({"name": name, "status": "pass", "returncode": 0, "skipped_count": 0,
+                       "receipt": relative, "receipt_sha256": sha})
+    parity = {"schema": q.SCHEMA, "status": "pass", "git_head": HEAD, "git_dirty": False,
+              "skipped_count": 0, "unchanged": True, "native_build_unchanged": True, "build_platform": platform, "backend": backend,
+              "houdini_version": version + ".440", "package_manifest_sha256": package_sha, "plugins_sha256": plugins,
+              "native_execution": {"sys_platform": {"windows": "win32", "linux": "linux", "macos": "darwin"}[platform],
+                                   "houdini_version": version + ".440"}, "checks": checks, "evidence_files": evidence}
+    parity_bytes = json.dumps(parity).encode()
+    (directory / "gate_parity.json").write_bytes(parity_bytes)
+    contents["receipts/gate_parity.json"] = parity_bytes
+    for name in ("gate_abi_audit", "gate_1", "gate_2", "gate_3"):
+        legacy = {"status": "pass", "git_head": HEAD, "package_manifest_sha256": package_sha, "skipped_count": 0,
+                  "git_dirty": False, "source_and_artifacts_unchanged": True,
+                  "build": {"source": {"git_head": HEAD}}, "plugins_sha256": plugins}
+        if name == "gate_abi_audit":
+            legacy.update(scanned_binary_count=4, forbidden_collisions=[], forbidden_imports=[], leaked_exports=[])
+        else:
+            count, required = q.LEGACY_GATES[name]
+            names = sorted(required) + ["extra_" + str(index) for index in range(count - len(required))]
+            legacy["checks"] = [{"name": key, "status": "pass"} for key in names]
+        contents["receipts/" + name + ".json"] = json.dumps(legacy).encode()
+    manifest = {"git_head": HEAD, "git_dirty": False, "files": [
+        {"path": name, "sha256": hashlib.sha256(data).hexdigest()} for name, data in contents.items()]}
+    with zipfile.ZipFile(directory / "release.zip", "w") as archive:
+        for name, data in contents.items():
+            archive.writestr(name, data)
+        archive.writestr("release_manifest.json", json.dumps(manifest))
+        archive.writestr("SHA256SUMS.txt", "synthetic unit-test control")
+    gate4 = {"status": "pass", "git_head": HEAD, "git_dirty": False, "skipped_count": 0,
+             "source_and_artifacts_unchanged": True, "clean_install_verified": True, "zip_receipts_verified": True,
+             "abi_audit_passed": True, "release_zip_sha256": q.digest(directory / "release.zip"),
+             "package_manifest_sha256": package_sha, "platform": parity["native_execution"]["sys_platform"],
+             "houdini_version": version + ".440", "active_backend": backend, "plugins_sha256": plugins,
+             "gates": [{"gate": name, "status": "pass", "returncode": 0, "skipped_count": 0}
+                       for name in ("gate_abi_audit", "gate_1", "gate_2", "gate_3", "gate_parity", "gate_clean_install_zip")]}
+    (directory / "gate_4.json").write_text(json.dumps(gate4))
+    files = {path.relative_to(directory).as_posix(): q.digest(path) for path in directory.rglob("*") if path.is_file()}
+    packet = directory / "native_packet.json"
+    packet.write_text(json.dumps({"schema": "cycles_houdini.native_packet.v1", "files": files}))
+    return packet
+
+
+def test_native_packet_rehashes_zip_plugins_raw_evidence_and_commit(tmp_path):
+    path = synthetic_packet(tmp_path / "packet")
+    assert q.validate_native_packet(path, HEAD)[:3] == ("windows", "21.0", "OPTIX")
+    with pytest.raises(ValueError, match="Gate 4"):
+        q.validate_native_packet(path, "2" * 40)
+    evidence = path.parent / "evidence/native_ctest.json"
+    evidence.write_bytes(evidence.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="file changed"):
+        q.validate_native_packet(path, HEAD)
+
+
+def test_full_native_matrix_cannot_pass_missing_or_duplicate_backends(tmp_path):
+    assert q.aggregate_native_packets([], HEAD)["status"] == "blocked"
+    packets = [synthetic_packet(tmp_path / (platform + version + backend), platform, version, backend)
+               for (platform, version), backends in q.MATRIX.items() for backend in backends]
+    report = q.aggregate_native_packets(packets, HEAD)
+    assert report["status"] == "pass", report
+    assert not report["missing_native_qualifications"]
+    assert q.aggregate_native_packets(packets[:-1], HEAD)["status"] == "blocked"
+    assert q.aggregate_native_packets(packets + packets[:1], HEAD)["status"] == "blocked"
+
+
+def test_windows_release_profile_records_deferral_without_passing_other_platforms(tmp_path):
+    packets = [synthetic_packet(tmp_path / backend, backend=backend) for backend in ("CUDA", "OPTIX")]
+    report = q.aggregate_native_packets(packets, HEAD, "windows-h21")
+    assert report["status"] == "pass", report
+    assert report["global_matrix"]["status"] == "blocked"
+    assert len(report["global_matrix"]["missing_native_qualifications"]) == 10
+    assert report["user_deferral"]["quote"] == "pass for now"
+    assert len(report["user_deferral"]["excluded_assets"]) == 5
+    assert report["skipped_count"] == 0
+    assert q.aggregate_native_packets(packets[:1], HEAD, "windows-h21")["status"] == "blocked"
+
+
+def test_packet_paths_cannot_escape_evidence_root(tmp_path):
+    with pytest.raises(ValueError, match="escapes"):
+        q.relative_file(tmp_path, "../foreign")

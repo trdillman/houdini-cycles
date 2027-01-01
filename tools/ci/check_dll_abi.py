@@ -545,4 +545,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/harness"))
+    from gate_identity import run_identified_gate
+    raise SystemExit(run_identified_gate(main, "gate_abi_audit.json", "--out"))

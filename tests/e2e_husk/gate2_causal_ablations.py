@@ -2756,4 +2756,5 @@ print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from gate_identity import run_identified_gate
+    raise SystemExit(run_identified_gate(main, "gate_2.json"))
