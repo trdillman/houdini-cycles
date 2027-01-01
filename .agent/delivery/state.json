@@ -1,9 +1,9 @@
 {
   "goal": "Finish all remaining renderer roadmap implementation, then qualify and ship the Windows/Houdini21 release. H22, Linux HIP and macOS Metal native qualification are deferred for now by the owner; preserve their implementation work and report them as unqualified without publishing unverified assets. No hosted GitHub CI or skipped mandatory Windows requirements.",
-  "revision": 9,
+  "revision": 10,
   "owner": "MA",
-  "progress": "Native38 built and reflected171 registered nodes; genuine MX noise/flake/hextile implementations passed native SVM/OSL contracts and are frozen in verified39-layer source. Full39 Windows1.0.0 build is running. Actual MaterialX translation visits, generic nested structs and independently locked original definitions/implementations integrated. Texture resolved-path audit passed. Fresh host integration118/128 passes; four adapter fixture dependency failures and six intermediate catalog/annotation failures are being repaired. Packaged renderer qualification has not run on this candidate.",
-  "next": "Finish native39 build, repair dropped implicit defaultgeomprop UV computation and complete isolated131-document/752-renderable authoring. Regenerate actual native39 catalog and all HDAs, fix merged fixture dependencies without relaxing production validation, then stage clean SHA-bound package. Run same-session recovery, all original and parity CPU/CUDA/OptiX gates, native GUI and repeated seven-scene4K GPU galleries, then qualify and publish.",
+  "progress": "Verified immutable40-layer engine source includes real MaterialX patterns and atomic owned-error refresh; native before/after recovery and cancellation-race contracts passed. The39 build completed CUDA and OptiX/OSL kernel compilation and is compiling host engine libraries. Actual implicit UV preservation and19 matrix/displacement original-computation baseline/ablation authoring passed. Native mesh subdivision ray-hit contract, final catalog semantic gate and raw checkpoint film/image checks integrated. Host translation/loader/recovery58, catalog22, asset5 and checkpoint20 checks passed; platform full qualification module34 passed. Packaged renderer qualification has not run on this candidate.",
+  "next": "Reconfigure/build40 after current build exits; finish uint artist masks, connected material controls, real LightMixer USD edits and full isolated131-document/752-renderable authoring. Regenerate actual native catalog and all HDAs, stage clean SHA-bound package. Run same-session recovery, all original and parity CPU/CUDA/OptiX gates including real hybrid checkpoint dispatch, native GUI and repeated seven-scene4K GPU galleries, then qualify and publish.",
   "evidence": [
     {
       "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_checkpoint_host_tests.log",
@@ -48,7 +48,7 @@
     {
       "status": "open",
       "owner": "textures",
-      "finding": "Official defaultgeomprop.mtlx normalized UV0 implicit input is absent from actual authored USD; expand the real geometry computation and require source-contract proof before comparing delegates. Actual translator visits, edges, reachable terminals and declaration/implementation identity are now integrated."
+      "finding": "Actual translator visits, source definition/implementation identity, UV0 implicit computation and all19 adapter original computations are integrated and native-authoring tested. Full131-document/752-renderable authoring and actual CPU/CUDA/OptiX corpus images remain mandatory."
     }
   ]
 }
