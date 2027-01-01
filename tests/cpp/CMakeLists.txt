@@ -180,6 +180,18 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
       Houdini::Dep::pxr_hd Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
     add_test(NAME mesh_face_values_tests COMMAND mesh_face_values_tests)
 
+    if(WITH_CYCLES_OPENSUBDIV)
+      add_executable(subd_mesh_domain_tests subd_mesh_domain_tests.cpp)
+      target_include_directories(subd_mesh_domain_tests PRIVATE
+        "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
+      target_compile_definitions(subd_mesh_domain_tests PRIVATE WITH_OPENSUBDIV
+        "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+      target_compile_features(subd_mesh_domain_tests PRIVATE cxx_std_20)
+      target_link_libraries(subd_mesh_domain_tests PRIVATE cycles_hydra Houdini)
+      add_test(NAME subd_mesh_domain_tests COMMAND subd_mesh_domain_tests)
+      set_tests_properties(subd_mesh_domain_tests PROPERTIES LABELS "native;cpu;subdivision")
+    endif()
+
     if(HOUDINI_CYCLES_BUILD_GPU_TESTS)
       include(NativeViewportGlTests)
       houdini_cycles_add_viewport_gl_tests()
