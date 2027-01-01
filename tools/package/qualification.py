@@ -16,6 +16,7 @@ from platform_layout import normalize_platform, plugin_paths
 from graph_error_qualification import artifact_errors as graph_artifact_errors, material_errors_valid, recovery_valid
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors, receipt_valid as catalog_receipt_valid
 from materialx_adapter_qualification import artifact_errors as adapter_artifact_errors, receipt_errors as adapter_receipt_errors, lock_errors as adapter_source_errors, library_lock_errors as adapter_library_errors
+from checkpoint_qualification import artifact_errors as checkpoint_artifact_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -145,6 +146,7 @@ def required_native_tests(platform: str, backend: str) -> set[str]:
               "hair_kernel_tests", "houdini_shader_builder_tests", "subd_face_value_tests", "subd_mesh_domain_tests",
               "mx_pattern_kernel_tests", "mx_pattern_shader_compile", "mx_pattern_osl_tests",
               "uint_socket_tests", "uint_socket_native_tests", "materialx_struct_tests", "materialx_translation_evidence_tests"}
+    tests |= {"material_array_native_tests", "material_transform_native_tests"}
     if backend in {"CUDA", "OPTIX"}:
         tests |= {"ptex_cuda_filter_tests", "ptex_cuda_ablate_footprint", "ptex_cuda_ablate_topology", "ptex_cuda_ablate_triangle"}
     if normalize_platform(platform) == "windows":
@@ -945,6 +947,8 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
         if check["name"] == "mtlx_adapters":
             errors += materialx_adapter_lock_errors(raw_payload, head)
             errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters", source_materialx_library_lock(head))
+        if check["name"] == "checkpoint":
+            errors += checkpoint_artifact_errors(raw_payload, root / "evidence/checkpoint")
         if check["name"] in {"native_material_errors", "graph_error_recovery"}:
             errors += graph_artifact_errors(check["name"], raw_payload, root / "evidence" / check["name"])
         if check["name"].startswith("splats"):

@@ -18,6 +18,7 @@ import qualification as q
 import graph_error_qualification as graph_q
 import native_catalog_qualification as catalog_q
 import test_materialx_adapter_qualification as adapter_fixtures
+import test_checkpoint_qualification as checkpoint_fixtures
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -594,6 +595,11 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name == "checkpoint":
+            data = checkpoint_fixtures.populate(data, directory / "evidence/checkpoint")
+            for path in (directory / "evidence/checkpoint").rglob("*"):
+                if path.is_file():
+                    retain(path.relative_to(directory / "evidence").as_posix(), path.read_bytes())
         if name == "mtlx_adapters":
             original = data
             data = adapter_fixtures.retained_fixture(directory / "evidence" / name, backend)

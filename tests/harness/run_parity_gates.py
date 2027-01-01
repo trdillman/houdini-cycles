@@ -25,6 +25,7 @@ from qualification import SCHEMA, digest, junit_results, materialx_execution_bud
 from graph_error_qualification import artifact_errors as graph_artifact_errors
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors
 from qualification import materialx_adapter_budget, materialx_adapter_lock_errors, adapter_artifact_errors, source_materialx_library_lock
+from checkpoint_qualification import artifact_errors as checkpoint_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
 from native_runtime_environment import configure_native_runtime
 
@@ -283,6 +284,8 @@ def run(args) -> dict:
                 if entry["name"] == "mtlx_adapters":
                     errors += materialx_adapter_lock_errors(payload, head)
                     errors += adapter_artifact_errors(payload, out / entry["name"], source_materialx_library_lock(head))
+                if entry["name"] == "checkpoint":
+                    errors += checkpoint_artifact_errors(payload, out / "checkpoint")
                 if entry["name"] in {"native_material_errors", "graph_error_recovery"}:
                     errors += graph_artifact_errors(entry["name"], payload, out / entry["name"])
                 if entry["name"].startswith("splats"):

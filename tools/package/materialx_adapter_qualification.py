@@ -8,6 +8,8 @@ import json
 import math
 from pathlib import Path
 import re
+import struct
+import zlib
 import xml.etree.ElementTree as ET
 from native_image_evidence import read_exr, rms
 
@@ -198,7 +200,7 @@ def library_lock_errors(data, lock):
 def artifact_errors(data, directory, library_lock=None):
     try:
         return _artifact_errors(data, directory, library_lock)
-    except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, ET.ParseError) as error:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, ET.ParseError, struct.error, zlib.error) as error:
         return ["adapter retained native artifact is malformed or missing: " + str(error)]
 
 
