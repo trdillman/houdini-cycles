@@ -464,8 +464,14 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
     // a stochastic substitute for the requested sorted depth peeling.
     const bool peeling = renderDelegate->GetRenderSetting(
         TfToken("cycles:integrator:use_gsplat_peeling")).GetWithDefault(false);
+    bool cpuEmbree = false;
+#ifdef WITH_EMBREE
+    cpuEmbree = scene->params.bvh_layout == BVH_LAYOUT_AUTO ||
+                scene->params.bvh_layout == BVH_LAYOUT_EMBREE;
+#endif
     std::string peelingError;
-    if (peeling && !hdcycles::ValidateGsplatPeelingDevice(session->device->info, peelingError)) {
+    if (peeling && !hdcycles::ValidateGsplatPeelingDevice(
+                       session->device->info, cpuEmbree, peelingError)) {
       session->progress.set_error(peelingError);
       scene->mutex.unlock();
       return false;
