@@ -34,6 +34,11 @@ class SceneSyncErrors {
     const std::lock_guard<std::mutex> lock(mutex_);
     return errors_.empty() && ownedErrors_.count(message) != 0;
   }
+  bool Owns(const std::string &message) const
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return ownedErrors_.count(message) != 0;
+  }
   void RetireResolved(const std::string &message)
   {
     const std::lock_guard<std::mutex> lock(mutex_);

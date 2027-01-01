@@ -1413,6 +1413,9 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   if (!substatus.empty()) {
     status += " | " + substatus;
   }
+  if (progress.get_error()) {
+    status = progress.get_error_message();
+  }
   const int targetMb = _vramLimitMb.load();
   const int textureLimit = TextureResolutionLimit(targetMb);
 

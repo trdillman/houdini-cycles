@@ -1,0 +1,25 @@
+diff --git a/src/util/progress.h b/src/util/progress.h
+--- a/src/util/progress.h
++++ b/src/util/progress.h
+@@ -133,6 +133,21 @@
+     return true;
+   }
+ 
++  /* Refresh only an owned terminal diagnostic; keep rendering cancelled and
++   * preserve any independent cancellation or intervening renderer failure. */
++  bool replace_error_if_owned(const string &expected, const string &replacement)
++  {
++    const thread_scoped_lock lock(progress_mutex);
++    if (!error || !cancel || error_message != expected || cancel_message != expected) {
++      return false;
++    }
++    error_message = replacement;
++    cancel_message = replacement;
++    return true;
++  }
++
++#define CCL_PROGRESS_OWNED_ERROR_REFRESH_VERSION 1
++
+   bool get_error() const
+   {
+     return error;

@@ -3,6 +3,7 @@
 #include "scene_sync_recovery.h"
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 void Require(bool value, const char *message)
@@ -14,6 +15,57 @@ void Require(bool value, const char *message)
 int main()
 {
   try {
+    // Real native Progress and the production publication path. The baseline
+    // branch is retained solely to reproduce pre-refresh behavior in the
+    // isolated native A/B contract; installed-runtime proof is a separate gate.
+    hdcycles::SceneSyncErrors simultaneous;
+    ccl::Progress remaining;
+    hdcycles::RecordSceneSyncFailure(simultaneous, "/a", remaining, "bad material A");
+    hdcycles::RecordSceneSyncFailure(simultaneous, "/b", remaining, "bad material B");
+    simultaneous.Clear("/a");
+#ifdef CCL_PROGRESS_OWNED_ERROR_REFRESH_VERSION
+    Require(hdcycles::RefreshSceneSyncFailure(simultaneous, remaining, false),
+            "Remaining graph error diagnostic was not refreshed");
+#else
+    hdcycles::PublishSceneSyncFailure(remaining, simultaneous.FirstError());
+#endif
+    Require(remaining.get_error_message() == "bad material B",
+            "Fixed prim A still hides the remaining rejected prim B");
+    Require(remaining.get_error() && remaining.get_cancel() &&
+            remaining.get_cancel_message() == "bad material B",
+            "Diagnostic refresh reopened rendering or lost native automatic cancellation");
+#ifdef CCL_PROGRESS_OWNED_ERROR_REFRESH_VERSION
+    remaining.set_cancel("Artist requested cancellation");
+    simultaneous.Set("/0", "different rejected light");
+    Require(!hdcycles::RefreshSceneSyncFailure(simultaneous, remaining, false) &&
+            remaining.get_error_message() == "bad material B" &&
+            remaining.get_cancel_message() == "Artist requested cancellation",
+            "Diagnostic refresh replaced independent artist cancellation");
+    for (const char *unowned : {"checkpoint identity mismatch", "output write failed", "device allocation failed"}) {
+      remaining.set_error(unowned);
+      Require(!hdcycles::RefreshSceneSyncFailure(simultaneous, remaining, false) &&
+              remaining.get_error_message() == unowned && remaining.get_cancel_message() == unowned,
+              "Diagnostic refresh replaced unrelated terminal renderer failure");
+    }
+    remaining.set_error("bad material B");
+    Require(!hdcycles::RefreshSceneSyncFailure(simultaneous, remaining, true) &&
+            remaining.get_error_message() == "bad material B", "Device failure allowed owned-error refresh");
+    simultaneous.Clear("/0");
+    simultaneous.Clear("/b");
+    Require(hdcycles::ClearResolvedSceneSyncFailure(simultaneous, remaining, false),
+            "All corrected prims did not recover refreshed native error");
+    Require(!remaining.get_error() && !remaining.get_cancel(), "Refreshed error did not clear after all fixes");
+    for (int iteration = 0; iteration < 100; ++iteration) {
+      ccl::Progress racing;
+      racing.set_error("owned error A");
+      std::thread cancel([&]() { racing.set_cancel("Concurrent artist cancellation"); });
+      racing.replace_error_if_owned("owned error A", "owned error B");
+      cancel.join();
+      Require(racing.get_error() && racing.get_cancel() &&
+              racing.get_cancel_message() == "Concurrent artist cancellation",
+              "Atomic diagnostic refresh lost concurrent artist cancellation");
+    }
+#endif
     hdcycles::SceneSyncErrors errors;
     ccl::Progress progress;
     errors.Set("/material", "bad material");

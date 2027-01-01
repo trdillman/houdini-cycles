@@ -160,7 +160,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   Session *const session = lifecycleLock.session;
   const std::string sceneSyncError = _renderParam->sceneSyncErrors.FirstError();
   if (!sceneSyncError.empty()) {
-    hdcycles::PublishSceneSyncFailure(session->progress, sceneSyncError);
+    hdcycles::RefreshSceneSyncFailure(_renderParam->sceneSyncErrors, session->progress,
+                                    session->device->have_error());
     return;
   }
   // A corrected graph can restart a deep batch too. Its initial wait precedes
@@ -264,7 +265,8 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
 
   const std::string sceneSyncError = _renderParam->sceneSyncErrors.FirstError();
   if (!sceneSyncError.empty()) {
-    hdcycles::PublishSceneSyncFailure(session->progress, sceneSyncError);
+    hdcycles::RefreshSceneSyncFailure(_renderParam->sceneSyncErrors, session->progress,
+                                    session->device->have_error());
     return false;
   }
 
