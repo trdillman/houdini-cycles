@@ -86,6 +86,7 @@ int main(int argc,char **argv)
     const std::string beautyPath=(root/"native_beauty.exr").string();
     OIIO::ImageSpec beautySpec(2,2,4,OIIO::TypeDesc::FLOAT);
     beautySpec.channelnames={"R","G","B","A"};
+    beautySpec.attribute("PixelAspectRatio",1.25f);
     std::array<float,16> beautyPixels{};
     for (int pixel=0;pixel<4;++pixel) {
       const int sourcePixel=(1-pixel/2)*2+pixel%2;
