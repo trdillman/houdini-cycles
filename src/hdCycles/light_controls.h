@@ -16,7 +16,9 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
  * them. Shadow color/distance and lobe factors require the native lighting patch. */
 inline uint32_t ApplyUsdLightControls(HdSceneDelegate *delegate, const SdfPath &id,
                                       const TfToken &kind, Light *light, Object *object,
-                                      float metersPerUnit)
+                                      float metersPerUnit,
+                                      float filterDiffuse = 1.0f,
+                                      float filterSpecular = 1.0f)
 {
   const auto input = [&](const std::string &name) {
     VtValue value = delegate->GetLightParamValue(id, TfToken(name));
@@ -40,8 +42,8 @@ inline uint32_t ApplyUsdLightControls(HdSceneDelegate *delegate, const SdfPath &
     const VtValue value = input(std::string("cycles:light:visible_") + names[i]);
     if (!value.GetWithDefault(true)) mask &= ~bits[i];
   }
-  const float diffuse = std::max(0.0f, number(input("diffuse"), 1));
-  const float specular = std::max(0.0f, number(input("specular"), 1));
+  const float diffuse = std::max(0.0f, number(input("diffuse"), 1) * filterDiffuse);
+  const float specular = std::max(0.0f, number(input("specular"), 1) * filterSpecular);
   if (diffuse == 0) mask &= ~PATH_RAY_VISIBILITY_DIFFUSE;
   if (specular == 0) mask &= ~PATH_RAY_VISIBILITY_GLOSSY;
   if (light) {

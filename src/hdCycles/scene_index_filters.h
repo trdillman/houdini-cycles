@@ -4,6 +4,8 @@
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 #include <pxr/imaging/hd/sceneIndexPlugin.h>
 #include <pxr/base/tf/token.h>
+#include <map>
+#include <set>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -30,6 +32,11 @@ class HdCyclesSceneIndexFilter : public HdSingleInputFilteringSceneIndexBase {
                      const HdSceneIndexObserver::RemovedPrimEntries &entries) override;
   void _PrimsDirtied(const HdSceneIndexBase &sender,
                      const HdSceneIndexObserver::DirtiedPrimEntries &entries) override;
+
+ private:
+  void _RefreshFilterDependencies(const SdfPath &light);
+  std::map<SdfPath, std::set<SdfPath>> _filterUsers;
+  std::map<SdfPath, SdfPathVector> _lightFilters;
 };
 
 class HdCyclesSceneIndexPlugin : public HdSceneIndexPlugin {

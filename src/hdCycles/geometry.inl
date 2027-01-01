@@ -6,6 +6,7 @@
 #include "geometry.h"
 #include "instancer.h"
 #include "material.h"
+#include "light_graph_support.h"
 #include "session.h"
 #include "lpe_tags.h"
 #include "scene/film.h"
@@ -1096,7 +1097,18 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
   }
 
-  for (Object *instance : _instances) {
+  const auto objectCategories = sceneDelegate->GetCategories(id);
+  const auto instanceCategories = ComputeLightInstanceCategories(
+      sceneDelegate, Base::GetInstancerId(), id);
+  for (size_t i = 0; i < _instances.size(); ++i) {
+    Object *instance = _instances[i];
+    VtArray<TfToken> categories = objectCategories;
+    if (i < instanceCategories.size()) {
+      for (const TfToken &category : instanceCategories[i]) categories.push_back(category);
+    }
+    static_cast<HdCyclesSession *>(renderParam)->lightLinks.SetObjectCategories(
+        lock.scene, instance, categories, _receiverLightSet, _blockerShadowSet,
+        _lightSetMembership, _shadowSetMembership);
     instance->tag_update(lock.scene);
   }
 

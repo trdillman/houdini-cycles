@@ -43,6 +43,13 @@ set(SRC_HD_CYCLES_HEADERS
   instancer_transform.h
   light.h
   light_controls.h
+  light_filter.h
+  light_color_space.h
+  light_graph_support.h
+  light_graph_util.h
+  light_link_registry.h
+  light_materialx.h
+  light_normal_map.h
   material.h
   material_override.h
   mesh.h
@@ -78,6 +85,12 @@ set(SRC_HD_CYCLES
   houdini_image.cpp
   instancer.cpp
   light.cpp
+  light_filter.cpp
+  light_color_space.cpp
+  light_graph_support.cpp
+  light_link_registry.cpp
+  light_materialx.cpp
+  light_normal_map.cpp
   material.cpp
   material_override.cpp
   mesh.cpp
@@ -251,6 +264,25 @@ add_library(cycles_hydra STATIC
   ${SRC_HD_CYCLES}
   ${SRC_HD_CYCLES_HEADERS}
 )
+set(HDCYCLES_LIGHT_MATERIALX_LIBRARIES)
+foreach(_light_mtlx_component pxr_hdMtlx MaterialXCore MaterialXFormat)
+  find_library(HDCYCLES_LIGHT_${_light_mtlx_component}_LIBRARY
+    NAMES ${_light_mtlx_component} lib${_light_mtlx_component}
+    PATHS
+      "${HOUDINI_ROOT}/custom/houdini/dsolib"
+      "${HOUDINI_ROOT}/dsolib"
+      "${HOUDINI_ROOT}/lib"
+      "${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries"
+    NO_DEFAULT_PATH
+  )
+  if(NOT HDCYCLES_LIGHT_${_light_mtlx_component}_LIBRARY)
+    message(FATAL_ERROR "Houdini SDK ${_light_mtlx_component} is required for connected light filters")
+  endif()
+  list(APPEND HDCYCLES_LIGHT_MATERIALX_LIBRARIES
+    "${HDCYCLES_LIGHT_${_light_mtlx_component}_LIBRARY}")
+endforeach()
+target_compile_definitions(cycles_hydra PRIVATE WITH_HYDRA_MATERIALX)
+target_link_libraries(cycles_hydra PUBLIC ${HDCYCLES_LIGHT_MATERIALX_LIBRARIES})
 set_property(TARGET cycles_hydra PROPERTY CXX_STANDARD 20)
 
 target_compile_options(cycles_hydra

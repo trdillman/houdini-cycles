@@ -6,6 +6,7 @@
 #pragma once
 
 #include "config.h"
+#include "light_filter.h"
 
 #include <pxr/imaging/hd/light.h>
 #include <pxr/base/gf/matrix4d.h>
@@ -46,6 +47,8 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   PXR_NS::GfMatrix4d _lightTransform{1.0};
   std::vector<CCL_NS::Object *> _instances;
   uint32_t _instanceVisibility = 0;
+  HdCyclesLightFilters _filters;
+  PXR_NS::HdContainerDataSourceHandle _lightContainer;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

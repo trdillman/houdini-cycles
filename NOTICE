@@ -34,3 +34,16 @@ Prominent Modifications (Apache License 2.0, Section 4(b)):
 - src/hdCycles/geometry.inl: Enabled approximate shadow catcher mode when
   cycles:object:is_shadow_catcher is authored.
 - src/common/: Added shared C++17 .tx cache manager (cycles_common).
+
+Auxiliary light graphs and collection linking:
+   Copyright 2026 Devanshu Tak
+   License: Apache License, Version 2.0
+   Source: https://github.com/devanshutak25/hcycles-cycles
+   Pinned source: 8f2b049e38bd703d75c3b214f71c2d7c955f6026
+   src/hdCycles/light_materialx.*, light_filter.*, light_color_space.*,
+   light_normal_map.*, light_graph_util.h, light_graph_support.* and
+   light_link_registry.* are adapted from hydra/materialx, light_filter,
+   color_space, normal_map, graph_util, node_util, util and session.
+   Modifications: separate auxiliary translation module, Houdini 21/OpenUSD
+   25.05 API compatibility, bounded packaged assets, scene-owned category
+   registry and direct renderer synchronization. Original SPDX headers retained.

@@ -6,11 +6,14 @@
 #include "light.h"
 #include "instancer.h"
 #include "light_controls.h"
+#include "light_color_space.h"
+#include "light_graph_support.h"
 #include "material.h"
 #include "dome_texture.h"
 #include "session.h"
 #include "lpe_tags.h"
 #include "kernel/types.h"
+#include "kernel/svm/math_util.h"
 #include "scene/light.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
@@ -22,6 +25,7 @@
 #include "util/transform.h"
 
 #include <pxr/imaging/hd/sceneDelegate.h>
+#include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/usd/sdf/assetPath.h>
 
 #include <algorithm>
@@ -338,6 +342,14 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   const SceneLock lock(renderParam);
 
   VtValue value;
+  const auto prim = GetLightPrim(sceneDelegate, GetId());
+  _lightContainer = SceneLinearLight(prim.dataSource,
+      HdLightSchema::GetFromParent(prim.dataSource).GetContainer());
+  _filters.Sync(static_cast<HdCyclesSession *>(renderParam), sceneDelegate, GetId(),
+                _lightType, _lightContainer);
+  // Filters may have changed independently of the light's authored parameters.
+  // Rebuild from source values, never from the previously filtered strength.
+  *dirtyBits |= DirtyBits::DirtyParams;
   const SdfPath &id = GetId();
   bool shaderGraphChanged = false;
 
@@ -357,6 +369,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   if (_tubeMesh) {
     SyncCylinder(sceneDelegate, lock.scene,
                   static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit());
+    static_cast<HdCyclesSession *>(renderParam)->lightLinks.SetLightLinks(
+        lock.scene, id.GetString(), _instances,
+        GetLightTypedValue<TfToken>(_lightContainer, HdTokens->lightLink),
+        GetLightTypedValue<TfToken>(_lightContainer, HdTokens->shadowLink));
     static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
     *dirtyBits = DirtyBits::Clean;
     return;
@@ -368,6 +384,11 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     value = sceneDelegate->GetLightParamValue(id, HdLightTokens->color);
     if (!value.IsEmpty()) {
       const auto color = value.Get<GfVec3f>();
+      strength = make_float3(color[0], color[1], color[2]);
+    }
+    if (_lightContainer) {
+      const GfVec3f color = GetLightTypedValue<GfVec3f>(
+          _lightContainer, HdLightTokens->color, GfVec3f(strength.x, strength.y, strength.z));
       strength = make_float3(color[0], color[1], color[2]);
     }
 
@@ -392,6 +413,15 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
             LookdevFloat(sceneDelegate, id, "cycles:sky:intensity", 1.0f)));
       }
     }
+
+    if (sceneDelegate->GetLightParamValue(id, HdLightTokens->enableColorTemperature)
+            .GetWithDefault(false)) {
+      const float kelvin = ReadLightFloat(
+          sceneDelegate->GetLightParamValue(id, HdLightTokens->colorTemperature), 6500.0f);
+      strength *= max(lock.scene->shader_manager->rec709_to_scene_linear(
+                          svm_math_blackbody_color_rec709(kelvin)), zero_float3());
+    }
+    strength = _filters.ApplyColor(strength);
 
     if (_lightType == HdPrimTypeTokens->distantLight) {
       /* Unclear why, but approximately matches Karma. */
@@ -605,9 +635,15 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   _instanceVisibility = ApplyUsdLightControls(sceneDelegate, id, _lightType, _light, _object,
-      static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit());
+      static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit(),
+      _filters.ApplyMultiplier(TfToken("diffuse"), 1),
+      _filters.ApplyMultiplier(TfToken("specular"), 1));
   SyncInstances(sceneDelegate, lock.scene,
                 static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit());
+  static_cast<HdCyclesSession *>(renderParam)->lightLinks.SetLightLinks(
+      lock.scene, id.GetString(), _instances,
+      GetLightTypedValue<TfToken>(_lightContainer, HdTokens->lightLink),
+      GetLightTypedValue<TfToken>(_lightContainer, HdTokens->shadowLink));
   bool sceneContentChanged = shaderGraphChanged;
   for (Object *instance : _instances) {
     if (instance->is_modified()) {
@@ -717,6 +753,12 @@ void HdCyclesLight::SyncCylinder(HdSceneDelegate *sceneDelegate, Scene *scene,
   SyncInstances(sceneDelegate, scene, metersPerUnit);
   float3 strength = ReadLightFloat3(sceneDelegate->GetLightParamValue(id, HdLightTokens->color), one_float3());
   strength *= scalar(HdLightTokens->intensity, 1.0f) * exp2f(scalar(HdLightTokens->exposure, 0.0f));
+  if (sceneDelegate->GetLightParamValue(id, HdLightTokens->enableColorTemperature)
+          .GetWithDefault(false)) {
+    strength *= max(scene->shader_manager->rec709_to_scene_linear(
+        svm_math_blackbody_color_rec709(scalar(HdLightTokens->colorTemperature, 6500))), zero_float3());
+  }
+  strength = _filters.ApplyColor(strength);
   if (!sceneDelegate->GetVisible(id) || radius == 0 || halfLength == 0) strength = zero_float3();
   const VtValue normalize = sceneDelegate->GetLightParamValue(id, HdLightTokens->normalize);
   if (normalize.GetWithDefault(false)) {
@@ -735,19 +777,10 @@ void HdCyclesLight::SyncCylinder(HdSceneDelegate *sceneDelegate, Scene *scene,
   auto graph = make_unique<ShaderGraph>();
   auto *emit = graph->create_node<EmissionNode>();
   emit->set_color(strength);
-  const bool temperature = sceneDelegate->GetLightParamValue(id,
-      HdLightTokens->enableColorTemperature).GetWithDefault(false);
-  if (temperature) {
-    auto *blackbody = graph->create_node<BlackbodyNode>();
-    blackbody->set_temperature(scalar(HdLightTokens->colorTemperature, 6500));
-    auto *multiply = graph->create_node<VectorMathNode>();
-    multiply->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-    multiply->set_vector2(strength);
-    graph->connect(blackbody->output("Color"), multiply->input("Vector1"));
-    graph->connect(multiply->output("Vector"), emit->input("Color"));
-  }
   graph->connect(emit->output("Emission"), graph->output()->input("Surface"));
+  const bool spatial = _filters.BuildNodes(graph.get(), emit, _lightContainer);
   _defaultShader->set_graph(std::move(graph));
+  _defaultShader->has_surface_spatial_varying = spatial;
   const VtValue mis = GetLightInputValue(sceneDelegate, id, TfToken("cycles:light:use_mis"),
                                         TfToken("inputs:cycles:light:use_mis"));
   _defaultShader->set_emission_sampling_method(mis.GetWithDefault(true) ? EMISSION_SAMPLING_AUTO : EMISSION_SAMPLING_NONE);
@@ -828,25 +861,6 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
       }
       PopulateLookdevVolume(graph.get(), sceneDelegate, id, zUp);
     }
-    value = sceneDelegate->GetLightParamValue(id, HdLightTokens->enableColorTemperature);
-    const bool enableColorTemperature = value.IsHolding<bool>() && value.UncheckedGet<bool>();
-
-    if (enableColorTemperature) {
-      value = sceneDelegate->GetLightParamValue(id, HdLightTokens->colorTemperature);
-      if (value.IsHolding<float>()) {
-        BlackbodyNode *blackbodyNode = graph->create_node<BlackbodyNode>();
-        blackbodyNode->set_temperature(value.UncheckedGet<float>());
-
-        MultiplyIntoColorInput(graph.get(),
-                               outputNode,
-                               blackbodyNode->output("Color"),
-                               isDomeLight,
-                               _light->get_strength(),
-                               hasColorLink);
-        hasColorLink = true;
-      }
-    }
-
     value = sceneDelegate->GetLightParamValue(id, HdLightTokens->shapingIesFile);
     if (value.IsHolding<SdfAssetPath>()) {
       std::string filename = value.UncheckedGet<SdfAssetPath>().GetResolvedPath();
@@ -1046,6 +1060,11 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
     }
   }
 
+  if (sceneDelegate && outputNode->input("Color")) {
+    hasSpatialVarying |= _filters.BuildNodes(graph.get(), outputNode, _lightContainer,
+        isDomeLight ? DomeTextureTransform(sceneDelegate, id, _object->get_tfm()) :
+                      transform_identity());
+  }
   Shader *const shader = _defaultShader;
   shader->set_graph(std::move(graph));
   shader->tag_update((Scene *)_light->get_owner());
@@ -1063,6 +1082,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
   if (_domeMaterialShader) unbind_dome_material_graph(_domeMaterialShader);
   _domeMaterialSource = nullptr;
+  static_cast<HdCyclesSession *>(renderParam)->lightLinks.RemoveLight(lock.scene, GetId().GetString());
 
   if (!keep_nodes) {
     for (Object *instance : _instances) lock.scene->delete_node(instance);
