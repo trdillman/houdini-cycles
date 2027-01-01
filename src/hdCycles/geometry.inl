@@ -986,6 +986,15 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const bool hideOnMaterialOverride = readBoolAttr(
         "cycles:object:hide_on_material_override", "cycles_hide_on_material_override", false);
     const bool isGeometryLight = readBoolAttr("cycles:object:is_geometry_light", "cycles_is_geometry_light", false);
+    VtValue priorityValue = sceneDelegate->Get(id, TfToken("cycles:object:dielectric_priority"));
+    if (priorityValue.IsEmpty()) {
+      priorityValue = sceneDelegate->Get(id, TfToken("cycles_dielectric_priority"));
+    }
+    if (priorityValue.IsEmpty()) {
+      priorityValue = sceneDelegate->Get(id, TfToken("primvars:cycles:object:dielectric_priority"));
+    }
+    const int dielectricPriority = priorityValue.IsHolding<int>() ?
+                                       priorityValue.UncheckedGet<int>() : -1;
     auto readRayVisibility = [&](const char *ray, const char *legacyRay) -> bool {
       const std::string canonical = std::string("cycles:object:visibility:") + ray;
       const std::string shortName = std::string("cycles_vis_") + ray;
@@ -1030,6 +1039,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       instance->set_is_shadow_catcher(isShadowCatcher);
       instance->set_use_holdout(isHoldout);
       instance->set_is_geometry_light(isGeometryLight);
+      instance->set_dielectric_priority(dielectricPriority);
       instance->set_visibility(Base::IsVisible() && _instanceCount > 0 ? visMask : 0);
       static_cast<HdCyclesSession *>(renderParam)->materialOverride.SetObjectVisibility(
           lock.scene, instance, instance->get_visibility(), hideOnMaterialOverride);
