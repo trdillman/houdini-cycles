@@ -22,7 +22,7 @@ def test_actual_native_material_reference_preserves_locked_body_and_typed_color(
     assert not reference_errors(fixture["element"], fixture["document_sha256"], fixture["declarations"])
 
 
-@pytest.mark.parametrize("mutation", ["body", "mapping", "expanded", "selection", "literal", "typed_literal", "terminal", "scope", "interface", "semantic_guard"])
+@pytest.mark.parametrize("mutation", ["body", "mapping", "expanded", "selection", "literal", "typed_literal", "terminal", "scope", "interface", "semantic_guard", "instance_operand"])
 def test_alternate_reference_cannot_replace_source_semantics(mutation):
     fixture = example()
     element = fixture["element"]
@@ -46,6 +46,8 @@ def test_alternate_reference_cannot_replace_source_semantics(mutation):
         fixture["declarations"][0]["semantic_sha256"] = "a" * 64
     elif mutation == "interface":
         lower["definition"]["children"].append({"category": "input", "name": "value", "attributes": {}, "children": []})
+    elif mutation == "instance_operand":
+        lower["source_element"]["attributes"]["input"] = "unmapped"
     else:
         reference["source_contract"]["units_verified"] = False
     assert reference_errors(element, fixture["document_sha256"], fixture["declarations"])

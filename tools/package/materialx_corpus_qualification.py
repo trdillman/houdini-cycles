@@ -13,6 +13,7 @@ import zlib
 
 from materialx_adapter_qualification import SOURCE_FLAGS, TRANSLATION_FLAGS, translation_checker, normalized_path
 from native_image_evidence import read_exr, rms
+from materialx_reference_qualification import reference_errors
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -32,6 +33,8 @@ def contract_errors(data, scopes, library):
                 not all(clean(item["command"]) for item in processes) or not clean(data["authoring_command"])):
             errors.append("corpus source documents were not authored in the complete isolated native process sequence")
         fields = ("category", "name", "node_def", "target", "source_asset", "semantic_sha256")
+        references = []
+        original_assets = {item["path"]: item for item in data["corpus"]["assets"]}
         for element in elements:
             custom = element["custom_library"]
             if (element.get("authoring_process_scope_verified") is not True or
@@ -40,12 +43,22 @@ def contract_errors(data, scopes, library):
                     custom.get("asset_contract", {}).get("verified") is not True or
                     [{key: item[key] for key in fields} for item in custom["declarations"]] != documents[element["document"]]):
                 errors.append("corpus original source semantics or independently locked custom scope differs: " + element["id"])
+            if "karma_reference" in element:
+                reference = element["karma_reference"]
+                errors.extend(reference_errors(element, original_assets[element["document"]]["sha256"], documents[element["document"]]))
+                reference_custom = reference["custom_library"]
+                if (reference.get("asset_contract", {}).get("verified") is not True or
+                        reference_custom.get("asset_contract", {}).get("verified") is not True or
+                        reference.get("authoring_process_scope_verified") is not True or
+                        [{key: item[key] for key in fields} for item in reference_custom["declarations"]] != documents[element["document"]]):
+                    errors.append("Karma reference asset/custom scope differs from independently locked original source: " + element["id"])
+                references.append(reference)
             if element.get("type") in {"vector4", "color4"} and element.get("display_adapter") != "four_component_panels":
                 errors.append("corpus four-component output drops its W/alpha display witness: " + element["id"])
         spec = importlib.util.spec_from_file_location("corpus_official_library_contract", ROOT / "tests/e2e_husk/materialx_library_contract.py")
         contract = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(contract)  # Reviewed source only; never receipt-supplied code.
-        contract.verify_library_declarations(elements, data["corpus"], library)
+        contract.verify_library_declarations(elements + references, data["corpus"], library)
         for run in data["runs"]:
             if any(run.get("translation_evidence", {}).get(field) is not True for field in TRANSLATION_FLAGS):
                 errors.append("corpus actual native translation identity is incomplete: " + run["id"])
@@ -71,11 +84,12 @@ def _artifact_errors(data, directory, library):
     def retained(recorded, expected):
         text = str(recorded).replace("\\", "/")
         candidates = []
-        for marker in ("/renders/", "/authoring/", "/controls/", "/definition_sources/"):
+        for marker in ("/shards/", "/renders/", "/authoring/", "/controls/", "/definition_sources/"):
             if marker in text:
                 candidate = directory / (marker.strip("/") + "/" + text.split(marker, 1)[1])
-                if candidate.resolve().is_relative_to(directory):
-                    candidates = [candidate]
+                if not candidate.resolve().is_relative_to(directory):
+                    raise ValueError("retained corpus artifact escaped packet: " + text)
+                candidates = [candidate]
                 break
         if not candidates:
             candidates = by_name.get(text.rsplit("/", 1)[-1], [])
@@ -139,7 +153,10 @@ def _artifact_errors(data, directory, library):
             previous = run["renderable_id"]
         element = elements[run["renderable_id"]]
         actual = render(run["actual"], run["backend"], run["shading"], element)
-        reference = render(run["karma"], "CPU", "SVM", element, karma=True)
+        reference_element = element.get("karma_reference", element)
+        if run["karma"].get("reference_lowering") != reference_element.get("lowering"):
+            raise ValueError("Karma image does not bind the independently replayed material reference lowering")
+        reference = render(run["karma"], "CPU", "SVM", reference_element, karma=True)
         difference = run["difference"]
         command = difference["command"]
         argv = [normalized_path(str(item)) for item in command["command"]]

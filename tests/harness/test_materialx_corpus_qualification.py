@@ -2,6 +2,8 @@
 """Actual small EXR controls for transferred full-corpus image packets."""
 from copy import deepcopy
 import hashlib
+import json
+import shutil
 from pathlib import Path
 import sys
 
@@ -85,3 +87,55 @@ def test_rehashed_wrong_images_library_trace_and_native_process_fail(tmp_path, m
     else:
         run["actual"]["command"]["timed_out"] = True
     assert corpus.artifact_errors(data, tmp_path, library)
+
+
+def test_karma_pixels_use_explicit_reference_scene_and_bind_lowering(tmp_path):
+    # This checks artifact routing only; source/body validity is independently
+    # covered by the native reference fixture and reference_errors controls.
+    data, library = fixture(tmp_path)
+    element = data["inventory"]["renderables"][0]
+    native_example = json.loads((ROOT / "tests/fixtures/materialx_trace/karma_material_reference.json").read_bytes())
+    reference = deepcopy(native_example["element"]["karma_reference"])
+    scene = tmp_path / "lowered_reference.usda"
+    scene.write_text("#usda 1.0\n# explicit native material reference scene\n")
+    reference["scene"] = str(scene)
+    reference["scene_sha256"] = hashlib.sha256(scene.read_bytes()).hexdigest()
+    element["karma_reference"] = reference
+    for run in data["runs"]:
+        karma = run["karma"]
+        karma["scene_sha256"] = reference["scene_sha256"]
+        karma["command"]["command"][-1] = str(scene)
+        karma["reference_lowering"] = deepcopy(reference["lowering"])
+    assert not corpus.artifact_errors(data, tmp_path, library)
+    data["runs"][0]["karma"]["reference_lowering"]["selected_output"] = "wrong"
+    assert corpus.artifact_errors(data, tmp_path, library)
+
+
+def test_relocated_shard_bytes_are_resolved_by_exact_packet_relative_path(tmp_path):
+    origin = tmp_path / "original/shards/0000"
+    origin.mkdir(parents=True)
+    data, library = fixture(origin)
+    packet = tmp_path / "retained"
+    shutil.copytree(origin, packet / "shards/0000")
+    shutil.copytree(origin / "definition_sources", packet / "definition_sources")
+    shutil.rmtree(tmp_path / "original")
+    assert not corpus.artifact_errors(data, packet, library)
+    # A known marker may never escape and then fall back to basename/hash lookup.
+    run = data["runs"][0]
+    run["actual"]["image"] = "/original/shards/../../outside/" + Path(run["actual"]["image"]).name
+    assert corpus.artifact_errors(data, packet, library)
+
+
+def test_lowered_body_standard_nodedef_is_also_bound_to_official_library(tmp_path):
+    data, library = fixture(tmp_path)
+    original = data["inventory"]["renderables"][0]
+    native = json.loads((ROOT / "tests/fixtures/materialx_trace/karma_material_reference.json").read_bytes())
+    original.update(deepcopy(native["element"]))
+    original["custom_library"]["declarations"] = native["declarations"]
+    data["authoring_processes"][0]["document"] = original["document"]
+    data["corpus"]["assets"].append({"path": original["document"], "sha256": native["document_sha256"]})
+    scopes = {"documents": [{"id": original["document"], "declarations": native["declarations"]}]}
+    errors = corpus.contract_errors(data, scopes, library)
+    # The independent synthetic lock contains only ND_original. Even a valid
+    # native flattening must not introduce unpinned ND_standard_surface bodies.
+    assert any("Expected NodeDef is not an independently locked official body: ND_standard_surface_surfaceshader" in error for error in errors)

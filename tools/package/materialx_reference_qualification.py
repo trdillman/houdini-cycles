@@ -41,6 +41,7 @@ def _reference_errors(element, document_sha256, declarations):
     if (lower["schema"] != "native_material_nodegraph_v1" or lower["native_operation"] != "MaterialX.GraphElement.flattenSubgraphs" or
             lower["source_document_sha256"] != document_sha256 or lower["source_element_path"] != element["element_path"] or
             lower["source_element"]["name"] != element["element_path"] or lower["source_element"]["children"] or
+            lower["source_element"]["attributes"] != {"type": "material"} or
             lower["source_element"]["category"] != definition["attributes"]["node"] or
             definition["name"] != element["node_def"] or implementation["attributes"]["nodedef"] != definition["name"] or
             definition["category"] != "nodedef" or implementation["category"] != "nodegraph"):
