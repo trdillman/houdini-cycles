@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "material.h"
+#include "light_materialx.h"
+#include "light_color_space.h"
+#include "light_graph_support.h"
+#include <pxr/imaging/hd/materialSchema.h>
 #include "houdini_image.h"
 #include "outline.h"
 #include "dome_texture.h"
@@ -420,13 +424,14 @@ std::vector<int> DiscoverUdimTiles(const std::string &filename)
 {
   const std::filesystem::path pattern_path(filename);
   const std::string pattern = pattern_path.filename().string();
-  const size_t token_pos = pattern.find("<UDIM>");
+  const bool uvTile = pattern.find("<UVTILE>") != std::string::npos;
+  const size_t token_pos = pattern.find(uvTile ? "<UVTILE>" : "<UDIM>");
   if (token_pos == std::string::npos) {
     return {};
   }
 
   const std::string prefix = pattern.substr(0, token_pos);
-  const std::string suffix = pattern.substr(token_pos + 6);
+  const std::string suffix = pattern.substr(token_pos + (uvTile ? 8 : 6));
   const std::filesystem::path directory = pattern_path.has_parent_path() ?
                                               pattern_path.parent_path() :
                                               std::filesystem::path(".");
@@ -441,23 +446,34 @@ std::vector<int> DiscoverUdimTiles(const std::string &filename)
     }
 
     const std::string name = it->path().filename().string();
-    if (name.size() != prefix.size() + 4 + suffix.size() ||
+    if (name.size() < prefix.size() + suffix.size() ||
         name.compare(0, prefix.size(), prefix) != 0 ||
         name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
     {
       continue;
     }
-
-    const std::string digits = name.substr(prefix.size(), 4);
-    if (!std::all_of(digits.begin(), digits.end(), [](const unsigned char ch) {
-          return std::isdigit(ch) != 0;
-        }))
-    {
-      continue;
+    const std::string digits = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+    const auto number = [](const std::string &text) {
+      if (text.empty() || text.size() > 4) return -1;
+      int result = 0;
+      for (const unsigned char c : text) {
+        if (!std::isdigit(c)) return -1;
+        result = result * 10 + c - '0';
+      }
+      return result;
+    };
+    int tile = -1;
+    if (uvTile) {
+      const size_t split = digits.find("_v");
+      if (digits.empty() || digits[0] != 'u' || split == std::string::npos) continue;
+      const int u = number(digits.substr(1, split - 1));
+      const int v = number(digits.substr(split + 2));
+      if (u < 1 || u > 10 || v < 1 || v > 100) continue;
+      tile = 1001 + (v - 1) * 10 + (u - 1);
     }
-
-    const int tile = (digits[0] - '0') * 1000 + (digits[1] - '0') * 100 +
-                     (digits[2] - '0') * 10 + (digits[3] - '0');
+    else if (digits.size() == 4) {
+      tile = number(digits);
+    }
     if (tile >= 1001 && tile <= 1999) {
       tiles.push_back(tile);
     }
@@ -486,7 +502,8 @@ void SetImageTextureUdimTiles(CCL_NS::Node *node,
   }
   static_cast<ImageTextureNode *>(node)->set_tiles(cycles_tiles);
 
-  if (filename.find("<UDIM>") == std::string::npos) {
+  if (filename.find("<UDIM>") == std::string::npos &&
+      filename.find("<UVTILE>") == std::string::npos) {
     return;
   }
   if (discovered_tiles.empty()) {
@@ -691,7 +708,8 @@ class HdCyclesOpImageLoader final : public OIIOImageLoader {
 
 std::atomic<uint64_t> g_cop_texture_epoch{0};
 
-void SetHoudiniOpImageHandle(Scene *scene, ImageTextureNode *texture)
+template<typename ImageNode>
+void SetHoudiniOpImageHandle(Scene *scene, ImageNode *texture)
 {
   texture->handle = scene->image_manager->add_image(
       make_unique<HdCyclesOpImageLoader>(texture->get_filename().string(),
@@ -1380,6 +1398,68 @@ bool IsApprovedMaterialXScalarTextureBridge(const UsdToCyclesMapping *inputMappi
 
 }  // namespace
 
+static void AddHdCyclesIdentityOutputs(ShaderGraph *graph)
+{
+  const ustring instanceId(HdAovTokens->instanceId.GetString());
+
+  OutputAOVNode *aovNode = graph->create_node<OutputAOVNode>();
+  aovNode->set_name(instanceId);
+
+  AttributeNode *instanceIdNode = graph->create_node<AttributeNode>();
+  instanceIdNode->set_attribute(instanceId);
+
+  graph->connect(instanceIdNode->output("Fac"), aovNode->input("Value"));
+
+  const ustring elementId(HdAovTokens->elementId.GetString());
+
+  OutputAOVNode *elementAovNode = graph->create_node<OutputAOVNode>();
+  elementAovNode->set_name(elementId);
+
+  AttributeNode *elementIdNode = graph->create_node<AttributeNode>();
+  elementIdNode->set_attribute(elementId);
+
+  graph->connect(elementIdNode->output("Fac"), elementAovNode->input("Value"));
+}
+
+void FinalizeHdCyclesShaderTextures(Scene *scene,
+                                    ShaderGraph *graph,
+                                    const SdfPath &materialId)
+{
+  if (!scene || !graph) throw std::runtime_error("Texture finalization requires an owned scene and graph");
+  const auto finish = [&](auto *texture) {
+    std::string filename = texture->get_filename().string();
+    const std::string authoredFilename = filename;
+    if (filename.empty()) return;
+    if (StartsWithCaseInsensitive(filename, "op:")) {
+      SetHoudiniOpImageHandle(scene, texture);
+      return;
+    }
+    filename = MaterializeHoudiniFsTexture(ResolveLightPackagedFile(filename));
+    filename = ResolveHoudiniRatImage(filename);
+    const bool tiled = filename.find("<UDIM>") != std::string::npos ||
+                       filename.find("<UVTILE>") != std::string::npos;
+    if (!tiled && TfGetenvBool("CYCLES_TX_CACHE_ENABLE", std::getenv("CYCLES_TX_CACHE_DIR") != nullptr)) {
+      const auto cached = cycles_houdini::EnsureTxCached(filename, "", true);
+      if (cached.used_tx) {
+        (cached.cache_hit ? g_tx_cache_hits : g_tx_cache_misses).fetch_add(1, std::memory_order_relaxed);
+        filename = cached.resolved_path.string();
+      }
+    }
+    texture->set_filename(ustring(filename));
+    ResolveAutoColorSpace(texture, authoredFilename, filename);
+  };
+  for (ShaderNode *node : graph->nodes) {
+    if (node->type == ImageTextureNode::get_node_type()) {
+      auto *image = static_cast<ImageTextureNode *>(node);
+      finish(image);
+      SetImageTextureUdimTiles(image, image->get_filename().string(), materialId, materialId);
+    }
+    else if (node->type == EnvironmentTextureNode::get_node_type()) {
+      finish(static_cast<EnvironmentTextureNode *>(node));
+    }
+  }
+}
+
 bool RefreshHdCyclesOpTextures(Scene *scene)
 {
   ++g_cop_texture_epoch;
@@ -1390,13 +1470,19 @@ bool RefreshHdCyclesOpTextures(Scene *scene)
     }
     bool shaderChanged = false;
     for (ShaderNode *node : shader->graph->nodes) {
-      if (node->type != ImageTextureNode::get_node_type()) {
-        continue;
+      if (node->type == ImageTextureNode::get_node_type()) {
+        auto *texture = static_cast<ImageTextureNode *>(node);
+        if (StartsWithCaseInsensitive(texture->get_filename().string(), "op:")) {
+          SetHoudiniOpImageHandle(scene, texture);
+          shaderChanged = true;
+        }
       }
-      auto *texture = static_cast<ImageTextureNode *>(node);
-      if (StartsWithCaseInsensitive(texture->get_filename().string(), "op:")) {
-        SetHoudiniOpImageHandle(scene, texture);
-        shaderChanged = true;
+      else if (node->type == EnvironmentTextureNode::get_node_type()) {
+        auto *texture = static_cast<EnvironmentTextureNode *>(node);
+        if (StartsWithCaseInsensitive(texture->get_filename().string(), "op:")) {
+          SetHoudiniOpImageHandle(scene, texture);
+          shaderChanged = true;
+        }
       }
     }
     if (shaderChanged) {
@@ -1475,6 +1561,47 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
                 dirtyResource ? "true" : "false",
                 dirtyParams ? "true" : "false",
                 static_cast<unsigned>(*dirtyBits));
+    }
+
+    // Read the original schema so MaterialX libraries and node graphs survive
+    // the legacy HdMaterialNetwork2 conversion. Explicit Cycles context wins.
+    const HdSceneIndexPrim materialPrim = GetLightPrim(sceneDelegate, id);
+    auto materialSchema = HdMaterialSchema::GetFromParent(materialPrim.dataSource);
+    const auto cyclesNetwork = materialSchema.GetMaterialNetwork(TfTokenVector{TfToken("cycles")});
+    const auto materialXNetwork = materialSchema.GetMaterialNetwork(MaterialXRenderContexts());
+    if (!cyclesNetwork && materialXNetwork && IsMaterialXNetwork(materialXNetwork)) {
+      _nodes.clear();
+      try {
+        const auto linearNetwork = SceneLinearColors(materialXNetwork, id);
+        auto graph = BuildMaterialXShaderGraph(id, linearNetwork, materialPrim.dataSource);
+        if (!graph) throw std::runtime_error("MaterialX graph translation produced no terminal");
+        for (const TfToken &terminal : linearNetwork.GetTerminals().GetNames()) {
+          const char *input = terminal == TfToken("surface") ? "Surface" :
+                              terminal == TfToken("volume") ? "Volume" :
+                              terminal == TfToken("displacement") ? "Displacement" : nullptr;
+          if (input && !graph->output()->input(input)->link)
+            throw std::runtime_error("MaterialX terminal could not be translated: " + terminal.GetString());
+        }
+        AddHdCyclesIdentityOutputs(graph.get());
+        FinalizeHdCyclesShaderTextures(_scene, graph.get(), id);
+        const bool displacement = graph->output()->input("Displacement")->link != nullptr;
+        _shader->set_displacement_method(displacement ? DISPLACE_TRUE : DISPLACE_BUMP);
+        _shader->set_graph(std::move(graph));
+        _shader->tag_update(lock.scene);
+        static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
+        if (std::getenv("HDCYCLES_MATERIAL_DIAGNOSTICS"))
+          std::fprintf(stderr, "HDCYCLES_MATERIAL_GRAPH material=%s translator=MaterialX nodes=%zu\n",
+                       id.GetText(), _shader->graph->nodes.size());
+      }
+      catch (const std::exception &exception) {
+        const std::string message = "MaterialX material " + id.GetString() + ": " + exception.what();
+        _shader->set_graph(make_unique<ShaderGraph>());
+        _shader->tag_update(lock.scene);
+        static_cast<HdCyclesSession *>(renderParam)->session->progress.set_error(message);
+        TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
+      }
+      *dirtyBits = DirtyBits::Clean;
+      return;
     }
 
     value = sceneDelegate->GetMaterialResource(id);
@@ -2956,28 +3083,7 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
     }
   }
 
-  // Create the instanceId AOV output
-  {
-    const ustring instanceId(HdAovTokens->instanceId.GetString());
-
-    OutputAOVNode *aovNode = graph->create_node<OutputAOVNode>();
-    aovNode->set_name(instanceId);
-
-    AttributeNode *instanceIdNode = graph->create_node<AttributeNode>();
-    instanceIdNode->set_attribute(instanceId);
-
-    graph->connect(instanceIdNode->output("Fac"), aovNode->input("Value"));
-
-    const ustring elementId(HdAovTokens->elementId.GetString());
-
-    OutputAOVNode *elementAovNode = graph->create_node<OutputAOVNode>();
-    elementAovNode->set_name(elementId);
-
-    AttributeNode *elementIdNode = graph->create_node<AttributeNode>();
-    elementIdNode->set_attribute(elementId);
-
-    graph->connect(elementIdNode->output("Fac"), elementAovNode->input("Value"));
-  }
+  AddHdCyclesIdentityOutputs(graph.get());
 
   _shader->set_displacement_method(enable_true_displacement ? DISPLACE_TRUE : DISPLACE_BUMP);
   if (!ApplyMaterialSettings(_shader, networkMap)) return reject_graph("invalid_native_material_setting");
