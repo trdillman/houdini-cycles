@@ -943,12 +943,27 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   for (size_t i = 0; i < _instances.size(); ++i) {
     _instances[i]->set_lightgroup(ustring(LpeTagString(lpeTags, i)));
   }
+  const auto traceNames = [&](const char *name) {
+    VtValue value = sceneDelegate->Get(id, TfToken(name));
+    if (value.IsEmpty()) {
+      value = sceneDelegate->Get(id, TfToken(std::string("primvars:") + name));
+    }
+    return value;
+  };
+  const unsigned int sssTraceSet = KarmaTraceSetBits(traceNames("karma:object:sss_traceset"));
+  const unsigned int traceSets = sssTraceSet |
+      KarmaTraceSetBits(traceNames("karma:object:custom_tracesets")) |
+      KarmaTraceSetBits(traceNames("karma:object:tracesets"));
   for (Object *instance : _instances) {
     instance->set_pass_id(_objectPassId > 0 ? _objectPassId : Base::GetPrimId() + 1);
     instance->set_receiver_light_set(_receiverLightSet);
     instance->set_blocker_shadow_set(_blockerShadowSet);
     instance->set_light_set_membership(_lightSetMembership);
     instance->set_shadow_set_membership(_shadowSetMembership);
+    // The shader and object share the same trace-name allocator. Always clear
+    // removed names, including the SSS set's implicit object membership.
+    instance->set_trace_set_membership(traceSets);
+    instance->set_sss_trace_set(sssTraceSet);
   }
 
   if (HdChangeTracker::IsVisibilityDirty(*dirtyBits, id) ||
