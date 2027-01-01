@@ -15,7 +15,7 @@ def function(path, name, namespace):
 
 
 def example():
-    source = {"verified": True, "edges_verified": True, "literals_verified": True,
+    source = {"verified": True, "edges_verified": True, "literals_verified": True, "selections_verified": True,
         "nodes": [{"logical_path": "original", "identifier": "ND_original"}],
         "authored_paths": {"original": "/M/original"}}
     native = {"usd_material_path": "/M", "source_contract": source,
@@ -53,4 +53,10 @@ def test_requested_membership_without_evaluation_reachability_or_terminal_fails(
 def test_original_authored_node_cannot_be_replaced_by_an_adapter_only_graph():
     run, native = example()
     native["source_contract"]["authored_paths"]["original"] = "/M/disconnected_original"
+    assert not checker()(run, native)
+
+
+def test_original_selected_output_verification_cannot_be_omitted():
+    run, native = example()
+    native["source_contract"]["selections_verified"] = False
     assert not checker()(run, native)
