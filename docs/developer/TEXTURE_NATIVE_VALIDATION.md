@@ -13,13 +13,27 @@ at commit `4aa2c35f9f25f025014fbbbf41cef669881b4172`. The installed Houdini 21.0
 real files through that runtime, rather than assuming the filename implies
 compatibility. The Houdini installation is not modified.
 
-The engine patch ports the attributed Apache-2.0 Ptex atlas/table implementation
-to official Cycles 5.3. SVM and OSL use authored per-face coordinates. Polygon
-quads, triangle-mesh Ptex, subdivision sub-faces and reversed winding have
-coordinate paths. Holes retain the original face numbering. The face table
-retains its full size under texture limits, with an exact face count. The local
-port also preserves every packed triangle texel using a 2r atlas, expands
-grayscale/alpha correctly, and honors an alpha channel outside the first four.
+The engine patch ports the attributed Ptex file loader and then supplies a
+native filter implementation shared verbatim by CPU/GPU SVM and OSL. Lossless
+float data images transport the actual Ptex mip levels, adjacency, face flags,
+border modes and tangent-vector mode. Integer offsets are split into exact
+16-bit components. This transport preserves triangle packing; filtering never
+resamples native triangle data into a square grid.
+
+Quad filtering follows Ptex's point, bilinear and B-spline kernels, including
+anisotropic footprint selection, main-face/subface transitions, valence corner
+rules, symmetric corner weights and tangent-vector rotations. Constant mip
+levels follow native Ptex's rotation exception. Non-point triangle filtering
+uses Ptex's elliptical Gaussian, eccentricity clamp, texel-area weights and
+cross-face coordinate transforms. Cycles closest/linear/cubic/smart map to
+point/bilinear/B-spline/B-spline on quads; every non-point mode uses the native
+triangle Gaussian, as Ptex itself does.
+
+SVM and OSL use authored per-face coordinates and derivatives. Polygon quads,
+triangle-mesh Ptex, subdivision sub-faces, holes and reversed winding retain
+their coordinate paths. The data/table images ignore ordinary image-resolution
+limits and retain exact face counts. Grayscale, declared alpha indices and all
+native Ptex storage types are decoded through the installed Ptex runtime.
 
 ## Executable checks
 
@@ -35,28 +49,39 @@ on-disk invalidation. Seam cases compare atlas bilinear samples directly to
 and varying faces, all sixteen pairs of edge orientations, both halves of a
 quad-to-n-gon-subface boundary, reverse traversal, unequal resolutions and both
 one- and two-texel atlas borders. The variable patterns include quadratic values
-to expose incorrect interpolation in place of native mip-level box reductions. Its optional argument retains generated `.ptx` fixtures in
-that directory. Place `tests/usd_scenes/textures/ptex_adjacent_quads.usda` there
+to expose incorrect interpolation in place of native mip-level box reductions.
+Triangle point samples compare the same host/device selection helper used by
+SVM against `PtexFilter::f_point` at 2,080 barycentric positions per face and
+border size. The updated OSL image shader also compiles with the native `oslc`.
+The executable's optional argument retains generated `.ptx` fixtures in that
+directory. Place `tests/usd_scenes/textures/ptex_adjacent_quads.usda` there
 for a Hydra render witness. No authored UV map is present in that scene.
 
-These executable image checks were run with MSVC 14.39 and Houdini 21.0.440.
-They do not establish packaged rendering, live texture reload, OSL/CUDA lookup,
-or image equality through husk; those require the integrated native build and
-the final package's render gates.
+The native filter comparisons cover 69,045 samples: closed quad vertices of
+valence 3/4/5/8, tangent-vector mode, anisotropic face resolution, footprints from
+zero to 1.3, mixed quad/pentagon subfaces, triangle vertices of valence 3/6/9,
+constant/varying faces, and uint8/uint16/half/float with grayscale or extra alpha.
+The checks run with MSVC 14.39 and Houdini 21.0.440's native Ptex runtime.
 
-## Remaining Ptex qualification limits
+The CPU executable also writes `.gpu.bin` files containing lossless input images,
+sample footprints and values evaluated by native Ptex. `ptex_cuda_filter_tests`
+executes the same portable filter source in CUDA and compares these values.
+Its `--ablate-footprint`, `--ablate-topology` and `--ablate-triangle` modes must
+fail; these change the GPU computation while retaining native expected values.
+The CUDA executable compiles with CUDA 12.9 / MSVC 14.39. GPU execution remains
+owned by the final qualification runner.
 
-The atlas is bounded to one GPU texture and rejects files larger than that
-layout. Polygon n-gons require subdivision to address their Ptex sub-faces.
-Constant faces with nonuniform neighborhoods preserve their logical resolution
-and adjacent-face borders. Main-face/subface transitions follow both halves of
-the Ptex topology and match native bilinear edge filtering at tested positions.
-The native comparisons avoid extraordinary corners: atlas corner averaging is
-still an approximation. GPU atlas filtering is not the native Ptex adaptive filter.
-Triangle source texels are preserved, but square resampling still requires a
-native triangle-reference image comparison. These limits must remain explicit
-until corresponding seam/filter implementations and render witnesses pass;
-the basic loader tests must not be reported as exhaustive Ptex parity.
+`ptex_quad_pentagon.usda` uses `quad_pentagon.ptx`, generated by the native test,
+for a subdivided quad adjacent to five Ptex subfaces. It has no authored UV map.
+
+## Qualification still required
+
+CPU differential checks, CUDA compilation and OSL compilation establish source
+and native reference behavior. Packaged SVM/OSL/CUDA rendering, texture ON/OFF
+causality, live reload and rendered triangle/subdivision seams still require the
+integrated package's render gates. They must not be inferred from unit tests.
+The lossless data image remains bounded to a GPU 2D texture and rejects files
+larger than that layout. Polygon n-gons require subdivision for Ptex subfaces.
 
 Attribution and licenses are in `docs/licenses/hcycles-texture-attribution.txt`
 and `docs/licenses/Ptex.txt`.

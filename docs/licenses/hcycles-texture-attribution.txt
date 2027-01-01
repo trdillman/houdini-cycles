@@ -26,3 +26,13 @@ preserve the donor's copyright and SPDX declarations.
 The Ptex headers are separately licensed Disney PTEX SOFTWARE; their exact
 license is included in Ptex.txt. Header source is official WDAS Ptex v2.4.3:
 https://github.com/wdas/ptex/tree/4aa2c35f9f25f025014fbbbf41cef669881b4172
+
+Native Ptex filtering port
+--------------------------
+The portable CPU/GPU/OSL filtering code adapts WDAS Ptex 2.4.3 at
+4aa2c35f9f25f025014fbbbf41cef669881b4172, specifically PtexFilters.cpp,
+PtexSeparableFilter.cpp, PtexSeparableKernel.h, PtexTriangleFilter.cpp,
+PtexTriangleKernel.h and PtexTriangleKernel.cpp. Disney's BSD-style notice is
+retained in the source and docs/licenses/Ptex.txt. The implementation reads
+actual native mip levels and topology; the older square atlas remains only as
+an image-loader regression surface.
