@@ -281,6 +281,10 @@ def main() -> int:
             image = scene.with_suffix(".exr")
             record["image_sha256"] = sha256(image)
             images[name] = read_aovs(image)
+            actual_samples = [int(s) for s in re.findall(r"HDCYCLES_AOV_SOURCE [^\n]* samples=(\d+)", log)]
+            receipt["checks"].append({"name": "actual_render_sample_count", "run": name,
+                "pass": bool(actual_samples) and max(actual_samples) == samples,
+                "requested": samples, "observed_maximum": max(actual_samples, default=0)})
             receipt["checks"].append({"name": "native_backend_active", "run": name,
                 "pass": "HDCYCLES_ACTIVE_RENDER backend=" + env["CYCLES_DEVICE"] in log})
             receipt["checks"].extend(dict(check, run=name) for check in invocation_checks(log, enabled, args.denoiser))

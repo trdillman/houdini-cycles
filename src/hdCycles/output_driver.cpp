@@ -219,12 +219,13 @@ bool GetLpePixels(const HdCyclesSession *renderParam, const OutputDriver::Tile &
       mapping.type, mapping.mode, mapping.includeAlbedo, mapping.isLightgroup).num_components));
   if (DenoiseDiagnosticsEnabled()) {
     std::fprintf(stderr,
-                 "HDCYCLES_AOV_SOURCE authored=%s source=%s unoccluded=%s coverage=%s\n",
+                 "HDCYCLES_AOV_SOURCE authored=%s source=%s unoccluded=%s coverage=%s samples=%d\n",
                  binding.aovName.GetText(),
                  renderParam->GetAovPassName(binding.aovName.GetString()).c_str(),
                  mapping.unoccluded.empty() ? "-" : renderParam->GetAovPassName(
                      LpeUnoccludedPassName(binding.aovName.GetString())).c_str(),
-                 mapping.lpeHoldout ? renderParam->GetAovPassName(kLpeHoldoutCoveragePass).c_str() : "-");
+                 mapping.lpeHoldout ? renderParam->GetAovPassName(kLpeHoldoutCoveragePass).c_str() : "-",
+                 tile.get_num_samples());
     std::fflush(stderr);
   }
   std::vector<float> light(count * readChannels);
