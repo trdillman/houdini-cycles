@@ -5,11 +5,16 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sys
 
 from materialx_shard_protocol import (validate_plan, validate_shards, verify_artifact_seal,
                                       verify_original_inventory, verify_run_artifacts)
 from materialx_shard_worker import verify_inputs
 from texture_runtime import sha
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/package"))
+from materialx_corpus_qualification import artifact_errors, contract_errors
 
 
 def verify_execution(execution: dict, shard: dict, plan: dict) -> None:
@@ -55,11 +60,17 @@ def aggregate(args) -> None:
     if (author.get("status") != "pass" or plan["inventory_sha256"] != lock["inventory_sha256"] or
             plan["renderables"] != [item["id"] for item in author["inventory"]["renderables"]]):
         raise ValueError("Authoring and plan do not match the locked complete inventory")
+    retained = (list(author["authored_sha256"]) + list(author["control_artifact_sha256"]) +
+                [item["path"] for item in author["definition_source_artifacts"]])
+    if any(not Path(path).resolve().is_relative_to(packet) for path in retained):
+        raise ValueError("Authoring evidence must be retained inside the packet root")
     verify_inputs(author, plan, args.package_dir.resolve(), args.corpus_dir.resolve(), author_path)
     paths = sorted(args.shards_dir.resolve().glob("*/shard.json"))
     shards = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
     runs = validate_shards(plan, shards)
     for shard in shards:
+        if any(not Path(path).resolve().is_relative_to(packet) for path in shard.get("artifact_sha256", {})):
+            raise ValueError("Shard evidence must be retained inside the packet root")
         verify_run_artifacts(shard["runs"])
         verify_artifact_seal(shard["runs"], shard.get("artifact_sha256", {}))
         verify_execution(shard["execution"], shard, plan)
@@ -69,6 +80,11 @@ def aggregate(args) -> None:
                   executed_case_ids=[run["id"] for run in runs], artifact_stable=True,
                   shard_plan_sha256=plan["plan_sha256"],
                   shard_receipts=[{"path": str(path), "sha256": sha(path)} for path in paths])
+    scopes = json.loads((ROOT / "tests/fixtures/materialx/custom_scopes_1_39_3.json").read_text(encoding="utf-8"))
+    library = json.loads((ROOT / "tests/fixtures/materialx/library_declarations_1_39_3.json").read_text(encoding="utf-8"))
+    errors = contract_errors(result, scopes, library) + artifact_errors(result, packet, library)
+    if errors:
+        raise ValueError("Independent full-corpus replay failed: " + "; ".join(errors[:10]))
     verify_inputs(author, plan, args.package_dir.resolve(), args.corpus_dir.resolve(), author_path)
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)

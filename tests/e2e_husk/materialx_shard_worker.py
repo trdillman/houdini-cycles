@@ -21,7 +21,19 @@ sys.path.insert(0, str(ROOT / "tools/package"))
 from package_provenance import verify_staged_package
 
 
-def verify_inputs(author: dict, plan: dict, package: Path, corpus: Path, author_file: Path) -> None:
+def verify_executable_roles(author: dict, selected: dict[str, Path] | None) -> None:
+    recorded_roles = author["native_binary_roles"]
+    if set(recorded_roles) != {"hython", "husk", "oiiotool"}:
+        raise RuntimeError("Native SDK executable roles are incomplete")
+    for role, recorded in recorded_roles.items():
+        actual_path = Path(recorded).resolve()
+        if (str(actual_path) not in author["native_binary_sha256"] or
+                (selected is not None and selected[role].resolve() != actual_path)):
+            raise RuntimeError("Selected native SDK executable differs from frozen role: " + role)
+
+
+def verify_inputs(author: dict, plan: dict, package: Path, corpus: Path, author_file: Path,
+                  executable_roles: dict[str, Path] | None = None) -> None:
     """Recheck the actual immutable input bytes, not merely receipt strings."""
     identity = plan["identity"]
     manifest, _, raw_manifest = verify_staged_package(ROOT, package)
@@ -34,6 +46,7 @@ def verify_inputs(author: dict, plan: dict, package: Path, corpus: Path, author_
               "package_manifest_sha256": hashlib.sha256(raw_manifest).hexdigest()}
     if actual != identity:
         raise RuntimeError("Authoring, renderer, or kernel identity changed")
+    verify_executable_roles(author, executable_roles)
     for path, expected in {**author["authored_sha256"], **author["control_artifact_sha256"], **author["native_binary_sha256"],
                            **author["source_files_sha256"]}.items():
         if not Path(path).is_file() or sha(Path(path)) != expected:
@@ -64,7 +77,8 @@ def execute(args) -> None:
         active = active_lease(broker("status", "--json"), session, pid)
         if active["id"] != os.environ["MATERIALX_SHARD_LEASE_ID"]:
             raise RuntimeError("The supervised shard lease does not match")
-    verify_inputs(author, plan, args.package_dir, args.corpus_dir, author_file)
+    roles = {name: getattr(args, name) for name in ("hython", "husk", "oiiotool")}
+    verify_inputs(author, plan, args.package_dir, args.corpus_dir, author_file, roles)
     out = args.out_dir.resolve()
     out.mkdir(parents=True, exist_ok=False)
     records = {entry["id"]: entry for entry in author["inventory"]["renderables"]}
@@ -118,7 +132,7 @@ def execute(args) -> None:
             result["runs"].append(run)
             if run["status"] != "pass":
                 raise RuntimeError("Native corpus case failed: " + run["id"])
-    verify_inputs(author, plan, args.package_dir, args.corpus_dir, author_file)
+    verify_inputs(author, plan, args.package_dir, args.corpus_dir, author_file, roles)
     result["artifact_sha256"] = seal_run_artifacts(result["runs"])
     result["status"] = "pass"
     (out / "worker.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

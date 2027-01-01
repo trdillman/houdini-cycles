@@ -2,6 +2,9 @@
 import copy
 import tempfile
 import time
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -9,6 +12,8 @@ import materialx_shard_protocol as protocol
 import materialx_shard_lease as lease
 from materialx_shard_aggregate import verify_execution
 from materialx_shard_resume import coordinator_lock, remaining
+from materialx_shard_worker import verify_executable_roles
+from materialx_shard_containment import ContainedProcess
 
 
 class ShardProtocolTests(unittest.TestCase):
@@ -20,7 +25,10 @@ class ShardProtocolTests(unittest.TestCase):
         self.shards = [{"index": item["index"], "plan_sha256": self.plan["plan_sha256"],
                         "identity": self.identity, "renderables": item["renderables"],
                         "lease_id": "lease-" + str(item["index"]), "status": "pass",
-                        "runs": [{"id": run, "status": "pass"} for run in item["run_ids"]]}
+                        "runs": [{"id": identifier + "@" + entry["backend"] + "/" + entry["shading"],
+                                  "renderable_id": identifier, "backend": entry["backend"],
+                                  "shading": entry["shading"], "status": "pass"}
+                                 for identifier in item["renderables"] for entry in self.plan["backends"]]}
                        for item in self.plan["shards"]]
 
     def test_complete_exact_matrix(self):
@@ -31,9 +39,9 @@ class ShardProtocolTests(unittest.TestCase):
 
     def test_resume_requires_valid_plan_and_serial_coordinator(self):
         self.assertEqual(remaining(self.plan, []), list(range(376)))
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             with coordinator_lock(Path(directory)):
-                with self.assertRaises(FileExistsError):
+                with self.assertRaises(RuntimeError):
                     with coordinator_lock(Path(directory)):
                         pass
             self.assertFalse((Path(directory) / ".shard-coordinator.lock").exists())
@@ -44,12 +52,27 @@ class ShardProtocolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             protocol.verify_original_inventory(changed, self.inventory)
 
+    def test_native_binary_roles_cannot_be_substituted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            roles = {name: (Path(directory) / name).resolve() for name in ("hython", "husk", "oiiotool")}
+            author = {"native_binary_roles": {name: str(path) for name, path in roles.items()},
+                      "native_binary_sha256": {str(path): "hash" for path in roles.values()}}
+            verify_executable_roles(author, roles)
+            substituted = dict(roles, husk=Path(directory) / "other_husk")
+            with self.assertRaises(RuntimeError):
+                verify_executable_roles(author, substituted)
+
     def test_missing_duplicate_lease_and_missing_run_fail(self):
         for shards in (self.shards[:-1], self.shards + [self.shards[0]]):
             with self.assertRaises(ValueError):
                 protocol.validate_shards(self.plan, shards)
         shards = copy.deepcopy(self.shards)
         shards[1]["lease_id"] = shards[0]["lease_id"]
+        with self.assertRaises(ValueError):
+            protocol.validate_shards(self.plan, shards)
+        shards = copy.deepcopy(self.shards)
+        shards[0]["runs"][1]["backend"] = shards[0]["runs"][0]["backend"]
+        shards[0]["runs"][1]["shading"] = shards[0]["runs"][0]["shading"]
         with self.assertRaises(ValueError):
             protocol.validate_shards(self.plan, shards)
         shards = copy.deepcopy(self.shards)
@@ -97,6 +120,10 @@ class ShardProtocolTests(unittest.TestCase):
                   "cls": "shared", "granted": time.time(), "max_seconds": 300, "expires": time.time() + 300}
         status = {"gate_enabled": True, "active": [record]}
         self.assertEqual(lease.active_lease(status, "agent:abc", 42), record)
+        near_expiry = copy.deepcopy(status)
+        near_expiry["active"][0]["expires"] = time.time() + 80
+        with self.assertRaises(RuntimeError):
+            lease.active_lease(near_expiry, "agent:abc", 42)
         for key, value in (("state", "suspended"), ("owner_pid", 99), ("scope_pid", 99),
                            ("expires", time.time() + 5), ("cls", "cpu")):
             broken = copy.deepcopy(status)
@@ -121,6 +148,20 @@ class ShardProtocolTests(unittest.TestCase):
         broken["observations"][0]["lease"]["expires"] = 108
         with self.assertRaises(ValueError):
             verify_execution(broken, shard, plan)
+
+    @unittest.skipUnless(os.name == "nt", "Windows job-object containment regression")
+    def test_abnormal_worker_exit_cannot_leave_child_running(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            pid_path = Path(directory) / "child.pid"
+            code = ("import subprocess,sys; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+                    "open(sys.argv[1],'w').write(str(p.pid)); sys.exit(1)")
+            with (Path(directory) / "worker.log").open("wb") as output:
+                contained = ContainedProcess([sys.executable, "-c", code, str(pid_path)], output, os.environ.copy())
+                self.assertEqual(contained.process.wait(timeout=10), 1)
+                self.assertTrue(pid_path.is_file())
+                result = contained.finish()
+                self.assertEqual(result["active_processes"], 0)
+                self.assertEqual(result["method"], "windows_job")
 
 
 if __name__ == "__main__":

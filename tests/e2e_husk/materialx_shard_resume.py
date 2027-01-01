@@ -5,22 +5,31 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import sys
+import time
 import uuid
 
 from materialx_corpus_runtime import command
 from materialx_shard_aggregate import verify_execution
-from materialx_shard_protocol import validate_plan, verify_artifact_seal, verify_run_artifacts
+from materialx_shard_protocol import validate_plan, validate_shard_runs, verify_artifact_seal, verify_run_artifacts
+from materialx_shard_worker import verify_inputs
 
 
 @contextmanager
 def coordinator_lock(packet: Path):
     lock = packet / ".shard-coordinator.lock"
-    lock.mkdir()
+    try:
+        lock.mkdir()
+    except FileExistsError as error:
+        raise RuntimeError(f"Another coordinator or a stale lock exists at {lock}; inspect its owner before recovery") from error
+    metadata = lock / "owner.json"
+    metadata.write_text(json.dumps({"pid": os.getpid(), "created": time.time()}) + "\n", encoding="utf-8")
     try:
         yield
     finally:
+        metadata.unlink()
         lock.rmdir()
 
 
@@ -33,10 +42,9 @@ def remaining(plan: dict, shards: list[dict]) -> list[int]:
             raise ValueError("Duplicate or invalid completed shard")
         expected = plan["shards"][index]
         if (shard.get("status") != "pass" or shard.get("plan_sha256") != plan["plan_sha256"] or
-                shard.get("identity") != plan["identity"] or shard.get("renderables") != expected["renderables"] or
-                [run.get("id") for run in shard.get("runs", [])] != expected["run_ids"] or
-                any(run.get("status") != "pass" for run in shard["runs"])):
+                shard.get("identity") != plan["identity"] or shard.get("renderables") != expected["renderables"]):
             raise ValueError("Existing shard is not a complete matching successful attempt")
+        validate_shard_runs(plan, expected, shard.get("runs", []))
         execution_id = shard.get("execution_id") if plan["device"] == "CPU" else shard.get("lease_id")
         if not execution_id or execution_id in leases:
             raise ValueError("Completed shards require unique executions")
@@ -59,9 +67,12 @@ def main() -> int:
     if args.plan.resolve() != packet / "plan.json":
         parser.error("Plan and authoring must share a packet root")
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    author = json.loads(args.author.read_text(encoding="utf-8"))
+    roles = {name: getattr(args, name) for name in ("hython", "husk", "oiiotool")}
     shards_dir = packet / "shards"
     shards_dir.mkdir(exist_ok=True)
     with coordinator_lock(packet):
+        verify_inputs(author, plan, args.package_dir, args.corpus_dir, args.author.resolve(), roles)
         shards = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(shards_dir.glob("*/shard.json"))]
         for index in remaining(plan, shards):
             attempt = f"{index:04d}-{uuid.uuid4().hex}"
@@ -70,9 +81,10 @@ def main() -> int:
                 argv.extend(["--" + field.replace("_", "-"), str(getattr(args, field).resolve())])
             argv.extend(["--out-dir", str(shards_dir / attempt), "--index", str(index), "--session", args.session,
                          "--max-relative-rms", str(args.max_relative_rms)])
-            result = command(argv, shards_dir / (attempt + ".dispatch.log"), plan["child_budget_seconds"] + 60)
+            result = command(argv, shards_dir / (attempt + ".dispatch.log"), plan["child_budget_seconds"] + 180)
             if result["returncode"] != 0 or result["timed_out"] or result["cleanup"]["errors"]:
                 raise RuntimeError("Shard dispatch failed; completed attempts remain available for resume")
+        verify_inputs(author, plan, args.package_dir, args.corpus_dir, args.author.resolve(), roles)
     return 0
 
 

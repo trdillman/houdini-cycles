@@ -139,6 +139,15 @@ def verify_artifact_seal(runs: list[dict], seal: dict[str, str]) -> None:
         raise ValueError("Retained native artifact set changed")
 
 
+def validate_shard_runs(plan: dict, expected: dict, runs: list[dict]) -> None:
+    triples = [(identifier, backend["backend"], backend["shading"])
+               for identifier in expected["renderables"] for backend in plan["backends"]]
+    observed = [(run.get("renderable_id"), run.get("backend"), run.get("shading")) for run in runs]
+    if (observed != triples or [run.get("id") for run in runs] != expected["run_ids"] or
+            any(run.get("status") != "pass" for run in runs)):
+        raise ValueError("Shard run identities, renderable/backend triples or status differ from its exact matrix")
+
+
 def validate_shards(plan: dict, shards: list[dict]) -> list[dict]:
     """Validate exact membership. Strict independent consumer must replay artifacts.
 
@@ -164,8 +173,7 @@ def validate_shards(plan: dict, shards: list[dict]) -> list[dict]:
             raise ValueError("Every shard needs a fresh unique lease or CPU execution")
         execution_ids.add(execution_id)
         runs = shard.get("runs", [])
-        if [run.get("id") for run in runs] != expected["run_ids"] or any(run.get("status") != "pass" for run in runs):
-            raise ValueError("Shard run membership or status differs from its exact matrix")
+        validate_shard_runs(plan, expected, runs)
         by_index[index] = shard
         all_runs.extend(runs)
     ids = [run["id"] for run in all_runs]

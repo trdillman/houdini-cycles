@@ -12,7 +12,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/harness"))
-from runtime_command import _terminate_owned_tree
+from materialx_shard_containment import ContainedProcess
 
 
 def broker(*args: str) -> dict:
@@ -33,8 +33,8 @@ def active_lease(status: dict, session: str, pid: int) -> dict:
     now = time.time()
     if (not isinstance(lease.get("granted"), (int, float)) or
             not isinstance(lease.get("max_seconds"), (int, float)) or
-            lease["granted"] + lease["max_seconds"] <= now + 40 or
-            (lease.get("expires") is not None and lease["expires"] <= now + 40)):
+            lease["granted"] + lease["max_seconds"] <= now + 90 or
+            (lease.get("expires") is not None and lease["expires"] <= now + 90)):
         raise RuntimeError("GPU lease is too close to its expiry")
     return lease
 
@@ -54,6 +54,7 @@ def run_leased_shard(argv: list[str], log: Path, budget: int, session_prefix: st
     cleanup = {"attempted": False, "errors": []}
     result = None
     child = None
+    contained = None
     started = time.monotonic()
     log = log.resolve()
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -71,11 +72,13 @@ def run_leased_shard(argv: list[str], log: Path, budget: int, session_prefix: st
             environment = os.environ.copy()
             environment.update(MATERIALX_SHARD_LEASE_ID=lease_id, MATERIALX_SHARD_LEASE_SESSION=session,
                                MATERIALX_SHARD_LEASE_OWNER_PID=str(pid))
-            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                                     env=environment, close_fds=True, start_new_session=os.name != "nt",
-                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            contained = ContainedProcess(argv, output, environment)
+            child = contained.process
             worker_started = time.time()
-            deadline = time.monotonic() + budget - 30
+            broker_deadline = lease["granted"] + lease["max_seconds"]
+            if lease.get("expires") is not None:
+                broker_deadline = min(broker_deadline, lease["expires"])
+            deadline = time.monotonic() + min(budget, broker_deadline - time.time()) - 90
             try:
                 while child.poll() is None:
                     if time.monotonic() >= deadline:
@@ -91,17 +94,23 @@ def run_leased_shard(argv: list[str], log: Path, budget: int, session_prefix: st
                 if child.returncode != 0:
                     raise RuntimeError("Shard worker failed")
             except Exception as error:
-                cleanup = _terminate_owned_tree(child, output, 10)
+                cleanup = contained.finish()
+                contained = None
                 raise RuntimeError(f"Shard supervision failed: {error}; cleanup={cleanup}") from error
             except BaseException:
-                _terminate_owned_tree(child, output, 10)
+                contained.finish()
+                contained = None
                 raise
+            cleanup = contained.finish()
+            contained = None
         result = {"lease_id": lease_id, "session": session, "observations": observations,
                   "returncode": child.returncode, "cleanup": cleanup, "timed_out": False,
                   "worker_started": worker_started, "worker_finished": worker_finished,
                   "elapsed_seconds": time.monotonic() - started, "log_path": str(log)}
         return result
     finally:
+        if contained is not None:
+            contained.finish()
         if not lease_id:
             # A no-wait request may have queued instead of becoming active.
             # Match only this invocation's unpredictable session and owned PID.

@@ -39,6 +39,7 @@ def prepare(args) -> None:
                "source_commit": commit, "source_files_sha256": source_hashes,
                "renderer_sha256": identities(args.package_dir), "kernel_sha256": identities(args.package_dir, True),
                "native_binary_sha256": {str(p): sha(p) for p in (args.hython, args.husk, args.oiiotool)},
+               "native_binary_roles": {name: str(getattr(args, name)) for name in ("hython", "husk", "oiiotool")},
                "gate_sha256": sha(ROOT / "tests/e2e_husk/materialx_corpus_runtime.py"),
                "author_source_sha256": sha(author_source), "contract_source_sha256": sha(contract_source)}
     package_manifest, _, package_bytes = verify_staged_package(ROOT, args.package_dir)

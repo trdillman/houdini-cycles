@@ -41,7 +41,9 @@ def main() -> int:
         argv.extend(["--" + field.replace("_", "-"), str(getattr(args, field).resolve())])
     argv.extend(["--index", str(args.index), "--execution-id", execution_id,
                  "--max-relative-rms", str(args.max_relative_rms)])
-    budget = child_budget_seconds(plan["device"])
+    budget = child_budget_seconds(plan["device"]) + 120
+    if budget >= plan["max_lease_seconds"]:
+        raise RuntimeError("Shard safety margin exceeds the lease limit")
     if plan["device"] == "CPU":
         result = command(argv, log, budget)
         if result["returncode"] != 0 or result["timed_out"] or result["cleanup"]["errors"]:
