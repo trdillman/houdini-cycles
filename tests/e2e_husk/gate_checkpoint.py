@@ -20,6 +20,7 @@ from package_provenance import verify_staged_package
 sys.path.insert(0, str(ROOT / "tests" / "harness"))
 from runtime_command import run_logged_command
 from native_gate_artifacts import image_statistics
+from checkpoint_film_evidence import film_evidence
 
 
 def inspect_checkpoint_image(image: Path, executable: Path, env: dict, log_path: Path) -> dict:
@@ -170,6 +171,7 @@ def main() -> int:
                     shutil.copyfile(checkpoint, preserved)
                     record["checkpoint_file"] = preserved.name
                 record["checkpoint_sha256_after"] = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+                record["film"] = film_evidence(out / record["checkpoint_file"])
             if not expect:
                 verify_rejected_resume(process, log)
                 if not record["checkpoint_unchanged"]:
@@ -198,10 +200,23 @@ def main() -> int:
             previous = hashlib.sha256(film.read_bytes()).hexdigest()
             reference_hash = hashlib.sha256(reference_film.read_bytes()).hexdigest()
             partial_hash = hashlib.sha256((out / (prefix + "_partial.film")).read_bytes()).hexdigest()
+            films = {operation: next(item["film"] for item in receipt["runs"]
+                                     if item["name"] == prefix + "_" + operation)
+                     for operation in ("partial", "resumed", "reference")}
+            partial, final = films["partial"], films["reference"]
+            sampling_advanced = (partial["rendered_samples"] == int(saves[-1]) and
+                partial["rendered_samples"] < final["rendered_samples"] and
+                partial["raw_pixels_sha256"] != final["raw_pixels_sha256"] and
+                all(partial[key] == final[key] for key in
+                    ("width", "height", "pass_stride", "sample_offset", "pixel_count")) and
+                films["resumed"] == final)
             receipt[prefix] = {"partial_samples": int(saves[-1]), "difference": difference,
                                "partial_film_sha256": partial_hash, "partial_film_distinct": partial_hash != previous,
+                               "sampling_advanced": sampling_advanced,
                                "resumed_film_sha256": previous, "reference_film_sha256": reference_hash,
                                "raw_film_identical": previous == reference_hash}
+            if not sampling_advanced:
+                raise RuntimeError(prefix + " resume did not advance actual completed sampling and raw pixel accumulation")
             if partial_hash == previous:
                 raise RuntimeError(prefix + " interrupted film was already the completed accumulation")
             if previous != reference_hash:

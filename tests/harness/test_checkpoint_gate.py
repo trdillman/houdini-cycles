@@ -66,12 +66,18 @@ def test_only_specific_clean_native_rejection_is_proof(code, log, timeout, error
             gate.verify_rejected_resume(process, log)
 
 
-@pytest.mark.parametrize("failure", [None, "raw_mismatch", "zero_exit", "changed_film", "completed_partial"])
+@pytest.mark.parametrize("failure", [None, "raw_mismatch", "zero_exit", "changed_film", "completed_partial", "metadata_only"])
 def test_gate_requires_raw_identity_and_rejection_without_overwrite(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(gate, "verify_staged_package", lambda *args: ({"build": {}}, None, b"{}"))
     monkeypatch.setattr(gate.metrics, "make_env", lambda *args, device: {"CYCLES_DEVICE": device})
     monkeypatch.setattr(gate, "checkpoint_difference", lambda *args: {"rms_reported": True, "rms_error": 0})
     monkeypatch.setattr(gate, "inspect_checkpoint_image", lambda *args: {"image_sha256": "synthetic-host-image"})
+    def film(path):
+        partial = path.stem.endswith("partial")
+        return {"width": 128, "height": 96, "pass_stride": 4, "pixel_count": 128*96*4,
+                "sample_offset": 0, "rendered_samples": 1 if partial else 512,
+                "raw_pixels_sha256": "partial" if partial and failure != "metadata_only" else "final"}
+    monkeypatch.setattr(gate, "film_evidence", film)
 
     def run(command, log_path, **kwargs):
         assert kwargs["env"]["CYCLES_DEVICE"] == "CPU"
@@ -109,6 +115,8 @@ def test_gate_requires_raw_identity_and_rejection_without_overwrite(tmp_path, mo
         assert not receipt["uniform"]["raw_film_identical"]
     elif failure == "completed_partial":
         assert not receipt["uniform"]["partial_film_distinct"]
+    elif failure == "metadata_only":
+        assert not receipt["uniform"]["sampling_advanced"]
     elif failure is None:
         assert receipt["uniform"]["raw_film_identical"] and receipt["adaptive"]["raw_film_identical"]
         negatives = [run for run in receipt["runs"] if not run["expected_success"]]
