@@ -101,7 +101,7 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_link_libraries(export_cycles_node_catalog PRIVATE cycles_hydra)
     target_compile_features(export_cycles_node_catalog PRIVATE cxx_std_20)
 
-    foreach(_kernel_test glint_kernel_tests openpbr_kernel_tests layered_kernel_tests)
+    foreach(_kernel_test glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests)
       add_executable(${_kernel_test} ${_kernel_test}.cpp)
       target_include_directories(${_kernel_test} PRIVATE
         "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/third_party/atomic")
@@ -111,8 +111,12 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
       add_test(NAME ${_kernel_test} COMMAND ${_kernel_test})
     endforeach()
 
+    target_sources(dielectric_kernel_tests PRIVATE
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src/kernel/device/cpu/globals.cpp")
+    target_link_libraries(dielectric_kernel_tests PRIVATE cycles_util)
+
     list(APPEND _native_image_tests deep_writer_tests deep_exr_verify houdini_rat_image_tests
-      shader_expansion_tests glint_kernel_tests openpbr_kernel_tests layered_kernel_tests)
+      shader_expansion_tests glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests)
   endif()
   if(WITH_CYCLES_PTEX)
     add_executable(ptex_image_loader_tests ptex_image_loader_tests.cpp)
@@ -123,6 +127,10 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     add_test(NAME ptex_image_loader_tests COMMAND ptex_image_loader_tests
       "${CMAKE_CURRENT_BINARY_DIR}/ptex_images")
     list(APPEND _native_image_tests ptex_image_loader_tests)
+    if(HOUDINI_CYCLES_BUILD_GPU_TESTS)
+      include(NativePtexCudaTests)
+      houdini_cycles_add_ptex_cuda_tests()
+    endif()
   endif()
   if(WITH_CYCLES_PATH_GUIDING)
     add_executable(openpgl_runtime_tests openpgl_runtime_tests.cpp)
