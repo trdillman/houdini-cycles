@@ -1640,6 +1640,19 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
+  if (key == TfToken("cycles:integrator:guiding_training_samples")) {
+    const int samples = VtValue::Cast<int>(value).GetWithDefault(0);
+    const SceneLock lock(_renderParam.get());
+    if (samples < 1) {
+      _renderParam->session->progress.set_error("Cycles path-guiding training samples must be at least one");
+      TF_RUNTIME_ERROR("Invalid Cycles path-guiding training sample count");
+      return;
+    }
+    lock.scene->integrator->set_guiding_training_samples(samples);
+    lock.scene->integrator->tag_modified();
+    ++_settingsVersion;
+    return;
+  }
   if (key == TfToken("cycles:use_guiding") || key == TfToken("cycles:guiding_training_samples")) {
     SetRenderSetting(TfToken(key == TfToken("cycles:use_guiding") ?
                                 "cycles:integrator:use_guiding" :
