@@ -19,6 +19,7 @@ import sys
 from gate2_causal_ablations import make_env
 from texture_runtime import identities, sha
 from materialx_corpus_contract import author_timeout_seconds
+from materialx_library_contract import verify_library_declarations
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/harness"))
@@ -336,6 +337,12 @@ def main() -> int:
         verify_document_scopes(authored, scope_lock)
         receipt["scope_lock_sha256"] = sha(scope_lock_path)
         receipt["scopes_sha256"] = scope_lock["scopes_sha256"]
+        library_lock_path = ROOT / "tests/fixtures/materialx/library_declarations_1_39_3.json"
+        library_lock = json.loads(library_lock_path.read_text(encoding="utf-8"))
+        verify_library_declarations(receipt["inventory"]["renderables"], receipt["corpus"], library_lock)
+        receipt.update(library_lock_sha256=sha(library_lock_path),
+                       library_declarations_sha256=library_lock["declarations_sha256"],
+                       library_declarations_verified=True)
         karma_env = make_env(args.package_dir, out / "preferences/karma", device="CPU")
         karma_env.pop("PXR_MTLX_PLUGIN_SEARCH_PATHS", None)
         karma_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
