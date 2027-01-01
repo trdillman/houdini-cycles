@@ -39,11 +39,16 @@ def make_scene(path, kind, instanced, count=2, shifted=False, scaled=False):
     scales = [(1,1,1), (2,1,.5)][:count] if scaled else [(1,1,1)]*count
 
     def light_at(light_path):
-        light = (UsdLux.SphereLight if kind == "sphere" else UsdLux.RectLight).Define(stage, light_path)
+        light_type = {"sphere": UsdLux.SphereLight, "rect": UsdLux.RectLight,
+                      "cylinder": UsdLux.CylinderLight}[kind]
+        light = light_type.Define(stage, light_path)
         light.CreateIntensityAttr(50)
         light.CreateNormalizeAttr(True)
         light.CreateColorAttr((.7,.85,1))
         if kind == "sphere": light.CreateRadiusAttr(.15)
+        elif kind == "cylinder":
+            light.CreateRadiusAttr(.15)
+            light.CreateLengthAttr(2)
         else:
             light.CreateWidthAttr(1)
             light.CreateHeightAttr(.5)
@@ -88,6 +93,9 @@ def main():
         "rect_instanced": ("rect",True,2,False,False),
         "rect_scaled_explicit": ("rect",False,2,False,True),
         "rect_scaled_instanced": ("rect",True,2,False,True),
+        "cylinder_explicit": ("cylinder",False,2,False,False),
+        "cylinder_instanced": ("cylinder",True,2,False,False),
+        "cylinder_single": ("cylinder",True,1,False,False),
     }
     errors, checks, metrics, stats, images = {}, {}, {}, {}, {}
     env = make_env(args.package_dir, out / "prefs")
@@ -101,7 +109,7 @@ def main():
         else: images[name], stats[name] = image, oiio_stats(image)
         print(f"{name}: {'rendered' if ok else 'FAILED'} ({elapsed} ms)", flush=True)
     if not args.generate_only and not errors:
-        for kind in ("sphere", "rect", "rect_scaled"):
+        for kind in ("sphere", "rect", "rect_scaled", "cylinder"):
             a,b = kind+"_explicit", kind+"_instanced"
             metrics[kind] = oiio_diff_metrics(images[a], images[b])
             mean_a,mean_b = sum(stats[a]["mean"][:3]),sum(stats[b]["mean"][:3])
@@ -110,6 +118,8 @@ def main():
             metrics[b] = oiio_diff_metrics(images["sphere_instanced"], images[b])
             checks[b+":causal_change"] = metrics[b]["rms_reported"] and metrics[b]["rms_error"] > .005
         checks["zero_instances_emit_nothing"] = max(stats["sphere_empty"]["max"][:3]) < .00001
+        metrics["cylinder_count"] = oiio_diff_metrics(images["cylinder_instanced"], images["cylinder_single"])
+        checks["cylinder_count_changes_illumination"] = metrics["cylinder_count"]["rms_reported"] and metrics["cylinder_count"]["rms_error"] > .005
         checks["lit_images_finite_nonblack"] = all(s["finite"] and max(s["mean"][:3]) > .005 for k,s in stats.items() if k != "sphere_empty")
     binaries = {str(p.relative_to(args.package_dir)): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in args.package_dir.rglob("hdCycles.dll")}

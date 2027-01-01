@@ -33,9 +33,12 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   void PopulateShaderGraph(PXR_NS::HdSceneDelegate *sceneDelegate);
   void SyncInstances(PXR_NS::HdSceneDelegate *sceneDelegate, CCL_NS::Scene *scene,
                      float metersPerUnit);
+  void SyncCylinder(PXR_NS::HdSceneDelegate *sceneDelegate, CCL_NS::Scene *scene,
+                    float metersPerUnit);
 
   CCL_NS::Object *_object = nullptr;
   CCL_NS::Light *_light = nullptr;
+  CCL_NS::Mesh *_tubeMesh = nullptr;
   CCL_NS::Shader *_defaultShader = nullptr;
   PXR_NS::TfToken _lightType;
   PXR_NS::GfMatrix4d _lightTransform{1.0};

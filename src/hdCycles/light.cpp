@@ -10,6 +10,7 @@
 #include "lpe_tags.h"
 #include "kernel/types.h"
 #include "scene/light.h"
+#include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/scene.h"
 #include "scene/shader.h"
@@ -351,6 +352,14 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit())) *
       convert_transform(_lightTransform));
 
+  if (_tubeMesh) {
+    SyncCylinder(sceneDelegate, lock.scene,
+                  static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit());
+    static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
+    *dirtyBits = DirtyBits::Clean;
+    return;
+  }
+
   if (*dirtyBits & DirtyBits::DirtyParams) {
     float3 strength = make_float3(1.0f, 1.0f, 1.0f);
 
@@ -640,6 +649,92 @@ void HdCyclesLight::SyncInstances(HdSceneDelegate *sceneDelegate, Scene *scene,
                         convert_transform(_lightTransform * transforms[i]));
     }
   }
+}
+
+void HdCyclesLight::SyncCylinder(HdSceneDelegate *sceneDelegate, Scene *scene,
+                                 float metersPerUnit)
+{
+  const SdfPath &id = GetId();
+  const auto scalar = [&](const TfToken &name, float fallback) {
+    return ReadLightFloat(sceneDelegate->GetLightParamValue(id, name), fallback);
+  };
+  constexpr int sides = 128;
+  const float radius = std::max(0.0f, scalar(HdLightTokens->radius, .5f));
+  const float halfLength = .5f * std::max(0.0f, scalar(HdLightTokens->length, 1.0f));
+  // The USD cylinder emits only from its side, with its axis along local X.
+  // This is actual emissive geometry, with no cap triangles or analytic proxy.
+  _tubeMesh->clear(true);
+  _tubeMesh->resize_mesh(2*sides, 2*sides);
+  auto *positions = _tubeMesh->get_position_for_write();
+  auto &triangles = _tubeMesh->get_triangles();
+  auto &shaderIndices = _tubeMesh->get_shader();
+  auto &smooth = _tubeMesh->get_smooth();
+  for (int i = 0; i < sides; ++i) {
+    const float angle = M_2PI_F * float(i) / sides;
+    positions[2*i] = make_float3(-halfLength, radius*cosf(angle), radius*sinf(angle));
+    positions[2*i+1] = make_float3(halfLength, radius*cosf(angle), radius*sinf(angle));
+    const int a = 2*i, b = 2*((i+1)%sides);
+    const int indices[6] = {a,b,a+1,b,b+1,a+1};
+    for (int j = 0; j < 6; ++j) triangles[6*i+j] = indices[j];
+    shaderIndices[2*i] = shaderIndices[2*i+1] = 0;
+    smooth[2*i] = smooth[2*i+1] = true;
+  }
+  _tubeMesh->tag_position_modified();
+  _tubeMesh->tag_triangles_modified();
+  _tubeMesh->tag_shader_modified();
+  _tubeMesh->tag_smooth_modified();
+  _tubeMesh->add_vertex_normals();
+  VtValue camera = GetLightInputValue(sceneDelegate, id, TfToken("cycles:light:visible_camera"),
+                                     TfToken("inputs:cycles:light:visible_camera"));
+  if (camera.IsEmpty()) camera = GetLightInputValue(sceneDelegate, id,
+      TfToken("inputs:visibleInPrimaryRay"), _tokens->visibleInPrimaryRay);
+  if (camera.IsHolding<bool>() && camera.UncheckedGet<bool>()) _instanceVisibility |= PATH_RAY_VISIBILITY_CAMERA;
+  else _instanceVisibility &= ~PATH_RAY_VISIBILITY_CAMERA;
+  VtValue group = GetLightInputValue(sceneDelegate, id, TfToken("cycles:light:lightgroup"),
+                                    TfToken("inputs:cycles:light:lightgroup"));
+  _object->set_lightgroup(ustring(group.IsHolding<TfToken>() ? group.UncheckedGet<TfToken>().GetString() :
+                                 group.GetWithDefault(std::string())));
+  _object->set_is_geometry_light(true);
+  SyncInstances(sceneDelegate, scene, metersPerUnit);
+  float3 strength = ReadLightFloat3(sceneDelegate->GetLightParamValue(id, HdLightTokens->color), one_float3());
+  strength *= scalar(HdLightTokens->intensity, 1.0f) * exp2f(scalar(HdLightTokens->exposure, 0.0f));
+  if (!sceneDelegate->GetVisible(id) || radius == 0 || halfLength == 0) strength = zero_float3();
+  const VtValue normalize = sceneDelegate->GetLightParamValue(id, HdLightTokens->normalize);
+  if (normalize.GetWithDefault(false)) {
+    // Use the first instance's actual transformed triangle area. Native mesh
+    // lights share one radiance across instances, as in the reference delegate.
+    float area = 0;
+    const Transform tfm = _object->get_tfm();
+    for (int i = 0; i < 2*sides; ++i) {
+      const float3 a = transform_point(&tfm, positions[triangles[3*i]]);
+      const float3 b = transform_point(&tfm, positions[triangles[3*i+1]]);
+      const float3 c = transform_point(&tfm, positions[triangles[3*i+2]]);
+      area += .5f * len(cross(b-a, c-a));
+    }
+    strength = area > 0 ? strength/area : zero_float3();
+  }
+  auto graph = make_unique<ShaderGraph>();
+  auto *emit = graph->create_node<EmissionNode>();
+  emit->set_color(strength);
+  const bool temperature = sceneDelegate->GetLightParamValue(id,
+      HdLightTokens->enableColorTemperature).GetWithDefault(false);
+  if (temperature) {
+    auto *blackbody = graph->create_node<BlackbodyNode>();
+    blackbody->set_temperature(scalar(HdLightTokens->colorTemperature, 6500));
+    auto *multiply = graph->create_node<VectorMathNode>();
+    multiply->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    multiply->set_vector2(strength);
+    graph->connect(blackbody->output("Color"), multiply->input("Vector1"));
+    graph->connect(multiply->output("Vector"), emit->input("Color"));
+  }
+  graph->connect(emit->output("Emission"), graph->output()->input("Surface"));
+  _defaultShader->set_graph(std::move(graph));
+  const VtValue mis = GetLightInputValue(sceneDelegate, id, TfToken("cycles:light:use_mis"),
+                                        TfToken("inputs:cycles:light:use_mis"));
+  _defaultShader->set_emission_sampling_method(mis.GetWithDefault(true) ? EMISSION_SAMPLING_AUTO : EMISSION_SAMPLING_NONE);
+  _defaultShader->tag_update(scene);
+  _tubeMesh->tag_update(scene, true);
+  for (Object *instance : _instances) instance->tag_update(scene);
 }
 
 void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
@@ -941,7 +1036,7 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
 
 void HdCyclesLight::Finalize(HdRenderParam *renderParam)
 {
-  if (!_light) {
+  if (!_light && !_tubeMesh) {
     return;
   }
 
@@ -950,17 +1045,19 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
 
   if (!keep_nodes) {
     for (Object *instance : _instances) lock.scene->delete_node(instance);
-    lock.scene->delete_node(_light);
+    if (_light) lock.scene->delete_node(_light);
+    if (_tubeMesh) lock.scene->delete_node(_tubeMesh);
   }
 
   _instances.clear();
   _light = nullptr;
+  _tubeMesh = nullptr;
   _object = nullptr;
 }
 
 void HdCyclesLight::Initialize(HdRenderParam *renderParam)
 {
-  if (_light) {
+  if (_light || _tubeMesh) {
     return;
   }
 
@@ -969,6 +1066,19 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
   _object = lock.scene->create_node<Object>();
   _instances.push_back(_object);
   _object->name = GetId().GetString();
+
+  if (_lightType == HdPrimTypeTokens->cylinderLight) {
+    _tubeMesh = lock.scene->create_node<Mesh>();
+    _tubeMesh->name = GetId().GetString();
+    _object->set_geometry(_tubeMesh);
+    _instanceVisibility = PATH_RAY_VISIBILITY_OBJECT_ALL & ~PATH_RAY_VISIBILITY_CAMERA;
+    _object->set_visibility(_instanceVisibility);
+    _defaultShader = lock.scene->create_node<Shader>();
+    array<Node *> shaders(1);
+    shaders[0] = _defaultShader;
+    _tubeMesh->set_used_shaders(shaders);
+    return;
+  }
 
   if (_lightType == HdPrimTypeTokens->domeLight) {
     _light = lock.scene->create_node<BackgroundLight>();
