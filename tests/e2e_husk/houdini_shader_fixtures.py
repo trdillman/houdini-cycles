@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 
-def build_fixtures(destination: Path, samples: int = 64) -> dict:
+def build_fixtures(destination: Path, samples: int = 64, case_filter: set[str] | None = None) -> dict:
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, Vt
 
     destination.mkdir(parents=True, exist_ok=True)
@@ -33,6 +33,8 @@ def build_fixtures(destination: Path, samples: int = 64) -> dict:
         return mat
 
     def author(name, kind, values):
+        if case_filter is not None and name not in case_filter:
+            return
         path = destination / (name + ".usda")
         stage = Usd.Stage.CreateNew(str(path))
         world = UsdGeom.Xform.Define(stage, "/World")
@@ -126,6 +128,9 @@ def build_fixtures(destination: Path, samples: int = 64) -> dict:
         author(kind + "_base", kind, base)
         author(kind + "_variant", kind, dict(base, **variant))
         manifest["comparisons"].append({"a": kind + "_base", "b": kind + "_variant", "minimum_rms": 0.001})
+    present = {case["id"] for case in manifest["cases"]}
+    manifest["comparisons"] = [pair for pair in manifest["comparisons"]
+                               if pair["a"] in present and pair["b"] in present]
     (destination / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 

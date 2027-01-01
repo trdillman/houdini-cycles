@@ -27,6 +27,7 @@ struct TangentFrame {
 };
 
 TangentFrame uv_tangent_frame(ShaderGraph *graph);
+TangentFrame uv_tangent_frame(ShaderGraph *graph, ShaderOutput *normal);
 
 /* The normal of a tangent space map encoded to 0..1, its X and Y multiplied by those of `scale`.
  * A black map, as from a missing file, gives `normal`. */

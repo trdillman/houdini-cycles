@@ -33,6 +33,8 @@ def main() -> int:
     parser.add_argument("--hython", type=Path, required=True)
     parser.add_argument("--oiiotool", type=Path, required=True)
     parser.add_argument("--backend", choices=("SVM", "OSL"), action="append")
+    parser.add_argument("--connected-inputs", action="store_true",
+                        help="Check connected Principled/Classic upstream operand ablations")
     parser.add_argument("--samples", type=int, default=64)
     parser.add_argument("--timeout-seconds", type=int, default=180)
     args = parser.parse_args()
@@ -42,7 +44,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     receipt = {"schema": "cycles_houdini.houdini_shader_controls.v1", "status": "fail",
                "qualification": "packaged CPU control causality", "gpu_used": False,
-               "renders": [], "comparisons": []}
+               "connected_inputs": args.connected_inputs, "renders": [], "comparisons": []}
     try:
         if any(out.iterdir()):
             raise RuntimeError("Use a fresh output directory")
@@ -51,13 +53,15 @@ def main() -> int:
         fixtures = out / "fixtures"
         prepare_env = make_env(args.package_dir, out / "author", device="CPU")
         prepare_env.update(TEMP=str(out), TMP=str(out))
-        prepared = run_logged_command([str(args.hython), str(ROOT / "tests/e2e_husk/houdini_shader_fixtures.py"),
+        fixture_script = "vex_connected_fixtures.py" if args.connected_inputs else "houdini_shader_fixtures.py"
+        prepared = run_logged_command([str(args.hython), str(ROOT / "tests/e2e_husk" / fixture_script),
                                       "--out-dir", str(fixtures), "--samples", str(args.samples)],
                                      out / "prepare.log", env=prepare_env, timeout=120)
         receipt["prepare"] = prepared.receipt()
         if prepared.timed_out or prepared.returncode:
             raise RuntimeError("Houdini shader fixture authoring or save/reopen failed")
         cases = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+        receipt["fixture_schema"] = cases["schema"]
         backends = list(dict.fromkeys(args.backend or ("SVM", "OSL")))
         receipt.update(backends=backends, skipped_backends=sorted({"SVM", "OSL"} - set(backends)), samples=args.samples)
         for backend in backends:

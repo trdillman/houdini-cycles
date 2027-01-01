@@ -706,6 +706,11 @@ class Translator {
       return;
     }
     if (v.kind == Kind::Struct) Reject("a structured value must select a typed member before linking a native socket");
+    const bool stringSocket = in->type() == SocketType::STRING;
+    if ((v.kind == Kind::String) != stringSocket)
+      Reject("incompatible string/numeric connection to " + in->name().string());
+    if ((v.kind == Kind::Closure) != (in->type() == SocketType::CLOSURE))
+      Reject("incompatible closure/numeric connection to " + in->name().string());
     if (IsMatrix(v.kind)) {
       Warn("matrix linked to the Cycles input " + in->name().string() + ": ignored");
       return;
@@ -6073,7 +6078,8 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
                            const TfToken &terminalNode,
                            const TfToken &terminalName,
                            mx::DocumentPtr &doc,
-                           const std::map<TfToken, TfToken> *sourceNames = nullptr)
+                           const std::map<TfToken, TfToken> *sourceNames = nullptr,
+                           const mx::NodeDefPtr &auxiliaryDefinition = nullptr)
 {
   static const bool debug = TfGetenvBool("HD_CYCLES_MTLX_DEBUG", false);
   /* Karma Material Properties (karma:<property>, read from the network, see
@@ -6117,11 +6123,14 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
     }
   }
   try {
+    const auto networkLibrary = NetworkLibrary(networkInterface, libraries);
+    if (auxiliaryDefinition) networkLibrary->addNodeDef(auxiliaryDefinition->getName())
+        ->copyContentFrom(auxiliaryDefinition);
     doc = HdMtlxCreateMtlxDocumentFromHdMaterialNetworkInterface(
         &networkInterface,
         terminalNode,
         networkInterface.GetNodeInputConnectionNames(terminalNode),
-        NetworkLibrary(networkInterface, libraries));
+        networkLibrary);
   }
   catch (const mx::Exception &e) {
     throw std::runtime_error("MaterialX document conversion " + materialId.GetString() + ": " + e.what());
@@ -6337,7 +6346,52 @@ bool LinkMaterialXNode(ShaderGraph *graph,
         primContainer);
     hdcycles::ValidateMaterialXConnections(networkInterface, libraries, nodeName, outputName);
     mx::DocumentPtr doc;
-    node = CreateDocument(networkInterface, libraries, materialId, nodeName, nodeName, doc);
+    const auto definition = libraries->getNodeDef(networkInterface.GetNodeType(nodeName).GetString());
+    const auto outputs = definition ? definition->getActiveOutputs() : std::vector<mx::OutputPtr>();
+    mx::OutputPtr selected;
+    for (const auto &output : outputs) if (output->getName() == outputName.GetString() ||
+        (outputName.IsEmpty() && outputs.size() == 1)) selected = output;
+    const Kind outputKind = selected ? KindOf(selected->getType()) : Kind::None;
+    if (outputKind != Kind::Closure && input->type() == SocketType::CLOSURE)
+      throw std::runtime_error("MaterialX numeric output cannot feed a Houdini closure input");
+    if (outputKind == Kind::String && input->type() != SocketType::STRING)
+      throw std::runtime_error("MaterialX string output cannot feed a Houdini numeric input");
+    if (outputKind == Kind::Float || outputKind == Kind::Vec3 || outputKind == Kind::Vec4) {
+      // USD 25.05's HdMtlx entrypoint makes its selected root a surfaceshader.
+      // Numeric roots therefore lose their NodeDef/type. Put the real source
+      // beneath a temporary genuine surface terminal, then evaluate that exact
+      // typed source node; the wrapper never enters the native Cycles graph.
+      std::set<TfToken> names;
+      for (const auto &name : networkInterface.GetNodeNames()) names.insert(name);
+      TfToken wrapper("__hdcycles_auxiliary_surface");
+      for (unsigned int suffix = 1; names.count(wrapper); ++suffix)
+        wrapper = TfToken("__hdcycles_auxiliary_surface_" + std::to_string(suffix));
+      // Give the temporary surface a correctly typed input. Connecting a float
+      // or vector directly to standard_surface.base_color produces an invalid
+      // MaterialX document even though only the upstream source is evaluated.
+      const auto wrapperLibrary = mx::createDocument();
+      const auto wrapperDefinition = wrapperLibrary->addNodeDef(
+          "ND_hdcycles_auxiliary_surface", "surfaceshader", "hdcycles_auxiliary_surface");
+      wrapperDefinition->addInput("value", selected->getType());
+      networkInterface.SetNodeType(wrapper, TfToken(wrapperDefinition->getName()));
+      networkInterface.SetNodeInputConnection(wrapper, TfToken("value"), {{nodeName,
+          outputName.IsEmpty() ? TfToken(selected->getName()) : outputName}});
+      // MaterialNetworkInterface's original node-name inventory excludes newly
+      // authored nodes until Finish; include the wrapper in NetworkLibrary too.
+      HdDataSourceMaterialNetworkInterface wrappedNetwork(
+          materialId, networkInterface.Finish(), primContainer);
+      CreateDocument(wrappedNetwork, libraries, materialId, wrapper, wrapper, doc,
+                     nullptr, wrapperDefinition);
+      if (doc) for (const auto &element : doc->traverseTree()) {
+        const auto candidate = element->asA<mx::Node>();
+        if (candidate && candidate->getName() == SdfPath(nodeName.GetString()).GetName() &&
+            NodeDef(candidate) && NodeDef(candidate)->getName() == definition->getName()) {
+          if (node) throw std::runtime_error("Ambiguous MaterialX auxiliary source node " + nodeName.GetString());
+          node = candidate;
+        }
+      }
+    }
+    else node = CreateDocument(networkInterface, libraries, materialId, nodeName, nodeName, doc);
     if (node) {
       translator = make_unique<Translator>(graph, doc, materialId, lightConeAngleDeg);
     }

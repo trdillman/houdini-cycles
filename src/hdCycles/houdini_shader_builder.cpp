@@ -26,9 +26,49 @@
 #include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
+#include <map>
+#include <set>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 namespace {
+using ConnectedInputs = std::map<std::string, ShaderOutput *>;
+
+// Retain connected expressions as native graph values through the VOP's
+// arithmetic, instead of baking an authored default over an upstream result.
+class VexExpressions {
+ public:
+  VexExpressions(ShaderGraph *graph, const HdMaterialNodeParameterContainerSchema &params,
+                 const ConnectedInputs &connected) : graph(graph), params(params), connected(connected) {}
+  Value scalar(const char *name, float fallback) const;
+  Value color(const char *name, float fallback) const;
+  Value op(NodeMathType type, Value a, Value b = 0.0f, Value c = 0.0f) const
+  { return math(graph, type, a, b, c); }
+  Value vec(NodeVectorMathType type, Value a, Value b = 0.0f) const
+  { return vector_math(graph, type, a, b); }
+  Value add(Value a, Value b) const { return op(NODE_MATH_ADD, a, b); }
+  Value sub(Value a, Value b) const { return op(NODE_MATH_SUBTRACT, a, b); }
+  Value mul(Value a, Value b) const { return op(NODE_MATH_MULTIPLY, a, b); }
+  Value div(Value a, Value b) const { return op(NODE_MATH_DIVIDE, a, b); }
+  Value clamp(Value a, float lo = 0.0f, float hi = 1.0f) const
+  { return op(NODE_MATH_MINIMUM, op(NODE_MATH_MAXIMUM, a, lo), hi); }
+  Value mix(Value a, Value b, Value t) const { return add(mul(a, sub(1.0f, t)), mul(b, t)); }
+  Value tint(Value a, Value b) const { return vec(NODE_VECTOR_MATH_MULTIPLY, a, b); }
+  Value blend(Value a, Value b, Value t) const
+  { return vec(NODE_VECTOR_MATH_ADD, tint(a, sub(1.0f, t)), tint(b, t)); }
+  Value luminance(Value c) const
+  { return vector_math(graph, NODE_VECTOR_MATH_DOT_PRODUCT, vec(NODE_VECTOR_MATH_MAXIMUM, c, 0.0f), make_float3(0.2126f, 0.7152f, 0.0722f), 0.0f, 1.0f, "Value"); }
+  void set(ShaderNode *node, const char *socket, Value value) const
+  {
+    auto *input = node->input(socket);
+    graph->disconnect(input);
+    set_input(graph, input, value);
+  }
+  bool has(const char *name) const { return connected.count(name) != 0; }
+ private:
+  ShaderGraph *graph;
+  const HdMaterialNodeParameterContainerSchema &params;
+  const ConnectedInputs &connected;
+};
 TF_DEFINE_PRIVATE_TOKENS(HoudiniShaderTokens,
     (base)
     (diffuse)
@@ -57,6 +97,18 @@ T GetParameter(const HdMaterialNodeParameterContainerSchema &params,
                              " (" + authored.GetTypeName() + ")");
   return converted.UncheckedGet<T>();
 }
+Value VexExpressions::scalar(const char *name, float fallback) const
+{
+  const auto found = connected.find(name);
+  return found == connected.end() ? Value(GetParameter(params, TfToken(name), fallback)) : Value(found->second);
+}
+Value VexExpressions::color(const char *name, float fallback) const
+{
+  const auto found = connected.find(name);
+  if (found != connected.end()) return found->second;
+  const auto value = GetParameter(params, TfToken(name), GfVec3f(fallback));
+  return make_float3(value[0], value[1], value[2]);
+}
 std::string GetFilepath(const VtValue &value)
 {
   if (value.IsHolding<SdfAssetPath>()) {
@@ -74,7 +126,12 @@ class HoudiniShaderMapping {
   bool hasParameterMapping(const TfToken &name) const { return map_.count(name) != 0; }
   virtual void initialize(ShaderNode *) const {}
   virtual bool isInputUsed(const TfToken &, const HdMaterialNodeParameterContainerSchema &) const { return true; }
-  virtual void finalize(ShaderGraph *, ShaderNode *&, const HdMaterialNodeParameterContainerSchema &) const {}
+  virtual bool symbolicInputs() const { return false; }
+  virtual bool connectionUsed(const TfToken &name, const HdMaterialNodeParameterContainerSchema &params) const
+  { return isInputUsed(name, params); }
+  virtual bool vectorConnection(const TfToken &) const { return false; }
+  virtual void finalize(ShaderGraph *, ShaderNode *&, const HdMaterialNodeParameterContainerSchema &,
+                        const ConnectedInputs &) const {}
   virtual std::string parameterName(const TfToken &name, const ShaderInput *, VtValue * = nullptr) const
   {
     const auto it = map_.find(name);
@@ -128,7 +185,8 @@ class UsdToCyclesKarmaHair : public HoudiniShaderMapping {
 
   void finalize(ShaderGraph *graph,
                 ShaderNode *&node,
-                const HdMaterialNodeParameterContainerSchema &params) const override
+                const HdMaterialNodeParameterContainerSchema &params,
+                const ConnectedInputs &) const override
   {
     PrincipledHairBsdfNode *hair = static_cast<PrincipledHairBsdfNode *>(node);
     /* Without Roughness Anisotropic, Roughness is also the azimuthal roughness. */
@@ -287,6 +345,19 @@ static bool IsVexClassicShader(const std::string &sourceAsset)
 class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
  public:
   using HoudiniShaderMapping::HoudiniShaderMapping;
+  bool symbolicInputs() const override { return true; }
+  bool vectorConnection(const TfToken &name) const override
+  {
+    static const std::set<std::string> names = {"basecolor", "ssscolor", "emitcolor", "opaccolor", "baseN", "coatN", "uv"};
+    return names.count(name.GetString()) != 0;
+  }
+  bool connectionUsed(const TfToken &name, const HdMaterialNodeParameterContainerSchema &) const override
+  {
+    static const std::set<std::string> names = {"basecolor", "albedomult", "rough", "metallic", "sss", "transparency",
+        "ior", "reflect", "reflecttint", "aniso", "anisodir", "coat", "coatrough", "dispersion", "ssscolor",
+        "sssdist", "sssphase", "sheen", "sheentint", "emitcolor", "emitint", "opaccolor", "opac", "baseN", "coatN", "uv"};
+    return names.count(name.GetString()) != 0;
+  }
 
   bool isInputUsed(const TfToken & /*name*/,
                    const HdMaterialNodeParameterContainerSchema & /*params*/) const override
@@ -296,7 +367,8 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
 
   void finalize(ShaderGraph *graph,
                 ShaderNode *&node,
-                const HdMaterialNodeParameterContainerSchema &params) const override
+                const HdMaterialNodeParameterContainerSchema &params,
+                const ConnectedInputs &connected) const override
   {
     PrincipledBsdfNode *bsdf = static_cast<PrincipledBsdfNode *>(node);
     const auto value = [&](const char *name, const float fallback) {
@@ -342,7 +414,6 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
     const float aniso = value("aniso", 0.0f);
     bsdf->set_anisotropic(fabsf(aniso));
     bsdf->set_anisotropic_rotation(0.5f * value("anisodir", 0.0f));
-    uvTangent(graph, bsdf);
     /* Karma's coat is a GGX reflection weighted 0.25 x Coat, with a roughness of
      * 0.1 + 0.45 x Coat Roughness (remapped after its texture below). */
     bsdf->set_coat_weight(0.25f * value("coat", 0.0f));
@@ -362,6 +433,8 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
     const float3 opacity = color("opaccolor", 1.0f) * value("opac", 1.0f);
     const std::string alphaMode = GetParameter(params, TfToken("alphablendmode"), string("blend"));
     bsdf->set_alpha(alphaMode == "opaque" ? 1.0f : average(opacity));
+    if (!connected.empty()) connectedSurface(graph, bsdf, params, connected);
+    uvTangent(graph, bsdf);
 
     /* The point color Cd (displayColor) tints a color when its Use Point Color is on, 1 without
      * it. */
@@ -386,7 +459,7 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
       multiply(graph, alpha->output("Fac"), bsdf->input("Alpha"));
     }
 
-    ShaderOutput *uv = uvTransform(graph, params);
+    ShaderOutput *uv = uvTransform(graph, params, connected.count("uv") ? connected.at("uv") : nullptr);
 
     static const std::pair<const char *, const char *> maps[] = {
         {"basecolor", "Base Color"},
@@ -504,7 +577,13 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
       if (map) {
         VectorMathNode *tint = graph->create_node<VectorMathNode>();
         tint->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
-        tint->set_vector1((hue - one_float3()) * value(name, 0.0f));
+        ShaderInput *destination = bsdf->input(socket);
+        if (destination->link) {
+          graph->connect(vector_math(graph, NODE_VECTOR_MATH_SUBTRACT, destination->link, one_float3()),
+                         tint->input("Vector1"));
+          graph->disconnect(destination);
+        }
+        else tint->set_vector1(bsdf->get_float3(destination->socket_type) - one_float3());
         tint->set_vector3(one_float3());
         graph->connect(
             channel(graph, map, GetParameter(params, TfToken(parm + "_monoChannel"), 0)),
@@ -514,10 +593,14 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
     }
 
     /* The base normal or bump map, also of the coat unless it has its own. */
-    ShaderOutput *baseNormal = bumpOrNormal(graph, params, "base", false, uv);
+    ShaderOutput *baseNormal = bumpOrNormal(graph, params, "base", false, uv,
+        "Bump_bumpTexture", "Bump_bumpScale", connected.count("baseN") ? connected.at("baseN") : nullptr);
     ShaderOutput *coatNormal = flag("separateCoatNormals", 0) ?
-                                   bumpOrNormal(graph, params, "coat", true, uv) :
+                                   bumpOrNormal(graph, params, "coat", true, uv,
+                                       "Bump_bumpTexture", "Bump_bumpScale", connected.count("coatN") ? connected.at("coatN") : nullptr) :
                                    baseNormal;
+    if (connected.count("coatN") && !flag("separateCoatNormals", 0))
+      coatNormal = vector_math(graph, NODE_VECTOR_MATH_NORMALIZE, connected.at("coatN"), 0.0f);
     if (baseNormal) {
       graph->connect(baseNormal, bsdf->input("Normal"));
     }
@@ -532,17 +615,62 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
                bsdf->input("Emission Strength"));
     }
 
-    if (transparency > 0.0f && !transmissionTextures(graph, bsdf, params, transparency, uv)) {
+    if ((transparency > 0.0f || connected.count("transparency")) &&
+        !transmissionTextures(graph, bsdf, params, transparency, uv)) {
       absorption(graph, color("transcolor", 1.0f), value("transdist", 0.1f));
     }
   }
 
  protected:
+  static void connectedSurface(ShaderGraph *graph, PrincipledBsdfNode *bsdf,
+      const HdMaterialNodeParameterContainerSchema &params, const ConnectedInputs &connected)
+  {
+    VexExpressions e(graph, params, connected);
+    const Value base = e.tint(e.color("basecolor", 0.2f), e.scalar("albedomult", 1.0f));
+    const Value rough = e.scalar("rough", 0.3f), metallic = e.scalar("metallic", 0.0f);
+    const Value sss = e.scalar("sss", 0.0f), transmission = e.scalar("transparency", 0.0f);
+    const Value diffuse = e.div(1.0f, e.add(1.0f, e.mul(0.345f, e.clamp(rough))));
+    const Value surface = e.blend(e.tint(base, e.mix(diffuse, 1.0f, sss)), 1.0f, transmission);
+    e.set(bsdf, "Base Color", e.blend(surface, base, metallic));
+    e.set(bsdf, "Metallic", metallic); e.set(bsdf, "Roughness", rough);
+    e.set(bsdf, "Diffuse Roughness", rough); e.set(bsdf, "IOR", e.scalar("ior", 1.5f));
+    e.set(bsdf, "Specular IOR Level", e.mul(0.5f, e.scalar("reflect", 1.0f)));
+    const Value positive = e.vec(NODE_VECTOR_MATH_MAXIMUM, base, 0.0f);
+    const Value luminance = e.luminance(positive);
+    const Value hue = e.blend(1.0f, e.vec(NODE_VECTOR_MATH_DIVIDE, positive, luminance),
+                              e.op(NODE_MATH_GREATER_THAN, luminance, 0.0f));
+    e.set(bsdf, "Specular Tint", e.blend(1.0f, hue, e.scalar("reflecttint", 0.0f)));
+    const Value aniso = e.scalar("aniso", 0.0f);
+    e.set(bsdf, "Anisotropic", e.op(NODE_MATH_ABSOLUTE, aniso));
+    // The common finalizer applies the authored negative-anisotropy turn later.
+    const float authoredAniso = GetParameter(params, TfToken("aniso"), 0.0f);
+    const Value turn = e.mul(0.25f, e.op(NODE_MATH_LESS_THAN, aniso, 0.0f));
+    e.set(bsdf, "Anisotropic Rotation", e.sub(e.add(e.mul(0.5f, e.scalar("anisodir", 0.0f)), turn),
+                                              authoredAniso < 0.0f ? 0.25f : 0.0f));
+    e.set(bsdf, "Coat Weight", e.mul(0.25f, e.scalar("coat", 0.0f)));
+    e.set(bsdf, "Coat Roughness", e.scalar("coatrough", 0.0f));
+    e.set(bsdf, "Transmission Weight", transmission);
+    e.set(bsdf, "Transmission Dispersion Scale", e.scalar("dispersion", 0.0f));
+    e.set(bsdf, "Transmission Dispersion Abbe Number", e.mul(2.1f, e.sub(e.scalar("ior", 1.5f), 1.0f)));
+    e.set(bsdf, "Subsurface Weight", sss); e.set(bsdf, "Subsurface Radius", e.color("ssscolor", 1.0f));
+    e.set(bsdf, "Subsurface Scale", e.scalar("sssdist", 0.1f));
+    e.set(bsdf, "Subsurface Anisotropy", e.scalar("sssphase", 0.0f));
+    e.set(bsdf, "Sheen Weight", e.scalar("sheen", 0.0f));
+    e.set(bsdf, "Sheen Tint", e.blend(1.0f, hue, e.scalar("sheentint", 0.0f)));
+    e.set(bsdf, "Emission Color", e.color("emitcolor", 1.0f));
+    e.set(bsdf, "Emission Strength", e.scalar("emitint", 0.0f));
+    if (GetParameter(params, TfToken("alphablendmode"), string("blend")) != "opaque") {
+      const Value opacity = e.tint(e.color("opaccolor", 1.0f), e.scalar("opac", 1.0f));
+      const Value sum = vector_math(graph, NODE_VECTOR_MATH_DOT_PRODUCT, opacity, make_float3(1.0f / 3.0f),
+                                   0.0f, 1.0f, "Value");
+      e.set(bsdf, "Alpha", sum);
+    }
+  }
   /* Karma's anisotropy follows the UV tangent (dP/du), not Cycles' default radial tangent around
    * the object's Z axis. Without UVs (a zero UV tangent) the default tangent stays. */
   static void uvTangent(ShaderGraph *graph, PrincipledBsdfNode *bsdf)
   {
-    if (bsdf->get_anisotropic() == 0.0f) {
+    if (bsdf->get_anisotropic() == 0.0f && !bsdf->input("Anisotropic")->link) {
       return;
     }
     TangentNode *tangent = graph->create_node<TangentNode>();
@@ -651,6 +779,8 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
     VectorMathNode *refracted = graph->create_node<VectorMathNode>();
     refracted->set_math_type(NODE_VECTOR_MATH_REFRACT);
     refracted->set_scale(1.0f / std::max(bsdf->get_ior(), 1e-4f));
+    if (bsdf->input("IOR")->link) graph->connect(math(graph, NODE_MATH_DIVIDE, 1.0f,
+        math(graph, NODE_MATH_MAXIMUM, bsdf->input("IOR")->link, 1e-4f)), refracted->input("Scale"));
     graph->connect(view->output("Vector"), refracted->input("Vector1"));
     graph->connect(geometry->output("Normal"), refracted->input("Vector2"));
     RaycastNode *depth = graph->create_node<RaycastNode>();
@@ -673,6 +803,11 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
     fac->set_value2(-transparency);
     fac->set_value3(transparency);
     graph->connect(geometry->output("Backfacing"), fac->input("Value1"));
+    if (bsdf->input("Transmission Weight")->link) {
+      fac->set_value2(-1.0f); fac->set_value3(1.0f);
+      multiply(graph, bsdf->input("Transmission Weight")->link, fac->input("Value2"));
+      graph->connect(bsdf->input("Transmission Weight")->link, fac->input("Value3"));
+    }
     MixNode *mix = graph->create_node<MixNode>();
     mix->set_color1(one_float3());
     graph->connect(fac->output("Value"), mix->input("Fac"));
@@ -716,20 +851,21 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
   /* The UV Transform of every texture (Translate, Rotate in degrees, Scale): the VOP looks the
    * textures up at uv x inverse(scale x rotate x translate). nullptr when it is the identity. */
   static ShaderOutput *uvTransform(ShaderGraph *graph,
-                                   const HdMaterialNodeParameterContainerSchema &params)
+                                   const HdMaterialNodeParameterContainerSchema &params,
+                                   ShaderOutput *source = nullptr)
   {
     const GfVec2f translate = GetParameter(params, TfToken("uvtrans"), GfVec2f(0.0f));
     const float rotate = GetParameter(params, TfToken("uvrot"), 0.0f);
     const GfVec2f scale = GetParameter(params, TfToken("uvscale"), GfVec2f(1.0f));
     if (translate == GfVec2f(0.0f) && rotate == 0.0f && scale == GfVec2f(1.0f)) {
-      return nullptr;
+      return source;
     }
     MappingNode *mapping = graph->create_node<MappingNode>();
     mapping->set_mapping_type(NODE_MAPPING_TYPE_TEXTURE);
     mapping->set_location(make_float3(translate[0], translate[1], 0.0f));
     mapping->set_rotation(make_float3(0.0f, 0.0f, rotate * (M_PI_F / 180.0f)));
     mapping->set_scale(make_float3(scale[0], scale[1], 1.0f));
-    graph->connect(graph->create_node<TextureCoordinateNode>()->output("UV"),
+    graph->connect(source ? source : graph->create_node<TextureCoordinateNode>()->output("UV"),
                    mapping->input("Vector"));
     return mapping->output("Vector");
   }
@@ -771,10 +907,12 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
                                     const bool enabled,
                                     ShaderOutput *uv,
                                     const char *bumpTexture = "Bump_bumpTexture",
-                                    const char *bumpScale = "Bump_bumpScale")
+                                    const char *bumpScale = "Bump_bumpScale",
+                                    ShaderOutput *sourceNormal = nullptr)
   {
+    if (sourceNormal) sourceNormal = vector_math(graph, NODE_VECTOR_MATH_NORMALIZE, sourceNormal, 0.0f);
     if (GetParameter(params, TfToken(layer + "BumpAndNormal_enable"), int(enabled)) == 0) {
-      return nullptr;
+      return sourceNormal;
     }
     if (GetParameter(params, TfToken(layer + "BumpAndNormal_type"), string("normal")) == "normal")
     {
@@ -786,13 +924,13 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
                                 "linear",
                                 uv);
       if (!map) {
-        return nullptr;
+        return sourceNormal;
       }
       /* A missing file is black, which leaves the normal, instead of Cycles' pink. */
       static_cast<ImageTextureNode *>(map->parent)->set_missing(zero_float3());
       /* The VEX tangent changes side with mirrored UVs and on mirrored objects, the bitangent does
        * not (vop_computeTangents() in voplib.h). */
-      const TangentFrame frame = uv_tangent_frame(graph);
+      const TangentFrame frame = uv_tangent_frame(graph, sourceNormal);
       ShaderOutput *const tangent = vector_math(
           graph,
           NODE_VECTOR_MATH_SCALE,
@@ -831,10 +969,11 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
                               "linear",
                               uv);
     if (!map) {
-      return nullptr;
+      return sourceNormal;
     }
     BumpNode *bump = graph->create_node<BumpNode>();
     bump->set_distance(GetParameter(params, TfToken(layer + bumpScale), 0.05f));
+    if (sourceNormal) graph->connect(sourceNormal, bump->input("Normal"));
     graph->connect(channel(graph, map, GetParameter(params, TfToken(layer + "Bump_channel"), 0)),
                    bump->input("Height"));
     return bump->output("Normal");
@@ -877,10 +1016,14 @@ class UsdToCyclesVexPrincipled : public HoudiniShaderMapping {
 class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
  public:
   using UsdToCyclesVexPrincipled::UsdToCyclesVexPrincipled;
+  bool connectionUsed(const TfToken &name, const HdMaterialNodeParameterContainerSchema &) const override
+  { return name == "disp" || name == "vdisp"; }
+  bool vectorConnection(const TfToken &name) const override { return name == "vdisp"; }
 
   void finalize(ShaderGraph *graph,
                 ShaderNode *&node,
-                const HdMaterialNodeParameterContainerSchema &params) const override
+                const HdMaterialNodeParameterContainerSchema &params,
+                const ConnectedInputs &connected) const override
   {
     vector<ShaderNode *> offsets;
     if (GetParameter(params, TfToken("dispTex_enable"), 0) != 0) {
@@ -894,16 +1037,16 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
       }
     }
     if (GetParameter(params, TfToken("dispInput_enable"), 0) != 0) {
-      /* shortcut: the authored values only; VOPs wired into Normal / Vector Displacement are not
-       * followed (connections to VEX shader inputs are not translated). */
+      /* Preserve authored offsets and the supported connected scalar/vector expressions. */
       const float disp = GetParameter(params, TfToken("disp"), 0.0f);
       const GfVec3f vdisp = GetParameter(params, TfToken("vdisp"), GfVec3f(0.0f));
-      if (disp != 0.0f) {
+      if (disp != 0.0f || connected.count("disp")) {
         DisplacementNode *along = alongNormal(graph);
         along->set_height(disp);
+        if (connected.count("disp")) graph->connect(connected.at("disp"), along->input("Height"));
         offsets.push_back(along);
       }
-      if (vdisp != GfVec3f(0.0f)) {
+      if (vdisp != GfVec3f(0.0f) || connected.count("vdisp")) {
         CombineXYZNode *value = graph->create_node<CombineXYZNode>();
         value->set_x(vdisp[0]);
         value->set_y(vdisp[1]);
@@ -912,7 +1055,7 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
             graph,
             GetParameter(params, TfToken("dispInput_vectorspace"), string("uvtangent")),
             "xyz",
-            value->output("Vector")));
+            connected.count("vdisp") ? connected.at("vdisp") : value->output("Vector")));
       }
     }
     if (offsets.empty()) {
@@ -1164,10 +1307,25 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
 class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
  public:
   using UsdToCyclesVexPrincipled::UsdToCyclesVexPrincipled;
+  bool vectorConnection(const TfToken &name) const override
+  {
+    static const std::set<std::string> names = {"diff_color", "refr_colorBaseColor", "sss_color", "sss_diffColor",
+        "spec_color", "emission_color", "opacity_color", "baseN", "coatN"};
+    return names.count(name.GetString()) != 0;
+  }
+  bool connectionUsed(const TfToken &name, const HdMaterialNodeParameterContainerSchema &) const override
+  {
+    static const std::set<std::string> names = {"diff_color", "diff_int", "diff_min", "diff_rough", "ior_in", "ior_out",
+        "refr_colorBaseColor", "refr_int", "refr_min", "refr_rough", "sss_int", "sss_color", "sss_dist", "sss_phase",
+        "sss_albedoint", "sss_diffColor", "spec_int", "spec_min", "spec_color", "spec_rough", "spec_aniso",
+        "spec_anisodir", "spec_metallic", "emission_color", "emit_int", "opacity_color", "opac_int", "baseN", "coatN"};
+    return names.count(name.GetString()) != 0;
+  }
 
   void finalize(ShaderGraph *graph,
                 ShaderNode *&node,
-                const HdMaterialNodeParameterContainerSchema &params) const override
+                const HdMaterialNodeParameterContainerSchema &params,
+                const ConnectedInputs &connected) const override
   {
     PrincipledBsdfNode *bsdf = static_cast<PrincipledBsdfNode *>(node);
     const auto value = [&](const string &name, const float fallback) {
@@ -1277,7 +1435,6 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
     bsdf->set_anisotropic(fabsf(aniso));
     bsdf->set_anisotropic_rotation(0.5f * value("spec_anisodir", 0.0f) +
                                    (aniso < 0.0f ? 0.25f : 0.0f));
-    uvTangent(graph, bsdf);
     const float metallic = reflEnable ? value("spec_metallic", 0.0f) : 0.0f;
     bsdf->set_metallic(metallic);
 
@@ -1288,6 +1445,8 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
 
     const float3 opacity = color("opacity_color", 1.0f) * value("opac_int", 1.0f);
     bsdf->set_alpha(average(opacity));
+    if (!connected.empty()) connectedClassic(graph, bsdf, params, connected);
+    uvTangent(graph, bsdf);
 
     /* Textures multiply their parameter: color ones with Tint Intensity, mono ones by Channel. */
     const auto map = [&](const string &use,
@@ -1369,7 +1528,7 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
      * Edge Tint the color at grazing angles (Cycles' metallic Base Color and Specular Tint).
      * shortcut: Cycles' metal has no diffuse under it, and Intensity does not scale it. */
     ShaderOutput *metallicMap = layerMap("refl_metallic", true, bsdf->input("Metallic"));
-    if (metallic > 0.0f || metallicMap) {
+    if (metallic > 0.0f || metallicMap || connected.count("spec_metallic")) {
       ShaderInput *fac = bsdf->input("Metallic");
       MixNode *edge = graph->create_node<MixNode>();
       edge->set_color2(color("spec_edgetint", 1.0f));
@@ -1388,7 +1547,8 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
 
     /* The base normal or bump map, also of the coat unless it has its own. */
     ShaderOutput *baseNormal = bumpOrNormal(
-        graph, params, "base", false, nullptr, "Bump_texture", "Bump_scale");
+        graph, params, "base", false, nullptr, "Bump_texture", "Bump_scale",
+        connected.count("baseN") ? connected.at("baseN") : nullptr);
     ShaderOutput *coatNormal = flag("separateCoatNormals", 0) ?
                                    bumpOrNormal(graph,
                                                 params,
@@ -1396,8 +1556,11 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
                                                 true,
                                                 nullptr,
                                                 "Bump_texture",
-                                                "Bump_scale") :
+                                                "Bump_scale",
+                                                connected.count("coatN") ? connected.at("coatN") : nullptr) :
                                    baseNormal;
+    if (connected.count("coatN") && !flag("separateCoatNormals", 0))
+      coatNormal = vector_math(graph, NODE_VECTOR_MATH_NORMALIZE, connected.at("coatN"), 0.0f);
     if (baseNormal) {
       graph->connect(baseNormal, bsdf->input("Normal"));
     }
@@ -1449,6 +1612,7 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
       layerMap("refl_color", false, coat->input("Color"), "2");
       FresnelNode *fresnelNode = graph->create_node<FresnelNode>();
       fresnelNode->set_IOR(ior);
+      if (bsdf->input("IOR")->link) graph->connect(bsdf->input("IOR")->link, fresnelNode->input("IOR"));
       const float coatMin = std::clamp(value("spec_min2", 0.0f), 0.0f, 1.0f);
       MathNode *raised = graph->create_node<MathNode>();
       raised->set_math_type(NODE_MATH_MULTIPLY_ADD);
@@ -1471,6 +1635,51 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
   }
 
  private:
+  static void connectedClassic(ShaderGraph *graph, PrincipledBsdfNode *bsdf,
+      const HdMaterialNodeParameterContainerSchema &params, const ConnectedInputs &connected)
+  {
+    VexExpressions e(graph, params, connected);
+    const auto flag = [&](const char *name, int fallback) { return GetParameter(params, TfToken(name), fallback) != 0; };
+    const Value ior = e.div(e.scalar("ior_in", 1.33f), e.op(NODE_MATH_MAXIMUM, e.scalar("ior_out", 1.0f), 1e-4f));
+    const bool reflection = flag("refl_enable", 1), refraction = flag("refr_enable", 0), sssEnabled = flag("sss_enable", 0);
+    const Value eta = e.op(NODE_MATH_MAXIMUM, ior, e.div(1.0f, e.op(NODE_MATH_MAXIMUM, ior, 1e-4f)));
+    const Value fresnel = reflection ? e.div(e.sub(eta, 1.0f), e.add(4.08567f, e.mul(1.00071f, eta))) : Value(0.0f);
+    const auto minimum = [&](const char *name) { return e.div(1.0f, e.sub(1.0f, e.mul(e.clamp(e.scalar(name, 0.0f)), fresnel))); };
+    const Value diffColor = e.tint(flag("diff_colorUseBaseColor", 1) ? e.color("diff_color", 0.2f) : Value(1.0f), e.scalar("diff_int", 1.0f));
+    const Value diffuse = flag("diff_enable", 1) ? e.tint(diffColor, minimum("diff_min")) : Value(0.0f);
+    const Value refracted = refraction ? e.tint(e.color("refr_colorBaseColor", 1.0f), e.mul(e.scalar("refr_int", 1.0f), minimum("refr_min"))) : Value(0.0f);
+    const Value sss = sssEnabled && GetParameter(params, TfToken("sss_model"), string("approxsss")) != "physicalsss" ? e.clamp(e.scalar("sss_int", 1.0f)) : Value(0.0f);
+    const Value sssDiffuse = sssEnabled ? e.mul(e.scalar("sss_albedoint", 0.5f), e.luminance(e.vec(NODE_VECTOR_MATH_MAXIMUM, e.color("sss_diffColor", 1.0f), 0.0f))) : Value(0.0f);
+    const Value albedo = e.add(e.add(e.mul(e.luminance(e.vec(NODE_VECTOR_MATH_MAXIMUM, diffuse, 0.0f)), e.sub(1.0f, sss)), e.luminance(e.vec(NODE_VECTOR_MATH_MAXIMUM, refracted, 0.0f))), sssDiffuse);
+    const Value scale = flag("conserveenergy", 1) ? e.div(1.0f, e.op(NODE_MATH_MAXIMUM, albedo, 1.0f)) : Value(1.0f);
+    const Value rough = e.scalar("diff_rough", 0.0f);
+    const Value surface = e.blend(e.tint(diffuse, e.div(1.0f, e.add(1.0f, e.mul(0.345f, e.clamp(rough))))), diffColor, sss);
+    const Value sum = e.vec(NODE_VECTOR_MATH_ADD, surface, refracted);
+    e.set(bsdf, "Base Color", e.tint(sum, scale)); e.set(bsdf, "Diffuse Roughness", rough);
+    e.set(bsdf, "Subsurface Weight", sss); e.set(bsdf, "Subsurface Radius", e.color("sss_color", 1.0f));
+    e.set(bsdf, "Subsurface Scale", e.scalar("sss_dist", 0.1f)); e.set(bsdf, "Subsurface Anisotropy", e.scalar("sss_phase", 0.0f));
+    e.set(bsdf, "Transmission Weight", e.div(e.luminance(refracted), e.luminance(sum)));
+    const auto roughness = [&](const char *name, const char *model, const char *fallback, float defaultRough) -> Value {
+      const Value r = e.scalar(name, defaultRough);
+      const string selected = GetParameter(params, TfToken(model), string(fallback));
+      if (selected != "phong" && selected != "cone") return r;
+      const Value r2 = e.op(NODE_MATH_POWER, e.clamp(r), 2.0f);
+      return e.op(NODE_MATH_POWER, e.div(r2, e.sub(4.0f, e.mul(3.0f, r2))), 0.25f);
+    };
+    e.set(bsdf, "Transmission Roughness", GetParameter(params, TfToken("refr_model"), string("phong")) == "diffuse" ? Value(1.0f) : roughness("refr_rough", "refr_model", "phong", 0.0f));
+    e.set(bsdf, "IOR", ior);
+    const Value f0 = e.op(NODE_MATH_MAXIMUM, e.op(NODE_MATH_POWER, e.div(e.sub(ior, 1.0f), e.add(ior, 1.0f)), 2.0f), 1e-4f);
+    e.set(bsdf, "Specular IOR Level", reflection ? e.mul(e.mul(0.5f, e.scalar("spec_int", 1.0f)), e.add(1.0f, e.mul(e.clamp(e.scalar("spec_min", 0.0f)), e.sub(e.div(1.0f, f0), 1.0f)))) : Value(0.0f));
+    e.set(bsdf, "Specular Tint", e.color("spec_color", 1.0f)); e.set(bsdf, "Roughness", roughness("spec_rough", "spec_model", "ggx", 0.3f));
+    const Value aniso = e.scalar("spec_aniso", 0.0f);
+    e.set(bsdf, "Anisotropic", e.op(NODE_MATH_ABSOLUTE, aniso));
+    e.set(bsdf, "Anisotropic Rotation", e.add(e.mul(0.5f, e.scalar("spec_anisodir", 0.0f)), e.mul(0.25f, e.op(NODE_MATH_LESS_THAN, aniso, 0.0f))));
+    e.set(bsdf, "Metallic", reflection ? e.scalar("spec_metallic", 0.0f) : Value(0.0f));
+    if (flag("emit_enable", 0)) { e.set(bsdf, "Emission Color", e.color("emission_color", 1.0f)); e.set(bsdf, "Emission Strength", e.scalar("emit_int", 1.0f)); }
+    const Value opacity = e.tint(e.color("opacity_color", 1.0f), e.scalar("opac_int", 1.0f));
+    e.set(bsdf, "Alpha", vector_math(graph, NODE_VECTOR_MATH_DOT_PRODUCT, opacity, make_float3(1.0f / 3.0f), 0.0f, 1.0f, "Value"));
+  }
+
   /* Copies an input's link or value to another input. */
   static void copy(ShaderGraph *graph, ShaderInput *from, ShaderInput *to)
   {
@@ -1585,6 +1794,7 @@ unique_ptr<ShaderGraph> BuildHoudiniShaderGraph(const SdfPath &materialId,
     if (!type) throw std::runtime_error("Missing Cycles node " + mapping.nodeType().string());
     ShaderNode *node = graph->create_node(type);
     mapping.initialize(node);
+    ConnectedInputs connected;
     const auto params = schema.GetParameters();
     for (const TfToken &parameter : interface.GetAuthoredNodeParameterNames(name)) {
       if (!mapping.isInputUsed(parameter, params)) continue;
@@ -1596,15 +1806,29 @@ unique_ptr<ShaderGraph> BuildHoudiniShaderGraph(const SdfPath &materialId,
         throw std::runtime_error("Houdini shader parameter " + name.GetString() + "." + parameter.GetString() + ": " + error);
     }
     for (const TfToken &parameter : interface.GetNodeInputConnectionNames(name)) {
-      if (!mapping.isInputUsed(parameter, params))
+      if (!mapping.connectionUsed(parameter, params))
         throw std::runtime_error("Connected Houdini shader parameter is unsupported: " + name.GetString() + "." + parameter.GetString());
-      ShaderInput *input = FindInput(node, mapping.parameterName(parameter, nullptr));
+      ShaderInput *input = nullptr;
+      if (mapping.symbolicInputs()) {
+        if (mapping.vectorConnection(parameter)) {
+          auto *value = graph->create_node<VectorMathNode>();
+          value->set_math_type(NODE_VECTOR_MATH_ADD);
+          input = value->input("Vector1"); connected[parameter.GetString()] = value->output("Vector");
+        }
+        else {
+          auto *value = graph->create_node<MathNode>();
+          value->set_math_type(NODE_MATH_ADD);
+          value->set_value2(0.0f);
+          input = value->input("Value1"); connected[parameter.GetString()] = value->output("Value");
+        }
+      }
+      else input = FindInput(node, mapping.parameterName(parameter, nullptr));
       const auto sources = interface.GetNodeInputConnection(name, parameter);
       if (!input || sources.size() != 1 || !LinkMaterialXNode(graph.get(), materialId, network, primContainer,
               sources.front().upstreamNodeName, sources.front().upstreamOutputName, input, cache))
         throw std::runtime_error("Could not translate Houdini shader connection " + name.GetString() + "." + parameter.GetString());
     }
-    mapping.finalize(graph.get(), node, params);
+    mapping.finalize(graph.get(), node, params, connected);
     ShaderInput *input = graph->output()->input(destination);
     ShaderOutput *output = nullptr;
     for (ShaderOutput *candidate : node->outputs) {

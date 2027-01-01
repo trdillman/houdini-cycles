@@ -11,6 +11,11 @@ CCL_NAMESPACE_BEGIN
 
 TangentFrame uv_tangent_frame(ShaderGraph *graph)
 {
+  return uv_tangent_frame(graph, nullptr);
+}
+
+TangentFrame uv_tangent_frame(ShaderGraph *graph, ShaderOutput *sourceNormal)
+{
   const auto transform = [&](ShaderOutput *v,
                              const NodeVectorTransformType type,
                              const NodeVectorTransformConvertSpace from,
@@ -29,7 +34,9 @@ TangentFrame uv_tangent_frame(ShaderGraph *graph)
   };
 
   GeometryNode *geometry = graph->create_node<GeometryNode>();
-  ShaderOutput *const normal = geometry->output("Normal");
+  ShaderOutput *const normal = sourceNormal ?
+      vector_math(graph, NODE_VECTOR_MATH_NORMALIZE, sourceNormal, 0.0f) :
+      geometry->output("Normal");
   const auto to_world = [&](ShaderOutput *v) {
     return transform(v,
                      NODE_VECTOR_TRANSFORM_TYPE_VECTOR,
