@@ -222,8 +222,15 @@ def author(args):
         producer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(producer)
         os.environ['PXR_MTLX_STDLIB_SEARCH_PATHS'] = str(args.corpus_dir / 'libraries')
-        os.environ['PXR_MTLX_PLUGIN_SEARCH_PATHS'] = os.pathsep.join(sorted({str(p.parent) for p in
-            (args.corpus_dir / 'resources/Materials/TestSuite').rglob('*.mtlx')}))
+        scope_lock_path = ROOT / 'tests/fixtures/materialx/custom_scopes_1_39_3.json'
+        scope_lock = json.loads(scope_lock_path.read_text())
+        scope_documents = {document['id']: document['declarations'] for document in scope_lock['documents']}
+        if (scope_lock['revision'] != '3b79bd735036dc96942836a9d076b6af3bd8fbdf' or
+                any(scope_documents[item['document']] != [] for item in selected_cases())):
+            raise RuntimeError('Adapter batch requires independently locked identical empty custom scopes')
+        empty_scope = out / 'empty_custom_scope'
+        empty_scope.mkdir()
+        os.environ['PXR_MTLX_PLUGIN_SEARCH_PATHS'] = str(empty_scope)
         library = mx.createDocument()
         mx.loadLibraries(['libraries'], search, library)
     results = []
@@ -257,6 +264,9 @@ def author(args):
                 mx.readFromXmlFile(doc, str(source), search)
                 doc.setDataLibrary(library)
                 selected = doc.getDescendant(item['element_path'])
+                scope = producer.prepare_document_scope(doc, source, case / variant, args.corpus_dir)
+                if scope['declarations'] != []:
+                    raise RuntimeError('Native adapter source differs from locked empty custom scope')
                 expectation = dict(change)
                 if variant == 'ablation':
                     perturb(selected.getConnectedNode(), item['type'])
@@ -264,11 +274,21 @@ def author(args):
                     expectation['after'] = change['before']
                 scene_info = producer.author_selected_document(doc, item['element_path'], source,
                                                                  case / variant, args.corpus_dir, library)
+                producer.enrich_scene_evidence(scene_info, library, scope, args.corpus_dir)
+                scene_info['authoring_scope'] = {'mode': 'identical_empty_custom_scope_batch',
+                    'declarations_sha256': scope['declarations_sha256'], 'scope_lock_sha256': digest(scope_lock_path),
+                    'document': item['document'], 'source_pid': os.getpid()}
                 scene = Path(scene_info['scene'])
                 scene_info['independent_check'] = check_scene(scene, selected,
                     scene_info['source_contract']['authored_paths'], expectation)
                 if item['type'] == 'displacementshader':
-                    scene_info['tessellation'] = tessellate_displacement_scene(scene)
+                    refinement = scene_info.get('geometry_refinement')
+                    if refinement is not None:
+                        if refinement.get('steps', 0) < 2 or refinement.get('scene_sha256') != digest(scene):
+                            raise RuntimeError('Producer geometry refinement evidence is incomplete or stale')
+                        scene_info['tessellation'] = dict(refinement)
+                    else:
+                        scene_info['tessellation'] = tessellate_displacement_scene(scene)
                 scene_info['scene_sha256'] = digest(scene)
                 case_result['variants'][variant]['native'] = scene_info
     receipt = {'status': 'prepared_not_rendered', 'cases': results,

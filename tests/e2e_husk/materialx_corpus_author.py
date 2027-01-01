@@ -178,7 +178,7 @@ def resolve_source(port, seen=None):
 
 
 def source_contract(element) -> dict:
-    nodes, edges, literals = {}, [], []
+    nodes, edges, literals, geometric_defaults = {}, [], [], []
     selections = []
     def select(source, output, kind):
         if source.getCategory() in ("surfacematerial", "volumematerial"):
@@ -201,6 +201,8 @@ def source_contract(element) -> dict:
                 edges.append({"from": source.getNamePath(), "output": output,
                               "to": path, "input": port.getName()})
                 visit(source)
+            elif literal is not None and literal.getAttribute("defaultgeomprop"):
+                geometric_defaults.append(dict(geomprop_contract(literal, port.getType()), to=path, input=port.getName()))
             elif literal is not None and literal.hasValueString():
                 literals.append({"to": path, "input": port.getName(), "type": literal.getType(),
                                  "value": literal.getValueString()})
@@ -221,7 +223,25 @@ def source_contract(element) -> dict:
             visit(source)
             select(source, output, element.getType())
     return {"nodes": [value for value in nodes.values() if value["category"] not in ("surfacematerial", "volumematerial")],
-            "edges": edges, "literals": literals, "selections": selections}
+            "edges": edges, "literals": literals, "selections": selections, "geometric_defaults": geometric_defaults}
+
+
+def geomprop_contract(port, kind: str) -> dict:
+    name = port.getAttribute("defaultgeomprop")
+    definition = port.getDocument().getGeomPropDef(name)
+    if definition is None:
+        raise RuntimeError("Original default geometric property has no pinned definition: " + name)
+    category = definition.getAttribute("geomprop")
+    if not category:
+        raise RuntimeError("Original geometric property has no declared computation: " + name)
+    return {"name": name, "source_port": port.getNamePath(), "category": category, "type": kind,
+            "identifier": "ND_" + category + "_" + kind,
+            "space": definition.getAttribute("space"), "index": definition.getAttribute("index"),
+            "definition_sha256": element_semantic_sha256(definition)}
+
+
+def geomprop_node_name(contract: dict) -> str:
+    return "geomprop_" + hashlib.sha256((contract["source_port"] + ":" + contract["type"]).encode()).hexdigest()[:20]
 
 
 def portable_value(value):
@@ -301,8 +321,22 @@ def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = 
         if len(choices) != 1:
             raise RuntimeError("Original source operand disappeared: " + json.dumps(literal))
         verify_literal(literal, choices[0])
+    for geometry in contract.get("geometric_defaults", []):
+        candidates = [node for node in actual["expected_nodes"] if node["path"].endswith("/" + geomprop_node_name(geometry)) and
+                      node["identifier"] == geometry["identifier"]]
+        if len(candidates) != 1 or not any(edge["from"] == candidates[0]["path"] and
+                edge["to"] == matched.get(geometry["to"]) and edge["input"] == geometry["input"]
+                for edge in actual_edges):
+            raise RuntimeError("Original geometric default computation was lost: " + json.dumps(geometry))
+        for parameter, kind in (("space", "string"), ("index", "integer")):
+            if geometry[parameter]:
+                choices = [candidate for candidate in actual["expected_literals"] if
+                           candidate["to"] == candidates[0]["path"] and candidate["input"] == parameter]
+                if len(choices) != 1:
+                    raise RuntimeError("Original geometric default parameter disappeared")
+                verify_literal({"type": kind, "value": geometry[parameter]}, choices[0])
     return dict(contract, authored_paths=matched, verified=True, edges_verified=True, literals_verified=True,
-                selections_verified=True)
+                selections_verified=True, geometric_defaults_verified=True)
 
 
 def normalize_document(content, material_name: str, library):
@@ -355,6 +389,20 @@ def normalize_document(content, material_name: str, library):
                 port.setConnectedNode(clone(source))
                 if source.getType() == "multioutput" or source_output != "out":
                     port.setOutputString(source_output)
+            elif literal is not None and literal.getAttribute("defaultgeomprop"):
+                geometry = geomprop_contract(literal, original.getType())
+                name = geomprop_node_name(geometry)
+                geometric_node = output.getNode(name)
+                if geometric_node is None:
+                    geometric_node = output.addNode(geometry["category"], name, geometry["type"])
+                    geometric_node.setNodeDefString(geometry["identifier"])
+                    if geometry["space"]:
+                        geometric_node.addInput("space", "string").setValue(geometry["space"])
+                    if geometry["index"]:
+                        geometric_node.addInput("index", "integer").setValue(int(geometry["index"]))
+                port.removeAttribute("value")
+                port.removeAttribute("defaultgeomprop")
+                port.setConnectedNode(geometric_node)
             port.setSourceUri("")
         visiting.remove(path)
         return target
@@ -776,6 +824,10 @@ def author_selected_document(content, element_path: str, source: Path, directory
         result["native_import_diagnostic"] = diagnostic
     result["mtlx_sha256"] = digest(native)
     result["normalization"] = "resolved_single_document_graph"
+    if any(terminal["terminal"] == "displacement" for terminal in result["expected_terminals"]):
+        from materialx_adapter_causality import tessellate_displacement_scene
+        result["geometry_refinement"] = tessellate_displacement_scene(Path(result["scene"]), steps=2)
+        result["scene_sha256"] = result["geometry_refinement"]["scene_sha256"]
     return result
 
 
@@ -790,12 +842,18 @@ def renderable_identity(relative: str, element) -> dict:
                                 "native_surface" if kind in ("surfaceshader", "material") else "emission_color")}
 
 
-def author_document(source: Path, root: Path, out: Path, library, search) -> int:
-    """Internal fresh-process authoring for one exact declaration/implementation scope."""
-    relative = source.relative_to(root).as_posix()
-    document = mx.createDocument(); mx.readFromXmlFile(document, str(source), search)
-    document.setDataLibrary(library)
-    scope = prepare_document_scope(document, source, out, root)
+_LIBRARY_EVIDENCE = {}
+
+
+def enrich_scene_evidence(item: dict, library, scope: dict, root: Path) -> None:
+    """Bind one actual native scene to its exact source definition scope."""
+    cache_key = (id(library), str(root))
+    if cache_key not in _LIBRARY_EVIDENCE:
+        index = {}
+        for implementation in list(library.getNodeGraphs()) + list(library.getImplementations()):
+            index.setdefault(implementation.getNodeDefString(), []).append(implementation)
+        _LIBRARY_EVIDENCE[cache_key] = {"index": index, "nodes": {}, "documents": {}}
+    cache = _LIBRARY_EVIDENCE[cache_key]
     def source_identity(element):
         uri = element.getActiveSourceUri()
         path = Path(uri)
@@ -803,8 +861,48 @@ def author_document(source: Path, root: Path, out: Path, library, search) -> int
             path = root / path
         if not path.is_file():
             raise RuntimeError("Actual native library element has no pinned source document: " + uri)
-        return {"name": element.getName(), "source_uri": str(path.resolve()),
-                "semantic_sha256": element_semantic_sha256(element), "document_sha256": digest(path)}
+        path = path.resolve()
+        if str(path) not in cache["documents"]:
+            cache["documents"][str(path)] = digest(path)
+        return {"name": element.getName(), "source_uri": str(path),
+                "semantic_sha256": element_semantic_sha256(element), "document_sha256": cache["documents"][str(path)]}
+    custom_definitions = {entry["name"]: entry for entry in scope["declarations"] if entry["category"] == "nodedef"}
+    for node in item["expected_nodes"]:
+        declaration = custom_definitions.get(node["identifier"])
+        if declaration:
+            resolved = Path(node["sdr_source_uri"]).resolve()
+            if resolved != Path(scope["path"]).resolve():
+                raise RuntimeError("Native Sdr selected another custom definition source: " + json.dumps(node))
+            node["custom_definition"] = declaration
+            node["custom_implementations"] = [candidate for candidate in scope["declarations"]
+                if candidate["category"] in ("nodegraph", "implementation") and
+                candidate["node_def"] == node["identifier"]]
+            node["expected_definition"] = {"name": declaration["name"], "source_uri": scope["path"],
+                "semantic_sha256": declaration["emitted_semantic_sha256"], "document_sha256": scope["sha256"]}
+            node["expected_implementations"] = [{"name": candidate["name"], "source_uri": scope["path"],
+                "semantic_sha256": candidate["emitted_semantic_sha256"], "document_sha256": scope["sha256"]}
+                for candidate in node["custom_implementations"]]
+        else:
+            identifier = node["identifier"]
+            if identifier not in cache["nodes"]:
+                definition = library.getNodeDef(identifier)
+                if definition is None:
+                    raise RuntimeError("Original NodeDef has no exact pinned declaration: " + identifier)
+                implementations = list(cache["index"].get(identifier, []))
+                implementations += [library.getNodeGraph(candidate.getAttribute("nodegraph")) for candidate in implementations
+                                    if candidate.getAttribute("nodegraph")]
+                cache["nodes"][identifier] = {"expected_definition": source_identity(definition),
+                    "expected_implementations": [source_identity(candidate) for candidate in implementations if candidate is not None]}
+            node.update(cache["nodes"][identifier])
+    item.update(custom_library=scope, authoring_process_scope_verified=True, status="pass")
+
+
+def author_document(source: Path, root: Path, out: Path, library, search) -> int:
+    """Internal fresh-process authoring for one exact declaration/implementation scope."""
+    relative = source.relative_to(root).as_posix()
+    document = mx.createDocument(); mx.readFromXmlFile(document, str(source), search)
+    document.setDataLibrary(library)
+    scope = prepare_document_scope(document, source, out, root)
     os.environ["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = scope["directory"]
     os.environ["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(root / "libraries")
     receipt = {"document": relative, "custom_library": scope, "materialx_version": mx.getVersionString(),
@@ -823,33 +921,7 @@ def author_document(source: Path, root: Path, out: Path, library, search) -> int
             directory = out / hashlib.sha256(item["id"].encode()).hexdigest()[:20]
             original = mx.createDocument(); mx.readFromXmlFile(original, str(source), search)
             item.update(author_selected_document(original, item["element_path"], source, directory, root, library))
-            custom_definitions = {entry["name"]: entry for entry in scope["declarations"] if entry["category"] == "nodedef"}
-            for node in item["expected_nodes"]:
-                declaration = custom_definitions.get(node["identifier"])
-                if declaration:
-                    resolved = Path(node["sdr_source_uri"]).resolve()
-                    if resolved != Path(scope["path"]).resolve():
-                        raise RuntimeError("Native Sdr selected another custom definition source: " + json.dumps(node))
-                    node["custom_definition"] = declaration
-                    node["custom_implementations"] = [candidate for candidate in scope["declarations"]
-                        if candidate["category"] in ("nodegraph", "implementation") and
-                        candidate["node_def"] == node["identifier"]]
-                    node["expected_definition"] = {"name": declaration["name"], "source_uri": scope["path"],
-                        "semantic_sha256": declaration["emitted_semantic_sha256"], "document_sha256": scope["sha256"]}
-                    node["expected_implementations"] = [{"name": candidate["name"], "source_uri": scope["path"],
-                        "semantic_sha256": candidate["emitted_semantic_sha256"], "document_sha256": scope["sha256"]}
-                        for candidate in node["custom_implementations"]]
-                else:
-                    definition = library.getNodeDef(node["identifier"])
-                    if definition is None:
-                        raise RuntimeError("Original NodeDef has no exact pinned declaration: " + node["identifier"])
-                    node["expected_definition"] = source_identity(definition)
-                    implementations = [candidate for candidate in list(library.getNodeGraphs()) + list(library.getImplementations())
-                                       if candidate.getNodeDefString() == node["identifier"]]
-                    implementations += [library.getNodeGraph(candidate.getAttribute("nodegraph")) for candidate in implementations
-                                        if candidate.getAttribute("nodegraph")]
-                    node["expected_implementations"] = [source_identity(candidate) for candidate in implementations if candidate is not None]
-            item.update(custom_library=scope, authoring_process_scope_verified=True, status="pass")
+            enrich_scene_evidence(item, library, scope, root)
         except Exception as error:
             item["error"] = str(error)
             halted = item["id"] + ": " + str(error)
