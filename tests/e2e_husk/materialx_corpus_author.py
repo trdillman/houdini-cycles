@@ -782,6 +782,11 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
                 missing_repairs.append(dict(repair, usd_path=str(attribute.GetPath())))
     if not flattened.Export(str(output)):
         raise RuntimeError("Failed to freeze the exact same USD scene for both delegates")
+    # Exporting an anonymous flattened layer over an existing layer identifier
+    # does not replace the live Sdf registry entry. Inspect the actual saved
+    # bytes, including filename repairs, rather than the pre-flatten layer.
+    if not stage.GetRootLayer().Reload():
+        raise RuntimeError("Unable to reopen the actual frozen USD bytes")
     reopened = Usd.Stage.Open(str(output))
     material = UsdShade.Material(reopened.GetPrimAtPath(material_path))
     source = material.ComputeSurfaceSource("mtlx")

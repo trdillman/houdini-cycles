@@ -54,7 +54,7 @@ def main() -> int:
         elif baseline_attr.GetColorSpace() != "gamma22":
             raise RuntimeError("Native USD did not retain original gamma22 metadata")
         negative = out / (name + "_lost.usda")
-        Sdf.Layer.FindOrOpen(item["scene"]).Export(str(negative))
+        baseline.Flatten().Export(str(negative))
         stage = Usd.Stage.Open(str(negative))
         attribute = stage.GetPrimAtPath(consumer).GetAttribute("inputs:" + operand["input"])
         if name == "unit":
