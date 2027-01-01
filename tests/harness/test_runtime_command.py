@@ -149,20 +149,29 @@ def test_windows_timeout_kills_nested_tree_preserves_log_and_leaves_unrelated_pr
         witness.wait(timeout=3)
 
 
-@pytest.mark.parametrize("gate_name", ["gate_checkpoint", "gate_gpu_osl"])
-def test_gate_timeout_keeps_failed_run_receipt_and_diagnostics(tmp_path, monkeypatch, gate_name):
+@pytest.mark.parametrize(("gate_name", "expected_device"),
+                         [("gate_checkpoint", "CPU"), ("gate_gpu_osl", "OPTIX")])
+def test_gate_timeout_keeps_failed_run_receipt_and_diagnostics(tmp_path, monkeypatch, gate_name,
+                                                            expected_device):
     root = Path(__file__).resolve().parents[2]
     monkeypatch.syspath_prepend(str(root / "tests/e2e_husk"))
     spec = importlib.util.spec_from_file_location(gate_name, root / "tests/e2e_husk" / (gate_name + ".py"))
     gate = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gate)
     monkeypatch.setattr(gate, "verify_staged_package", lambda *args: ({"build": {}}, None, b"{}"))
+    requested_devices = []
+
+    def make_env(*args, device):
+        requested_devices.append(device)
+        return {"CYCLES_DEVICE": device}
+
     if gate_name == "gate_checkpoint":
-        monkeypatch.setattr(gate.metrics, "make_env", lambda *args: {})
+        monkeypatch.setattr(gate.metrics, "make_env", make_env)
     else:
-        monkeypatch.setattr(gate, "make_env", lambda *args: {})
+        monkeypatch.setattr(gate, "make_env", make_env)
 
     def timeout(command, log_path, **kwargs):
+        assert kwargs["env"]["CYCLES_DEVICE"] == expected_device
         Path(log_path).write_text("diagnostics emitted before the host negative-control timeout\n", encoding="utf-8")
         return RuntimeCommandResult(command, 123, 1, str(log_path), kwargs["timeout"], True, .1,
                                     {"attempted": True, "method": "host-test", "returncode": 0, "errors": []})
@@ -175,6 +184,7 @@ def test_gate_timeout_keeps_failed_run_receipt_and_diagnostics(tmp_path, monkeyp
         argv.extend(["--hython", sys.executable])
     monkeypatch.setattr(sys, "argv", argv)
     assert gate.main() == 1
+    assert requested_devices == [expected_device]
     receipt = json.loads((output / (gate_name + ".json")).read_text())
     assert receipt["status"] == "fail" and receipt["runs"][0]["timed_out"]
     assert "diagnostics emitted before" in Path(receipt["runs"][0]["log_path"]).read_text()
