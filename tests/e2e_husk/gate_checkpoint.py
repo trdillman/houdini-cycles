@@ -8,7 +8,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 import gate2_causal_ablations as metrics
@@ -16,6 +15,8 @@ import gate2_causal_ablations as metrics
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "package"))
 from package_provenance import verify_staged_package
+sys.path.insert(0, str(ROOT / "tests" / "harness"))
+from runtime_command import run_logged_command
 
 
 def scene(adaptive: bool) -> str:
@@ -99,13 +100,13 @@ def main() -> int:
                        "--time-limit", str(limit), "--output", str(image)]
             if resume:
                 command.append("--resume")
-            process = subprocess.run(command, env=env, capture_output=True, text=True,
-                                     timeout=240, check=False)
-            log = process.stdout + "\n" + process.stderr
-            (out / (name + ".log")).write_text(log, encoding="utf-8")
-            failed = process.returncode != 0 or "Cycles checkpoint:" in log
-            receipt["runs"].append({"name": name, "returncode": process.returncode,
+            process = run_logged_command(command, out / (name + ".log"), env=env, timeout=240)
+            log = Path(process.log_path).read_text(encoding="utf-8", errors="replace")
+            failed = process.timed_out or process.returncode != 0 or bool(process.cleanup["errors"]) or "Cycles checkpoint:" in log
+            receipt["runs"].append({**process.receipt(), "name": name,
                                     "expected_success": expect, "failed": failed})
+            if process.timed_out or process.cleanup["errors"]:
+                raise RuntimeError(name + " timed out or failed cleanup; inspect " + process.log_path)
             if expect and (failed or not image.is_file()):
                 raise RuntimeError(name + " did not render successfully")
             if not expect and not failed:

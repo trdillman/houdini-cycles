@@ -8,15 +8,15 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import subprocess
 import sys
-import time
 
 from gate2_causal_ablations import make_env, oiio_diff_metrics, oiio_stats
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "package"))
 from package_provenance import verify_staged_package  # noqa: E402
+sys.path.insert(0, str(ROOT / "tests" / "harness"))
+from runtime_command import run_logged_command
 
 
 def scene(shader: Path, frequency: float) -> str:
@@ -108,20 +108,16 @@ def main() -> int:
             usd.write_text(scene(source, frequency), encoding="utf-8")
             command = [str(args.husk), "-R", "HdCyclesPlugin", "--gpu", "-r", "160", "90",
                        "-s", "/Render/Settings", "-o", str(exr), str(usd)]
-            start = time.perf_counter()
-            result = subprocess.run(command, env=env, capture_output=True, text=True,
-                                    timeout=args.timeout_seconds, check=False)
-            log = result.stdout + "\n" + result.stderr
-            (out / f"{name}.log").write_text(log, encoding="utf-8")
+            result = run_logged_command(command, out / f"{name}.log", env=env, timeout=args.timeout_seconds)
+            log = Path(result.log_path).read_text(encoding="utf-8", errors="replace")
             actual = "HDCYCLES_ACTIVE_RENDER backend=OPTIX shading=OSL" in log
             fallback = any(marker in log for marker in (
                 "event=gpu_osl_deferred", "event=gpu_osl_unsupported", "HDCYCLES_OSL_FALLBACK"))
-            record = {"name": name, "returncode": result.returncode,
-                      "elapsed_seconds": time.perf_counter() - start,
+            record = {**result.receipt(), "name": name,
                       "actual_optix_osl": actual, "fallback": fallback,
                       "image_sha256": hashlib.sha256(exr.read_bytes()).hexdigest() if exr.is_file() else None}
             receipt["runs"].append(record)
-            if result.returncode or not exr.is_file() or not actual or fallback:
+            if result.timed_out or result.cleanup["errors"] or result.returncode != 0 or not exr.is_file() or not actual or fallback:
                 raise RuntimeError(f"{name}: actual OptiX OSL rendering failed; inspect {name}.log")
             if name == "cold" and "HDCYCLES_OSL_CACHE status=miss" not in log:
                 raise RuntimeError("Cold run did not compile the authored OSL shader")
@@ -139,7 +135,7 @@ def main() -> int:
             if not difference.get("rms_reported") or (rms > threshold if expect_equal else rms <= threshold):
                 raise RuntimeError(f"{name}: causal image comparison failed: {difference}")
         receipt["status"] = "pass"
-    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+    except (OSError, RuntimeError, ValueError) as error:
         receipt["error"] = str(error)
     (out / "gate_gpu_osl.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({key: value for key, value in receipt.items() if key != "build"}, indent=2))
