@@ -16,6 +16,11 @@ import MaterialX as mx
 from MaterialX import PyMaterialXGenShader as gs
 from pxr import Gf, Sdf, Sdr, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, Vt
 
+from materialx_corpus_contract import AUTHOR_DOCUMENT_TIMEOUT_SECONDS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from runtime_command import run_logged_command
+
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -23,6 +28,77 @@ def digest(path: Path) -> str:
 
 def canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def element_descriptor(element) -> dict:
+    return {"category": element.getCategory(), "name": element.getName(),
+            "attributes": {name: element.getAttribute(name) for name in sorted(element.getAttributeNames())},
+            "children": [element_descriptor(child) for child in element.getChildren()]}
+
+
+def element_semantic_sha256(element) -> str:
+    fields = []
+    def field(value):
+        data = str(value).encode("utf-8")
+        fields.append(str(len(data)).encode("ascii") + b":" + data)
+    def visit(value):
+        attributes = sorted(value.getAttributeNames())
+        children = value.getChildren()
+        field(value.getCategory()); field(value.getName()); field(len(attributes))
+        for name in attributes:
+            field(name); field(value.getAttribute(name))
+        field(len(children))
+        for child in children:
+            visit(child)
+    visit(element)
+    return hashlib.sha256(b"".join(fields)).hexdigest()
+
+
+def prepare_document_scope(content, source: Path, directory: Path, root: Path) -> dict:
+    """Export only this source document's custom library into an isolated scope."""
+    scope = directory / "libraries"
+    scope.mkdir(parents=True, exist_ok=True)
+    library = mx.createDocument()
+    for name in content.getAttributeNames():
+        library.setAttribute(name, content.getAttribute(name))
+    declarations = []
+    def origin_of(child):
+        uri = child.getActiveSourceUri() or str(source)
+        return (Path(uri) if Path(uri).is_absolute() else source.parent / uri).resolve()
+    definitions = {child.getName() for child in content.getChildren() if child.getCategory() == "nodedef" and
+                   not origin_of(child).is_relative_to(root / "libraries")}
+    for child in content.getChildren():
+        category = child.getCategory()
+        if category not in ("nodedef", "implementation", "typedef", "unitdef", "unittypedef", "targetdef", "geompropdef", "nodegraph"):
+            continue
+        if category == "nodegraph" and child.getNodeDefString() not in definitions:
+            continue
+        if origin_of(child).is_relative_to(root / "libraries"):
+            continue
+        if category == "implementation" and child.getNodeDefString() not in definitions:
+            continue
+        clone = library.addChildOfCategory(category, child.getName())
+        clone.copyContentFrom(child)
+        clone.setSourceUri("")
+        # Included implementations may reference adjacent external source files.
+        origin = origin_of(child)
+        if clone.hasAttribute("file") and clone.getAttribute("file"):
+            external = Path(clone.getAttribute("file"))
+            if not external.is_absolute():
+                clone.setAttribute("file", (origin.parent / external).resolve().as_posix())
+        declarations.append({"category": category, "name": child.getName(), "source_uri": str(origin),
+                             "node_def": child.getAttribute("nodedef"), "target": child.getAttribute("target"),
+                             "semantic_sha256": element_semantic_sha256(child)})
+    search = mx.FileSearchPath(str(source.parent)); search.append(str(root)); search.append(str(root / "resources"))
+    mx.flattenFilenames(library, search)
+    for declaration in declarations:
+        declaration["emitted_semantic_sha256"] = element_semantic_sha256(library.getChild(declaration["name"]))
+    path = scope / "corpus_definitions.mtlx"
+    mx.writeToXmlFile(library, str(path))
+    return {"directory": str(scope), "path": str(path), "sha256": digest(path),
+            "source_document": str(source), "source_document_sha256": digest(source),
+            "declarations": declarations,
+            "declarations_sha256": hashlib.sha256(canonical(declarations)).hexdigest()}
 
 
 def read_obj(path: Path) -> tuple:
@@ -405,6 +481,15 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
     registry, shaders = Sdr.Registry(), {}
     original = document.getNode(material_name)
     def native_type(property, port):
+        canonical_types = {"float": Sdf.ValueTypeNames.Float, "integer": Sdf.ValueTypeNames.Int,
+            "boolean": Sdf.ValueTypeNames.Bool, "string": Sdf.ValueTypeNames.String,
+            "filename": Sdf.ValueTypeNames.Asset, "geomname": Sdf.ValueTypeNames.String,
+            "color3": Sdf.ValueTypeNames.Color3f, "color4": Sdf.ValueTypeNames.Color4f,
+            "vector2": Sdf.ValueTypeNames.Float2, "vector3": Sdf.ValueTypeNames.Float3,
+            "vector4": Sdf.ValueTypeNames.Float4, "matrix33": Sdf.ValueTypeNames.Matrix3d,
+            "matrix44": Sdf.ValueTypeNames.Matrix4d}
+        if port.getType() in canonical_types:
+            return canonical_types[port.getType()]
         if property and property.GetTypeAsSdfType().HasSdfType():
             return property.GetTypeAsSdfType().GetSdfType()
         # MaterialX closure values have native USD token ports even when Sdr's
@@ -693,19 +778,79 @@ def author_selected_document(content, element_path: str, source: Path, directory
     return result
 
 
+def renderable_identity(relative: str, element) -> dict:
+    definition = element.getNodeDef() if isinstance(element, mx.Node) else None
+    kind = element.getType()
+    return {"id": relative + "#" + element.getNamePath(), "document": relative,
+            "element_path": element.getNamePath(), "category": element.getCategory(), "type": kind,
+            "node_def": definition.getName() if definition else "", "status": "fail", "error": "",
+            "display_adapter": ("matrix_basis_panels" if kind in ("matrix33", "matrix44") else
+                                "surface_plus_native_displacement" if kind == "displacementshader" else
+                                "native_surface" if kind in ("surfaceshader", "material") else "emission_color")}
+
+
+def author_document(source: Path, root: Path, out: Path, library, search) -> int:
+    """Internal fresh-process authoring for one exact declaration/implementation scope."""
+    relative = source.relative_to(root).as_posix()
+    document = mx.createDocument(); mx.readFromXmlFile(document, str(source), search)
+    document.setDataLibrary(library)
+    scope = prepare_document_scope(document, source, out, root)
+    os.environ["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = scope["directory"]
+    os.environ["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(root / "libraries")
+    receipt = {"document": relative, "custom_library": scope, "materialx_version": mx.getVersionString(),
+               "isolated_process": True, "renderables": [], "status": "fail"}
+    halted = ""
+    for element in gs.findRenderableElements(document):
+        item = renderable_identity(relative, element)
+        receipt["renderables"].append(item)
+        item["attempted"] = not bool(halted)
+        if halted:
+            item["error"] = "Not attempted after first document authoring failure: " + halted
+            continue
+        try:
+            directory = out / hashlib.sha256(item["id"].encode()).hexdigest()[:20]
+            original = mx.createDocument(); mx.readFromXmlFile(original, str(source), search)
+            item.update(author_selected_document(original, item["element_path"], source, directory, root, library))
+            custom_definitions = {entry["name"]: entry for entry in scope["declarations"] if entry["category"] == "nodedef"}
+            for node in item["expected_nodes"]:
+                declaration = custom_definitions.get(node["identifier"])
+                if declaration:
+                    resolved = Path(node["sdr_source_uri"]).resolve()
+                    if resolved != Path(scope["path"]).resolve():
+                        raise RuntimeError("Native Sdr selected another custom definition source: " + json.dumps(node))
+                    node["custom_definition"] = declaration
+                    node["custom_implementations"] = [candidate for candidate in scope["declarations"]
+                        if candidate["category"] in ("nodegraph", "implementation") and
+                        candidate["node_def"] == node["identifier"]]
+            item.update(custom_library=scope, authoring_process_scope_verified=True, status="pass")
+        except Exception as error:
+            item["error"] = str(error)
+            halted = item["id"] + ": " + str(error)
+            print(halted, flush=True)
+        (out / "document_authoring.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    receipt["status"] = "pass" if not halted else "fail"
+    (out / "document_authoring.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    return 0 if not halted else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus-dir", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--author-document", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     root, out = args.corpus_dir.resolve(), args.out_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    custom_paths = sorted({str(p.parent) for p in (root / "resources/Materials/TestSuite").rglob("*.mtlx")})
-    os.environ["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+    os.environ.pop("PXR_MTLX_PLUGIN_SEARCH_PATHS", None)
     os.environ["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(root / "libraries")
     library = mx.createDocument()
     search = mx.FileSearchPath(str(root))
     mx.loadLibraries(["libraries"], search, library)
+    if args.author_document is not None:
+        source = args.author_document.resolve()
+        if not source.is_relative_to(root / "resources/Materials/TestSuite"):
+            raise RuntimeError("Internal document is outside the pinned official TestSuite")
+        return author_document(source, root, out, library, search)
     sdk_library = mx.createDocument()
     mx.loadLibraries(mx.getDefaultDataLibraryFolders(), mx.getDefaultDataSearchPath(), sdk_library)
     sdk_root = Path(mx.__file__).parent
@@ -717,7 +862,7 @@ def main() -> int:
     binary_paths = set(sdk_bin.glob("*MaterialX*.dll")) | set(sdk_bin.glob("*pxr*.dll"))
     binary_paths |= set(sdk_bin.glob("*MaterialX*.so*")) | set(sdk_bin.glob("*MaterialX*.dylib"))
     result = {"sdk": {"materialx_version": mx.getVersionString(), "library_sha256": sdk_files,
-                       "custom_search_paths": custom_paths,
+                       "custom_search_paths": "isolated_document_processes",
                        "native_binary_sha256": {str(p): digest(p) for p in sorted(binary_paths) if p.is_file()},
                        "node_defs": [{"name": nd.getName(), "type": nd.getType(),
                                       "node": nd.getNodeString(), "node_group": nd.getNodeGroup(),
@@ -725,7 +870,7 @@ def main() -> int:
                                       "is_default_version": nd.getAttribute("isdefaultversion"),
                                       "inherit": nd.getAttribute("inherit"),
                                       "source_uri": nd.getActiveSourceUri()} for nd in sdk_library.getNodeDefs()]},
-              "inventory": {"documents": [], "renderables": []}, "controls": []}
+              "inventory": {"documents": [], "renderables": []}, "controls": [], "authoring_processes": []}
     halted_reason = ""
     for source in sorted((root / "resources/Materials/TestSuite").rglob("*.mtlx")):
         relative = source.relative_to(root).as_posix()
@@ -752,35 +897,11 @@ def main() -> int:
             if not entry["validation"][0] and not halted_reason:
                 halted_reason = relative + ": native document validation failed"
             for element in elements:
-                identifier = relative + "#" + element.getNamePath()
-                nd = element.getNodeDef() if isinstance(element, mx.Node) else None
-                item = {"id": identifier, "document": relative, "element_path": element.getNamePath(),
-                        "category": element.getCategory(), "type": element.getType(),
-                        "node_def": nd.getName() if nd else "", "status": "fail", "error": "",
-                        "display_adapter": ("matrix_basis_panels" if element.getType() in ("matrix33", "matrix44") else
-                                            "surface_plus_native_displacement" if element.getType() == "displacementshader" else
-                                            "native_surface" if element.getType() in ("surfaceshader", "material") else "emission_color")}
+                item = renderable_identity(relative, element)
+                identifier = item["id"]
                 entry["renderable_ids"].append(identifier)
                 result["inventory"]["renderables"].append(item)
-                item["attempted"] = not bool(halted_reason)
-                if halted_reason:
-                    item["error"] = "Not attempted after first authoring failure: " + halted_reason
-                    continue
-                try:
-                    directory = out / hashlib.sha256(identifier.encode()).hexdigest()[:20]
-                    directory.mkdir(exist_ok=True)
-                    copy = mx.createDocument()
-                    # Native UsdMtlx already loads its SDK standard library.
-                    # Do not inject every target's implementation library as
-                    # document XIncludes; preserve the actual content document
-                    # and its own custom definitions instead.
-                    mx.readFromXmlFile(copy, str(source), search)
-                    item.update(author_selected_document(copy, element.getNamePath(), source, directory, root, library))
-                    item["status"] = "pass"
-                except Exception as error:
-                    item["error"] = str(error)
-                    halted_reason = identifier + ": " + str(error)
-                    print(identifier + ": AUTHORING FAILED " + str(error), flush=True)
+                item.update(attempted=False, error="Pending isolated native document authoring")
             entry["status"] = "pass" if entry["validation"][0] else "fail"
             if not entry["validation"][0]:
                 entry["error"] = entry["validation"][1]
@@ -798,6 +919,43 @@ def main() -> int:
                                   for r in inventory["renderables"]]}
     inventory["inventory_sha256"] = hashlib.sha256(canonical(identities)).hexdigest()
     result["identities"] = identities
+    # Discovery completes before dispatch, preserving the entire independently
+    # locked denominator even when the first actual child authoring fails.
+    for entry in inventory["documents"]:
+        items = [item for item in inventory["renderables"] if item["document"] == entry["id"]]
+        if halted_reason:
+            for item in items:
+                item["error"] = "Not attempted after first authoring failure: " + halted_reason
+            continue
+        directory = out / "documents" / hashlib.sha256(entry["id"].encode()).hexdigest()[:20]
+        directory.mkdir(parents=True, exist_ok=True)
+        argv = [sys.executable, str(Path(__file__).resolve()), "--corpus-dir", str(root),
+                "--out-dir", str(directory), "--author-document", str(root / entry["id"])]
+        command = run_logged_command(argv, directory / "authoring.log", timeout=AUTHOR_DOCUMENT_TIMEOUT_SECONDS,
+                                     env=os.environ.copy()).receipt()
+        record = {"document": entry["id"], "command": command, "receipt": str(directory / "document_authoring.json")}
+        result["authoring_processes"].append(record)
+        try:
+            authored = json.loads((directory / "document_authoring.json").read_text(encoding="utf-8"))
+            identity_fields = ("id", "document", "element_path", "category", "type", "node_def")
+            if [{key: item[key] for key in identity_fields} for item in items] != [
+                    {key: item[key] for key in identity_fields} for item in authored["renderables"]]:
+                raise RuntimeError("Fresh SDK process changed the original document renderable inventory")
+            for item, observed in zip(items, authored["renderables"]):
+                item.update(observed)
+            record["receipt_sha256"] = digest(directory / "document_authoring.json")
+            record["custom_library"] = authored["custom_library"]
+            if (command["returncode"] != 0 or command["timed_out"] or command["cleanup"]["errors"] or
+                    authored["status"] != "pass" or authored["materialx_version"] != mx.getVersionString() or
+                    authored["isolated_process"] is not True):
+                raise RuntimeError("Isolated native document authoring failed: " + entry["id"])
+        except Exception as error:
+            entry.update(status="fail", error=str(error))
+            halted_reason = str(error)
+            print("AUTHORING FAILED " + halted_reason, flush=True)
+        print(entry["id"] + ": isolated authoring " + ("fail" if halted_reason else "pass"), flush=True)
+        result["fail_fast_reason"] = halted_reason
+        (out / "authoring.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     result["fail_fast_reason"] = halted_reason
     (out / "authoring.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return 0 if inventory["documents"] and all(d["status"] == "pass" for d in inventory["documents"]) and all(r["status"] == "pass" for r in inventory["renderables"]) else 1

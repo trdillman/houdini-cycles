@@ -18,6 +18,7 @@ import sys
 
 from gate2_causal_ablations import make_env
 from texture_runtime import identities, sha
+from materialx_corpus_contract import author_timeout_seconds
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/harness"))
@@ -240,19 +241,19 @@ def main() -> int:
         author_dir = out / "authoring"
         author_env = os.environ.copy()
         author_env["PATH"] = str(args.hython.parent) + os.pathsep + author_env.get("PATH", "")
-        custom_paths = sorted({str(p.parent) for p in (args.corpus_dir / "resources/Materials/TestSuite").rglob("*.mtlx")})
-        author_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+        author_env.pop("PXR_MTLX_PLUGIN_SEARCH_PATHS", None)
         author_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
+        inventory_lock = json.loads((ROOT / "tests/fixtures/materialx/renderables_1_39_3.json").read_text(encoding="utf-8"))
         author = command([args.hython, Path(__file__).with_name("materialx_corpus_author.py"),
                           "--corpus-dir", args.corpus_dir, "--out-dir", author_dir],
-                         out / "authoring.log", 1800, author_env)
+                         out / "authoring.log", author_timeout_seconds(len(inventory_lock["documents"])), author_env)
         receipt["authoring_command"] = author
         authored = json.loads((author_dir / "authoring.json").read_text(encoding="utf-8"))
         receipt.update(sdk=authored["sdk"], inventory=authored["inventory"])
+        receipt["authoring_processes"] = authored["authoring_processes"]
         receipt["native_binary_sha256"].update(authored["sdk"]["native_binary_sha256"])
         receipt["authored_sha256"] = {str(p): sha(p) for p in sorted(author_dir.rglob("*"))
                                      if p.is_file() and p.suffix in (".usda", ".mtlx")}
-        inventory_lock = json.loads((ROOT / "tests/fixtures/materialx/renderables_1_39_3.json").read_text(encoding="utf-8"))
         if authored["identities"] != {k: inventory_lock[k] for k in ("documents", "renderables")} or receipt["inventory"]["inventory_sha256"] != inventory_lock["inventory_sha256"]:
             raise RuntimeError("Native discovered document/renderable denominator differs from independent lock")
         if authored["sdk"]["materialx_version"] != receipt["corpus"]["materialx_version"]:
@@ -270,11 +271,11 @@ def main() -> int:
                 any(r["status"] != "pass" for r in receipt["inventory"]["renderables"])):
             raise RuntimeError("Native authoring failed; render matrix was not dispatched. " + authored.get("fail_fast_reason", ""))
         karma_env = make_env(args.package_dir, out / "preferences/karma", device="CPU")
-        karma_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+        karma_env.pop("PXR_MTLX_PLUGIN_SEARCH_PATHS", None)
         karma_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
         cpu_env = make_env(args.package_dir, out / "preferences/control", device="CPU")
         cpu_env.update(CYCLES_USE_OSL="0", HDCYCLES_MATERIAL_DIAGNOSTICS="1")
-        cpu_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+        cpu_env.pop("PXR_MTLX_PLUGIN_SEARCH_PATHS", None)
         cpu_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
         receipt["controls"] = controls(args, out, cpu_env)
         if any(control["status"] != "pass" for control in receipt["controls"]):
@@ -284,6 +285,10 @@ def main() -> int:
             case_dir.mkdir(parents=True, exist_ok=True)
             karma = None
             if element["status"] == "pass":
+                scope = element["custom_library"]
+                if element.get("authoring_process_scope_verified") is not True or sha(Path(scope["path"])) != scope["sha256"]:
+                    raise RuntimeError("Isolated custom declaration/implementation scope changed")
+                karma_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = scope["directory"]
                 karma = render(args, Path(element["scene"]), case_dir / "karma.exr", karma_env, "CPU", "SVM", karma=True)
                 if not karma["pass"]:
                     receipt["failed_reference"] = {"renderable_id": element["id"], "karma": karma}
@@ -301,7 +306,7 @@ def main() -> int:
                     env.update(CYCLES_USE_OSL="1" if shading == "OSL" else "0",
                                CYCLES_OPTIX_OSL="1" if backend == "OPTIX" and shading == "OSL" else "0",
                                HDCYCLES_MATERIAL_DIAGNOSTICS="1")
-                    env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+                    env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = element["custom_library"]["directory"]
                     env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
                     actual = render(args, Path(element["scene"]), case_dir / (backend + "_" + shading + ".exr"), env, backend, shading)
                     receipt["executed_case_ids"].append(identifier)
