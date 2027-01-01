@@ -120,6 +120,9 @@ bool HdCyclesRenderPass::IsConverged() const
   const SessionLifecycleLock lifecycleLock(_renderParam);
   if (lifecycleLock.session->progress.get_error()) {
     if (!_reportedRenderError) {
+      std::fprintf(stderr, "HDCYCLES_RENDER_ERROR status=1 message=%s\n",
+                   lifecycleLock.session->progress.get_error_message().c_str());
+      std::fflush(stderr);
       TF_RUNTIME_ERROR("Cycles render failed: %s",
                        lifecycleLock.session->progress.get_error_message().c_str());
       _reportedRenderError = true;

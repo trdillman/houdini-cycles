@@ -1417,6 +1417,9 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
 
   return {{"rendererName", VtValue("Cycles")},
           {"rendererVersion", VtValue(GfVec3i(0, 0, 0))},
+          // SideFX's native fatal-delegate contract. USD diagnostics alone are
+          // suppressed by default in husk and cannot set its process exit code.
+          {"huskErrorStatus", VtValue(progress.get_error() ? 1 : 0)},
           {"percentDone", VtValue(floor_to_int(fractionDone * 100))},
           {"fractionDone", VtValue(fractionDone)},
           {"loadClockTime", VtValue(totalTime - renderTime)},
