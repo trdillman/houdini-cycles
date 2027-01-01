@@ -20,6 +20,8 @@ from platform_layout import normalize_platform, plugin_paths, python_layout
 BUILD_RECEIPT = "package_build_provenance.json"
 PACKAGE_MANIFEST = "cycles/package_manifest.json"
 STAGE = "cycles/runtime_stage"
+HOUDINI_CONFIG = f"{STAGE}/houdini/config"
+CATALOG_FILES = ("cycles_node_catalog.json", "cycles_node_ui_annotations.json")
 HYDRA_RESOURCES = f"{STAGE}/hdCycles/hdCycles/resources"
 DISCOVERY_RESOURCES = f"{STAGE}/hdCycles/hdCyclesDiscovery/resources"
 DISCOVERY_FILES = (

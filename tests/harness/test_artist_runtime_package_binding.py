@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
 import artist_runtime_qualification as artist
+from package_provenance import HOUDINI_CONFIG
 
 
 def test_classic_actual_hda_and_catalog_must_be_the_delivered_files(tmp_path):
@@ -21,7 +22,7 @@ def test_classic_actual_hda_and_catalog_must_be_the_delivered_files(tmp_path):
     (root / "fixture_receipt.json").write_text(json.dumps(record))
     data = {"catalog_sha256": "b" * 64, "renders": [{"case": root.name}]}
     files = {"cycles/runtime_stage/houdini/otls/node.hda": {"sha256": "a" * 64},
-             "cycles/runtime_stage/config/cycles_node_catalog.json": {"sha256": "b" * 64}}
+             HOUDINI_CONFIG + "/cycles_node_catalog.json": {"sha256": "b" * 64}}
     assert not artist.classic_package_errors(data, tmp_path, files)
     files["cycles/runtime_stage/houdini/otls/node.hda"]["sha256"] = "c" * 64
     assert artist.classic_package_errors(data, tmp_path, files)

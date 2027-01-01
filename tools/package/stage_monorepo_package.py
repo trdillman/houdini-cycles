@@ -17,6 +17,9 @@ from hda_catalog_binding import verify_catalog_hdas
 
 from package_provenance import (
     HYDRA_RESOURCES,
+    DISCOVERY_RESOURCES,
+    HOUDINI_CONFIG,
+    CATALOG_FILES,
     PACKAGE_MANIFEST,
     PLUGINS,
     SCHEMA_VERSION,
@@ -75,6 +78,21 @@ def stage_houdini_assets(repo_root: Path, houdini_dir: Path, python_version: str
                 if source.is_file():
                     target = Path(python_layout(python_version), *relative.parts[1:]) if relative.parts[0] == "python3.11libs" else relative
                     copy_file(source, houdini_dir / target)
+
+
+def stage_catalog_config(repo_root: Path, payload: Path) -> None:
+    """Publish the verified native catalog in Houdini's artist config directory.
+
+    Sdr discovery retains its own identical resource copy. Source authoring uses
+    src/hdCycles/resources; packaged node_catalog resolves hpath/config first.
+    """
+    for name in CATALOG_FILES:
+        source = repo_root / "src/hdCycles/resources" / name
+        discovery = payload / DISCOVERY_RESOURCES / name
+        require_matching_file(discovery, file_identity(source))
+        target = payload / HOUDINI_CONFIG / name
+        copy_file(discovery, target)
+        require_matching_file(target, file_identity(discovery))
 
 
 def stage_runtime(
@@ -227,6 +245,7 @@ def stage(
 
         stage_plugin_descriptors(payload, platform, build.get("usd_version", 2505))
         stage_houdini_assets(repo_root, payload / STAGE / "houdini", python_version)
+        stage_catalog_config(repo_root, payload)
         if verify_catalog_hdas(repo_root, payload / STAGE / "houdini", build["houdini_version"]) != source_hdas:
             raise ProvenanceError("Source HDA generation identity changed while staging")
         stage_runtime(repo_root, payload, deps_provider, runtime_bin_source, precompiled_root, osl_root, platform, Path(build["engine_source_dir"]) if "engine_source_dir" in build else None)

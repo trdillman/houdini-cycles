@@ -9,13 +9,14 @@ import tempfile
 import zipfile
 
 from phase2_artist_qualification import artifact_errors as phase2_artifact_errors
+from package_provenance import HOUDINI_CONFIG
 
 
 def classic_package_errors(data, directory, package_files):
     try:
         hashes = {name.replace("\\", "/").casefold(): entry["sha256"] for name, entry in package_files.items()}
         errors = []
-        catalog = "cycles/runtime_stage/config/cycles_node_catalog.json"
+        catalog = HOUDINI_CONFIG + "/cycles_node_catalog.json"
         if hashes.get(catalog) != data["catalog_sha256"]:
             errors.append("classic artist gate catalog differs from the delivered package")
         for render in data["renders"]:

@@ -10,6 +10,7 @@ import zipfile
 from hda_provenance import LOCK as HDA_LOCK, SHADER_MANIFEST, validate_lock
 from platform_layout import python_layout
 from hda_catalog_binding import validate_shader_definitions, verify_catalog_hdas
+from package_provenance import HOUDINI_CONFIG
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKS = {"semantic_identity", "native_reflection", "engine_identity", "build_features", "catalog_semantics",
@@ -102,6 +103,6 @@ def artifact_errors(data: dict, directory: Path, release_zip: Path | None = None
             for artifact, package_name in (("catalog.json", "cycles_node_catalog.json"), ("annotations.json", "cycles_node_ui_annotations.json")):
                 value = (directory / artifact).read_bytes()
                 discovery = [name for name in archive.namelist() if name.endswith("/resources/" + package_name)]
-                if archive.read("cycles/runtime_stage/config/" + package_name) != value or len(discovery) != 1 or archive.read(discovery[0]) != value:
+                if archive.read(HOUDINI_CONFIG + "/" + package_name) != value or len(discovery) != 1 or archive.read(discovery[0]) != value:
                     errors.append("native catalog/config/discovery bytes differ from release ZIP: " + package_name)
     return errors

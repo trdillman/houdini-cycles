@@ -19,7 +19,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
-from package_provenance import verify_build, verify_staged_package
+from package_provenance import HOUDINI_CONFIG, verify_build, verify_staged_package
 from platform_layout import normalize_platform, plugin_paths
 from qualification import SCHEMA, digest, junit_results, materialx_execution_budget, materialx_lock_errors, required_gates, required_native_tests, result_errors, splat_artifact_errors
 from graph_error_qualification import artifact_errors as graph_artifact_errors
@@ -346,7 +346,7 @@ def run(args) -> dict:
                     errors += hybrid_artifact_errors(payload, out / "checkpoint_hybrid")
                 if entry["name"] == "mx_patterns":
                     errors += pattern_artifact_errors(payload, out / "mx_patterns")
-                    if digest(out / "mx_patterns/catalog.json") != digest(args.package_dir / "cycles/runtime_stage/config/cycles_node_catalog.json"):
+                    if digest(out / "mx_patterns/catalog.json") != digest(args.package_dir / HOUDINI_CONFIG / "cycles_node_catalog.json"):
                         errors.append("pattern native catalog differs from the staged release")
                 if entry["name"] == "subdivision_hituv":
                     errors += subd_artifact_errors(payload, out / "subdivision_hituv")

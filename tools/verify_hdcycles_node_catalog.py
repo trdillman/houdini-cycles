@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tests/harness"))
 sys.path.insert(0, str(ROOT / "houdini/python3.11libs"))
 import generate_hdcycles_node_catalog as generator
 from cycles_houdini import node_catalog
-from package_provenance import DISCOVERY_RESOURCES, verify_build, verify_staged_package
+from package_provenance import DISCOVERY_RESOURCES, HOUDINI_CONFIG, verify_build, verify_staged_package
 from runtime_command import run_logged_command
 from native_runtime_environment import configure_native_runtime
 from hda_provenance import LOCK as HDA_LOCK, SHADER_MANIFEST
@@ -79,9 +79,9 @@ def main() -> int:
             raise ValueError("final native reflection exporter failed or timed out")
         raw = json.loads((out / "native_reflection.json").read_text(encoding="utf-8-sig"))
         source_catalog = ROOT / "src/hdCycles/resources/cycles_node_catalog.json"
-        staged_catalog = args.package_dir / "cycles/runtime_stage/config/cycles_node_catalog.json"
+        staged_catalog = args.package_dir / HOUDINI_CONFIG / "cycles_node_catalog.json"
         stored = json.loads(staged_catalog.read_bytes())
-        annotations_path = args.package_dir / "cycles/runtime_stage/config/cycles_node_ui_annotations.json"
+        annotations_path = args.package_dir / HOUDINI_CONFIG / "cycles_node_ui_annotations.json"
         annotations = json.loads(annotations_path.read_bytes())
         catalog = node_catalog.load_catalog(staged_catalog)
         node_catalog.load_ui_annotations(catalog, annotations_path)

@@ -15,6 +15,9 @@ from build_release_zip import build_release
 from package_provenance import (
     BUILD_RECEIPT,
     DISCOVERY_FILES,
+    DISCOVERY_RESOURCES,
+    HOUDINI_CONFIG,
+    CATALOG_FILES,
     PACKAGE_MANIFEST,
     PLUGINS,
     ProvenanceError,
@@ -25,7 +28,7 @@ from package_provenance import (
     source_identity,
     verify_staged_package,
 )
-from stage_monorepo_package import stage
+from stage_monorepo_package import stage, stage_catalog_config
 from test_hda_provenance import fixture as hda_fixture
 from hda_provenance import LOCK as HDA_LOCK
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/harness"))
@@ -100,7 +103,10 @@ class PackageProvenanceTests(unittest.TestCase):
         for name in DISCOVERY_FILES:
             path = discovery / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(name, encoding="utf-8")
+            if name in CATALOG_FILES:
+                path.write_bytes((self.repo / "src/hdCycles/resources" / name).read_bytes())
+            else:
+                path.write_text(name, encoding="utf-8")
         record_build(argparse.Namespace(
             repo_root=self.repo,
             engine_source_dir=engine_source_dir,
@@ -132,6 +138,11 @@ class PackageProvenanceTests(unittest.TestCase):
 
     def test_zip_attests_build_payload_and_matching_receipts(self) -> None:
         staged = self.stage()
+        for name in CATALOG_FILES:
+            source = (self.repo / "src/hdCycles/resources" / name).read_bytes()
+            self.assertEqual((self.package / HOUDINI_CONFIG / name).read_bytes(), source)
+            self.assertEqual((self.package / DISCOVERY_RESOURCES / name).read_bytes(), source)
+        self.assertFalse((self.package / "cycles/runtime_stage/config").exists())
         self.assertTrue(staged["build"]["engine"]["git_dirty"])
         self.assertFalse(staged["build"]["source"]["git_dirty"])
         manifest_sha = sha256_file(self.package / PACKAGE_MANIFEST)
@@ -282,6 +293,32 @@ class PackageProvenanceTests(unittest.TestCase):
         (self.package / "cycles/runtime_stage/houdini/otls/cycles_render_setup.hda").write_bytes(b"payload changed")
         with self.assertRaisesRegex(ProvenanceError, "Artifact hash or size mismatch"):
             final_package_identity(self.repo, self.package, manifest_sha, plugins)
+
+    def test_catalog_artist_copy_requires_matching_compiled_discovery(self) -> None:
+        payload = self.repo / "build/catalog-layout-control"
+        for name in CATALOG_FILES:
+            path = payload / DISCOVERY_RESOURCES / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((self.repo / "src/hdCycles/resources" / name).read_bytes())
+        stage_catalog_config(self.repo, payload)
+        catalog = payload / HOUDINI_CONFIG / CATALOG_FILES[0]
+        self.assertTrue(catalog.is_file())
+        discovery = payload / DISCOVERY_RESOURCES / CATALOG_FILES[0]
+        discovery.write_bytes(b"old native discovery catalog")
+        with self.assertRaisesRegex(ProvenanceError, "Artifact hash or size mismatch"):
+            stage_catalog_config(self.repo, payload)
+        discovery.unlink()
+        with self.assertRaisesRegex(ProvenanceError, "Expected a regular file"):
+            stage_catalog_config(self.repo, payload)
+
+    def test_packaged_python_catalog_resolves_artist_config(self) -> None:
+        self.stage()
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "houdini/python3.11libs"))
+        from cycles_houdini import node_catalog
+        hpath = self.package / "cycles/runtime_stage/houdini"
+        with patch("cycles_houdini.package_paths.houdini_root", return_value=hpath):
+            self.assertEqual(node_catalog.package_catalog_path(), hpath / "config/cycles_node_catalog.json")
+            self.assertEqual(node_catalog.package_ui_annotations_path(), hpath / "config/cycles_node_ui_annotations.json")
 
 
 if __name__ == "__main__":

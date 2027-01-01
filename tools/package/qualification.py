@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from platform_layout import normalize_platform, plugin_paths
+from package_provenance import HOUDINI_CONFIG
 from graph_error_qualification import artifact_errors as graph_artifact_errors, material_errors_valid, recovery_valid
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors, receipt_valid as catalog_receipt_valid
 from materialx_adapter_qualification import artifact_errors as adapter_artifact_errors, receipt_errors as adapter_receipt_errors, lock_errors as adapter_source_errors, library_lock_errors as adapter_library_errors
@@ -1053,7 +1054,7 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
         if check["name"] == "mx_patterns":
             errors += pattern_artifact_errors(raw_payload, root / "evidence/mx_patterns")
             with zipfile.ZipFile(root / "release.zip") as archive:
-                if digest(root / "evidence/mx_patterns/catalog.json") != zip_digest(archive, "cycles/runtime_stage/config/cycles_node_catalog.json"):
+                if digest(root / "evidence/mx_patterns/catalog.json") != zip_digest(archive, HOUDINI_CONFIG + "/cycles_node_catalog.json"):
                     errors.append("pattern gate native catalog differs from release ZIP")
         if check["name"] == "subdivision_hituv":
             errors += subd_artifact_errors(raw_payload, root / "evidence/subdivision_hituv")

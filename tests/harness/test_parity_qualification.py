@@ -31,6 +31,7 @@ import test_phase2_artist_qualification as artist_fixtures
 import test_classic_artist_socket_qualification as classic_fixtures
 import test_materialx_literal_qualification as literal_fixtures
 from platform_layout import plugin_paths
+from package_provenance import HOUDINI_CONFIG
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
@@ -717,7 +718,7 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
     raw_catalog, stored_catalog, annotations, header, _ = catalog_fixture()
     for name, value in (("cycles_node_catalog.json", stored_catalog), ("cycles_node_ui_annotations.json", annotations)):
         encoded = json.dumps(value).encode()
-        contents["cycles/runtime_stage/config/" + name] = encoded
+        contents[HOUDINI_CONFIG + "/" + name] = encoded
         contents["cycles/runtime_stage/hdCycles/hdCyclesDiscovery/resources/" + name] = encoded
     source_hpath = catalog_q.ROOT / "houdini"
     for path in source_hpath.rglob("*"):
@@ -787,7 +788,7 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
             data = (native_pattern_fixtures.pattern_packet if name == "mx_patterns" else native_pattern_fixtures.subd_packet)(directory / "evidence" / name)
             data["renderer_sha256"] = next(value for key, value in plugins.items() if "/hdCycles/hdCycles." in key)
             if name == "mx_patterns":
-                (directory / "evidence" / name / "catalog.json").write_bytes(contents["cycles/runtime_stage/config/cycles_node_catalog.json"])
+                (directory / "evidence" / name / "catalog.json").write_bytes(contents[HOUDINI_CONFIG + "/cycles_node_catalog.json"])
                 data["catalog_sha256"] = q.digest(directory / "evidence" / name / "catalog.json")
             for path in (directory / "evidence" / name).rglob("*"):
                 if path.is_file():
@@ -965,6 +966,32 @@ def test_native_catalog_rejects_stale_hda_inside_retained_zip(tmp_path):
             target.writestr(name, encoded)
     assert any("source-owned generation/assets" in error for error in
                catalog_q.artifact_errors(data, directory, archive))
+
+
+def test_native_catalog_requires_artist_config_and_matching_discovery(tmp_path):
+    packet = synthetic_packet(tmp_path / "packet")
+    data = json.loads((packet.parent / "evidence/native_catalog.json").read_bytes())
+    directory = packet.parent / "evidence/native_catalog"
+    archive = packet.parent / "release.zip"
+    with zipfile.ZipFile(archive) as source:
+        original = {name: source.read(name) for name in source.namelist()}
+    canonical = HOUDINI_CONFIG + "/cycles_node_catalog.json"
+    for missing in (True, False):
+        contents = dict(original)
+        if missing:
+            # A legacy misplaced copy cannot replace the artist runtime copy.
+            contents["cycles/runtime_stage/config/cycles_node_catalog.json"] = contents.pop(canonical)
+        else:
+            contents[canonical] = b"stale artist catalog"
+        with zipfile.ZipFile(archive, "w") as target:
+            for name, encoded in contents.items():
+                target.writestr(name, encoded)
+        if missing:
+            with pytest.raises(KeyError):
+                catalog_q.artifact_errors(data, directory, archive)
+        else:
+            assert any("catalog/config/discovery bytes differ" in error for error in
+                       catalog_q.artifact_errors(data, directory, archive))
 
 
 @pytest.mark.parametrize("field,value", [("houdini_version", "22.0.440"), ("houdini_version", "21.0.999"),
