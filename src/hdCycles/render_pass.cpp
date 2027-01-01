@@ -18,6 +18,7 @@
 #include "viewport_overlay.h"
 
 #include "scene/camera.h"
+#include "scene/bake.h"
 #include "scene/integrator.h"
 #include "scene/scene.h"
 
@@ -349,7 +350,10 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
     const uint64_t sceneContentVersion = _renderParam->GetSceneContentVersion();
 
     // Update requested AOV bindings
+    const BakeSettings bake = _renderParam->GetBakeSettings();
     if (aovBindingsChanged || !_renderParam->GetAovBindingsError().empty() ||
+        (settingsVersion != _lastSettingsVersion &&
+         (!bake.object.empty() || scene->bake_manager->get_baking())) ||
         // Need to resync passes when denoising is enabled or disabled to update the pass mode
         (settingsVersion != _lastSettingsVersion && scene->integrator->use_denoise_is_modified()))
     {
@@ -362,6 +366,14 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
       session->progress.set_error(_renderParam->GetAovBindingsError());
       scene->mutex.unlock();
       return false;
+    }
+    if (!bake.object.empty() || scene->bake_manager->get_baking()) {
+      SetBakeTarget(scene, bake);
+      if (!bake.object.empty() && !scene->bake_manager->get_baking()) {
+        _renderParam->session->progress.set_error("Cycles bake target is missing or invalid");
+        scene->mutex.unlock();
+        return false;
+      }
     }
 
     // Update camera dimensions to the viewport size

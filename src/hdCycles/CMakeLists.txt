@@ -26,6 +26,7 @@ cycles_external_libraries_append(LIB)
 
 set(SRC_HD_CYCLES_HEADERS
   attribute.h
+  bake.h
   camera.h
   config.h
   curves.h
@@ -77,6 +78,7 @@ set(SRC_HD_CYCLES_HEADERS
 
 set(SRC_HD_CYCLES
   attribute.cpp
+  bake.cpp
   curves.cpp
   deep_output.cpp
   deep_products.cpp

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "config.h"
+#include "bake.h"
 #include "material_override.h"
 #include "light_link_registry.h"
 #include "scene/pass.h"
@@ -113,6 +114,18 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void TagSceneContentChanged();
 
   uint64_t GetSceneContentVersion() const;
+
+  BakeSettings GetBakeSettings() const
+  {
+    const CCL_NS::thread_scoped_lock lock(_bakeMutex);
+    return _bakeSettings;
+  }
+  void SetBakeSettings(const BakeSettings &settings)
+  {
+    const CCL_NS::thread_scoped_lock lock(_bakeMutex);
+    _bakeSettings = settings;
+  }
+  std::atomic_int bakeNormalSpace{0};
 
   double GetStageMetersPerUnit() const
   {
@@ -241,6 +254,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::string _checkpointConfiguration;
   mutable CCL_NS::thread_mutex _deepMutex;
   bool SetDeepOutputUnderSceneLock(const DeepOutput &output, bool notifyContentChanged);
+  mutable CCL_NS::thread_mutex _bakeMutex;
+  BakeSettings _bakeSettings;
   DeepOutput _deepOutput;
   std::vector<DeepRenderProduct> _deepProducts;
   std::atomic<bool> _renderingDeepProducts{false};

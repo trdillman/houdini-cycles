@@ -708,6 +708,20 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
       delegate->SetRenderSetting(TfToken(entry.first),
                                 setting != settings.end() ? setting->second : entry.second);
     }
+    const std::pair<const char *, VtValue> bakeDefaults[] = {
+        {"cycles:bake:target", VtValue(std::string())},
+        {"cycles:bake:uv_map", VtValue(std::string())},
+        {"cycles:bake:sources", VtValue(std::string())},
+        {"cycles:bake:cage", VtValue(std::string())},
+        {"cycles:bake:instance", VtValue(0)}, {"cycles:bake:udim", VtValue(1001)},
+        {"cycles:bake:cage_extrusion", VtValue(0.0f)},
+        {"cycles:bake:max_distance", VtValue(0.0f)},
+        {"cycles:bake:normal_space", VtValue(std::string("world"))}};
+    for (const auto &entry : bakeDefaults) {
+      const auto setting = settings.find(entry.first);
+      delegate->SetRenderSetting(TfToken(entry.first),
+                                setting != settings.end() ? setting->second : entry.second);
+    }
     const auto materialOverride = settings.find("cycles:material_override");
     delegate->SetRenderSetting(TfToken("cycles:material_override"),
         materialOverride != settings.end() ? materialOverride->second : VtValue(std::string()));
@@ -1573,6 +1587,15 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Out-of-Core Request (Legacy)", TfToken("cycles:out_of_core"), VtValue(true)});
   descriptors.push_back({"Use OSL Shading System", TfToken("cycles:use_osl"), VtValue(scene->params.shadingsystem == SHADINGSYSTEM_OSL)});
   descriptors.push_back({"Viewport HUD", TfToken("cycles:hud:enabled"), VtValue(true)});
+  descriptors.push_back({"Bake Target", TfToken("cycles:bake:target"), VtValue(std::string())});
+  descriptors.push_back({"Bake UV Map", TfToken("cycles:bake:uv_map"), VtValue(std::string())});
+  descriptors.push_back({"Bake Source Paths", TfToken("cycles:bake:sources"), VtValue(std::string())});
+  descriptors.push_back({"Bake Cage", TfToken("cycles:bake:cage"), VtValue(std::string())});
+  descriptors.push_back({"Bake Instance", TfToken("cycles:bake:instance"), VtValue(0)});
+  descriptors.push_back({"Bake UDIM", TfToken("cycles:bake:udim"), VtValue(1001)});
+  descriptors.push_back({"Bake Cage Extrusion", TfToken("cycles:bake:cage_extrusion"), VtValue(0.0f)});
+  descriptors.push_back({"Bake Max Distance", TfToken("cycles:bake:max_distance"), VtValue(0.0f)});
+  descriptors.push_back({"Bake Normal Space", TfToken("cycles:bake:normal_space"), VtValue(std::string("world"))});
   descriptors.push_back({"Viewport Pixel Size", TfToken("cycles:viewport:pixel_size"), VtValue(1)});
   descriptors.push_back({"Scene Frame", TfToken("cycles:scene_frame"), VtValue(1.0)});
   descriptors.push_back({"Scene Frames Per Second", TfToken("cycles:scene_fps"), VtValue(24.0)});
@@ -1641,6 +1664,40 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     const thread_scoped_lock sceneLock(lock.session->scene->mutex);
     lock.session->scene->integrator->set_use_guiding(enable);
     lock.session->scene->integrator->tag_modified();
+    ++_settingsVersion;
+    return;
+  }
+  if (key.GetString().rfind("cycles:bake:", 0) == 0) {
+    if (HdRenderDelegate::GetRenderSetting(key) == value) return;
+    BakeSettings bake = _renderParam->GetBakeSettings();
+    const std::string name = key.GetString().substr(12);
+    const auto stringValue = [&]() {
+      if (value.IsHolding<SdfPath>()) return value.UncheckedGet<SdfPath>().GetString();
+      if (value.IsHolding<TfToken>()) return value.UncheckedGet<TfToken>().GetString();
+      return VtValue::Cast<std::string>(value).GetWithDefault(std::string());
+    };
+    if (name == "target") bake.object = stringValue();
+    else if (name == "uv_map") bake.uvMap = stringValue();
+    else if (name == "sources") { bake.sources = stringValue(); bake.selectedToActive = !bake.sources.empty(); }
+    else if (name == "cage") bake.cage = stringValue();
+    else if (name == "instance") bake.instance = VtValue::Cast<int>(value).GetWithDefault(-1);
+    else if (name == "udim") bake.udim = VtValue::Cast<int>(value).GetWithDefault(0);
+    else if (name == "cage_extrusion") bake.cageExtrusion = VtValue::Cast<float>(value).GetWithDefault(-1.0f);
+    else if (name == "max_distance") bake.maxRayDistance = VtValue::Cast<float>(value).GetWithDefault(-1.0f);
+    else if (name == "normal_space") {
+      const std::string space = stringValue();
+      if (space != "world" && space != "object" && space != "tangent" && space != "tangent_signed") {
+        TF_RUNTIME_ERROR("Unknown Cycles bake normal space %s", space.c_str()); return;
+      }
+      _renderParam->bakeNormalSpace = space == "world" ? 0 : space == "object" ? 1 : space == "tangent" ? 2 : 3;
+    }
+    else { TF_WARN("Unknown Cycles bake setting %s", key.GetText()); return; }
+    if (bake.instance < 0 || bake.udim < 1001 || !std::isfinite(bake.cageExtrusion) ||
+        bake.cageExtrusion < 0 || !std::isfinite(bake.maxRayDistance) || bake.maxRayDistance < 0) {
+      TF_RUNTIME_ERROR("Invalid Cycles bake setting %s", key.GetText()); return;
+    }
+    _renderParam->SetBakeSettings(bake);
+    HdRenderDelegate::SetRenderSetting(key, value);
     ++_settingsVersion;
     return;
   }

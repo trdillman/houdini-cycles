@@ -5,6 +5,7 @@
     <memberTool name="cycles_create_matlib"/>
     <memberTool name="cycles_export_tx_cache"/>
     <memberTool name="cycles_launch_direct_ipr"/>
+    <memberTool name="cycles_install_texture_bake"/>
   </toolshelf>
 
   <tool name="cycles_switch_solaris" label="Switch to Cycles" icon="ROP_usdrender">
@@ -37,6 +38,12 @@ if files:
     <script scriptType="python"><![CDATA[
 from cycles_houdini import product_shell
 product_shell.open_cycles_workspace()
+]]></script>
+  </tool>
+  <tool name="cycles_install_texture_bake" label="Add Texture Bake Controls" icon="LOP_rendersettings">
+    <script scriptType="python"><![CDATA[
+from cycles_houdini.bake_controls import install_on_selected
+install_on_selected()
 ]]></script>
   </tool>
 </shelfDocument>

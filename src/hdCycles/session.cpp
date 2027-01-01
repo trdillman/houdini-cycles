@@ -689,6 +689,23 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
   };
 
+  if (!GetBakeSettings().object.empty()) {
+    for (const auto &[type, name] : {std::pair{PASS_BAKE_PRIMITIVE, kBakePrimitivePass},
+                                     std::pair{PASS_BAKE_DIFFERENTIAL, kBakeDifferentialPass},
+                                     std::pair{PASS_UV, "BakeUV"}}) {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(type);
+      pass->set_mode(PassMode::NOISY);
+      pass->set_name(ustring(name));
+    }
+    if (GetBakeSettings().useSources()) {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(PASS_BAKE_OBJECT);
+      pass->set_mode(PassMode::NOISY);
+      pass->set_name(ustring(kBakeObjectPass));
+    }
+  }
+
   bool useCryptomatteObject = false;
   bool useCryptomatteMaterial = false;
   bool useCryptomatteAsset = false;

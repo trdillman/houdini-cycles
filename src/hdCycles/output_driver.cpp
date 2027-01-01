@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <array>
+#include <sstream>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -363,6 +364,41 @@ HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
 {
 }
 
+bool HdCyclesOutputDriver::read_render_tile(const Tile &tile)
+{
+  const BakeSettings bake = _renderParam->GetBakeSettings();
+  if (bake.object.empty()) return false;
+  Scene *scene = _renderParam->session->scene.get();
+  const uint64_t sceneVersion = _renderParam->GetSceneContentVersion();
+  if (scene->mutex.try_lock()) {
+    std::vector<std::string> sources;
+    std::istringstream input(bake.sources);
+    for (std::string path; input >> path;) sources.push_back(path);
+    std::shared_ptr<const BakeSources> previous;
+    {
+      const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
+      previous = _bakeMesh.sources;
+    }
+    BakeMesh snapshot = SnapshotBakeMesh(scene, bake, sources, unsigned(sceneVersion), previous);
+    scene->mutex.unlock();
+    const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
+    _bakeMesh = std::move(snapshot);
+    _bakeMeshSettings = bake;
+    _bakeSceneVersion = sceneVersion;
+  }
+  const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
+  if (!(_bakeMeshSettings == bake) || _bakeSceneVersion != sceneVersion ||
+      !_bakeMesh.valid() || !BakeMeshCurrent(_bakeMesh, scene)) {
+    _renderParam->session->progress.set_error("Cycles bake target or UV snapshot is unavailable");
+    return false;
+  }
+  if (!FillBakeTile(_bakeMesh, tile)) {
+    _renderParam->session->progress.set_error("Cycles could not initialize bake input passes");
+    return false;
+  }
+  return true;
+}
+
 void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 {
   update_render_tile(tile);
@@ -448,6 +484,16 @@ bool HdCyclesOutputDriver::update_render_tile(const Tile &tile)
       if (!GetAovPixels(tile, aovBinding, channels, pixels.data())) {
         TF_RUNTIME_ERROR("Could not find pass for AOV '%s'", aovBinding.aovName.GetText());
         continue;
+      }
+      const BakeSettings bake = _renderParam->GetBakeSettings();
+      CyclesPassMapping bakeMapping;
+      if (!bake.object.empty() && ResolveAovBindingPassMapping(aovBinding, bakeMapping) &&
+          bakeMapping.type == PASS_NORMAL) {
+        const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
+        if (_bakeMeshSettings == bake && _bakeMesh.valid()) {
+          ConvertBakeNormals(_bakeMesh, tile, pixels.data(), int(channels),
+                             BakeNormalSpace(_renderParam->bakeNormalSpace.load()));
+        }
       }
       if (hasViewportDisplay && isSelectedViewportAov) {
         PrepareViewportInspectionPixels(aovBinding.aovName,
