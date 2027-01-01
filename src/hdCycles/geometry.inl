@@ -974,11 +974,19 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
     const bool isShadowCatcher = readBoolAttr("cycles:object:is_shadow_catcher", "cycles_is_shadow_catcher", false);
     const bool isHoldout = readBoolAttr("cycles:object:is_holdout", "cycles_is_holdout", false);
-    const bool visCamera = readBoolAttr("cycles:object:visibility:camera", "cycles_vis_camera", true);
-    const bool visDiffuse = readBoolAttr("cycles:object:visibility:diffuse", "cycles_vis_diffuse", true);
-    const bool visGlossy = readBoolAttr("cycles:object:visibility:glossy", "cycles_vis_glossy", true);
-    const bool visTransmission = readBoolAttr("cycles:object:visibility:transmission", "cycles_vis_transmission", true);
-    const bool visShadow = readBoolAttr("cycles:object:visibility:shadow", "cycles_vis_shadow", true);
+    auto readRayVisibility = [&](const char *ray, const char *legacyRay) -> bool {
+      const std::string canonical = std::string("cycles:object:visibility:") + ray;
+      const std::string shortName = std::string("cycles_vis_") + ray;
+      const std::string legacy = std::string("cycles:object:visible_") + legacyRay;
+      return readBoolAttr(canonical.c_str(), shortName.c_str(),
+                          readBoolAttr(legacy.c_str(), legacy.c_str(), true));
+    };
+    const bool visCamera = readRayVisibility("camera", "camera");
+    const bool visDiffuse = readRayVisibility("diffuse", "diffuse");
+    const bool visGlossy = readRayVisibility("glossy", "glossy");
+    const bool visTransmission = readRayVisibility("transmission", "transmission");
+    const bool visShadow = readRayVisibility("shadow", "shadow");
+    const bool visVolumeScatter = readRayVisibility("volume_scatter", "volume_scatter");
 
     uint32_t visMask = PATH_RAY_ALL_VISIBILITY;
     if (!visCamera) {
@@ -995,6 +1003,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
     if (!visShadow) {
       visMask &= ~PATH_RAY_SHADOW;
+    }
+    if (!visVolumeScatter) {
+      visMask &= ~PATH_RAY_VOLUME_SCATTER;
     }
 
     for (Object *instance : _instances) {
