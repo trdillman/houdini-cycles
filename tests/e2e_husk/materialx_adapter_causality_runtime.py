@@ -130,6 +130,22 @@ def main():
                                                  'minimum_rms': threshold, 'pass': passed}
                 if not passed:
                     raise RuntimeError('No causal image difference above repeat noise: ' + case['id'] + ' ' + delegate)
+            karma_runs = result['delegates']['karma']['runs']
+            for delegate, entry in result['delegates'].items():
+                if delegate == 'karma':
+                    continue
+                entry['karma_comparisons'] = {}
+                for variant in ('baseline', 'ablation'):
+                    actual, reference = entry['runs'][variant], karma_runs[variant]
+                    difference = image_diff(args, Path(actual['image']), Path(reference['image']),
+                                            case_out / (delegate + '_' + variant + '_karma.log'))
+                    scale = max(.05, max(abs(value) for value in reference['stats']['avg'][:3]))
+                    relative = difference.get('rms', float('inf')) / scale
+                    entry['karma_comparisons'][variant] = {'difference': difference, 'reference_scale': scale,
+                        'relative_rms': relative if difference.get('valid') else None, 'max_relative_rms': .15}
+                    if not difference.get('valid') or not relative <= .15:
+                        raise RuntimeError('Original-operand result differs from independent Karma: ' +
+                                           case['id'] + ' ' + delegate + ' ' + variant)
             result['status'] = 'pass'
         receipt['status'] = 'pass'
     except Exception as error:
