@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import sys
 import struct
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import zipfile
@@ -26,6 +27,8 @@ import test_checkpoint_qualification as checkpoint_fixtures
 import test_native_pattern_evidence as native_pattern_fixtures
 import test_checkpoint_hybrid_qualification as hybrid_fixtures
 import test_materialx_corpus_qualification as corpus_fixtures
+import test_phase2_artist_qualification as artist_fixtures
+import test_classic_artist_socket_qualification as classic_fixtures
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -82,12 +85,20 @@ def native_hybrid_payload(backend):
         return hybrid_fixtures.packet(Path(temporary), backend)
 
 
+@lru_cache(maxsize=1)
+def classic_artist_payload():
+    with tempfile.TemporaryDirectory(prefix="classic-json-plumbing-controls-") as temporary:
+        return classic_fixtures.packet(Path(temporary))
+
+
 @pytest.mark.parametrize("platform,backend", [("windows", "CUDA"), ("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])
 def test_command_plan_covers_every_applicable_gate_and_real_device_argument(tmp_path, monkeypatch, platform, backend):
     monkeypatch.setattr(runner, "houdini_executable", lambda name: "/native/hfs/bin/" + name)
     args = SimpleNamespace(package_dir=tmp_path / "package", native_build_dir=tmp_path / "build", out_dir=tmp_path / "out", gallery_assets=tmp_path / "assets",
         catalog=tmp_path / "catalog.json", materialx_corpus_dir=tmp_path / "materialx", aces_config=tmp_path / "aces.ocio",
         subdivision_reference=tmp_path / "native_reference.json",
+        artist_mcp_config=tmp_path / "mcp.json", artist_session_id="leased-session", artist_agent_id="lease-owner", artist_run_token="unique-token",
+        artist_preference_root=tmp_path / "prefs", artist_display_trace=tmp_path / "display.log", artist_native_log=tmp_path / "native.log",
         hfs=tmp_path / "hfs", backend=backend)
     entries = runner.command_plan(args, platform, tmp_path / "renderer", tmp_path / "verifier", tmp_path / "generator", HEAD)
     assert {entry["name"] for entry in entries} == q.required_gates(platform, backend) - {"native_ctest"}
@@ -100,6 +111,19 @@ def test_command_plan_covers_every_applicable_gate_and_real_device_argument(tmp_
     assert controls[-4:] == ["--backend", "SVM", "--backend", "OSL"]
     connected = next(entry for entry in entries if entry["name"] == "houdini_connected_controls")["command"]
     assert connected[-5:] == ["--backend", "SVM", "--backend", "OSL", "--connected-inputs"]
+    if platform == "windows":
+        assert entries[-1]["name"] == "phase2_artist"
+        classic = next(entry for entry in entries if entry["name"] == "classic_artist_sockets")["command"]
+        assert classic[classic.index("--renderer-library") + 1] == str(args.package_dir / plugin_paths(platform)["cycles_houdini_rop"])
+
+
+def test_real_parity_cli_declares_required_subdivision_and_owned_artist_inputs():
+    result = subprocess.run([sys.executable, str(ROOT / "tests/harness/run_parity_gates.py"), "--help"],
+                            capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    for flag in ("--subdivision-reference", "--artist-mcp-config", "--artist-session-id", "--artist-agent-id",
+                 "--artist-run-token", "--artist-preference-root", "--artist-display-trace", "--artist-native-log"):
+        assert flag in result.stdout
 
 
 def payloads(platform, backend, plugins):
@@ -356,6 +380,15 @@ def payloads(platform, backend, plugins):
     corpus["tree_sha256"] = hashlib.sha256(json.dumps(descriptors, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     values["mtlx_adapters"] = adapter_fixtures.example(backend)[0]
     values["mtlx_adapters"].update(renderer_sha256=plugins, corpus=deepcopy(values["mtlx_corpus"]["corpus"]))
+    if platform == "windows":
+        artist = artist_fixtures.valid_metadata()
+        artist.update(device=backend, source_version=HEAD, renderer_binaries={plugin_paths(platform)["hdCycles"]: primary})
+        for capture in artist["runs"].values():
+            capture["active_backend"] = backend
+        values["phase2_artist"] = artist
+        classic = deepcopy(classic_artist_payload())
+        classic["renderer_sha256"] = plugins[plugin_paths(platform)["cycles_houdini_rop"]]
+        values["classic_artist_sockets"] = classic
     return values
 
 
@@ -372,6 +405,12 @@ def synthetic_source_corpus_locks(monkeypatch):
     monkeypatch.setattr(q, "source_materialx_library_lock", lambda head: adapter_fixtures.library_lock_fixture(data["corpus"]))
     monkeypatch.setattr(q, "source_materialx_scope_lock", lambda head: {"documents": [
         {"id": "surface.mtlx", "declarations": []}, {"id": "utility.mtlx", "declarations": []}]})
+    # These packet tests isolate commit/ZIP/SDK plumbing. Real artist pixel,
+    # transcript and package bindings have separate adversarial owner suites.
+    # No synthetic packet produced here is a native qualification artifact.
+    monkeypatch.setattr(q, "phase2_zip_errors", lambda *args: [])
+    monkeypatch.setattr(q, "classic_artifact_errors", lambda *args: [])
+    monkeypatch.setattr(q, "classic_package_errors", lambda *args: [])
 
 
 @pytest.mark.parametrize("platform,backend", [("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])

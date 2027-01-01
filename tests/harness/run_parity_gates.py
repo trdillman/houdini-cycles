@@ -30,6 +30,9 @@ from checkpoint_qualification import artifact_errors as checkpoint_artifact_erro
 from mx_pattern_qualification import artifact_errors as pattern_artifact_errors
 from subdivision_hituv_qualification import artifact_errors as subd_artifact_errors
 from checkpoint_hybrid_qualification import artifact_errors as hybrid_artifact_errors
+from classic_artist_socket_qualification import artifact_errors as classic_artifact_errors
+from phase2_artist_qualification import artifact_errors as phase2_artifact_errors
+from artist_runtime_qualification import classic_package_errors
 from houdini_runtime import executable_name, houdini_executable
 from native_runtime_environment import configure_native_runtime
 
@@ -56,6 +59,17 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
                         "receipt": receipt, "timeout": timeout})
 
     base = ["--package-dir", package]
+    if host == "windows":
+        artist = ("mcp_config", "session_id", "agent_id", "run_token", "preference_root", "display_trace", "native_log")
+        if any(not getattr(args, "artist_" + field, None) for field in artist):
+            raise ValueError("Windows qualification requires the explicitly leased Phase2 GUI session and its MCP/diagnostic inputs")
+        options = base + ["--device", args.backend, "--output-dir", str(out / "phase2_artist")]
+        for field in artist:
+            options += ["--" + field.replace("_", "-"), str(getattr(args, "artist_" + field))]
+        add("classic_artist_sockets", python, ROOT / "tests/classic/gate_artist_sockets.py", base +
+            ["--renderer-library", str(args.package_dir / plugin_paths(host)["cycles_houdini_rop"]),
+             "--catalog", str(args.catalog), "--out-dir", str(out / "classic_artist_sockets"), "--hython", hython],
+            "classic_artist_sockets/classic_artist_socket_receipt.json", 17 * (180 + 10) + 120)
     add("native_catalog", python, ROOT / "tools/verify_hdcycles_node_catalog.py", base +
         ["--native-build-dir", str(args.native_build_dir), "--out-dir", str(out / "native_catalog")], "native_catalog/native_catalog.json")
     add("mx_patterns", python, scripts / "gate_mx_patterns.py", base +
@@ -147,6 +161,10 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
     add("gallery_" + args.backend, python, ROOT / "gallery/production/benchmark.py", base + ["--assets", str(args.gallery_assets),
         "--hfs", str(args.hfs), "--output", str(out / ("gallery_" + args.backend)), "--device", args.backend,
         "--trials", "3", "--execute"], "gallery_" + args.backend + ".json", 7 * 3 * 7200 + 600)
+    if host == "windows":
+        # Leave the leased GUI empty until all render/performance work finishes.
+        add("phase2_artist", python, ROOT / "tests/e2e_viewport/phase2_artist_runtime.py", options,
+            "phase2_artist/phase2_artist_receipt.json", 900 + 120)
     return entries
 
 
@@ -302,6 +320,14 @@ def run(args) -> dict:
                     errors += materialx_lock_errors(payload, head)
                     errors += materialx_contract_errors(payload, head)
                     errors += corpus_artifact_errors(payload, out / "mtlx_corpus", source_materialx_library_lock(head))
+                if entry["name"] == "classic_artist_sockets":
+                    errors += classic_artifact_errors(payload, out / entry["name"])
+                    manifest = json.loads((args.package_dir / "cycles/package_manifest.json").read_bytes())
+                    errors += classic_package_errors(payload, out / entry["name"], manifest["files"])
+                if entry["name"] == "phase2_artist":
+                    if payload.get("source_version") != head:
+                        errors.append("Phase2 GUI producer source differs from candidate")
+                    errors += phase2_artifact_errors(payload, out / entry["name"], args.package_dir)
                 if entry["name"] == "mtlx_adapters":
                     errors += materialx_adapter_lock_errors(payload, head)
                     errors += adapter_artifact_errors(payload, out / entry["name"], source_materialx_library_lock(head))
@@ -352,14 +378,25 @@ def run(args) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("package-dir", "native-build-dir", "gallery-assets", "aces-config", "materialx-corpus-dir", "hfs", "out-dir", "receipt"):
+    for name in ("package-dir", "native-build-dir", "gallery-assets", "aces-config", "materialx-corpus-dir", "subdivision-reference", "hfs", "out-dir", "receipt"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--catalog", type=Path, default=ROOT / "src/hdCycles/resources/cycles_node_catalog.json")
     parser.add_argument("--backend", choices=["CUDA", "OPTIX", "HIP", "METAL"], required=True)
     parser.add_argument("--plan", action="store_true")
+    for field in ("mcp-config", "preference-root", "display-trace", "native-log"):
+        parser.add_argument("--artist-" + field, type=Path, help="Explicit existing leased GUI input; no automatic GUI launch")
+    for field in ("session-id", "agent-id", "run-token"):
+        parser.add_argument("--artist-" + field, help="Exact existing leased GUI identity")
     args = parser.parse_args()
     for name in ("package_dir", "native_build_dir", "gallery_assets", "aces_config", "materialx_corpus_dir", "subdivision_reference", "hfs", "out_dir", "receipt", "catalog"):
         setattr(args, name, getattr(args, name).resolve())
+    artist_fields = ("mcp_config", "preference_root", "display_trace", "native_log", "session_id", "agent_id", "run_token")
+    if normalize_platform(sys.platform) == "windows" and any(not getattr(args, "artist_" + field) for field in artist_fields):
+        parser.error("Windows qualification requires all --artist-* inputs for an explicitly leased Phase2 GUI")
+    for field in artist_fields[:4]:
+        value = getattr(args, "artist_" + field)
+        if value is not None:
+            setattr(args, "artist_" + field, value.resolve())
     os.environ.update(HFS=str(args.hfs), HOUDINI_ROOT=str(args.hfs))
     if args.plan:
         host = normalize_platform(sys.platform)

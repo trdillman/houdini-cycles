@@ -21,6 +21,9 @@ from mx_pattern_qualification import receipt_errors as pattern_receipt_errors, a
 from subdivision_hituv_qualification import receipt_errors as subd_receipt_errors, artifact_errors as subd_artifact_errors
 from checkpoint_hybrid_qualification import receipt_errors as hybrid_receipt_errors, artifact_errors as hybrid_artifact_errors
 from materialx_corpus_qualification import contract_errors as corpus_contract_errors, artifact_errors as corpus_artifact_errors
+from classic_artist_socket_qualification import receipt_errors as classic_receipt_errors, artifact_errors as classic_artifact_errors
+from phase2_artist_qualification import receipt_errors as phase2_receipt_errors
+from artist_runtime_qualification import classic_package_errors, phase2_zip_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -151,6 +154,7 @@ def required_native_tests(platform: str, backend: str) -> set[str]:
               "direct_device_policy_tests"}
     tests |= {"gsplat_peeling_policy_tests", "denoiser_setting_tests", "lightgroup_aov_tests", "principled_transmission_kernel_tests",
               "hair_kernel_tests", "houdini_shader_builder_tests", "houdini_shader_connections_tests", "materialx_colorspace_tests", "subd_face_value_tests", "subd_mesh_domain_tests",
+              "houdini_ramp_authoring_fixture", "houdini_ramp_parameter_tests",
               "mx_pattern_kernel_tests", "mx_pattern_shader_compile", "mx_pattern_osl_tests",
               "uint_socket_tests", "uint_socket_native_tests", "materialx_struct_tests", "materialx_translation_evidence_tests"}
     tests |= {"material_array_native_tests", "material_transform_native_tests", "viewport_aov_presentation_tests"}
@@ -220,6 +224,11 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
         valid = valid and all(re.fullmatch(r"[0-9a-fA-F]{64}", value) and value in data["executables_sha256"].values() for value in auxiliary.values())
     elif name == "native_catalog":
         valid = catalog_receipt_valid(data)
+    elif name == "classic_artist_sockets":
+        classic = plugins.get(plugin_paths(platform)["cycles_houdini_rop"], "").lower()
+        valid = bool(classic) and not classic_receipt_errors(data, classic)
+    elif name == "phase2_artist":
+        valid = not phase2_receipt_errors(data, primary, backend)
     elif name == "mtlx_adapters":
         valid = not adapter_receipt_errors(data, backend) and primary in {value.lower() for value in data.get("renderer_sha256", {}).values()}
     elif name == "mx_patterns":
@@ -764,6 +773,7 @@ def required_gates(platform: str, backend: str) -> set[str]:
     if backend not in MATRIX[(normalize_platform(platform), "21.0")]:
         raise ValueError("backend is outside the declared native asset contract")
     return (set(FEATURE_GATES) | {"gallery_" + backend} | ({"gpu_osl", "temporal_denoise"} if backend == "OPTIX" else set())
+            | ({"phase2_artist", "classic_artist_sockets"} if normalize_platform(platform) == "windows" else set())
             | ({"checkpoint_hybrid"} if backend in {"CUDA", "OPTIX"} else set())
             | ({name + "_" + backend for name in GPU_SPLAT_GATES} if backend in {"CUDA", "OPTIX"} else set()))
 
@@ -978,6 +988,13 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
             errors += materialx_lock_errors(raw_payload, head)
             errors += materialx_contract_errors(raw_payload, head)
             errors += corpus_artifact_errors(raw_payload, root / "evidence/mtlx_corpus", source_materialx_library_lock(head))
+        if check["name"] == "classic_artist_sockets":
+            errors += classic_artifact_errors(raw_payload, root / "evidence/classic_artist_sockets")
+            errors += classic_package_errors(raw_payload, root / "evidence/classic_artist_sockets", package["files"])
+        if check["name"] == "phase2_artist":
+            if raw_payload.get("source_version") != head:
+                errors.append("Phase2 GUI producer source differs from candidate")
+            errors += phase2_zip_errors(raw_payload, root / "evidence/phase2_artist", root / "release.zip", package["files"])
         if check["name"] == "mtlx_adapters":
             errors += materialx_adapter_lock_errors(raw_payload, head)
             errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters", source_materialx_library_lock(head))

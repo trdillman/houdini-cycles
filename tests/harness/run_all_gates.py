@@ -123,6 +123,10 @@ def main() -> int:
     parser.add_argument("--release-dir", type=Path, help="Release ZIP directory; defaults beside the staged package")
     parser.add_argument("--release-profile", choices=("full", "windows-h21"), default="full",
                         help="windows-h21 records the user's explicit deferral; all Windows/CPU gates remain mandatory")
+    for field in ("mcp-config", "preference-root", "display-trace", "native-log"):
+        parser.add_argument("--artist-" + field, type=Path, help="Existing leased Phase2 GUI input; the harness never launches a GUI")
+    for field in ("session-id", "agent-id", "run-token"):
+        parser.add_argument("--artist-" + field, help="Exact existing leased Phase2 GUI identity")
     args = parser.parse_args()
     args.package_dir = args.package_dir.resolve()
     if args.hfs is not None:
@@ -173,6 +177,13 @@ def main() -> int:
          "--out-dir", str(args.parity_out_dir or args.native_build_dir.resolve() / "qualification" / uuid.uuid4().hex),
          "--receipt", str(receipts_dir / "gate_parity.json")]),
     ]
+    if normalize_platform(sys.platform) == "windows":
+        for field in ("mcp_config", "preference_root", "display_trace", "native_log", "session_id", "agent_id", "run_token"):
+            value = getattr(args, "artist_" + field)
+            if not value:
+                parser.error("Windows qualification requires --artist-" + field.replace("_", "-") + " for an explicitly leased GUI")
+            next(command for name, command in gates if name == "gate_parity").extend(
+                ["--artist-" + field.replace("_", "-"), str(value.resolve() if isinstance(value, Path) else value)])
 
     gate_summaries = []
     total_skipped = 0
