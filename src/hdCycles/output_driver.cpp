@@ -177,16 +177,20 @@ bool GetCryptomattePixels(const OutputDriver::Tile &tile,
   return true;
 }
 
-bool GetAlphaPixels(const OutputDriver::Tile &tile,
+bool GetAlphaPixels(const HdCyclesSession *renderParam,
+                    const OutputDriver::Tile &tile,
                     const TfToken &aovName,
                     float *pixels)
 {
   const size_t pixelCount = size_t(tile.size.x) * size_t(tile.size.y);
   std::vector<float> rgba(4 * pixelCount);
-  bool found = false;
-  if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
-    found = pathTraceTile->get_pass_pixels(
-        PASS_COMBINED, PassMode::DENOISED, 4, rgba.data());
+  bool found = tile.get_pass_pixels(renderParam->GetAovPassName(aovName.GetString()),
+                                    4, rgba.data());
+  if (!found) {
+    if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
+      found = pathTraceTile->get_pass_pixels(
+          PASS_COMBINED, PassMode::DENOISED, 4, rgba.data());
+    }
   }
   if (!found) {
     found = tile.get_pass_pixels(HdAovTokens->color.GetString(), 4, rgba.data());
@@ -261,11 +265,12 @@ bool GetAovPixels(const HdCyclesSession *renderParam, const OutputDriver::Tile &
 {
   const TfToken &aovName = aovBinding.aovName;
   CyclesPassMapping lpeMapping;
-  if (ResolveAovBindingPassMapping(aovBinding, lpeMapping) && lpeMapping.isLpe) {
+  if (ResolveAovBindingPassMapping(aovBinding, lpeMapping) &&
+      (lpeMapping.isLpe || lpeMapping.isLightgroup)) {
     return GetLpePixels(renderParam, tile, aovBinding, lpeMapping, channels, pixels);
   }
   if (aovName == kAlphaAov && channels == 1) {
-    return GetAlphaPixels(tile, aovName, pixels);
+    return GetAlphaPixels(renderParam, tile, aovName, pixels);
   }
 
   WriteDenoiseRequestDiagnostic(aovName, channels);

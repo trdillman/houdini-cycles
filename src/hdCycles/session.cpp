@@ -177,6 +177,18 @@ bool ResolveCyclesPassMapping(const TfToken &aovName, CyclesPassMapping &out)
   if (nameStr.rfind("lpe:", 0) == 0) {
     return ParseKarmaLpe(nameStr.substr(4), out);
   }
+  constexpr size_t lightgroupPrefixSize = sizeof("lightgroup:") - 1;
+  if (nameStr.size() >= lightgroupPrefixSize &&
+      std::equal(nameStr.begin(), nameStr.begin() + lightgroupPrefixSize, "lightgroup:",
+                 [](unsigned char actual, char expected) { return std::tolower(actual) == expected; })) {
+    out = CyclesPassMapping{};
+    out.type = PASS_COMBINED;
+    out.mode = PassMode::NOISY;
+    out.isLightgroup = true;
+    // Labels are case-sensitive, and may contain spaces or punctuation.
+    out.lightgroup = nameStr.substr(lightgroupPrefixSize);
+    return true;
+  }
 
   const auto it = kAovToPass.find(aovName);
   if (it == kAovToPass.end()) {
@@ -661,6 +673,11 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     if (!ResolveAovBindingPassMapping(binding, mapping)) {
       continue;
     }
+    if (mapping.isLightgroup && mapping.lightgroup.empty()) {
+      _aovBindingsError = "Light group RenderVar '" + binding.aovName.GetString() +
+                         "' requires a nonempty lightgroup:<name> source";
+      break;
+    }
     hasVisibleLights |= mapping.type == PASS_VISIBLE_LIGHTS;
     if (!mapping.isLpe) {
       continue;
@@ -755,7 +772,8 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     CyclesPassMapping mapping;
     hasColorAov |= aovBinding.aovName == HdAovTokens->color &&
-                   ResolveAovBindingPassMapping(aovBinding, mapping) && !mapping.isLpe;
+                   ResolveAovBindingPassMapping(aovBinding, mapping) &&
+                   mapping.type == PASS_COMBINED && !mapping.isLpe && !mapping.isLightgroup;
   }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     CyclesPassMapping mapping;
@@ -803,7 +821,8 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       useCryptomatteDepthTwo |= aovBinding.aovName == kCryptomatteAsset01Aov;
       continue;
     }
-    if (!mapping.isLpe && aovBinding.aovName == kAlphaAov && hasColorAov) {
+    if (!mapping.isLpe && !mapping.isLightgroup && mapping.type == PASS_COMBINED &&
+        aovBinding.aovName == kAlphaAov && hasColorAov) {
       continue;  // Reuse color's Combined pass for alpha extraction.
     }
     addPass(aovBinding.aovName, mapping);

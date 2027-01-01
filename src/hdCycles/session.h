@@ -56,7 +56,7 @@ inline std::string LpeUnoccludedPassName(const std::string &name)
 inline constexpr const char *kLpeHoldoutCoveragePass = "__hdcycles_lpe_holdout_coverage";
 inline constexpr const char *kLpeVisibleLightsPass = "__hdcycles_lpe_visible_lights";
 
-/* Resolve a Hydra AOV token or Karma-syntax LPE ("lpe:...") into a Cycles pass. */
+/* Resolve a Hydra AOV, "lightgroup:<label>", or Karma-syntax "lpe:..." source. */
 bool ResolveCyclesPassMapping(const PXR_NS::TfToken &aovName, CyclesPassMapping &out);
 
 /* Resolve an AOV binding, falling back to aovSettings["sourceName"] (and sourceType="lpe"). */
