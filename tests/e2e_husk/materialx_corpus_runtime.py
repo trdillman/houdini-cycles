@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 from pathlib import Path
 import re
 import sys
@@ -31,6 +32,26 @@ REVISION = "3b79bd735036dc96942836a9d076b6af3bd8fbdf"
 
 def canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def retain_library_sources(corpus_dir: Path, out: Path, library_lock: dict) -> list[dict]:
+    """Retain readable official bodies for independent offline identity replay."""
+    retained = []
+    for asset in library_lock["assets"]:
+        source = (corpus_dir / asset["path"]).resolve()
+        if not source.is_relative_to(corpus_dir.resolve()):
+            raise RuntimeError("Official library asset escaped corpus directory")
+        content = source.read_bytes()
+        git_sha = hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+        actual_sha = hashlib.sha256(content).hexdigest()
+        if (len(content) != asset["bytes"] or git_sha != asset["git_blob_sha1"] or actual_sha != asset["sha256"]):
+            raise RuntimeError("Retained official library body differs from independent lock: " + asset["path"])
+        target = out / "definition_sources" / asset["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        retained.append({"source_asset": asset["path"], "path": str(target), "sha256": actual_sha,
+                         "git_blob_sha1": git_sha, "bytes": len(content)})
+    return retained
 
 
 def command(argv: list, log: Path, timeout: int, env: dict | None = None, cwd: Path | None = None) -> dict:
@@ -340,6 +361,7 @@ def main() -> int:
         library_lock_path = ROOT / "tests/fixtures/materialx/library_declarations_1_39_3.json"
         library_lock = json.loads(library_lock_path.read_text(encoding="utf-8"))
         verify_library_declarations(receipt["inventory"]["renderables"], receipt["corpus"], library_lock)
+        receipt["definition_source_artifacts"] = retain_library_sources(args.corpus_dir, out, library_lock)
         receipt.update(library_lock_sha256=sha(library_lock_path),
                        library_declarations_sha256=library_lock["declarations_sha256"],
                        library_declarations_verified=True)
