@@ -241,6 +241,8 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_include_directories(export_cycles_node_catalog PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
     target_link_libraries(export_cycles_node_catalog PRIVATE cycles_hydra)
     target_compile_features(export_cycles_node_catalog PRIVATE cxx_std_20)
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/generated/qualification/$<CONFIG>/export_cycles_node_catalog.path"
+      CONTENT "$<TARGET_FILE:export_cycles_node_catalog>\n")
 
     foreach(_kernel_test glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests
         hair_kernel_tests principled_transmission_kernel_tests)

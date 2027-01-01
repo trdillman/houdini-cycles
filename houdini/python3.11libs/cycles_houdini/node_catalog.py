@@ -281,12 +281,21 @@ def load_ui_annotations(
 
 
 def catalog_payload_sha256(payload: dict[str, Any]) -> str:
-    bound_payload = {key: value for key, value in payload.items() if key != "catalog_sha256"}
+    excluded = {"catalog_sha256"}
+    identity_schema = payload.get("catalog_identity_schema")
+    if identity_schema == "cycles_houdini.node_catalog_identity.v2":
+        excluded.add("generation_audit")
+    elif identity_schema is not None:
+        raise CatalogError("unsupported catalog identity schema: " + str(identity_schema))
+    # Legacy catalogs remain readable while bootstrapping the new exporter.
+    # Final native qualification separately requires the semantic v2 identity.
+    bound_payload = {key: value for key, value in payload.items() if key not in excluded}
     canonical = json.dumps(
         bound_payload,
         ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,
+        allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 

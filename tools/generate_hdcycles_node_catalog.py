@@ -19,6 +19,7 @@ from typing import Any
 
 
 SCHEMA = "cycles_houdini.node_catalog.v1"
+IDENTITY_SCHEMA = "cycles_houdini.node_catalog_identity.v2"
 AUTHORABLE = {
     "boolean", "closure", "color", "color_array", "enum", "float", "float_array",
     "int", "int_array", "normal", "point", "string", "transform", "vector", "vector_array",
@@ -72,6 +73,27 @@ def source_digest(root: Path, files: list[Path]) -> str:
     return bound.hexdigest()
 
 
+def semantic_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    # The generator executable links the generated header. Its bytes and the
+    # renderer repository stamp must never enter the identity embedded there.
+    return {key: value for key, value in payload.items()
+            if key not in {"catalog_sha256", "generation_audit"}}
+
+
+def reflection_identity(root: Path, engine: Path, cache: Path) -> tuple[dict, list[str]]:
+    commit = subprocess.check_output(["git", "-C", str(engine), "rev-parse", "HEAD"], text=True).strip()
+    engine_files = [p for p in (engine / "src").rglob("*") if p.is_file()]
+    extensions = [root / "src/hdCycles" / name for name in (
+        "dome_texture.h", "dome_texture.cpp", "graph_util.h", "outline.h", "outline.cpp",
+        "parallax_occlusion.h", "parallax_occlusion.cpp")]
+    identity = {"cycles_commit": commit, "source_tree_sha256": source_digest(engine, engine_files),
+                "renderer_extensions_sha256": source_digest(root, extensions)}
+    features = sorted(line.split(":", 1)[0] + "=" + line.split("=", 1)[1]
+                      for line in cache.read_text(encoding="utf-8").splitlines()
+                      if re.match(r"WITH_CYCLES_[A-Z0-9_]+:BOOL=", line))
+    return identity, features
+
+
 def authoring_name(name: str) -> str:
     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and not name.startswith("_cyclesx_"):
         return name
@@ -109,10 +131,19 @@ def make_catalog(raw: dict[str, Any], identity: dict[str, Any], features: list[s
         })
     if not nodes:
         raise ValueError("native reflection returned no shader nodes")
-    payload = {"schema": SCHEMA, "cycles_commit": identity["cycles_commit"],
+    exporter_sha = provenance["exporter_sha256"]
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", exporter_sha):
+        raise ValueError("generation exporter SHA256 is missing or malformed")
+    payload = {"schema": SCHEMA, "catalog_identity_schema": IDENTITY_SCHEMA,
+               "cycles_commit": identity["cycles_commit"],
                "build_identity": identity, "build_features": sorted(features),
-               "provenance": provenance, "nodes": nodes}
-    payload["catalog_sha256"] = digest(canonical(payload))
+               "provenance": {"raw_catalog_sha256": digest(canonical(raw)),
+                              "exporter_cycles_commit": identity["cycles_commit"],
+                              "exporter_build_features": sorted(features),
+                              "source_tree_sha256": identity["source_tree_sha256"]},
+               "generation_audit": {"exporter_sha256": exporter_sha.lower(),
+                   "exporter_role": "generation_executable_not_final_binary"}, "nodes": nodes}
+    payload["catalog_sha256"] = digest(canonical(semantic_payload(payload)))
     return payload
 
 
@@ -160,23 +191,16 @@ def main() -> None:
     root = args.repo_root.resolve()
     # Re-run the named executable and compare semantic output: a stale JSON from another
     # exporter or renderer build must never silently acquire the new build identity.
-    emitted = subprocess.check_output([str(args.exporter.resolve())], text=True, encoding="utf-8")
+    exporter_sha256 = digest(args.exporter.read_bytes())
+    emitted = subprocess.check_output([str(args.exporter.resolve())], text=True, encoding="utf-8", timeout=120)
+    if digest(args.exporter.read_bytes()) != exporter_sha256:
+        raise ValueError("native exporter changed during catalog generation")
     raw = json.loads(args.reflection_json.read_text(encoding="utf-8-sig"))
     if raw != json.loads(emitted):
         raise ValueError("reflection JSON differs from the current native exporter output")
-    commit = subprocess.check_output(["git", "-C", str(engine), "rev-parse", "HEAD"], text=True).strip()
-    engine_files = [p for p in (engine / "src").rglob("*") if p.is_file()]
-    extensions = [root / "src/hdCycles" / name for name in (
-        "dome_texture.h", "dome_texture.cpp", "graph_util.h", "outline.h", "outline.cpp", "parallax_occlusion.h", "parallax_occlusion.cpp")]
-    identity = {"cycles_commit": commit, "source_tree_sha256": source_digest(engine, engine_files),
-                "renderer_extensions_sha256": source_digest(root, extensions)}
-    features = sorted(line.split(":", 1)[0] + "=" + line.split("=", 1)[1]
-                      for line in args.build_cache.read_text(encoding="utf-8").splitlines()
-                      if re.match(r"WITH_CYCLES_[A-Z0-9_]+:BOOL=", line))
-    provenance = {"exporter_sha256": digest(args.exporter.read_bytes()),
-                  "raw_catalog_sha256": digest(canonical(raw)),
-                  "exporter_cycles_commit": commit, "exporter_build_features": features,
-                  "source_tree_sha256": identity["source_tree_sha256"]}
+    identity, features = reflection_identity(root, engine, args.build_cache)
+    commit = identity["cycles_commit"]
+    provenance = {"exporter_sha256": exporter_sha256}
     catalog = make_catalog(raw, identity, features, provenance)
     resources = root / "src/hdCycles/resources"
     annotations_path = resources / "cycles_node_ui_annotations.json"
