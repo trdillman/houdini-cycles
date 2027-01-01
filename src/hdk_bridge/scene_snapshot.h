@@ -228,6 +228,7 @@ struct ObjectSnapshot {
 enum class MaterialValueType {
   Boolean,
   Integer,
+  UnsignedInteger,
   Float,
   Color,
   Vector,
@@ -244,7 +245,7 @@ enum class MaterialValueType {
 inline constexpr size_t MATERIAL_RAMP_SAMPLES = 256;
 
 using MaterialValue =
-    std::variant<bool, int, float, Float3, std::string, std::vector<float>, std::vector<Float3>>;
+    std::variant<bool, int, std::uint32_t, float, Float3, std::string, std::vector<float>, std::vector<Float3>>;
 
 struct MaterialInputSnapshot {
   std::string socket;

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 from cycles_houdini.package_paths import houdini_root
 from typing import Any
@@ -27,6 +28,7 @@ _VOP_DATA_TYPES = {
     "float_array": "floata",
     "int": "int",
     "int_array": "inta",
+    "uint": "string",
     "normal": "normal",
     "point": "vector",
     "string": "string",
@@ -128,7 +130,7 @@ def _parm_spec(node_id: str, socket: node_catalog.CatalogSocket) -> dict[str, An
         parm_type, size, shader_type = "float", 3, "vector3f"
     elif socket.type == "transform":
         parm_type, size, shader_type = "float", 16, "matrix4f"
-    elif socket.type in {"string", "enum"}:
+    elif socket.type in {"string", "enum", "uint"}:
         is_asset = socket.type == "string" and annotation is not None and annotation.widget == "asset"
         parm_type, size, shader_type = ("image" if is_asset else "string"), 1, (
             "asset" if is_asset else "string"
@@ -141,10 +143,12 @@ def _parm_spec(node_id: str, socket: node_catalog.CatalogSocket) -> dict[str, An
         "parm_type": parm_type,
         "size": size,
         "shader_type": shader_type,
-        "default": _default_text(socket),
+        "default": json.dumps(str(socket.default)) if socket.type == "uint" else _default_text(socket),
         "runtime_name": socket.name,
         "menu": tuple(item["name"] for item in socket.enum_values),
         "ui": annotation,
+        "help": ("Unsigned 32-bit value: decimal 0..4294967295 or hexadecimal "
+                 "0x00000000..0xFFFFFFFF. All 32 bits are preserved.") if socket.type == "uint" else "",
     }
 
 
@@ -233,15 +237,13 @@ def _parm_block(parm: dict[str, Any]) -> str:
         menu = f"\n        menu {{ {items} }}"
     ramp_range = "\n        range { 1! 10 }" if parm["parm_type"].startswith("ramp_") else ""
     ui = parm.get("ui")
-    help_text = ""
+    help_text = "\n        help " + json.dumps(parm["help"], ensure_ascii=True) if parm.get("help") else ""
     if ui is not None:
         if ui.minimum is not None:
             lower = _number_text(ui.minimum) + ("!" if ui.strict_minimum else "")
             upper = _number_text(ui.maximum) + ("!" if ui.strict_maximum else "")
             ramp_range = f"\n        range {{ {lower} {upper} }}"
         if ui.help:
-            import json
-
             help_text = "\n        help " + json.dumps(ui.help, ensure_ascii=True)
     return f'''    parm {{
         name "{parm["name"]}"

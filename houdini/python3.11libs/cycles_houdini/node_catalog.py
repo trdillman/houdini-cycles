@@ -24,6 +24,7 @@ AUTHORABLE_SOCKET_TYPES = {
     "float_array",
     "int",
     "int_array",
+    "uint",
     "normal",
     "point",
     "string",

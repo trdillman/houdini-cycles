@@ -76,6 +76,12 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
           }
           node->set(*socket, std::get<int>(input.value));
           break;
+        case MaterialValueType::UnsignedInteger:
+          if (socket->type != SocketType::UINT) {
+            throw std::invalid_argument("Direct Cycles material unsigned integer socket type mismatch");
+          }
+          node->set(*socket, std::get<std::uint32_t>(input.value));
+          break;
         case MaterialValueType::Float:
           if (socket->type != SocketType::FLOAT) {
             throw std::invalid_argument("Direct Cycles material float socket type mismatch");

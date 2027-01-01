@@ -41,6 +41,10 @@ bool catalog_value_type(const std::string_view type,
     *value_type = MaterialValueType::Integer;
     return true;
   }
+  if (type == "uint") {
+    *value_type = MaterialValueType::UnsignedInteger;
+    return true;
+  }
   if (type == "float") {
     *value_type = MaterialValueType::Float;
     return true;
@@ -147,6 +151,7 @@ bool value_matches_type(const MaterialValueType type, const MaterialValue &value
 {
   return (type == MaterialValueType::Boolean && std::holds_alternative<bool>(value)) ||
          (type == MaterialValueType::Integer && std::holds_alternative<int>(value)) ||
+         (type == MaterialValueType::UnsignedInteger && std::holds_alternative<std::uint32_t>(value)) ||
          (type == MaterialValueType::Float && std::holds_alternative<float>(value)) ||
          ((type == MaterialValueType::Color || type == MaterialValueType::Vector) &&
           std::holds_alternative<Float3>(value)) ||

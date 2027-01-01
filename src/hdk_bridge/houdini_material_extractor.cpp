@@ -6,6 +6,7 @@
 #include "houdini/houdini_material_terminal_contract.h"
 
 #include "../hdCycles/cycles_node_catalog_generated.h"
+#include "../hdCycles/uint_socket_value.h"
 
 #include <OP/OP_Node.h>
 #include <OP/OP_Operator.h>
@@ -123,6 +124,11 @@ MaterialValue evaluate_unconnected_value(const OP_Node &node,
       return bool(node.evalInt(socket.authoring_name.c_str(), 0, time_seconds) != 0);
     case MaterialValueType::Integer:
       return int(node.evalInt(socket.authoring_name.c_str(), 0, time_seconds));
+    case MaterialValueType::UnsignedInteger: {
+      UT_String value;
+      node.evalString(value, socket.authoring_name.c_str(), 0, time_seconds);
+      return hdcycles::ParseUint32Socket(value.toStdString());
+    }
     case MaterialValueType::Float:
       return float(node.evalFloat(socket.authoring_name.c_str(), 0, time_seconds));
     case MaterialValueType::Color:

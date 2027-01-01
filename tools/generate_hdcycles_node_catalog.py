@@ -22,7 +22,7 @@ SCHEMA = "cycles_houdini.node_catalog.v1"
 IDENTITY_SCHEMA = "cycles_houdini.node_catalog_identity.v2"
 AUTHORABLE = {
     "boolean", "closure", "color", "color_array", "enum", "float", "float_array",
-    "int", "int_array", "normal", "point", "string", "transform", "vector", "vector_array",
+    "int", "int_array", "uint", "normal", "point", "string", "transform", "vector", "vector_array",
 }
 # SocketType::type_name in native Cycles spells arrays "array_<type>".
 # The authoring schema uses "<type>_array". Keep the native reflection intact

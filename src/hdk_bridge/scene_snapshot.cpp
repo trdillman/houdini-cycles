@@ -298,6 +298,7 @@ void validate_material_input(const MaterialInputSnapshot &input)
   const bool type_matches =
       (input.type == MaterialValueType::Boolean && std::holds_alternative<bool>(input.value)) ||
       (input.type == MaterialValueType::Integer && std::holds_alternative<int>(input.value)) ||
+      (input.type == MaterialValueType::UnsignedInteger && std::holds_alternative<std::uint32_t>(input.value)) ||
       (input.type == MaterialValueType::Float && std::holds_alternative<float>(input.value)) ||
       ((input.type == MaterialValueType::Color || input.type == MaterialValueType::Vector) &&
        std::holds_alternative<Float3>(input.value)) ||

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "node_util.h"
+#include "uint_socket_value.h"
 #include "util/transform.h"
 
 #include <pxr/base/gf/matrix3d.h>
@@ -492,7 +493,21 @@ bool TrySetNodeValue(Node *node,
       supported = CanConvertValue<int>(value);
       break;
     case SocketType::UINT:
-      supported = CanConvertValue<unsigned int>(value);
+      if (value.IsHolding<std::string>() || value.IsHolding<TfToken>()) {
+        try {
+          const std::string text = value.IsHolding<std::string>() ? value.UncheckedGet<std::string>() :
+              value.UncheckedGet<TfToken>().GetString();
+          hdcycles::ParseUint32Socket(text);
+          supported = true;
+        }
+        catch (const std::invalid_argument &error) {
+          if (diagnostic) *diagnostic = error.what();
+          return false;
+        }
+      }
+      else {
+        supported = CanConvertValue<unsigned int>(value);
+      }
       break;
     case SocketType::COLOR:
     case SocketType::VECTOR:
@@ -577,7 +592,15 @@ void SetNodeValue(Node *node, const SocketType &socket, const VtValue &value)
       node->set(socket, convertToCycles<int>(value));
       break;
     case SocketType::UINT:
-      node->set(socket, convertToCycles<unsigned int>(value));
+      if (value.IsHolding<std::string>()) {
+        node->set(socket, hdcycles::ParseUint32Socket(value.UncheckedGet<std::string>()));
+      }
+      else if (value.IsHolding<TfToken>()) {
+        node->set(socket, hdcycles::ParseUint32Socket(value.UncheckedGet<TfToken>().GetString()));
+      }
+      else {
+        node->set(socket, convertToCycles<unsigned int>(value));
+      }
       break;
     case SocketType::COLOR:
     case SocketType::VECTOR:
