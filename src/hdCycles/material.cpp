@@ -5,6 +5,8 @@
 
 #include "material.h"
 #include "houdini_image.h"
+#include "outline.h"
+#include "parallax_occlusion.h"
 #include "cycles_houdini/tx_cache.h"
 #include "material_catalog_util.h"
 #include "node_util.h"
@@ -2251,7 +2253,9 @@ bool HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
 
 bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
 {
-  // Cycles 5.3 initializes node registrations during find/type_names.
+  // Cycles 5.3 initializes native registrations during find/type_names.
+  (void)OutlineNode::get_node_type();
+  (void)ParallaxOcclusionNode::get_node_type();
   _nodes.clear();
 
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
@@ -2942,6 +2946,10 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
   }
 
   _shader->set_displacement_method(enable_true_displacement ? DISPLACE_TRUE : DISPLACE_BUMP);
+  expand_parallax_occlusion(graph.get());
+  if (!expand_outline(graph.get(), _scene)) {
+    return reject_graph("outline_requires_raycast_supported_device");
+  }
   _shader->set_graph(std::move(graph));
   return true;
 }
