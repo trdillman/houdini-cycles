@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Defer until the root configure has finished: later native feature registrations
 # must enter the qualification denominator without editing a Python allowlist.
+include(NativeRuntimeEnvironment)
 function(houdini_cycles_export_native_qualification_registry)
   get_property(_tests DIRECTORY "${PROJECT_SOURCE_DIR}/tests/cpp" PROPERTY TESTS)
   get_property(_candidates DIRECTORY "${PROJECT_SOURCE_DIR}/tests/cpp" PROPERTY BUILDSYSTEM_TARGETS)

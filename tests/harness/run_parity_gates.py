@@ -24,6 +24,7 @@ from platform_layout import normalize_platform, plugin_paths
 from qualification import SCHEMA, digest, junit_results, materialx_execution_budget, materialx_lock_errors, required_gates, required_native_tests, result_errors, splat_artifact_errors
 from graph_error_qualification import artifact_errors as graph_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
+from native_runtime_environment import configure_native_runtime
 
 
 def cache_values(build: Path) -> dict[str, str]:
@@ -155,6 +156,8 @@ def run(args) -> dict:
         env.update(HFS=str(args.hfs), HOUDINI_ROOT=str(args.hfs), HC_TEST_DEVICE=args.backend, CYCLES_DEVICE=args.backend,
                    PYTHONDONTWRITEBYTECODE="1")
         env["PATH"] = str(args.hfs / "bin") + os.pathsep + env.get("PATH", "")
+        report["runtime_search_paths"] = configure_native_runtime(env, args.native_build_dir, build["configuration"],
+                                                                  package_directory=args.package_dir)
 
         def execute(command, name, timeout):
             result = run_logged_command(command, out / (name + ".log"), env=env, cwd=ROOT, timeout=timeout)

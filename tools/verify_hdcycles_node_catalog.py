@@ -19,6 +19,7 @@ import generate_hdcycles_node_catalog as generator
 from cycles_houdini import node_catalog
 from package_provenance import DISCOVERY_RESOURCES, verify_build, verify_staged_package
 from runtime_command import run_logged_command
+from native_runtime_environment import configure_native_runtime
 
 
 def verify_reflection(raw: dict, stored: dict, identity: dict, features: list[str],
@@ -68,11 +69,8 @@ def main() -> int:
         exporter = Path(exporter_path.read_text(encoding="utf-8").strip()).resolve()
         before_exporter = generator.digest(exporter.read_bytes())
         env = os.environ.copy()
-        # Match the native CTest dependency search paths of this configured build.
-        paths = [entries.get("HOUDINI_CYCLES_RUNTIME_BIN_DIR", "")]
-        if entries.get("HOUDINI_ROOT"):
-            paths.append(str(Path(entries["HOUDINI_ROOT"]) / "bin"))
-        env["PATH"] = os.pathsep.join([path for path in paths if path] + [env.get("PATH", "")])
+        report["runtime_search_paths"] = configure_native_runtime(env, args.native_build_dir, build["configuration"],
+                                                                  package_directory=args.package_dir)
         process = run_logged_command([str(exporter)], out / "native_reflection.json", timeout=120, cwd=ROOT, env=env)
         report["exporter_process"] = process.receipt()
         if process.returncode != 0 or process.timed_out or process.cleanup["errors"]:
