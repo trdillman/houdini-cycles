@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Render witnesses for asymmetric shutter SH and ACEScg color fallback."""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+from gate2_causal_ablations import make_env, oiio_diff_metrics, render, write_scene
+from gsplat_motion_ablation import scene
+
+
+def sh_scene(variant: str) -> str:
+    text = scene("radiance", False).replace("double shutter:open = -0.5", "double shutter:open = 0.2").replace("double shutter:close = 0.5", "double shutter:close = 0.8")
+    text = text.replace("sphericalHarmonicsDegree = 0", "sphericalHarmonicsDegree = 1")
+    old = "[(-1, -1, 1.4), (1, 0, 0), (0, 0, 0), (0, 0, 0)]"
+    new = "[(-1, -1, 1.4), (-1, 0, 0), (0, 0, 0), (0, 0, 0)]"
+    value = {"sampled": f".timeSamples = {{ 1: {old}, 1.2: {new}, 2: {new} }}", "midpoint": " = " + new, "frame": " = " + old}[variant]
+    return text.replace(" = [(-1, -1, 1.4)]", value)
+
+
+def srgb(v: float) -> float:
+    v = max(0.0, v)
+    return 12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+
+
+def aces_scene(variant: str) -> str:
+    # ACEScg/AP1 scene-linear to linear Rec.709, with D60-to-D65 adaptation.
+    color = (0.3, 0.2, 0.1)
+    matrix = ((1.70505, -0.62179, -0.08326), (-0.13026, 1.14080, -0.01055), (-0.02400, -0.12897, 1.15297))
+    linear = color if variant == "naive" else tuple(sum(a*b for a, b in zip(row, color)) for row in matrix)
+    coeff = tuple((srgb(v) - 0.5) / 0.28209479177387814 for v in linear)
+    text = scene("displayColor", True).replace("[(0.9, 0.05, 0.05)]", "[(0.3, 0.2, 0.1)]")
+    if variant != "fallback":
+        text = text.replace('color3f[] primvars:displayColor = [(0.3, 0.2, 0.1)] (interpolation = "constant")',
+                            f"vector3f[] primvars:radiance:sphericalHarmonicsCoefficients = [{coeff}]")
+    return text
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package-dir", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--aces-config", type=Path, required=True, help="OCIO config whose scene_linear role is ACEScg")
+    args = parser.parse_args()
+    if not args.aces_config.is_file():
+        parser.error("ACES OCIO config does not exist")
+    out = args.out_dir.resolve(); out.mkdir(parents=True, exist_ok=True)
+    identity = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in args.package_dir.rglob("hdCycles.dll")}
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="hc_gsplat_edges_") as tmp:
+        env = make_env(args.package_dir, Path(tmp), device="CPU")
+        for group, variants in (("sh", ("sampled", "midpoint", "frame")), ("aces", ("fallback", "reference", "naive"))):
+            case_env = env.copy()
+            if group == "aces":
+                case_env["OCIO"] = str(args.aces_config.resolve())
+            for variant in variants:
+                label = f"{group}_{variant}"
+                usd = write_scene(out / f"{label}.usda", sh_scene(variant) if group == "sh" else aces_scene(variant))
+                ok, _, error = render(usd, out / f"{label}.exr", case_env, res=(96, 96), use_gpu=False,
+                                      extra_args=["-f", "1", "-s", "/Render/Settings"], log_path=out / f"{label}.log")
+                results[label] = {"rendered": ok, "error": error}
+            if all(results[f"{group}_{v}"]["rendered"] for v in variants):
+                results[group + "_match"] = oiio_diff_metrics(out / f"{group}_{variants[0]}.exr", out / f"{group}_{variants[1]}.exr")
+                results[group + "_control"] = oiio_diff_metrics(out / f"{group}_{variants[0]}.exr", out / f"{group}_{variants[2]}.exr")
+    def passed(group: str) -> bool:
+        same = results.get(group + "_match", {}); diff = results.get(group + "_control", {})
+        return bool(same.get("rms_reported") and same.get("rms_error", 1) < 0.002 and diff.get("rms_reported") and diff.get("rms_error", 0) > 0.002)
+    receipt = {"pass": bool(identity and passed("sh") and passed("aces")), "plugin_sha256": identity,
+               "ocio_config": str(args.aces_config.resolve()), "ocio_sha256": hashlib.sha256(args.aces_config.read_bytes()).hexdigest(), "results": results}
+    (out / "gsplat_motion_edges_receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    print(json.dumps(receipt, indent=2))
+    return 0 if receipt["pass"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
