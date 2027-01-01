@@ -50,6 +50,7 @@ def main() -> int:
             temporary = target / "tmp"; temporary.mkdir(exist_ok=True)
             env = os.environ.copy()
             env.update(HOUDINI_PACKAGE_DIR=str(args.package_dir.resolve()), CYCLES_DEVICE="CPU",
+                       PYTHONDONTWRITEBYTECODE="1",
                        CYCLES_USE_OSL="0", HDCYCLES_CLASSIC_SOCKET_DIAGNOSTICS="1",
                        HOUDINI_USER_PREF_DIR=str(target / "prefs/houdini__HVER__"),
                        TEMP=str(temporary), TMP=str(temporary), HOUDINI_TEMP_DIR=str(temporary))
