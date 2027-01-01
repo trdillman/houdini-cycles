@@ -124,8 +124,11 @@ def main() -> int:
             env.update(HOUDINI_PACKAGE_DIR=str(args.package_dir.resolve()),
                        HOUDINI_USER_PREF_DIR=str(preference), CYCLES_DEVICE="CPU",
                        CYCLES_USE_OSL="1" if backend == "OSL" else "0",
-                       HDCYCLES_NATIVE_NODE_DIAGNOSTICS="1", HDCYCLES_GPU_DIAGNOSTICS="0")
+                       HDCYCLES_NATIVE_NODE_DIAGNOSTICS="1", HDCYCLES_GPU_DIAGNOSTICS="0",
+                       HDCYCLES_IPR_MAX_SAMPLES=str(args.samples),
+                       HDCYCLES_IPR_DEFAULT_SAMPLES=str(args.samples))
             env.pop("PXR_PLUGINPATH_NAME", None)
+            env.pop("CYCLES_DEVICE_ID", None)
             rendered = {}
             for case in cases:
                 image = target / (case["id"] + ".exr")

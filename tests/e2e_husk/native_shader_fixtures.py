@@ -117,6 +117,8 @@ def build_fixtures(destination: Path, samples: int = 128, catalog_path: Path | N
         settings.CreateResolutionAttr(Gf.Vec2i(96, 96))
         for key, type_name, value in [("cycles:samples", I, samples), ("cycles:seed", I, 17),
                 ("cycles:use_adaptive_sampling", Sdf.ValueTypeNames.Bool, False),
+                ("cycles:use_denoising", Sdf.ValueTypeNames.Bool, False),
+                ("cycles:denoising_temporal", Sdf.ValueTypeNames.Bool, False),
                 ("cycles:max_bounces", I, 16), ("cycles:scene_fps", Sdf.ValueTypeNames.Double, 24)]:
             settings.GetPrim().CreateAttribute(key, type_name).Set(value)
         color = UsdRender.Var.Define(stage, "/Render/Color")
