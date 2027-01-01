@@ -42,7 +42,6 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
     return graph;
   }
 
-  NodeType::register_all_types();
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
   std::unordered_map<std::string, ShaderNode *> nodes;
   std::unordered_set<PrincipledVolumeNode *> density_attribute_nodes;
@@ -127,7 +126,7 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
             throw std::invalid_argument("Direct Cycles material colour ramp socket type mismatch");
           }
           const std::vector<Float3> &samples = std::get<std::vector<Float3>>(input.value);
-          array<float3> values(samples.size());
+          array<packed_float3> values(samples.size());
           for (size_t index = 0; index < samples.size(); ++index) {
             values[index] = cycles_float3(samples[index]);
           }

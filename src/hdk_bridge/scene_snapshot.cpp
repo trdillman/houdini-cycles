@@ -63,7 +63,8 @@ std::string output_path_comparison_key(const std::string &path)
     throw std::invalid_argument("Direct Cycles cannot resolve an output path");
   }
   full.resize(written);
-  return std::filesystem::path(full).generic_u8string();
+  const auto utf8 = std::filesystem::path(full).generic_u8string();
+  return std::string(reinterpret_cast<const char *>(utf8.data()), utf8.size());
 #else
   return std::filesystem::absolute(std::filesystem::path(path)).lexically_normal().generic_string();
 #endif

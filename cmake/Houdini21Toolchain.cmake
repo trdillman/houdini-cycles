@@ -29,6 +29,12 @@ function(houdini_cycles_configure_hdk)
     list(FILTER _hc_sdk_options EXCLUDE REGEX "(/std:c\\+\\+|-std=c\\+\\+)")
     set_property(TARGET Houdini PROPERTY INTERFACE_COMPILE_OPTIONS "${_hc_sdk_options}")
   endif()
+  if(MSVC)
+    # UT_Options in the H21 SDK still calls shared_ptr::unique(), removed from
+    # MSVC's default C++20 surface. Restore only that SDK compatibility member.
+    set_property(TARGET Houdini APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS
+      _HAS_DEPRECATED_SHARED_PTR_UNIQUE=1)
+  endif()
   file(STRINGS "${HOUDINI_ROOT}/toolkit/include/pxr/pxr.h" _hc_pxr_line REGEX "^#define PXR_VERSION [0-9]+")
   string(REGEX MATCH "[0-9]+$" _hc_pxr_version "${_hc_pxr_line}")
   if(NOT _hc_pxr_version)

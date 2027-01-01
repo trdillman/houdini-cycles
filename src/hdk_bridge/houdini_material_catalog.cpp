@@ -4,7 +4,7 @@
 
 #include "houdini/houdini_material_catalog.h"
 
-#include "hydra/cycles_node_catalog_generated.h"
+#include "../hdCycles/cycles_node_catalog_generated.h"
 
 #include <algorithm>
 #include <cmath>

@@ -1379,7 +1379,8 @@ Mesh *add_mesh(Scene *scene,
   Mesh *mesh = scene->create_node<Mesh>();
   array<float3> vertex_array;
   vertex_array = vertices;
-  mesh->set_verts(vertex_array);
+  mesh->resize_mesh(static_cast<int>(vertices.size()), 0);
+  std::copy(vertex_array.begin(), vertex_array.end(), mesh->get_position_for_write());
   if (!subdivision) {
     mesh->resize_mesh(static_cast<int>(vertices.size()), static_cast<int>(source.triangles.size()));
 
@@ -1441,14 +1442,14 @@ Mesh *add_mesh(Scene *scene,
     Attribute *attribute = source.normals->domain == MeshAttributeDomain::Vertex ?
                                attributes.add(ATTR_STD_VERTEX_NORMAL) :
                                attributes.add(ATTR_STD_CORNER_NORMAL);
-    packed_normal *values = attribute->data_normal();
+    packed_normal *values = attribute->data_for_write<packed_normal>();
     for (size_t index = 0; index < source.normals->values.size(); ++index) {
       values[index] = packed_normal(cycles_float3(source.normals->values[index]));
     }
   }
   if (source.uv) {
     Attribute *attribute = attributes.add(ATTR_STD_UV);
-    float2 *values = attribute->data_float2();
+    float2 *values = attribute->data_for_write<float2>();
     for (size_t index = 0; index < source.uv->values.size(); ++index) {
       values[index] = make_float2(source.uv->values[index].x, source.uv->values[index].y);
     }
@@ -1467,18 +1468,15 @@ Mesh *add_mesh(Scene *scene,
         break;
     }
     Attribute *attribute = attributes.add(ustring("Cd"), TypeColor, element);
-    float3 *values = attribute->data_float3();
+    packed_float3 *values = attribute->data_for_write<packed_float3>();
     for (size_t index = 0; index < source.color->values.size(); ++index) {
       values[index] = cycles_float3(source.color->values[index]);
     }
   }
 
-  mesh->set_used_shaders(resolve_geometry_shaders(geometry,
-                                                  scene,
-                                                  source.material_paths,
-                                                  "mesh",
-                                                  ordered_materials,
-                                                  materials_by_path));
+  auto used_shaders = resolve_geometry_shaders(
+      geometry, scene, source.material_paths, "mesh", ordered_materials, materials_by_path);
+  mesh->set_used_shaders(used_shaders);
 
   return mesh;
 }
@@ -1504,11 +1502,11 @@ Hair *add_curves(Scene *scene,
   hair->resize_curves(static_cast<int>(source.first_key.size()), static_cast<int>(keys.size()));
   array<float3> key_array;
   key_array = keys;
-  hair->set_curve_keys(key_array);
+  std::copy(key_array.begin(), key_array.end(), hair->get_position_for_write());
   vector<float> radii(source.radii.begin(), source.radii.end());
   array<float> radius_array;
   radius_array = radii;
-  hair->set_curve_radius(radius_array);
+  std::copy(radius_array.begin(), radius_array.end(), hair->get_radius_for_write());
   std::copy(source.first_key.begin(), source.first_key.end(), hair->get_curve_first_key().data());
   std::fill(hair->get_curve_shader().begin(), hair->get_curve_shader().end(), 0);
   if (!source.curve_material_indices.empty()) {
@@ -1518,12 +1516,9 @@ Hair *add_curves(Scene *scene,
   }
   hair->tag_curve_first_key_modified();
   hair->tag_curve_shader_modified();
-  hair->set_used_shaders(resolve_geometry_shaders(geometry,
-                                                  scene,
-                                                  source.material_paths,
-                                                  "curves",
-                                                  ordered_materials,
-                                                  materials_by_path));
+  auto used_shaders = resolve_geometry_shaders(
+      geometry, scene, source.material_paths, "curves", ordered_materials, materials_by_path);
+  hair->set_used_shaders(used_shaders);
   return hair;
 }
 
@@ -1547,21 +1542,25 @@ PointCloud *add_points(Scene *scene,
   points->resize(static_cast<int>(positions.size()));
   array<float3> position_array;
   position_array = positions;
-  points->set_points(position_array);
+  std::copy(position_array.begin(), position_array.end(), points->get_position_for_write());
   vector<float> radii(source.radii.begin(), source.radii.end());
   array<float> radius_array;
   radius_array = radii;
-  points->set_radius(radius_array);
+  std::copy(radius_array.begin(), radius_array.end(), points->get_radius_for_write());
   if (!source.motion_positions.empty()) {
     points->set_motion_steps(static_cast<uint>(source.motion_positions.size() + 1));
     points->set_use_motion_blur(true);
-    Attribute *motion = points->attributes.add(ATTR_STD_MOTION_VERTEX_POSITION);
-    float4 *motion_values = motion->data_float4();
+    Attribute *motion = points->attributes.find(ATTR_STD_POSITION);
+    Attribute *motion_radius = points->attributes.find(ATTR_STD_RADIUS);
+    motion->add_motion(points);
+    motion_radius->add_motion(points);
     for (size_t step = 0; step < source.motion_positions.size(); ++step) {
+      auto *motion_values = motion->data_for_write<packed_float3>(step + 1);
+      auto *motion_radii = motion_radius->data_for_write<float>(step + 1);
       for (size_t index = 0; index < source.positions.size(); ++index) {
         const Float3 &position = source.motion_positions[step][index];
-        motion_values[step * source.positions.size() + index] = make_float4(
-            position.x, position.y, position.z, source.motion_radii[step][index]);
+        motion_values[index] = make_float3(position.x, position.y, position.z);
+        motion_radii[index] = source.motion_radii[step][index];
       }
     }
   }
@@ -1572,12 +1571,9 @@ PointCloud *add_points(Scene *scene,
               points->get_shader().data());
   }
   points->tag_shader_modified();
-  points->set_used_shaders(resolve_geometry_shaders(geometry,
-                                                    scene,
-                                                    source.material_paths,
-                                                    "points",
-                                                    ordered_materials,
-                                                    materials_by_path));
+  auto used_shaders = resolve_geometry_shaders(
+      geometry, scene, source.material_paths, "points", ordered_materials, materials_by_path);
+  points->set_used_shaders(used_shaders);
   return points;
 }
 
@@ -1623,7 +1619,7 @@ bool is_vector_grid(const openvdb::GridBase &grid)
  * requests the standard attribute, so the field must be stored as it. */
 AttributeStandard named_field_standard(const VolumeGridSnapshot &entry)
 {
-  const AttributeStandard standard = Attribute::name_standard(entry.name.c_str());
+  const AttributeStandard standard = Attribute::name_standard(ustring(entry.name));
   if (standard < ATTR_STD_VOLUME_DENSITY || standard > ATTR_STD_VOLUME_VELOCITY_Z) {
     return ATTR_STD_NONE;
   }
@@ -1658,7 +1654,7 @@ void add_volume_field(Scene *scene, Volume *volume, const VolumeGridSnapshot &en
     attribute = volume->attributes.add(
         ustring(entry.name), is_vector_grid(*grid) ? TypeVector : TypeFloat, ATTR_ELEMENT_VOXEL);
   }
-  attribute->data_voxel() = scene->image_manager->add_image(
+  attribute->data_voxel_for_write() = scene->image_manager->add_image(
       make_unique<VDBImageLoader>(grid, grid->getName()), ImageParams());
 }
 
@@ -1685,8 +1681,9 @@ Volume *add_volume(Scene *scene,
   /* The shaders' attribute requests decide which fields reach the GPU, as in Blender: a Pyro
    * sim's unread fields cost no device memory. Shaders are compiled (Shader::tag_update)
    * before geometry is built, both at creation and after an IPR material edit. */
-  volume->set_used_shaders(resolve_geometry_shaders(
-      geometry, scene, {}, "volume", ordered_materials, materials_by_path));
+  auto used_shaders = resolve_geometry_shaders(
+      geometry, scene, {}, "volume", ordered_materials, materials_by_path);
+  volume->set_used_shaders(used_shaders);
   bool added_field = false;
   for (const VolumeGridSnapshot &entry : geometry.volume->grids) {
     const bool needed =
@@ -1950,7 +1947,8 @@ void configure_camera(Scene *scene,
       camera->set_motion(motion);
     }
     else {
-      camera->set_motion(array<Transform>());
+      array<Transform> motion;
+      camera->set_motion(motion);
     }
   }
   if (render.motion_blur) {
@@ -2172,8 +2170,8 @@ void configure_scene_render_settings(Scene *scene,
   scene->integrator->set_denoiser_type(denoiser_type);
   scene->integrator->set_denoise_use_gpu(denoiser_type == DENOISER_OPTIX ||
                                          (device && device->type != DEVICE_CPU));
-  scene->integrator->set_use_denoise_pass_albedo(true);
-  scene->integrator->set_use_denoise_pass_normal(denoiser_type != DENOISER_OPTIX);
+  scene->integrator->set_denoiser_passes(DENOISER_PASS_ALBEDO |
+      (denoiser_type != DENOISER_OPTIX ? DENOISER_PASS_NORMAL : DENOISER_PASS_NONE));
   scene->film->set_exposure(snapshot.render.exposure);
   scene->film->set_filter_type(snapshot.render.pixel_filter == "gaussian" ? FILTER_GAUSSIAN :
                                snapshot.render.pixel_filter == "blackman_harris" ?
