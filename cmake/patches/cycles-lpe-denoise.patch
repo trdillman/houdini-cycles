@@ -1,0 +1,643 @@
+diff --git a/src/integrator/denoiser_gpu.cpp b/src/integrator/denoiser_gpu.cpp
+index 4280c3664d9dc250bcfa69b956d4464f231f9036..8fd5b216c16ada6d3cc0a48c964868536014935a 100644
+--- a/src/integrator/denoiser_gpu.cpp
++++ b/src/integrator/denoiser_gpu.cpp
+@@ -1,4 +1,6 @@
+-/* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: denoise requested light-group, light and LPE passes.
++ * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+ 
+@@ -98,6 +100,9 @@ bool DenoiserGPU::denoise_buffer(const BufferParams &buffer_params,
+     if (!denoise_pass(context, PASS_SHADOW_CATCHER_MATTE)) {
+       return false;
+     }
++    if (!denoise_on_request_passes(context)) {
++      return false;
++    }
+ 
+     /* Passes which do not need albedo and hence if real is present it needs to become fake. */
+     if (!denoise_pass(context, PASS_SHADOW_CATCHER)) {
+@@ -389,6 +394,8 @@ void DenoiserGPU::denoise_color_read(const DenoiseContext &context, const Denois
+   PassAccessor::PassAccessInfo pass_access_info;
+   pass_access_info.type = pass.type;
+   pass_access_info.mode = PassMode::NOISY;
++  pass_access_info.is_lightgroup = pass.is_lightgroup;
++  pass_access_info.include_albedo = pass.include_albedo;
+   pass_access_info.offset = pass.noisy_offset;
+ 
+   /* Denoiser operates on passes which are used to calculate the approximation, and is never used
+@@ -432,6 +439,39 @@ bool DenoiserGPU::denoise_pass(DenoiseContext &context, PassType pass_type)
+     return false;
+   }
+ 
++  return denoise_pass(context, pass);
++}
++
++bool DenoiserGPU::denoise_on_request_passes(DenoiseContext &context)
++{
++  const BufferParams &buffer_params = context.buffer_params;
++
++  for (const BufferPass &denoised_pass : buffer_params.passes) {
++    if (denoised_pass.mode != PassMode::DENOISED ||
++        !Pass::is_denoised_on_request(denoised_pass.type, !denoised_pass.lightgroup.empty()) ||
++        denoised_pass.offset == PASS_UNUSED)
++    {
++      continue;
++    }
++    /* A direct + indirect pass is read from its direct and indirect passes: no noisy storage. */
++    const BufferPass *noisy_pass = buffer_params.find_pass(
++        denoised_pass.type, PassMode::NOISY, denoised_pass.lightgroup, denoised_pass.lpe);
++    if (noisy_pass == nullptr ||
++        (noisy_pass->offset == PASS_UNUSED && noisy_pass->get_info().is_written))
++    {
++      LOG_DFATAL << "Missing noisy pass " << pass_type_as_string(denoised_pass.type)
++                 << " of light group " << denoised_pass.lightgroup;
++      return false;
++    }
++    if (!denoise_pass(context, DenoisePass(*noisy_pass, denoised_pass))) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool DenoiserGPU::denoise_pass(DenoiseContext &context, const DenoisePass &pass)
++{
+   if (pass.use_denoising_albedo) {
+     if (context.albedo_replaced_with_fake) {
+       LOG_ERROR << "Pass which requires albedo is denoised after fake albedo has been set.";
+diff --git a/src/integrator/denoiser_gpu.h b/src/integrator/denoiser_gpu.h
+index d2de81a7d6586820bd8b0fe4dddde131a7763678..98576ea34119e6f06748c4929d4d1f704a6ffdb5 100644
+--- a/src/integrator/denoiser_gpu.h
++++ b/src/integrator/denoiser_gpu.h
+@@ -1,4 +1,6 @@
+-/* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: denoise requested light-group, light and LPE passes.
++ * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+ 
+@@ -65,6 +67,9 @@ class DenoiserGPU : public Denoiser {
+   virtual bool denoise_filter_guiding_preprocess(DenoiseContext &context);
+ 
+   bool denoise_pass(DenoiseContext &context, PassType pass_type);
++  bool denoise_pass(DenoiseContext &context, const DenoisePass &pass);
++  /* hdCycles: the denoised light group and light passes, from their noisy ones. */
++  bool denoise_on_request_passes(DenoiseContext &context);
+ 
+   /* Returns true if task is fully handled. */
+   virtual bool denoise_run(const DenoiseContext &context, const DenoisePass &pass) = 0;
+@@ -83,7 +88,23 @@ class DenoiserGPU : public Denoiser {
+       use_denoising_albedo = pass_info.use_denoising_albedo;
+     }
+ 
++    /* hdCycles: a light group pass, which has no offset by type, or a light pass. Read the way
++     * the denoised pass is read: with or without the color. */
++    DenoisePass(const BufferPass &noisy_pass, const BufferPass &denoised_pass)
++        : type(noisy_pass.type),
++          is_lightgroup(!noisy_pass.lightgroup.empty()),
++          include_albedo(denoised_pass.include_albedo),
++          noisy_offset(noisy_pass.offset),
++          denoised_offset(denoised_pass.offset)
++    {
++      const PassInfo pass_info = noisy_pass.get_info();
++      num_components = pass_info.num_components;
++      use_denoising_albedo = pass_info.use_denoising_albedo;
++    }
++
+     PassType type;
++    bool is_lightgroup = false;
++    bool include_albedo = false;
+ 
+     int noisy_offset;
+     int denoised_offset;
+diff --git a/src/integrator/denoiser_oidn.cpp b/src/integrator/denoiser_oidn.cpp
+index 393182a54bb2f39094b4a94bd5c6be536906f286..5e84224adde5b1ae8e6568973459f0d9b401452d 100644
+--- a/src/integrator/denoiser_oidn.cpp
++++ b/src/integrator/denoiser_oidn.cpp
+@@ -1,4 +1,6 @@
+-/* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: denoise requested light-group, light and LPE passes.
++ * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+ 
+@@ -63,6 +65,22 @@ class OIDNPass {
+     use_denoising_albedo = pass_info.use_denoising_albedo;
+   }
+ 
++  /* hdCycles: a pass of the buffer, for light group passes, which have no offset by type, and
++   * light passes. */
++  OIDNPass(const BufferPass &pass, const char *name)
++      : name(name),
++        type(pass.type),
++        mode(pass.mode),
++        is_lightgroup(!pass.lightgroup.empty()),
++        include_albedo(pass.include_albedo),
++        offset(pass.offset)
++  {
++    const PassInfo pass_info = pass.get_info();
++    num_components = pass_info.num_components;
++    use_compositing = pass_info.use_compositing;
++    use_denoising_albedo = pass_info.use_denoising_albedo;
++  }
++
+   operator bool() const
+   {
+     return name[0] != '\0';
+@@ -75,6 +93,9 @@ class OIDNPass {
+ 
+   PassType type = PASS_NONE;
+   PassMode mode = PassMode::NOISY;
++  bool is_lightgroup = false;
++  /* hdCycles: light passes keep the color (as an LPE) instead of dividing it out. */
++  bool include_albedo = false;
+   int num_components = -1;
+   bool use_compositing = false;
+   bool use_denoising_albedo = true;
+@@ -148,6 +169,48 @@ class OIDNDenoiseContext {
+       return true;
+     }
+ 
++    OIDNPass oidn_output_pass(buffer_params_, "output", pass_type, PassMode::DENOISED);
++    if (oidn_output_pass.offset == PASS_UNUSED) {
++      LOG_DFATAL << "Missing denoised pass " << pass_type_as_string(pass_type);
++      return false;
++    }
++
++    return denoise_pass(oidn_color_pass, oidn_output_pass);
++  }
++
++  /* hdCycles: the denoised light group and light passes, from their noisy ones (a direct +
++   * indirect one from its direct and indirect passes). */
++  bool denoise_on_request_passes()
++  {
++    for (const BufferPass &pass : buffer_params_.passes) {
++      if (pass.mode != PassMode::DENOISED ||
++          !Pass::is_denoised_on_request(pass.type, !pass.lightgroup.empty()) ||
++          pass.offset == PASS_UNUSED)
++      {
++        continue;
++      }
++      const BufferPass *noisy_pass = buffer_params_.find_pass(
++          pass.type, PassMode::NOISY, pass.lightgroup, pass.lpe);
++      if (noisy_pass == nullptr ||
++          (noisy_pass->offset == PASS_UNUSED && noisy_pass->get_info().is_written))
++      {
++        LOG_DFATAL << "Missing noisy pass " << pass_type_as_string(pass.type) << " of light group "
++                   << pass.lightgroup;
++        return false;
++      }
++      OIDNPass oidn_color_pass(*noisy_pass, "color");
++      /* Read the way the denoised pass is read: with or without the color. */
++      oidn_color_pass.include_albedo = pass.include_albedo;
++      OIDNPass oidn_output_pass(pass, "output");
++      if (!denoise_pass(oidn_color_pass, oidn_output_pass)) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  bool denoise_pass(OIDNPass &oidn_color_pass, OIDNPass &oidn_output_pass)
++  {
+     if (oidn_color_pass.use_denoising_albedo) {
+       if (albedo_replaced_with_fake_) {
+         LOG_ERROR << "Pass which requires albedo is denoised after fake albedo has been set.";
+@@ -155,12 +218,6 @@ class OIDNDenoiseContext {
+       }
+     }
+ 
+-    OIDNPass oidn_output_pass(buffer_params_, "output", pass_type, PassMode::DENOISED);
+-    if (oidn_output_pass.offset == PASS_UNUSED) {
+-      LOG_DFATAL << "Missing denoised pass " << pass_type_as_string(pass_type);
+-      return false;
+-    }
+-
+     OIDNPass oidn_color_access_pass = read_input_pass(oidn_color_pass, oidn_output_pass);
+ 
+     if (!denoiser_->base_.oidn_filter_) {
+@@ -276,6 +333,8 @@ class OIDNDenoiseContext {
+     PassAccessor::PassAccessInfo pass_access_info;
+     pass_access_info.type = oidn_pass.type;
+     pass_access_info.mode = oidn_pass.mode;
++    pass_access_info.is_lightgroup = oidn_pass.is_lightgroup;
++    pass_access_info.include_albedo = oidn_pass.include_albedo;
+     pass_access_info.offset = oidn_pass.offset;
+ 
+     /* Denoiser operates on passes which are used to calculate the approximation, and is never used
+@@ -717,6 +776,11 @@ bool OIDNDenoiser::denoise_buffer(const BufferParams &buffer_params,
+          PASS_SHADOW_CATCHER}};
+ 
+     for (const PassType pass_type : passes) {
++      /* hdCycles: light group and light passes use the real albedo, which the shadow catcher
++       * fakes. */
++      if (pass_type == PASS_SHADOW_CATCHER && !context.denoise_on_request_passes()) {
++        return false;
++      }
+       if (!denoise_run(context, pass_type)) {
+         return false;
+       }
+diff --git a/src/integrator/denoiser_optix.cpp b/src/integrator/denoiser_optix.cpp
+index 89188b00603d56488bceb1695f44a5dd7801246c..dfd436f65afd4e47008a85e8721fb79066d07752 100644
+--- a/src/integrator/denoiser_optix.cpp
++++ b/src/integrator/denoiser_optix.cpp
+@@ -343,8 +343,8 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+ 
+   /* hdCycles: the history holds the beauty. Other passes of a temporal frame (light groups,
+    * shadow catcher) get the first frame's inputs: their own noisy image, no previous layers. */
+-  // Official 5.3 denoises only the beauty/auxiliary passes, not individual light groups.
+-  const bool beauty = pass.type == PASS_COMBINED;
++  // Only the ungrouped beauty owns temporal history. Other passes are independent.
++  const bool beauty = pass.type == PASS_COMBINED && !pass.is_lightgroup;
+   if (use_pass_motion_ && history_prev_ != -1 && !beauty) {
+     prev_output_layer = color_layer;
+     params.temporalModeUsePreviousLayers = 0;
+@@ -424,7 +424,7 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+ 
+   /* hdCycles: the denoised beauty (before the sample scaling of the postprocess) is the next
+    * frame's previous output. One 12 byte row per pixel: the buffer has no row padding. */
+-  if (history_store_ != -1 && pass.type == PASS_COMBINED) {
++  if (history_store_ != -1 && beauty) {
+     const BufferParams &denoised = context.denoised_buffer_params;
+     if (denoised.stride != denoised.width) {
+       history_store_ = -1;
+diff --git a/src/integrator/pass_accessor.cpp b/src/integrator/pass_accessor.cpp
+index 633efce3cb0071c22631e3b8738acdbf89f5aac4..0dfd915a53187a3b50f9d77c83d50873786a0904 100644
+--- a/src/integrator/pass_accessor.cpp
++++ b/src/integrator/pass_accessor.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Denoising of requested light, light-group and LPE passes. */
++
+ /* SPDX-FileCopyrightText: 2026 Devanshu Tak
+  * Modified for Houdini Cycles: port of deep output to upstream Cycles 5.3.
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -243,7 +247,8 @@ void PassAccessor::init_kernel_film_convert(KernelFilmConvert *kfilm_convert,
+   kfilm_convert->pass_use_filter = pass_info.use_filter;
+ 
+   /* TODO(sergey): Some of the passes needs to become denoised when denoised pass is accessed. */
+-  if (pass_info.direct_type != PASS_NONE) {
++  /* hdCycles: a denoised direct + indirect pass stores its own pixels. */
++  if (pass_info.direct_type != PASS_NONE && mode != PassMode::DENOISED) {
+     kfilm_convert->pass_offset = buffer_params.get_pass_offset(pass_info.direct_type);
+   }
+   kfilm_convert->pass_indirect = buffer_params.get_pass_offset(pass_info.indirect_type);
+diff --git a/src/integrator/path_trace_tile.cpp b/src/integrator/path_trace_tile.cpp
+index 39c5c22f9248f21dfb693a85a404b0e52ba2ad41..6cb62d9a6ef29a9a6eebc932b052c79aeb302893 100644
+--- a/src/integrator/path_trace_tile.cpp
++++ b/src/integrator/path_trace_tile.cpp
+@@ -1,4 +1,6 @@
+-/* SPDX-FileCopyrightText: 2021-2022 Blender Foundation
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: denoise requested light-group, light and LPE passes.
++ * SPDX-FileCopyrightText: 2021-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+ 
+@@ -70,7 +72,8 @@ bool PathTraceTile::get_pass_pixels(const BufferPass *pass,
+   const bool has_denoised_result = path_trace_.has_denoised_result() ||
+                                    is_volume_guiding_pass(pass->type);
+   if (pass->mode == PassMode::DENOISED && !has_denoised_result) {
+-    pass = buffer_params.find_pass(pass->type);
++    /* hdCycles: the noisy pass of the same light group, not the combined pass. */
++    pass = buffer_params.find_pass(pass->type, PassMode::NOISY, pass->lightgroup, pass->lpe);
+     if (pass == nullptr) {
+       /* Happens when denoised result pass is requested but is never written by the kernel. */
+       return false;
+diff --git a/src/scene/film.cpp b/src/scene/film.cpp
+index c6bb628dfb8afaf548dd81b06d4b75565953060d..363ee8d166b702a730ba846c968a0addcd8c93b8 100644
+--- a/src/scene/film.cpp
++++ b/src/scene/film.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Denoising of requested light, light-group and LPE passes. */
++
+ /* SPDX-FileCopyrightText: 2026 Devanshu Tak
+  * SPDX-License-Identifier: Apache-2.0
+  * Per-pixel source object baking port to official Cycles 5.3. */
+@@ -598,6 +602,12 @@ bool Film::update_lightgroups(Scene *scene)
+   return false;
+ }
+ 
++bool Film::use_lightgroup_denoise(const Integrator *integrator)
++{
++  return integrator->get_denoiser_type() != DENOISER_DLSS &&
++         integrator->get_denoiser_upscale_factor() == 1.0f;
++}
++
+ void Film::update_passes(Scene *scene)
+ {
+   const Background *background = scene->background;
+@@ -694,9 +704,19 @@ void Film::update_passes(Scene *scene)
+ 
+     /* NOTE: Enable all denoised passes when storage is requested.
+      * This way it is possible to tweak denoiser parameters later on. */
+-    if (info.support_denoise && use_denoise) {
++    const bool on_request = Pass::is_denoised_on_request(pass->get_type(),
++                                                         !pass->get_lightgroup().empty());
++    if (info.support_denoise && use_denoise && !on_request) {
+       add_auto_pass(scene, pass->get_type(), PassMode::DENOISED);
+     }
++    /* hdCycles: a denoised light group or light pass needs the noisy one the kernel writes. */
++    if (info.support_denoise && use_denoise && on_request &&
++        pass->get_mode() == PassMode::DENOISED && use_lightgroup_denoise(integrator))
++    {
++      add_auto_pass(scene, pass->get_type());
++      scene->passes.back()->set_lightgroup(pass->get_lightgroup());
++      scene->passes.back()->set_lpe(pass->get_lpe());
++    }
+   }
+ 
+   if (bake_manager->get_baking()) {
+@@ -839,7 +859,10 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
+     /* Disable denoising on passes if denoising is disabled, or if the
+      * pass does not support it. */
+     const bool need_denoise = pass->get_info().support_denoise &&
+-                              (use_denoise || is_volume_guiding_pass(pass->get_type()));
++                              (use_denoise || is_volume_guiding_pass(pass->get_type())) &&
++                              (!Pass::is_denoised_on_request(pass->get_type(),
++                                                             !pass->get_lightgroup().empty()) ||
++                               use_lightgroup_denoise(scene->integrator));
+     pass->set_mode(need_denoise ? pass->get_mode() : PassMode::NOISY);
+ 
+     /* Merge duplicate passes. */
+@@ -853,11 +876,21 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
+       }
+ 
+       /* If both passes have a name and the names are different, don't merge.
+-       * If either pass has a name, we'll use that name. */
++       * If either pass has a name, we'll use that name.
++       * hdCycles: except noisy light group and light passes. The kernel writes one slot per light
++       * group, by its index in Film::update_lightgroups(), and one per light pass type: a second
++       * noisy pass (a denoised one made noisy above) would shift the slots of the later groups,
++       * or stay empty. */
+       if (!pass->get_name().empty() && !new_pass->get_name().empty() &&
+           pass->get_name() != new_pass->get_name())
+       {
+-        continue;
++        if (!Pass::is_denoised_on_request(pass->get_type(), !pass->get_lightgroup().empty()) ||
++            pass->get_mode() != PassMode::NOISY)
++        {
++          continue;
++        }
++        LOG_WARNING << "Pass " << pass->get_name() << " is written as " << new_pass->get_name()
++                    << ", the noisy pass of its type and light group";
+       }
+ 
+       if (!pass->get_name().empty() && new_pass->get_name().empty()) {
+diff --git a/src/scene/film.h b/src/scene/film.h
+index 5297bc5ed6c5a5044a8ae2bc59289a9505baa53d..36f2617727d5e3ca5287359a375b966380af3088 100644
+--- a/src/scene/film.h
++++ b/src/scene/film.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Denoising of requested light, light-group and LPE passes. */
++
+ /* SPDX-FileCopyrightText: 2026 Devanshu Tak
+  * Modified for Houdini Cycles: port of deep output to upstream Cycles 5.3.
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -19,6 +23,7 @@
+ CCL_NAMESPACE_BEGIN
+ 
+ class Device;
++class Integrator;
+ class DeviceScene;
+ class Scene;
+ 
+@@ -153,6 +158,11 @@ class Film : public Node {
+ 
+   bool update_lightgroups(Scene *scene);
+ 
++  /* hdCycles: whether light group and light passes with the denoised mode are denoised
++   * (Pass::is_denoised_on_request). DLSS and the denoiser upscale only denoise the combined
++   * pass: these stay noisy with them. */
++  static bool use_lightgroup_denoise(const Integrator *integrator);
++
+   /* Update passes so that they contain all passes required for the configured functionality. */
+   void update_passes(Scene *scene);
+ 
+diff --git a/src/scene/pass.cpp b/src/scene/pass.cpp
+index 5137f007b00c984c0987785c70c30ab7fdee21ee..92fea6dab5808eb902ff7c580f1d562f43612a94 100644
+--- a/src/scene/pass.cpp
++++ b/src/scene/pass.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Denoising of requested light, light-group and LPE passes. */
++
+ /* SPDX-FileCopyrightText: 2026 Devanshu Tak
+  * SPDX-License-Identifier: Apache-2.0
+  * Per-pixel source object baking port to official Cycles 5.3. */
+@@ -189,7 +193,9 @@ PassInfo Pass::get_info(const PassType type,
+     case PASS_COMBINED:
+       pass_info.num_components = is_lightgroup ? 3 : 4;
+       pass_info.use_exposure = true;
+-      pass_info.support_denoise = !is_lightgroup;
++      /* hdCycles: light group passes are denoised when asked for (DENOISED mode); Blender asks
++       * for noisy ones. */
++      pass_info.support_denoise = true;
+       break;
+     case PASS_DEPTH:
+       pass_info.num_components = 1;
+@@ -230,6 +236,7 @@ PassInfo Pass::get_info(const PassType type,
+     case PASS_LPE:
+       pass_info.num_components = 3;
+       pass_info.use_exposure = true;
++      pass_info.support_denoise = true;
+       break;
+     case PASS_AO:
+       pass_info.num_components = 3;
+@@ -247,12 +254,15 @@ PassInfo Pass::get_info(const PassType type,
+       pass_info.indirect_type = PASS_DIFFUSE_INDIRECT;
+       pass_info.divide_type = (!include_albedo) ? PASS_DIFFUSE_COLOR : PASS_NONE;
+       pass_info.use_compositing = true;
+-      pass_info.is_written = false;
++      /* hdCycles: a denoised one stores the denoised sum of the direct and indirect passes. */
++      pass_info.is_written = mode == PassMode::DENOISED;
++      pass_info.support_denoise = true;
+       break;
+     case PASS_DIFFUSE_DIRECT:
+     case PASS_DIFFUSE_INDIRECT:
+       pass_info.num_components = 3;
+       pass_info.use_exposure = true;
++      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
+       pass_info.divide_type = (!include_albedo) ? PASS_DIFFUSE_COLOR : PASS_NONE;
+       pass_info.use_compositing = true;
+       break;
+@@ -263,12 +273,15 @@ PassInfo Pass::get_info(const PassType type,
+       pass_info.indirect_type = PASS_GLOSSY_INDIRECT;
+       pass_info.divide_type = (!include_albedo) ? PASS_GLOSSY_COLOR : PASS_NONE;
+       pass_info.use_compositing = true;
+-      pass_info.is_written = false;
++      /* hdCycles: a denoised one stores the denoised sum of the direct and indirect passes. */
++      pass_info.is_written = mode == PassMode::DENOISED;
++      pass_info.support_denoise = true;
+       break;
+     case PASS_GLOSSY_DIRECT:
+     case PASS_GLOSSY_INDIRECT:
+       pass_info.num_components = 3;
+       pass_info.use_exposure = true;
++      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
+       pass_info.divide_type = (!include_albedo) ? PASS_GLOSSY_COLOR : PASS_NONE;
+       pass_info.use_compositing = true;
+       break;
+@@ -279,12 +292,15 @@ PassInfo Pass::get_info(const PassType type,
+       pass_info.indirect_type = PASS_TRANSMISSION_INDIRECT;
+       pass_info.divide_type = (!include_albedo) ? PASS_TRANSMISSION_COLOR : PASS_NONE;
+       pass_info.use_compositing = true;
+-      pass_info.is_written = false;
++      /* hdCycles: a denoised one stores the denoised sum of the direct and indirect passes. */
++      pass_info.is_written = mode == PassMode::DENOISED;
++      pass_info.support_denoise = true;
+       break;
+     case PASS_TRANSMISSION_DIRECT:
+     case PASS_TRANSMISSION_INDIRECT:
+       pass_info.num_components = 3;
+       pass_info.use_exposure = true;
++      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
+       pass_info.divide_type = (!include_albedo) ? PASS_TRANSMISSION_COLOR : PASS_NONE;
+       pass_info.use_compositing = true;
+       break;
+@@ -294,12 +310,15 @@ PassInfo Pass::get_info(const PassType type,
+       pass_info.direct_type = PASS_VOLUME_DIRECT;
+       pass_info.indirect_type = PASS_VOLUME_INDIRECT;
+       pass_info.use_compositing = true;
+-      pass_info.is_written = false;
++      /* hdCycles: a denoised one stores the denoised sum of the direct and indirect passes. */
++      pass_info.is_written = mode == PassMode::DENOISED;
++      pass_info.support_denoise = true;
+       break;
+     case PASS_VOLUME_DIRECT:
+     case PASS_VOLUME_INDIRECT:
+       pass_info.num_components = 3;
+       pass_info.use_exposure = true;
++      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
+       break;
+     case PASS_VOLUME_SCATTER:
+     case PASS_VOLUME_TRANSMIT:
+@@ -421,6 +440,33 @@ PassInfo Pass::get_info(const PassType type,
+   return pass_info;
+ }
+ 
++bool Pass::is_denoised_on_request(const PassType type, const bool is_lightgroup)
++{
++  switch (type) {
++    case PASS_COMBINED:
++      return is_lightgroup;
++    case PASS_EMISSION:
++    case PASS_BACKGROUND:
++    case PASS_VISIBLE_LIGHTS:
++    case PASS_LPE:
++    case PASS_DIFFUSE:
++    case PASS_DIFFUSE_DIRECT:
++    case PASS_DIFFUSE_INDIRECT:
++    case PASS_GLOSSY:
++    case PASS_GLOSSY_DIRECT:
++    case PASS_GLOSSY_INDIRECT:
++    case PASS_TRANSMISSION:
++    case PASS_TRANSMISSION_DIRECT:
++    case PASS_TRANSMISSION_INDIRECT:
++    case PASS_VOLUME:
++    case PASS_VOLUME_DIRECT:
++    case PASS_VOLUME_INDIRECT:
++      return true;
++    default:
++      return false;
++  }
++}
++
+ bool Pass::contains(const unique_ptr_vector<Pass> &passes, PassType type)
+ {
+   for (const Pass *pass : passes) {
+diff --git a/src/scene/pass.h b/src/scene/pass.h
+index b40462e065c5b78f2927b0971f8cfb916073e3b8..a0773b48c0f1a0391026afe6c075a11a95853db2 100644
+--- a/src/scene/pass.h
++++ b/src/scene/pass.h
+@@ -1,4 +1,6 @@
+-/* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: denoise requested light-group, light and LPE passes.
++ * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+ /* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+@@ -84,6 +86,9 @@ class Pass : public Node {
+                            const bool include_albedo = false,
+                            const bool is_lightgroup = false);
+ 
++  /* Light groups, light passes and arbitrary LPEs denoise only when requested. */
++  static bool is_denoised_on_request(PassType type, bool is_lightgroup);
++
+   static bool contains(const unique_ptr_vector<Pass> &passes, PassType type);
+ 
+   static bool is_keyed(PassType type, const ustring &lightgroup)
+diff --git a/src/session/buffers.cpp b/src/session/buffers.cpp
+index 95c47c65f78ab7c1f3415c342020de2d14ec1851..e84cafad340764feda60c31c945893b3bf770400 100644
+--- a/src/session/buffers.cpp
++++ b/src/session/buffers.cpp
+@@ -1,4 +1,6 @@
+-/* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * Modified for Houdini Cycles: denoise requested light-group, light and LPE passes.
++ * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+ /* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+@@ -208,6 +210,8 @@ const BufferPass *BufferParams::find_pass(PassType type, PassMode mode) const
+   return nullptr;
+ }
+ 
++
++
+ const BufferPass *BufferParams::get_actual_display_pass(PassType type, PassMode mode) const
+ {
+   const BufferPass *pass = find_pass(type, mode);
+@@ -329,11 +333,13 @@ void render_buffers_host_copy_denoised(RenderBuffers *dst,
+    * Assume offsets are different to allow copying passes between buffers with different set of
+    * passes. */
+ 
+-  struct {
++  struct PassOffsets {
+     int dst_offset;
+     int src_offset;
+     int num_components;
+-  } pass_offsets[PASS_NUM];
++  };
++  /* Pass types and the denoised light group passes (hdCycles). */
++  vector<PassOffsets> pass_offsets(PASS_NUM);
+ 
+   int num_passes = 0;
+ 
+@@ -357,6 +363,23 @@ void render_buffers_host_copy_denoised(RenderBuffers *dst,
+     ++num_passes;
+   }
+ 
++  /* hdCycles: denoised light group passes, which the pass type offsets above leave out. */
++  pass_offsets.resize(num_passes);
++  for (const BufferPass &dst_pass : dst_params.passes) {
++    if (dst_pass.mode != PassMode::DENOISED || !Pass::is_keyed(dst_pass.type, dst_pass.lightgroup) ||
++        dst_pass.offset == PASS_UNUSED)
++    {
++      continue;
++    }
++    const BufferPass *src_pass = src_params.find_pass(
++        dst_pass.type, PassMode::DENOISED, dst_pass.lightgroup, dst_pass.lpe);
++    if (src_pass == nullptr || src_pass->offset == PASS_UNUSED) {
++      continue;
++    }
++    pass_offsets.push_back({dst_pass.offset, src_pass->offset, dst_pass.get_info().num_components});
++  }
++  num_passes = int(pass_offsets.size());
++
+   /* Copy passes. */
+   /* TODO(sergey): Make it more reusable, allowing implement copy of noisy passes. */
+ 

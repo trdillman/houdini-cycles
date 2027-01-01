@@ -1,0 +1,10 @@
+Requested AOV denoising port from devanshutak25/hcycles-cycles, pinned donor
+8f2b049e38bd703d75c3b214f71c2d7c955f6026 (Apache-2.0).
+
+Foundation commits: 364dfbbaa69cd1e1069bd6e318e4054675cc369c,
+b06f56cbee119ae936464b24fa5aef2ee8bff1bc and the LPE identity/cache work
+in ef863c1. Original Blender Foundation and Devanshu Tak SPDX notices remain.
+
+This layer follows the arbitrary LPE and temporal denoiser ports. It keys
+noisy/denoised pairs by pass type, full LPE, light group and mode. Only the
+ungrouped beauty owns temporal history; requested AOVs have independent output.

@@ -15,5 +15,8 @@
   "cmake/patches/cycles-glint.patch",
   "cmake/patches/cycles-memory-statistics.patch",
   "cmake/patches/cycles-temporal-denoise.patch",
-  "cmake/patches/cycles-bake-object.patch"
+  "cmake/patches/cycles-bake-object.patch",
+  "cmake/patches/cycles-openpbr.patch",
+  "cmake/patches/cycles-layered.patch",
+  "cmake/patches/cycles-lpe-denoise.patch"
 ]
