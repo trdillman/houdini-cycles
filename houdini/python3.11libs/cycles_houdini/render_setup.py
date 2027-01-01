@@ -21,6 +21,7 @@ from cycles_houdini import (
 )
 from cycles_houdini.qt_compat import qt_core as _qt_core
 from cycles_houdini.qt_compat import qt_widgets as _qt_widgets
+from cycles_houdini.device_selection import normalize_device_spec
 
 
 HDA_TYPE_NAME = "cycles::render_setup::1.0"
@@ -749,7 +750,7 @@ def _render_setup_parm_group(hou: Any) -> Any:
                             1,
                             default_value=("CPU",),
                             menu_items=render_preferences.SUPPORTED_DEVICES,
-                            menu_labels=("CPU", "CUDA", "OptiX"),
+                            menu_labels=render_preferences.SUPPORTED_DEVICES,
                             menu_type=hou.menuType.Normal,
                         ),
                         hou.StringParmTemplate("global_device_id", "Default GPU ID", 1, default_value=("",)),
@@ -1188,7 +1189,7 @@ def render_settings_bridge_device_affinities(
 
 def sync_device_id_for_backend(node: Any) -> tuple[str, str]:
     """Map a named physical GPU to the selected CUDA or OptiX backend."""
-    device = node.parm("cycles_device").evalAsString().strip().upper()
+    device = normalize_device_spec(node.parm("cycles_device").evalAsString())
     device_id_parm = node.parm("cycles_device_id")
     current_id = device_id_parm.evalAsString().strip()
     if device == "CPU":
@@ -1618,11 +1619,13 @@ def save_global_preferences(node: Any) -> dict[str, Any]:
 
 
 def _validated_device(node: Any) -> tuple[str, str]:
-    device = node.parm("cycles_device").evalAsString().strip().upper()
+    device = normalize_device_spec(node.parm("cycles_device").evalAsString())
     device_id = node.parm("cycles_device_id").evalAsString().strip()
     if device == "CPU":
         node.parm("cycles_device_id").set("")
         return device, ""
+    if device not in {"CUDA", "OPTIX"}:
+        return device, device_id
     affinities = render_settings_bridge_device_affinities(device)
     available_ids = {candidate_id for _, candidate_id in affinities}
     if not available_ids:
@@ -1665,7 +1668,7 @@ def _apply_ipr_scene_device(
     _hou: Any,
 ) -> None:
     """Author and cook the Render Target device before delegate construction."""
-    node_device = node.parm("cycles_device").evalAsString().strip().upper()
+    node_device = normalize_device_spec(node.parm("cycles_device").evalAsString())
     node_device_id = node.parm("cycles_device_id").evalAsString().strip()
     if (node_device, node_device_id) != (requested_device, requested_device_id):
         raise RuntimeError(
@@ -1692,7 +1695,7 @@ def _read_ipr_scene_device(node: Any, _hou: Any) -> tuple[str, str]:
             "Cycles Render Target internal device controls are unavailable for readback"
         )
     return (
-        device_parm.evalAsString().strip().upper(),
+        normalize_device_spec(device_parm.evalAsString()),
         device_id_parm.evalAsString().strip(),
     )
 

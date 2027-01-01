@@ -82,8 +82,8 @@ SUPPORTED_PAYLOAD_CONTROLS = {
     "ipr_display_aov",
 }
 
-CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "METAL", "ONEAPI")
-CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "8"
+CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI")
+CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "9"
 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER = "cycles_render_settings_controls_version"
 CYCLES_RENDER_SETTINGS_CONTROLS_FOLDER = "cycles_render_settings_controls"
 CYCLES_RENDER_SETTINGS_RAY_DEPTH_FOLDER = "cycles_render_settings_ray_depth"
@@ -286,7 +286,7 @@ CYCLES_DEVICE_CONTROL_SPECS = (
         "CPU",
         "string_menu",
         menu_items=CYCLES_DEVICE_TOKENS,
-        menu_labels=("CPU", "CUDA", "OptiX", "Automatic", "CUDA + CPU", "OptiX + CPU", "HIP", "Metal", "oneAPI"),
+        menu_labels=("CPU", "CUDA", "OptiX", "Automatic", "CUDA + CPU", "OptiX + CPU", "HIP", "HIP RT", "Metal", "oneAPI"),
     ),
     CyclesRenderSettingControlSpec(
         "cycles_device_id",
@@ -539,6 +539,12 @@ def install_cycles_render_settings_controls(
     expected_names = legacy_names + display_names + deterministic_names
     present = {name: parm_group.find(name) is not None for name in expected_names}
     marker_current = node.userData(CYCLES_RENDER_SETTINGS_CONTROLS_MARKER)
+    if marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION and present.get("cycles_device"):
+        template = parm_group.find("cycles_device")
+        spec = CYCLES_DEVICE_CONTROL_SPECS[0]
+        template.setMenuItems(spec.menu_items)
+        template.setMenuLabels(spec.menu_labels)
+        parm_group.replace("cycles_device", template)
 
     def append_missing_current_folders() -> None:
         for names, folder_name, folder_label, specs in (
@@ -574,6 +580,8 @@ def install_cycles_render_settings_controls(
 
     if all(present.values()):
         changed = marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION
+        if changed:
+            node.setParmTemplateGroup(parm_group)
         if changed:
             node.setUserData(
                 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER,

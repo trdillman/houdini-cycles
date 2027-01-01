@@ -22,6 +22,7 @@ from cycles_houdini import render_setup
 from cycles_houdini import render_settings_bridge
 from cycles_houdini import render_target_graph
 from cycles_houdini import solaris_authoring
+from cycles_houdini.device_selection import normalize_device_spec
 
 
 PANEL_INTERFACE_NAME = "cycles_houdini_render_controls"
@@ -453,11 +454,9 @@ def apply_ipr_product_device(
     hou = hou_module
     if hou is None:
         import hou as hou  # type: ignore[no-redef]
-    backend = device.strip().upper()
+    backend = normalize_device_spec(device)
     affinity = device_id.strip()
-    if backend not in ipr_tools.SUPPORTED_DEVICES:
-        raise ValueError("Device must be CPU, CUDA, or OPTIX")
-    if affinity and backend not in {"CUDA", "OPTIX"}:
+    if affinity and backend == "CPU":
         raise ValueError("CPU cannot use GPU affinity; clear the selected GPU")
     bridge, _target, settings_nodes = _bound_product_nodes(binding, hou)
     if settings_nodes is not None:
@@ -466,7 +465,7 @@ def apply_ipr_product_device(
         kernel.parm("cycles_device_id").set(affinity)
         product_graph.compile_product_graph(hou, binding.controller_path)
         readback = (
-            _node_parm_string(kernel, "cycles_device").upper(),
+            normalize_device_spec(_node_parm_string(kernel, "cycles_device")),
             _node_parm_string(kernel, "cycles_device_id"),
         )
     else:
@@ -474,7 +473,7 @@ def apply_ipr_product_device(
         bridge.parm("cycles_device_id").set(affinity)
         render_setup.sync_device_id_for_backend(bridge)
         readback = (
-            _node_parm_string(bridge, "cycles_device").upper(),
+            normalize_device_spec(_node_parm_string(bridge, "cycles_device")),
             _node_parm_string(bridge, "cycles_device_id"),
         )
     if readback != (backend, affinity):
@@ -489,7 +488,7 @@ def apply_ipr_product_device(
 def normalize_ipr_device_affinity(device: str, device_id: str) -> str:
     """Clear stale GPU affinity whenever the panel selects the CPU backend."""
     backend = device.strip().upper()
-    return device_id.strip() if backend in {"CUDA", "OPTIX"} else ""
+    return device_id.strip() if backend != "CPU" else ""
 
 
 def read_ipr_progress_samples(
@@ -1006,6 +1005,8 @@ def _parm_string(parm: Any | None) -> str | None:
 
 def _combo_value(combo: Any) -> str:
     """Return item data verbatim, including the meaningful empty-device token."""
+    if combo.isEditable() and combo.currentIndex() >= 0 and combo.currentText() != combo.itemText(combo.currentIndex()):
+        return combo.currentText().strip()
     data = combo.currentData()
     return (combo.currentText() if data is None else str(data)).strip()
 
@@ -1126,11 +1127,11 @@ def apply_device_and_restart_ipr(
     hou_module: Any | None = None,
 ) -> DeviceRestartResult:
     """Author a scene device, verify readback, then restart the Cycles delegate."""
-    requested_device = values.device.strip().upper()
+    requested_device = normalize_device_spec(values.device) if values.device.strip() else ""
     requested_device_id = values.device_id.strip()
     applied = apply_render_device_controls(values, hou_module=hou_module)
     readback = current_render_controls_values(hou_module=hou_module)
-    readback_device = readback.device.strip().upper()
+    readback_device = normalize_device_spec(readback.device) if readback.device.strip() else ""
     readback_device_id = readback.device_id.strip()
     messages: list[str] = []
 
@@ -2274,6 +2275,9 @@ def create_panel_widget() -> Any:
             self.device.addItem("CPU", "CPU")
             self.device.addItem("CUDA", "CUDA")
             self.device.addItem("OptiX", "OPTIX")
+            for token in ("AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI"):
+                self.device.addItem(token, token)
+            self.device.setEditable(True)
             self.device.setToolTip(
                 "Authors cycles:device on the Solaris Render Settings prim. "
                 "Start a new render or restart an active Cycles IPR delegate after changing it."
@@ -2281,6 +2285,8 @@ def create_panel_widget() -> Any:
             device_index = self.device.findData(values.device)
             if device_index >= 0:
                 self.device.setCurrentIndex(device_index)
+            elif values.device:
+                self.device.setEditText(values.device)
             self.device_id = QtWidgets.QComboBox()
             self.device_id.setEditable(True)
             self.device_id.setToolTip(
@@ -2890,7 +2896,7 @@ def create_panel_widget() -> Any:
                 self.height.setValue(720)
 
         def _refresh_device_affinity(self, selected: str = "") -> None:
-            device = self.device.currentData() or ""
+            device = _combo_value(self.device)
             self.device_id.blockSignals(True)
             self.device_id.clear()
             self.device_id.addItem("All available GPUs", "")
@@ -2902,7 +2908,7 @@ def create_panel_widget() -> Any:
                 self.device_id.addItem(f"Saved: {selected}", selected)
                 index = self.device_id.count() - 1
             self.device_id.setCurrentIndex(max(index, 0))
-            self.device_id.setEnabled(device in {"CUDA", "OPTIX"})
+            self.device_id.setEnabled(device != "CPU")
             self.device_id.blockSignals(False)
 
         def _render_setup_node(self) -> Any:
@@ -2917,7 +2923,7 @@ def create_panel_widget() -> Any:
             from cycles_houdini import render_setup
 
             node = self._render_setup_node()
-            node.parm("cycles_device").set(self.device.currentData() or "CPU")
+            node.parm("cycles_device").set(_combo_value(self.device) or "CPU")
             node.parm("cycles_device_id").set(_combo_value(self.device_id))
             render_setup.sync_device_id_for_backend(node)
             return node
@@ -3176,7 +3182,7 @@ def create_panel_widget() -> Any:
                 transparent_max_bounces=self.transparent_max_bounces.value(),
                 use_direct_light=self.use_direct_light.isChecked(),
                 aov_names=tuple(aov_names),
-                device=self.device.currentData() or "",
+                device=_combo_value(self.device),
                 device_id=_combo_value(self.device_id),
                 denoise=self.denoise.isChecked(),
                 denoise_start_sample=self.denoise_start_sample.value(),
@@ -3642,6 +3648,9 @@ def create_ipr_panel_widget() -> Any:
             self.device.addItem("CPU", "CPU")
             self.device.addItem("CUDA", "CUDA")
             self.device.addItem("OptiX", "OPTIX")
+            for token in ("AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI"):
+                self.device.addItem(token, token)
+            self.device.setEditable(True)
             self.device_id = QtWidgets.QComboBox()
             self.device_id.setEditable(True)
             apply_device_button = QtWidgets.QPushButton("Apply Device + Restart IPR")
@@ -3810,7 +3819,7 @@ def create_ipr_panel_widget() -> Any:
                 self.status.setText(f"Cycles product creation failed: {exc}")
 
         def _device_changed(self, *_args: Any) -> None:
-            backend = str(self.device.currentData() or "CPU")
+            backend = _combo_value(self.device) or "CPU"
             selected = normalize_ipr_device_affinity(
                 backend,
                 _combo_value(self.device_id) if self.device_id.count() else "",
@@ -3826,7 +3835,7 @@ def create_ipr_panel_widget() -> Any:
                 self.device_id.addItem(f"Saved: {selected}", selected)
                 index = self.device_id.count() - 1
             self.device_id.setCurrentIndex(max(0, index))
-            self.device_id.setEnabled(backend in {"CUDA", "OPTIX"})
+            self.device_id.setEnabled(backend != "CPU")
             self.device_id.blockSignals(False)
 
         def _start(self, restart: bool) -> None:
@@ -3867,7 +3876,7 @@ def create_ipr_panel_widget() -> Any:
             self._refresh_state()
 
         def _apply_device(self) -> None:
-            backend = str(self.device.currentData() or "CPU")
+            backend = _combo_value(self.device) or "CPU"
             affinity = normalize_ipr_device_affinity(
                 backend, _combo_value(self.device_id)
             )
@@ -3879,9 +3888,9 @@ def create_ipr_panel_widget() -> Any:
             try:
                 binding = self._require_binding()
                 backend, affinity = request or (
-                    str(self.device.currentData() or "CPU"),
+                    _combo_value(self.device) or "CPU",
                     normalize_ipr_device_affinity(
-                        str(self.device.currentData() or "CPU"),
+                        _combo_value(self.device) or "CPU",
                         _combo_value(self.device_id),
                     ),
                 )
@@ -3991,6 +4000,9 @@ def create_ipr_panel_widget() -> Any:
             except Exception:
                 return
             device_index = self.device.findData(state.requested_device)
+            if device_index < 0 and state.requested_device:
+                self.device.addItem(f"Saved: {state.requested_device}", state.requested_device)
+                device_index = self.device.count() - 1
             if device_index >= 0 and self.device.currentIndex() != device_index:
                 self.device.blockSignals(True)
                 self.device.setCurrentIndex(device_index)
