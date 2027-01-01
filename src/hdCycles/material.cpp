@@ -1540,6 +1540,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
 
   const SceneLock lock(renderParam);
   _scene = static_cast<HdCyclesSession *>(renderParam)->session->scene.get();
+  static_cast<HdCyclesSession *>(renderParam)->sceneSyncErrors.Clear(GetId().GetString());
 
   const bool dirtyParams = (*dirtyBits & DirtyBits::DirtyParams);
   const bool dirtyResource = (*dirtyBits & DirtyBits::DirtyResource);
@@ -1598,6 +1599,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         _shader->set_graph(make_unique<ShaderGraph>());
         _shader->tag_update(lock.scene);
         static_cast<HdCyclesSession *>(renderParam)->session->progress.set_error(message);
+        static_cast<HdCyclesSession *>(renderParam)->sceneSyncErrors.Set(id.GetString(), message);
         TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
       }
       *dirtyBits = DirtyBits::Clean;
@@ -1613,6 +1615,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       _shader->set_displacement_method(DISPLACE_BUMP);
       _shader->tag_modified();
       static_cast<HdCyclesSession *>(renderParam)->session->progress.set_error(message);
+      static_cast<HdCyclesSession *>(renderParam)->sceneSyncErrors.Set(id.GetString(), message);
       TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
     };
     try {
@@ -3114,6 +3117,7 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
 
 void HdCyclesMaterial::Finalize(HdRenderParam *renderParam)
 {
+  static_cast<HdCyclesSession *>(renderParam)->sceneSyncErrors.Clear(GetId().GetString());
   if (!_shader) {
     return;
   }

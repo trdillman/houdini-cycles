@@ -6,6 +6,7 @@
  * Changes: separate auxiliary light graph module and local support APIs. */
 
 #include "light_materialx.h"
+#include "materialx_network_validation.h"
 #include "light_graph_support.h"
 #include "node_util.h"
 #include "light_normal_map.h"
@@ -37,6 +38,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <tuple>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -286,6 +288,7 @@ class Translator {
   std::map<std::tuple<const Scope *, const mx::Element *, std::string, bool>, Val> _evaluated;
   /* The evaluations in progress, one per level of the graph. */
   std::set<std::tuple<const Scope *, const mx::Element *, std::string, bool>> _evaluating;
+  unsigned int _resolveDepth = 0;
   bool _thin = false;
   std::map<ShaderOutput *, ShaderNode *> _separated;
   std::optional<TangentFrame> _uvFrame;
@@ -323,6 +326,11 @@ class Translator {
   void Warn(const std::string &message)
   {
     LightGraphWarning("MaterialX material " + _materialId.GetString() + ": " + message);
+  }
+
+  [[noreturn]] void Reject(const std::string &message) const
+  {
+    throw std::runtime_error("MaterialX material " + _materialId.GetString() + ": " + message);
   }
 
   /* Inputs a translation does not read on purpose: no warning (WarnUnread). */
@@ -1238,9 +1246,9 @@ class Translator {
                                    mx::Value::createValueFromStrings(
                                        boolString ? (str == "true" ? "1" : "0") : str, type);
     if (!value) {
-      if (IsMatrix(v.kind) && !element->getValueString().empty()) {
-        Warn("invalid " + type + " value \"" + element->getValueString() + "\" of " +
-             element->getNamePath() + ": identity");
+      if (!element->getValueString().empty()) {
+        Reject("invalid " + type + " value \"" + element->getValueString() + "\" of " +
+               element->getNamePath());
       }
       return v;
     }
@@ -1304,6 +1312,9 @@ class Translator {
       if (v.kind != Kind::None) {
         return Cast(ConvertUnit(v, input, def), KindOf(type));
       }
+      if (input->hasNodeName() || input->hasNodeGraphString() || input->hasInterfaceName()) {
+        Reject("unresolved authored connection " + input->getNamePath());
+      }
     }
     if (!def) {
       return Val();
@@ -1350,8 +1361,15 @@ class Translator {
    * or its own value. */
   Val Resolve(const mx::PortElementPtr &port, const Scope *scope, const std::string &type)
   {
+    if (_resolveDepth >= 100) Reject("cyclic or excessively deep port connection at " + port->getNamePath());
+    ++_resolveDepth;
+    struct ResolveGuard {
+      unsigned int &depth;
+      ~ResolveGuard() { --depth; }
+    } guard{_resolveDepth};
     const mx::InputPtr input = port->asA<mx::Input>();
-    if (input && input->hasInterfaceName() && scope) {
+    if (input && input->hasInterfaceName()) {
+      if (!scope) Reject("unbound interface input " + input->getNamePath());
       return Input(scope->instance, input->getInterfaceName(), scope->parent);
     }
     if (port->hasNodeGraphString()) {
@@ -1359,24 +1377,24 @@ class Translator {
       const mx::NodeGraphPtr nodeGraph = port->getDocument()->getNodeGraph(
           port->getNodeGraphString());
       if (!nodeGraph) {
-        Warn("missing node graph " + port->getNodeGraphString());
-        return Val();
+        Reject("missing node graph " + port->getNodeGraphString());
       }
       mx::OutputPtr output = port->hasOutputString() ?
                                  nodeGraph->getOutput(port->getOutputString()) :
                                  nullptr;
-      if (!output && !nodeGraph->getOutputs().empty()) {
+      if (!port->hasOutputString() && nodeGraph->getOutputs().size() == 1) {
         output = nodeGraph->getOutputs().front();
       }
-      return output ? Resolve(output, scope, type) : Val();
+      if (!output) Reject("missing or ambiguous output of node graph " + nodeGraph->getNamePath() +
+                          ": " + port->getOutputString());
+      return Resolve(output, scope, type);
     }
     if (port->hasNodeName()) {
       const mx::ElementPtr parent = input ? port->getParent()->getParent() : port->getParent();
       const mx::GraphElementPtr graph = parent ? parent->asA<mx::GraphElement>() : nullptr;
       const mx::NodePtr upstream = graph ? graph->getNode(port->getNodeName()) : nullptr;
       if (!upstream) {
-        Warn("missing node " + port->getNodeName());
-        return Val();
+        Reject("missing node " + port->getNodeName() + " connected to " + port->getNamePath());
       }
       return Eval(upstream, port->hasOutputString() ? port->getOutputString() : "out", scope);
     }
@@ -1398,9 +1416,8 @@ class Translator {
      * levels: 100 keeps a margin for the caller's frames. */
     const bool cyclic = _evaluating.count(key) != 0;
     if (cyclic || _evaluating.size() >= 100) {
-      Warn(std::string(cyclic ? "cyclic node graph" : "node graph deeper than 100 nodes") +
-           " at node " + node->getName() + ": not translated");
-      return Val();
+      Reject(std::string(cyclic ? "cyclic node graph" : "node graph deeper than 100 nodes") +
+             " at node " + node->getName());
     }
     _evaluating.insert(key);
     const Val v = EvalNode(node, output, scope);
@@ -1414,13 +1431,13 @@ class Translator {
     const std::string &category = node->getCategory();
     const mx::NodeDefPtr nodeDef = NodeDef(node);
     if (!nodeDef) {
-      Warn("no MaterialX node definition for node " + node->getName() + " (" + category + ")");
-      return Val();
+      Reject("no MaterialX node definition for node " + node->getName() + " (" + category + ")");
     }
-    mx::OutputPtr defOutput = nodeDef->getOutput(output);
-    if (!defOutput && !nodeDef->getOutputs().empty()) {
-      defOutput = nodeDef->getOutputs().front();
+    mx::OutputPtr defOutput;
+    for (const mx::OutputPtr &candidate : nodeDef->getActiveOutputs()) {
+      if (candidate->getName() == output) defOutput = candidate;
     }
+    if (!defOutput) Reject("missing output " + output + " of " + nodeDef->getName());
     const std::string outType = defOutput ? defOutput->getType() : node->getType();
     const Kind kind = KindOf(outType);
 
@@ -1465,12 +1482,8 @@ class Translator {
       _unchecked.insert(node.get());
       const mx::NodeGraphPtr nodeGraph = implementation->asA<mx::NodeGraph>();
       mx::OutputPtr graphOutput = defOutput ? nodeGraph->getOutput(defOutput->getName()) : nullptr;
-      if (!graphOutput && !nodeGraph->getOutputs().empty()) {
-        graphOutput = nodeGraph->getOutputs().front();
-      }
       if (!graphOutput) {
-        Warn("node graph of " + nodeDef->getName() + " has no output " + output);
-        return Val();
+        Reject("node graph of " + nodeDef->getName() + " has no output " + output);
       }
       _scopes.push_back({node, scope});
       return Cast(Resolve(graphOutput, &_scopes.back(), outType), kind);
@@ -1519,10 +1532,7 @@ class Translator {
     Val v = Atomic(category, node, output, kind, outType, input, supported);
     if (!supported) {
       _unchecked.insert(node.get());
-      Warn("unsupported MaterialX node " + category + " (" + nodeDef->getName() + ")");
-      Val zero;
-      zero.kind = kind;
-      return zero;
+      Reject("unsupported MaterialX node " + category + " (" + nodeDef->getName() + ")");
     }
     return Cast(v, kind);
   }
@@ -4885,12 +4895,6 @@ class Translator {
    * volume of transmission_depth itself. */
   template<typename InputFn> Val OpenPbrBsdf(const InputFn &input)
   {
-    /* OpenPBR 1.2 inputs (unreleased spec, Houdini 22 ships 1.1.1): mapped only with
-     * HD_CYCLES_MTLX_OPENPBR_12=1, so a USD from a 1.2 exporter renders like Karma meanwhile.
-     * Without the flag an authored one is not read, so it warns as ignored. */
-    static const bool openpbr12 = TfGetenvBool("HD_CYCLES_MTLX_OPENPBR_12", false);
-    static const std::set<std::string> v12 = {
-        "specular_haze", "specular_haze_spread", "specular_retroreflectivity", "emission_weight"};
     ShaderNode *bsdf = Create("open_pbr_bsdf");
     for (ShaderInput *in : bsdf->inputs) {
       if (in->flags() & SocketType::SVM_INTERNAL) {
@@ -4899,9 +4903,6 @@ class Translator {
       std::string name = in->name().string();
       for (char &c : name) {
         c = (c == ' ') ? '_' : char(std::tolower(static_cast<unsigned char>(c)));
-      }
-      if (!openpbr12 && v12.count(name)) {
-        continue;
       }
       LinkGeom(input(name.c_str()), in);
     }
@@ -5538,6 +5539,16 @@ const mx::DocumentPtr &Libraries()
     mx::DocumentPtr doc = mx::createDocument();
     doc->importLibrary(stdLibraries);
     doc->importLibrary(KarmaDefinitions());
+    // Older Houdini MaterialX libraries predate these OpenPBR 1.2 inputs.
+    // Preserve their real native BSDF defaults and accept authored values and
+    // connections without requiring a process-wide experimental switch.
+    for (const mx::NodeDefPtr &def : doc->getMatchingNodeDefs("open_pbr_surface")) {
+      for (const auto &[name, value] : std::initializer_list<std::pair<const char *, float>>{
+               {"specular_haze", 0.0f}, {"specular_haze_spread", 0.3f},
+               {"specular_retroreflectivity", 0.0f}, {"emission_weight", 1.0f}}) {
+        if (!def->getActiveInput(name)) def->addInput(name, "float")->setValue(value);
+      }
+    }
     /* Build the lookup cache now: the documents share it, read only. */
     doc->getMatchingNodeDefs("");
     return doc;
@@ -5878,6 +5889,8 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
     if (!connection.first) {
       continue;
     }
+    hdcycles::ValidateMaterialXConnections(networkInterface, libraries,
+        connection.second.upstreamNodeName, connection.second.upstreamOutputName);
     mx::DocumentPtr doc;
     const mx::NodePtr node = CreateDocument(networkInterface,
                                             libraries,
@@ -5891,7 +5904,8 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
 
     Translator translator(graph.get(), doc, materialId);
     translator.interiorVolume = terminalName == MaterialXTokens->surface;
-    const Val result = translator.Eval(node, "out");
+    const Val result = translator.Eval(node, connection.second.upstreamOutputName.IsEmpty() ?
+        "out" : connection.second.upstreamOutputName.GetString());
     translator.OutputAovInputs(node);
     if (translator.Interior().out) {
       interior = translator.Interior();
@@ -5954,6 +5968,7 @@ bool LinkMaterialXNode(ShaderGraph *graph,
         materialId,
         UniqueNodeNames(materialId, network.GetContainer(), primContainer, nodeName),
         primContainer);
+    hdcycles::ValidateMaterialXConnections(networkInterface, libraries, nodeName, outputName);
     mx::DocumentPtr doc;
     node = CreateDocument(networkInterface, libraries, materialId, nodeName, nodeName, doc);
     if (node) {

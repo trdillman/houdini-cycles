@@ -27,6 +27,10 @@ target_include_directories(device_selection_tests PRIVATE "${PROJECT_SOURCE_DIR}
 target_compile_features(device_selection_tests PRIVATE cxx_std_17)
 add_test(NAME device_selection_tests COMMAND device_selection_tests)
 
+add_executable(scene_sync_errors_tests scene_sync_errors_tests.cpp)
+target_include_directories(scene_sync_errors_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+add_test(NAME scene_sync_errors_tests COMMAND scene_sync_errors_tests)
+
 add_executable(render_checkpoint_tests render_checkpoint_tests.cpp)
 target_link_libraries(render_checkpoint_tests PRIVATE cycles_common)
 add_test(NAME render_checkpoint_tests COMMAND render_checkpoint_tests)
@@ -51,6 +55,24 @@ if(TARGET Houdini::Dep::pxr_hd AND TARGET Houdini::Dep::pxr_js)
                                                Houdini::Dep::pxr_sdf Houdini::Dep::pxr_python
                                                ${HOUDINI_CYCLES_PYTHON_TARGET})
   add_test(NAME aov_denoise_tests COMMAND aov_denoise_tests)
+endif()
+
+if(TARGET cycles_hydra)
+  find_library(HDCYCLES_TEST_MATERIALX_CORE NAMES MaterialXCore libMaterialXCore
+    PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib" "${HOUDINI_ROOT}/dsolib"
+      "${HOUDINI_ROOT}/lib" "${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries"
+    NO_DEFAULT_PATH REQUIRED)
+  add_executable(materialx_network_validation_tests materialx_network_validation_tests.cpp)
+  target_include_directories(materialx_network_validation_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+  target_compile_features(materialx_network_validation_tests PRIVATE cxx_std_20)
+  target_link_libraries(materialx_network_validation_tests PRIVATE Houdini
+    Houdini::Dep::pxr_hd Houdini::Dep::pxr_sdf Houdini::Dep::pxr_tf Houdini::Dep::pxr_vt
+    Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET} "${HDCYCLES_TEST_MATERIALX_CORE}")
+  add_test(NAME materialx_network_validation_tests COMMAND materialx_network_validation_tests)
+  if(WIN32)
+    set_tests_properties(materialx_network_validation_tests PROPERTIES
+      ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${HOUDINI_ROOT}/bin")
+  endif()
 endif()
 
 if(TARGET cycles_scene AND WITH_CYCLES_OSL)

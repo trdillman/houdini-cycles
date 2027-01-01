@@ -156,6 +156,22 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 {
   const SessionLifecycleLock lifecycleLock(_renderParam);
   Session *const session = lifecycleLock.session;
+  const std::string sceneSyncError = _renderParam->sceneSyncErrors.FirstError();
+  if (!sceneSyncError.empty()) {
+    session->progress.set_error(sceneSyncError);
+    return;
+  }
+  // A corrected graph can restart a deep batch too. Its initial wait precedes
+  // Session::reset, so retire only our own resolved error here; preserve device,
+  // checkpoint, output and cancellation failures.
+  if (session->progress.get_error() &&
+      _renderParam->sceneSyncErrors.Resolved(session->progress.get_error_message())) {
+    session->wait();
+    if (!session->progress.get_cancel() && !session->device->have_error() &&
+        _renderParam->sceneSyncErrors.Resolved(session->progress.get_error_message())) {
+      session->progress.reset();
+    }
+  }
   const auto *const delegate = static_cast<const HdCyclesDelegate *>(GetRenderIndex()->GetRenderDelegate());
   const auto products = _renderParam->GetDeepProducts();
   const auto diagnoseDeepBatch = [&](const char *event) {
@@ -238,6 +254,12 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
 
   if (session->progress.get_cancel()) {
     return false;  // Something went wrong and cannot continue without recreating the session
+  }
+
+  const std::string sceneSyncError = _renderParam->sceneSyncErrors.FirstError();
+  if (!sceneSyncError.empty()) {
+    session->progress.set_error(sceneSyncError);
+    return false;
   }
 
   const auto checkpointString = [renderDelegate](const char *name) {

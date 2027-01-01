@@ -15,6 +15,7 @@
 #include "deep.h"
 #include "viewport_wireframe.h"
 #include "deep_products.h"
+#include "scene_sync_errors.h"
 
 #include <atomic>
 #include <cstdint>
@@ -87,6 +88,7 @@ struct SessionLifecycleLock {
 
 class HdCyclesSession final : public PXR_NS::HdRenderParam {
  public:
+  hdcycles::SceneSyncErrors sceneSyncErrors;
   HdCyclesSession(CCL_NS::Session *session_, const bool keep_nodes);
   HdCyclesSession(const CCL_NS::SessionParams &params,
                   bool allowSceneDeviceReplacement = false);
