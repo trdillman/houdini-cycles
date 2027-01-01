@@ -3,6 +3,8 @@
 
 Qualification fixtures use RGBA HALF/FLOAT with uncompressed, ZIPS or ZIP
 scanlines. Other EXR storage modes fail closed rather than trusting statistics.
+An explicit layer selects exactly its four qualified channels (for example the
+classic ROP's Combined.R/G/B/A); the returned Image retains canonical RGBA names.
 """
 from __future__ import annotations
 
@@ -78,7 +80,7 @@ def rms(first: Image, second: Image) -> float:
     return math.sqrt(sum((a - b) ** 2 for a, b in zip(first.values, second.values)) / len(first.values))
 
 
-def _read_exr(path: Path) -> Image:
+def _read_exr(path: Path, layer: str | None = None) -> Image:
     # Bound the read itself: a transferred file may be arbitrarily large or grow
     # between a size check and the read. Never allocate its entire contents.
     with path.open("rb") as stream:
@@ -123,6 +125,10 @@ def _read_exr(path: Path) -> Image:
     while channel_blob[1][cursor:cursor + 1] != b"\0":
         end = channel_blob[1].index(b"\0", cursor)
         name = channel_blob[1][cursor:end].decode("ascii"); cursor = end + 1
+        if layer is not None:
+            if not name.startswith(layer + "."):
+                raise ValueError("qualification EXR channel is outside the selected layer")
+            name = name[len(layer) + 1:]
         pixel_type, linear, xs, ys = struct.unpack_from("<iB3xii", channel_blob[1], cursor); cursor += 16
         if name in {c[0] for c in channels} or pixel_type not in (1, 2) or xs != 1 or ys != 1:
             raise ValueError("unsupported/duplicate EXR channel")
@@ -174,8 +180,10 @@ def _read_exr(path: Path) -> Image:
     return Image(width, height, canonical, values)
 
 
-def read_exr(path: Path) -> Image:
+def read_exr(path: Path, *, layer: str | None = None) -> Image:
     try:
-        return _read_exr(Path(path))
+        if layer is not None and (not isinstance(layer, str) or not re.fullmatch(r"[A-Za-z0-9_]+", layer)):
+            raise ValueError("invalid selected qualification EXR layer")
+        return _read_exr(Path(path), layer)
     except (OSError, UnicodeError, struct.error, zlib.error, OverflowError, IndexError, KeyError) as error:
         raise ValueError("invalid retained EXR: " + str(error)) from error

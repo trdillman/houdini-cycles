@@ -38,10 +38,11 @@ def tmp_path():
         shutil.rmtree(path)
 
 
-def write_exr(path, width, height, pixel, compression=0):
+def write_exr(path, width, height, pixel, compression=0, layer=None, pixel_type=1):
     def attribute(name, kind, value):
         return name.encode() + b"\0" + kind.encode() + b"\0" + struct.pack("<I", len(value)) + value
-    channels = b"".join(c.encode() + b"\0" + struct.pack("<iB3xii", 1, 0, 1, 1) for c in "ABGR") + b"\0"
+    channels = b"".join(((layer + ".") if layer else "").encode() + c.encode() + b"\0" +
+                        struct.pack("<iB3xii", pixel_type, 0, 1, 1) for c in "ABGR") + b"\0"
     box = struct.pack("<iiii", 0, 0, width - 1, height - 1)
     header = struct.pack("<II", 20000630, 2) + attribute("channels", "chlist", channels)
     header += attribute("compression", "compression", bytes([compression]))
@@ -53,7 +54,7 @@ def write_exr(path, width, height, pixel, compression=0):
     step = 16 if compression == 3 else 1
     chunks = []
     for y in range(0, height, step):
-        data = b"".join(struct.pack("<e", pixel(x, row)["RGBA".index(c)])
+        data = b"".join(struct.pack("<e" if pixel_type == 1 else "<f", pixel(x, row)["RGBA".index(c)])
                         for row in range(y, min(height, y + step)) for c in "ABGR" for x in range(width))
         if compression:
             shuffled = data[::2] + data[1::2]
