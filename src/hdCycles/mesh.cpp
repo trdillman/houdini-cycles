@@ -654,6 +654,9 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       }
 
       VtValue value = GetPrimvar(sceneDelegate, desc.name);
+      if (interpolation.first == HdInterpolationConstant) {
+        value = NormalizeConstantPrimvar(value);
+      }
       if (value.IsEmpty()) {
         continue;
       }
