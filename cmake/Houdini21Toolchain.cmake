@@ -147,6 +147,20 @@ function(houdini_cycles_configure_hdk)
         "HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL=ON requires static library '${_hc_embree_lib}'.")
     endif()
 
+    file(GLOB _hc_embree_package_configs
+      "${_hc_embree_root}/lib/cmake/embree*/embree-config.cmake")
+    list(LENGTH _hc_embree_package_configs _hc_embree_package_config_count)
+    if(NOT _hc_embree_package_config_count EQUAL 1)
+      message(FATAL_ERROR "Static Embree requires one installed embree-config.cmake declaring its tasking provider.")
+    endif()
+    list(GET _hc_embree_package_configs 0 _hc_embree_package_config)
+    file(READ "${_hc_embree_package_config}" _hc_embree_package_text)
+    if(NOT _hc_embree_package_text MATCHES "SET\\([ \t]*EMBREE_TASKING_SYSTEM[ \t]+TBB[ \t]*\\)")
+      message(FATAL_ERROR
+        "Static Embree must use Houdini's TBB tasking provider. INTERNAL tasking collides with OpenPGL's Embree helpers. "
+        "Rebuild with tools/build/build_static_embree4.py --tbb-dir=<Houdini TBB config>.")
+    endif()
+
     file(GLOB _hc_embree_sycl_artifacts
       "${_hc_embree_root}/lib/*sycl*"
       "${_hc_embree_root}/bin/*sycl*"
@@ -164,6 +178,10 @@ function(houdini_cycles_configure_hdk)
     unset(_hc_embree_lib)
     unset(_hc_embree_config_text)
     unset(_hc_embree_sycl_artifacts)
+    unset(_hc_embree_package_configs)
+    unset(_hc_embree_package_config_count)
+    unset(_hc_embree_package_config)
+    unset(_hc_embree_package_text)
   endif()
 
   if(Houdini_VERSION VERSION_GREATER_EQUAL "21" AND WITH_CYCLES_OPENIMAGEDENOISE AND NOT HOUDINI_CYCLES_ALLOW_OIDN_ABI)

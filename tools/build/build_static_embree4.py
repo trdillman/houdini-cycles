@@ -292,6 +292,13 @@ def verify_prefix(prefix: Path) -> None:
     if not main_lib.is_file():
         raise SystemExit(f"Missing static library {main_lib}")
 
+    configs = list((prefix / "lib" / "cmake").glob("embree*/embree-config.cmake"))
+    if len(configs) != 1 or not re.search(
+        r"SET\s*\(\s*EMBREE_TASKING_SYSTEM\s+TBB\s*\)",
+        configs[0].read_text(encoding="utf-8"), re.IGNORECASE,
+    ):
+        raise SystemExit("Static Embree must use Houdini's TBB tasking provider")
+
     bad_dlls = sorted(p for p in prefix.rglob("*.dll"))
     bad_sycl = sorted(p for p in prefix.rglob("*sycl*"))
     if bad_dlls:
@@ -313,12 +320,17 @@ def main() -> int:
     parser.add_argument("--archive", type=Path, default=None, help="Optional pre-downloaded .tar.gz or .zip archive")
     parser.add_argument("--url", default=None, help="Optional static archive URL supporting HTTP Range resume")
     parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--tbb-dir", type=Path, default=os.environ.get("TBB_DIR"),
+                        help="CMake TBB config directory importing Houdini's tbb12 provider")
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
 
     if args.verify_only:
         verify_prefix(args.prefix)
         return 0
+
+    if args.tbb_dir is None or not (args.tbb_dir / "TBBConfig.cmake").is_file():
+        parser.error("--tbb-dir must identify a TBBConfig.cmake importing Houdini's TBB library")
 
     args.src_dir.parent.mkdir(parents=True, exist_ok=True)
     if not (
@@ -360,7 +372,8 @@ def main() -> int:
         "-DEMBREE_SYCL_SUPPORT=OFF",
         "-DEMBREE_ISPC_SUPPORT=OFF",
         "-DEMBREE_TUTORIALS=OFF",
-        "-DEMBREE_TASKING_SYSTEM=INTERNAL",
+        "-DEMBREE_TASKING_SYSTEM=TBB",
+        f"-DTBB_DIR={args.tbb_dir.resolve()}",
         "-DEMBREE_MAX_ISA=AVX2",
         "-DEMBREE_COMPACT_POLYS=ON",
         "-DEMBREE_BACKFACE_CULLING=OFF",
