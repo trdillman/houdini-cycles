@@ -517,7 +517,9 @@ def _parity_errors(data: dict, head: str, manifest_sha: str, plugins: dict[str, 
     try:
         native = data["native_execution"]
         platform = normalize_platform(native["sys_platform"])
-        if platform != normalize_platform(data["build_platform"]) or native["houdini_version"] != data["houdini_version"]:
+        if (platform != normalize_platform(data["build_platform"]) or native["houdini_version"] != data["houdini_version"]
+                or not re.fullmatch(r"\d+\.\d+", data["python_version"])
+                or native["python_version"] != data["python_version"]):
             errors.append("native runtime OS/SDK differs from built asset")
         required = required_gates(platform, data["backend"])
     except (KeyError, ValueError, TypeError):
@@ -661,6 +663,10 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
         if (normalize_platform(gate4["platform"]) != native_platform or
                 gate4["houdini_version"] != package["build"]["houdini_version"]):
             raise ValueError("Gate 4 native runtime OS/SDK differs from release asset")
+        if (normalize_platform(parity["build_platform"]) != native_platform or
+                parity["houdini_version"] != package["build"]["houdini_version"] or
+                parity["python_version"] != package["build"]["python_version"]):
+            raise ValueError("Parity native runtime OS/SDK/Python ABI differs from release asset")
     for name, identity in parity["evidence_files"].items():
         if files.get("evidence/" + name, "").lower() != identity["sha256"].lower():
             raise ValueError("raw evidence is missing from native packet: " + name)

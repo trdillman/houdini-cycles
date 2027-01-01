@@ -297,7 +297,7 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
     plugins_bytes = {key: b"synthetic unit-test payload " + key.encode() for key in plugin_paths(platform).values()}
     plugins = {key: hashlib.sha256(data).hexdigest() for key, data in plugins_bytes.items()}
     contents = {**plugins_bytes, "cycles/package_manifest.json": json.dumps({"build": {
-        "source": {"git_head": HEAD, "git_dirty": False}, "platform": platform, "houdini_version": version + ".440"},
+        "source": {"git_head": HEAD, "git_dirty": False}, "platform": platform, "houdini_version": version + ".440", "python_version": "3.11"},
         "files": {key: {"sha256": value} for key, value in plugins.items()}}).encode()}
     package_sha = hashlib.sha256(contents["cycles/package_manifest.json"]).hexdigest()
     checks, evidence = [], {}
@@ -326,9 +326,9 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
                        "receipt": relative, "receipt_sha256": sha})
     parity = {"schema": q.SCHEMA, "status": "pass", "git_head": HEAD, "git_dirty": False,
               "skipped_count": 0, "unchanged": True, "native_build_unchanged": True, "build_platform": platform, "backend": backend,
-              "houdini_version": version + ".440", "package_manifest_sha256": package_sha, "plugins_sha256": plugins,
+              "houdini_version": version + ".440", "python_version": "3.11", "package_manifest_sha256": package_sha, "plugins_sha256": plugins,
               "native_execution": {"sys_platform": {"windows": "win32", "linux": "linux", "macos": "darwin"}[platform],
-                                   "houdini_version": version + ".440"}, "checks": checks, "evidence_files": evidence}
+                                   "houdini_version": version + ".440", "python_version": "3.11"}, "checks": checks, "evidence_files": evidence}
     parity_bytes = json.dumps(parity).encode()
     (directory / "gate_parity.json").write_bytes(parity_bytes)
     contents["receipts/gate_parity.json"] = parity_bytes
@@ -373,6 +373,38 @@ def test_native_packet_rehashes_zip_plugins_raw_evidence_and_commit(tmp_path):
     evidence.write_bytes(evidence.read_bytes() + b" ")
     with pytest.raises(ValueError, match="file changed"):
         q.validate_native_packet(path, HEAD)
+
+
+@pytest.mark.parametrize("field,value", [("houdini_version", "22.0.440"), ("houdini_version", "21.0.999"),
+                                         ("python_version", "3.12"), ("build_platform", "linux")])
+def test_packet_rejects_self_consistent_foreign_runtime_identity(tmp_path, field, value):
+    packet = synthetic_packet(tmp_path / "packet")
+    directory = packet.parent
+    parity = json.loads((directory / "gate_parity.json").read_bytes())
+    parity[field] = value
+    native_field = "sys_platform" if field == "build_platform" else field
+    parity["native_execution"][native_field] = value
+    encoded = json.dumps(parity).encode()
+    (directory / "gate_parity.json").write_bytes(encoded)
+    archive = directory / "release.zip"
+    with zipfile.ZipFile(archive) as source:
+        contents = {name: source.read(name) for name in source.namelist()}
+    contents["receipts/gate_parity.json"] = encoded
+    release = json.loads(contents["release_manifest.json"])
+    for entry in release["files"]:
+        entry["sha256"] = hashlib.sha256(contents[entry["path"]]).hexdigest()
+    contents["release_manifest.json"] = json.dumps(release).encode()
+    with zipfile.ZipFile(archive, "w") as target:
+        for name, data in contents.items():
+            target.writestr(name, data)
+    gate4 = json.loads((directory / "gate_4.json").read_bytes())
+    gate4["release_zip_sha256"] = q.digest(archive)
+    (directory / "gate_4.json").write_text(json.dumps(gate4))
+    record = json.loads(packet.read_bytes())
+    record["files"] = {name: q.digest(directory / name) for name in record["files"]}
+    packet.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="runtime OS/SDK/Python ABI differs"):
+        q.validate_native_packet(packet, HEAD)
 
 
 def test_full_native_matrix_cannot_pass_missing_or_duplicate_backends(tmp_path):

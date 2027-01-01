@@ -111,7 +111,8 @@ def run(args) -> dict:
         if host != normalize_platform(build["platform"]):
             raise ValueError("native OS differs from recorded package platform")
         report.update(git_head=head, git_dirty=build["source"]["git_dirty"], build_platform=host,
-                      houdini_version=build["houdini_version"], package_manifest_sha256=__import__("hashlib").sha256(contents).hexdigest(),
+                      houdini_version=build["houdini_version"], python_version=build["python_version"],
+                      package_manifest_sha256=__import__("hashlib").sha256(contents).hexdigest(),
                       plugins_sha256={name: digest(args.package_dir / name) for name in plugin_paths(host).values()})
         before = (contents, report["plugins_sha256"].copy())
         minimum_tests = required_native_tests(host, args.backend)
@@ -136,14 +137,15 @@ def run(args) -> dict:
                 raise RuntimeError(name + " failed/timed out (exit=" + str(result.returncode) + "); inspect " + result.log_path)
             return result
 
-        execute([houdini_executable("hython"), "-c", "import hou; print('HDCYCLES_NATIVE_HOUDINI='+hou.applicationVersionString())"],
+        execute([houdini_executable("hython"), "-c", "import hou,sys; print('HDCYCLES_NATIVE_HOUDINI='+hou.applicationVersionString()); print('HDCYCLES_NATIVE_PYTHON=%d.%d'%sys.version_info[:2])"],
                 "native_version", 60)
         version_text = (out / "native_version.log").read_text(encoding="utf-8", errors="replace")
         versions = re.findall(r"HDCYCLES_NATIVE_HOUDINI=(\d+\.\d+\.\d+)", version_text)
-        if versions != [build["houdini_version"]]:
-            raise ValueError("actual native Houdini runtime differs from built SDK")
+        python_versions = re.findall(r"HDCYCLES_NATIVE_PYTHON=(\d+\.\d+)", version_text)
+        if versions != [build["houdini_version"]] or python_versions != [build["python_version"]]:
+            raise ValueError("actual native Houdini runtime or Python ABI differs from built SDK")
         report["native_execution"] = {"sys_platform": sys.platform, "machine": platform.machine(),
-            "host": platform.platform(), "houdini_version": versions[0], "hfs": str(args.hfs)}
+            "host": platform.platform(), "houdini_version": versions[0], "python_version": python_versions[0], "hfs": str(args.hfs)}
         registry_path = args.native_build_dir / "generated/qualification" / build["configuration"] / "native_tests.json"
         registry_bytes = registry_path.read_bytes()
         registry = json.loads(registry_bytes)
