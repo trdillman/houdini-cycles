@@ -13,6 +13,32 @@ import math
 import os
 from pathlib import Path
 import shutil
+
+
+def create_cycles_lookdev_lop(kind: str, *, parent=None, input_node=None, **values) -> dict:
+    """Create the same packaged lookdev asset exposed in Solaris's Cycles TAB menu."""
+    import hou
+    from cycles_houdini.hda_registry import ensure_node_type_available
+    from cycles_houdini.package_paths import houdini_root
+    allowed = ("sunsky", "world", "cryptomatte", "water", "brushedmetal", "cameraglass")
+    if kind not in allowed:
+        raise ValueError(f"Unknown lookdev LOP {kind!r}; choose one of {allowed}")
+    parent = parent or hou.node("/stage") or hou.node("/").createNode("lopnet", "stage")
+    type_name = f"cycles::{kind}::1.0"
+    asset = houdini_root() / "otls" / f"lop_cycles_{kind}.hda"
+    ensure_node_type_available(hou, type_name, asset)
+    node = parent.createNode(type_name, f"cycles_{kind}")
+    if input_node is not None:
+        node.setInput(0, input_node)
+    for name, value in values.items():
+        parameter = node.parmTuple(name) if isinstance(value, (tuple, list)) else node.parm(name)
+        if parameter is None:
+            node.destroy()
+            raise ValueError(f"{type_name} has no parameter {name!r}")
+        parameter.set(value)
+    node.moveToGoodPosition()
+    node.setDisplayFlag(True)
+    return {"node": node, "node_path": node.path(), "node_type": type_name}
 import subprocess
 import uuid
 from typing import Any, Iterable

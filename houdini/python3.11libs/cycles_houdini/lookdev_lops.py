@@ -107,6 +107,7 @@ def _author_light_inputs(stage: Any, prim: Any, attrs: dict[str, Any]) -> None:
     _author_prim_attrs(prim, {
         "inputs:cycles:lookdev:up_axis": up_axis,
         "inputs:cycles:lookdev:meters_per_unit": meters_per_unit,
+        "inputs:visibleInPrimaryRay": True,
     })
 
 
@@ -345,3 +346,23 @@ def apply_cycles_cryptomatte(
         "product_prim_path": product_path,
         "vars": specs,
     }
+
+
+def cook_lookdev_lop(node: Any, stage: Any, kind: str) -> dict[str, Any]:
+    """Cook the package's real parameter-driven Python LOP digital assets."""
+    if kind == "sunsky":
+        values = {name: node.evalParm(name) for name in (
+            "elevation", "azimuth", "intensity", "sun_size", "air", "dust", "ozone",
+            "fog_enabled", "fog_density", "fog_height", "fog_falloff")}
+        values["fog_color"] = tuple(node.parmTuple("fog_color").eval())
+        return apply_cycles_sun_sky(stage, node.evalParm("primpath"), **values)
+    if kind == "world":
+        values = {name: node.evalParm(name) for name in (
+            "strength", "texture_path", "rotation", "volume_density")}
+        values["background_color"] = tuple(node.parmTuple("background_color").eval())
+        return apply_cycles_world(stage, node.evalParm("primpath"), **values)
+    if kind == "cryptomatte":
+        values = {name: node.evalParm(name) for name in ("object_aov", "material_aov", "asset_aov", "depth")}
+        return apply_cycles_cryptomatte(stage, node.evalParm("primpath"),
+                                        product_prim_path=node.evalParm("productpath").strip() or None, **values)
+    raise ValueError(f"Unknown Cycles lookdev LOP: {kind}")
