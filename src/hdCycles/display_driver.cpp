@@ -725,6 +725,30 @@ bool HdCyclesDisplayDriver::composite_hud(const GLuint beauty_texture,
                   static_cast<unsigned long long>(state.tx_cache_misses),
                   hud_width_, hud_height_, state.status_banner.c_str());
     DisplayDriverDiag("viewport_hud_composited", details);
+    // Record the actual source values and rasterized text only after successful
+    // compositing. Acceptance can correlate these with displayed numeric glyphs;
+    // availability is explicit so absent OS telemetry never becomes a fake zero.
+    char sources[1024];
+    std::snprintf(sources, sizeof(sources),
+                  "active_aov=%s resident_available=%d resident_bytes=%llu resident_source=%s "
+                  "allocation_available=%d allocation_bytes=%llu mapped_available=%d mapped_bytes=%llu",
+                  state.active_aov.c_str(), int(state.resident_memory_available),
+                  static_cast<unsigned long long>(state.process_resident_bytes),
+                  state.resident_memory_source.c_str(), int(state.device_allocations_available),
+                  static_cast<unsigned long long>(state.device_allocation_bytes),
+                  int(state.mapped_host_available), static_cast<unsigned long long>(state.mapped_host_bytes));
+    DisplayDriverDiag("viewport_hud_sources", sources);
+    for (size_t index = 0; index < lines.size(); ++index) {
+      // Hex keeps spaces/status punctuation unambiguous in the line-oriented
+      // diagnostic stream. This is the exact text passed to the HUD rasterizer.
+      const char hex[] = "0123456789abcdef";
+      std::string text = "line=" + std::to_string(index) + " text_hex=";
+      for (const unsigned char value : lines[index]) {
+        text += hex[value >> 4];
+        text += hex[value & 15];
+      }
+      DisplayDriverDiag("viewport_hud_text", text.c_str());
+    }
   }
   return true;
 }
@@ -1024,7 +1048,12 @@ void HdCyclesDisplayDriver::draw(const Params &params)
     presentationBuffer->SetConverged(finished);
     renderBuffer->SetConverged(finished);
   }
-  DisplayDriverDiag("display_driver_upload_success_resource_published");
+  char publishedLayout[192];
+  std::snprintf(publishedLayout, sizeof(publishedLayout),
+                "source_width=%d source_height=%d display_width=%d display_height=%d beauty=%d",
+                uploadLayout.effective_width, uploadLayout.effective_height,
+                uploadLayout.width, uploadLayout.height, int(isBeauty));
+  DisplayDriverDiag("display_driver_upload_success_resource_published", publishedLayout);
   DisplayDriverDiag("display_driver_draw_return_uploaded");
 }
 

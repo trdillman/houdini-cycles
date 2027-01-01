@@ -289,6 +289,11 @@ for path, values in data.items():
         raise RuntimeError("Light Mixer cook failed: " + "; ".join(edit.errors()))
     if edit not in source.inputAncestors() and edit is not source:
         edit.setDisplayFlag(True)
+        if hou_module.isUIAvailable():
+            for pane in hou_module.ui.paneTabs():
+                if (pane.type() == hou_module.paneTabType.SceneViewer
+                        and not pane.isPin() and pane.currentNode() == source):
+                    pane.setCurrentNode(edit)
     else:
         source.cook(force=True)
     return edit
