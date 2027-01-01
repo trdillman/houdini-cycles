@@ -382,18 +382,27 @@ def open_light_mixer_panel(panel_name: str = "cycles_houdini_light_mixer") -> di
 def _ensure_cycles_render_settings_parms(node) -> None:
     """Attach Cycles-specific USD RenderSettings spare parameters to a Render Settings LOP."""
     import hou  # type: ignore
+    from cycles_houdini.render_settings_bridge import CYCLES_DEVICE_TOKENS
 
     ptg = node.parmTemplateGroup()
     if ptg.findFolder("Cycles") is not None:
+        existing = ptg.find("cycles_device")
+        if existing is not None and tuple(existing.menuItems()) != CYCLES_DEVICE_TOKENS:
+            saved = node.parm("cycles_device").evalAsString()
+            existing.setMenuItems(CYCLES_DEVICE_TOKENS)
+            existing.setMenuLabels(CYCLES_DEVICE_TOKENS)
+            ptg.replace("cycles_device", existing)
+            node.setParmTemplateGroup(ptg)
+            node.parm("cycles_device").set(saved)
         return
 
     folder = hou.FolderParmTemplate("cycles_settings", "Cycles")
     device_menu = hou.MenuParmTemplate(
         "cycles_device",
         "Device",
-        menu_items=("OPTIX", "CUDA", "CPU"),
-        menu_labels=("OptiX (GPU)", "CUDA (GPU)", "CPU"),
-        default_value=0,
+        menu_items=CYCLES_DEVICE_TOKENS,
+        menu_labels=CYCLES_DEVICE_TOKENS,
+        default_value=CYCLES_DEVICE_TOKENS.index("AUTO"),
     )
     folder.addParmTemplate(device_menu)
     folder.addParmTemplate(hou.ToggleParmTemplate("cycles_adaptive_sampling", "Adaptive Sampling", default_value=True))

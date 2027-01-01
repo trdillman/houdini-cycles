@@ -7,6 +7,8 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import time
 import weakref
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -23,6 +25,98 @@ from cycles_houdini import render_settings_bridge
 from cycles_houdini import render_target_graph
 from cycles_houdini import solaris_authoring
 from cycles_houdini.device_selection import normalize_device_spec
+
+GPU_BACKENDS = ("OPTIX", "CUDA", "HIPRT", "HIP", "METAL", "ONEAPI")
+_device_catalog_cache: dict[tuple[int, str], tuple[float, dict[str, tuple[tuple[str, str], ...]] | None]] = {}
+
+
+def preferred_gpu_backends() -> tuple[str, ...]:
+    """Preference order; actual renderer discovery still decides availability."""
+    return ("METAL", "OPTIX", "CUDA", "HIPRT", "HIP", "ONEAPI") if sys.platform == "darwin" else GPU_BACKENDS
+
+
+def _renderer_device_catalog(hou: Any) -> dict[str, tuple[tuple[str, str], ...]] | None:
+    """Read the loaded DSO's exact device menus without starting a renderer.
+
+    None means the renderer DSO is absent; an empty catalog means it is present
+    but has no usable GPU. Never replace that result with a driver guess.
+    """
+    from cycles_houdini import direct_ipr
+
+    native_type = hou.nodeType(hou.ropNodeTypeCategory(), direct_ipr.DIRECT_ROP_TYPE)
+    if native_type is None:
+        return None
+    parent = hou.node("/out")
+    if parent is None:
+        return {}
+    probe = None
+    catalog = {}
+    try:
+        probe = parent.createNode(direct_ipr.DIRECT_ROP_TYPE,
+                                  node_name="__cycles_device_catalog", run_init_scripts=False)
+        # Older DSOs expose only CUDA/OptiX. Never write an assumed new ordinal:
+        # it could select a different backend in an older loaded package.
+        exposed = {str(item).upper() for item in probe.parm("device_type").menuItems()}
+        binding = direct_ipr.DirectIprBinding(probe.path(), probe)
+        for backend in preferred_gpu_backends():
+            if backend not in exposed:
+                continue
+            try:
+                devices = direct_ipr.list_available_devices(binding, backend)
+            except direct_ipr.DirectIprError:
+                catalog[backend] = ()
+            else:
+                catalog[backend] = tuple((item.label, item.device_id) for item in devices)
+    finally:
+        if probe is not None:
+            probe.destroy()
+    return catalog
+
+
+def discover_device_affinities(device: str, *, hou_module: Any | None = None,
+                               refresh: bool = False) -> tuple[tuple[str, str], ...]:
+    """Return actual renderer device IDs for a backend, AUTO or valid mask.
+
+    The menu probe is cached for five seconds. NVIDIA CLI discovery is retained
+    only as compatibility for a missing renderer DSO; it is never used to infer
+    HIP, Metal or oneAPI presence, or to override an empty native device menu.
+    """
+    try:
+        spec = normalize_device_spec(device)
+    except ValueError:
+        # An editable mask can be incomplete while its parameter menu redraws.
+        # The Start/Apply path validates it and reports the actionable error.
+        return ()
+    if spec == "CPU":
+        return ()
+    backends = preferred_gpu_backends() if spec == "AUTO" else tuple(dict.fromkeys(
+        token.partition(":")[0] for token in spec.split("+") if token.partition(":")[0] != "CPU"))
+    hou = hou_module
+    if hou is None:
+        try:
+            import hou as hou
+        except ImportError:
+            hou = None
+    key = (id(hou), os.environ.get("CYCLES_HOUDINI_ROOT", ""))
+    cached = _device_catalog_cache.get(key)
+    if refresh or cached is None or time.monotonic() - cached[0] >= 5:
+        try:
+            catalog = _renderer_device_catalog(hou) if hou is not None else None
+        except Exception:
+            # A present but broken DSO/menu fails closed. Driver data cannot
+            # prove what this renderer build actually supports.
+            catalog = {}
+        _device_catalog_cache[key] = (time.monotonic(), catalog)
+    else:
+        catalog = cached[1]
+    choices = []
+    for backend in backends:
+        discovered = (catalog.get(backend, ()) if catalog is not None else
+                      _discover_nvidia_device_affinities_from_driver(backend))
+        for item in discovered:
+            if item not in choices:
+                choices.append(item)
+    return tuple(choices)
 
 
 PANEL_INTERFACE_NAME = "cycles_houdini_render_controls"
@@ -1216,6 +1310,11 @@ def apply_device_and_restart_ipr(
 
 
 def discover_nvidia_device_affinities(device: str) -> tuple[tuple[str, str], ...]:
+    """Compatibility entry point for callers limited to CUDA and OptiX."""
+    return discover_device_affinities(device) if device.strip().upper() in {"CUDA", "OPTIX"} else ()
+
+
+def _discover_nvidia_device_affinities_from_driver(device: str) -> tuple[tuple[str, str], ...]:
     """Return display labels and exact Cycles IDs for local NVIDIA GPUs."""
     device = device.strip().upper()
     if device not in {"CUDA", "OPTIX"}:
@@ -2900,7 +2999,7 @@ def create_panel_widget() -> Any:
             self.device_id.blockSignals(True)
             self.device_id.clear()
             self.device_id.addItem("All available GPUs", "")
-            for label, device_id in discover_nvidia_device_affinities(device):
+            for label, device_id in discover_device_affinities(device):
                 self.device_id.addItem(label, device_id)
             selected = selected.strip()
             index = self.device_id.findData(selected)
@@ -2908,7 +3007,7 @@ def create_panel_widget() -> Any:
                 self.device_id.addItem(f"Saved: {selected}", selected)
                 index = self.device_id.count() - 1
             self.device_id.setCurrentIndex(max(index, 0))
-            self.device_id.setEnabled(device != "CPU")
+            self.device_id.setEnabled(device != "CPU" and ":" not in device and "+" not in device)
             self.device_id.blockSignals(False)
 
         def _render_setup_node(self) -> Any:
@@ -3827,15 +3926,14 @@ def create_ipr_panel_widget() -> Any:
             self.device_id.blockSignals(True)
             self.device_id.clear()
             self.device_id.addItem("All compatible devices", "")
-            if backend in {"CUDA", "OPTIX"}:
-                for label, device_id in discover_nvidia_device_affinities(backend):
-                    self.device_id.addItem(label, device_id)
+            for label, device_id in discover_device_affinities(backend):
+                self.device_id.addItem(label, device_id)
             index = self.device_id.findData(selected)
             if selected and index < 0:
                 self.device_id.addItem(f"Saved: {selected}", selected)
                 index = self.device_id.count() - 1
             self.device_id.setCurrentIndex(max(0, index))
-            self.device_id.setEnabled(backend != "CPU")
+            self.device_id.setEnabled(backend != "CPU" and ":" not in backend and "+" not in backend)
             self.device_id.blockSignals(False)
 
         def _start(self, restart: bool) -> None:

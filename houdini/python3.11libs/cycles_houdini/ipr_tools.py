@@ -111,7 +111,7 @@ def start_session(
         return IprSessionResult(
             False,
             inactive_snapshot(),
-            "GPU affinity requires an explicit CUDA or OPTIX device",
+            "GPU affinity requires an explicit renderer backend",
         )
     if device == "CPU" and device_id:
         return IprSessionResult(
@@ -119,6 +119,9 @@ def start_session(
             inactive_snapshot(),
             "CPU cannot use GPU affinity; clear device_id",
         )
+    if device_id and (":" in device or "+" in device):
+        return IprSessionResult(False, inactive_snapshot(),
+                                "An indexed or hybrid device mask cannot also use one GPU affinity")
     if device and (device_applier is None or device_reader is None):
         return IprSessionResult(
             False,
