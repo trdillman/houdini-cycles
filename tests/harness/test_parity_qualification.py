@@ -58,6 +58,15 @@ def payloads(platform, backend, plugins):
         "splats": {"checks": [{"channel": name, "pass": True, "errors": []}
                               for name in ("position", "scale", "rotation", "opacity", "radiance", "displayColor")]},
     }
+    control_pairs = [{"a": a, "b": b, "minimum_rms": minimum} for a, b, minimum in sorted(q.HOUDINI_CONTROL_PAIRS)]
+    values["houdini_shader_controls"] = {"schema": "cycles_houdini.houdini_shader_controls.v1", "status": "pass",
+        "gpu_used": False, "backends": ["SVM", "OSL"], "skipped_backends": [],
+        "fixture_manifest": {"schema": "cycles_houdini.houdini_shader_controls.v1",
+            "cases": [{"id": case} for case in sorted(q.HOUDINI_CONTROL_CASES)], "comparisons": control_pairs},
+        "renders": [{"id": case, "backend": shading, "returncode": 0, "timed_out": False,
+                     "cleanup": {"errors": []}, "image_sha256": "b" * 64, "fixture_sha256": "c" * 64}
+                    for shading in ("SVM", "OSL") for case in sorted(q.HOUDINI_CONTROL_CASES)],
+        "comparisons": [{**item, "backend": shading, "rms": .01} for shading in ("SVM", "OSL") for item in control_pairs]}
     for check in values["deep"]["checks"]:
         if check["name"].startswith("camera_frame_"):
             check["expected_camera_z"] = 7 if check["name"].endswith("1") else 8
@@ -206,6 +215,21 @@ def test_rejects_native_shader_partial_and_texture_backend_omissions():
     assert q.result_errors("textures", data, "windows", plugins, "OPTIX")
 
 
+def test_houdini_controls_require_every_native_case_and_causal_pair():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    original = payloads("windows", "OPTIX", plugins)["houdini_shader_controls"]
+    for field in ("renders", "comparisons"):
+        data = deepcopy(original)
+        data[field].pop()
+        assert q.result_errors("houdini_shader_controls", data, "windows", plugins, "OPTIX")
+    data = deepcopy(original)
+    data["comparisons"][0]["rms"] = 0
+    assert q.result_errors("houdini_shader_controls", data, "windows", plugins, "OPTIX")
+    data = deepcopy(original)
+    data["renders"][0]["timed_out"] = True
+    assert q.result_errors("houdini_shader_controls", data, "windows", plugins, "OPTIX")
+
+
 def test_lpe_and_temporal_require_native_invocation_and_causal_checks():
     plugins = {key: "a" * 64 for key in plugin_paths().values()}
     values = payloads("windows", "OPTIX", plugins)
@@ -313,9 +337,10 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
         if name == "native_ctest":
             data["registry_sha256"] = retain("native_ctest_registry.json", {"schema": 1, "tests": data["registered_tests"], "targets": data["registered_tests"]})
             retain("native_ctest.xml", ('<testsuite>' + ''.join('<testcase name="' + test + '"/>' for test in data["registered_tests"]) + '</testsuite>').encode())
-        if name == "native_shaders":
-            retain("native_shaders/fixtures/manifest.json", data["fixture_manifest"])
-            data["raw_receipt_sha256"] = retain("native_shaders/native_shader_parity.json", {key: value for key, value in data.items() if key != "fixture_manifest"})
+        if name in {"native_shaders", "houdini_shader_controls"}:
+            retain(name + "/fixtures/manifest.json", data["fixture_manifest"])
+            filename = "native_shader_parity.json" if name == "native_shaders" else "gate_houdini_shader_controls.json"
+            data["raw_receipt_sha256"] = retain(name + "/" + filename, {key: value for key, value in data.items() if key != "fixture_manifest"})
         relative = name + ".json"
         path = directory / "evidence" / relative
         path.parent.mkdir(exist_ok=True)
