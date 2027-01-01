@@ -30,7 +30,12 @@ reload invalidation and UDIM tile identity, and checks missing-file rejection.
 `ptex_image_loader_tests` writes actual quad and triangle Ptex files, decodes
 their atlas/table images, checks distinct per-face HDR/alpha values, neighboring
 quad borders, every packed triangle source texel, declared alpha placement and
-on-disk invalidation. Its optional argument retains generated `.ptx` fixtures in
+on-disk invalidation. Seam cases compare atlas bilinear samples directly to
+`PtexFilter::f_bilinear` in the installed native Ptex runtime, including constant
+and varying faces, all sixteen pairs of edge orientations, both halves of a
+quad-to-n-gon-subface boundary, reverse traversal, unequal resolutions and both
+one- and two-texel atlas borders. The variable patterns include quadratic values
+to expose incorrect interpolation in place of native mip-level box reductions. Its optional argument retains generated `.ptx` fixtures in
 that directory. Place `tests/usd_scenes/textures/ptex_adjacent_quads.usda` there
 for a Hydra render witness. No authored UV map is present in that scene.
 
@@ -43,9 +48,11 @@ the final package's render gates.
 
 The atlas is bounded to one GPU texture and rejects files larger than that
 layout. Polygon n-gons require subdivision to address their Ptex sub-faces.
-The inherited border implementation replicates boundaries between a main quad
-face and an n-gon sub-face, and collapsed constant faces do not interpolate
-neighbor borders. GPU atlas filtering is not the native Ptex adaptive filter.
+Constant faces with nonuniform neighborhoods preserve their logical resolution
+and adjacent-face borders. Main-face/subface transitions follow both halves of
+the Ptex topology and match native bilinear edge filtering at tested positions.
+The native comparisons avoid extraordinary corners: atlas corner averaging is
+still an approximation. GPU atlas filtering is not the native Ptex adaptive filter.
 Triangle source texels are preserved, but square resampling still requires a
 native triangle-reference image comparison. These limits must remain explicit
 until corresponding seam/filter implementations and render witnesses pass;

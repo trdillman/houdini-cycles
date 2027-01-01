@@ -133,6 +133,120 @@ void CheckDeclaredAlpha(const fs::path &directory, int channels, int alpha)
           pixels[2] == (channels == 2 ? 2.0f : 4.0f), "map grayscale and color channels");
 }
 
+
+void CheckSeamFiltering(const fs::path &directory, bool subfaces, bool constant, int neighbor_log2, int main_edge, int primary_edge)
+{
+  const auto path = directory / (std::string(subfaces ? "quad-ngon-" : "quad-quad-") +
+      (constant ? "constant-" : "varying-") + std::to_string(neighbor_log2) + "-" + std::to_string(main_edge) + "-" +
+      std::to_string(primary_edge) + ".ptx");
+  Ptex::String error;
+  const int count = subfaces ? 3 : 2;
+  Ptex::PtexPtr<Ptex::PtexWriter> writer(Ptex::PtexWriter::open(path.string().c_str(),
+      Ptex::mt_quad, Ptex::dt_float, 4, 3, count, error));
+  Require(writer.get() != nullptr, "open seam fixture");
+  for (int face = 0; face < count; ++face) {
+    int neighbors[4] = {-1, -1, -1, -1};
+    int edges[4] = {0, 0, 0, 0};
+    const int crossing_edge = (primary_edge + 3) % 4;
+    const int secondary_internal = (primary_edge + 2) % 4;
+    const int secondary_external = (secondary_internal + 3) % 4;
+    if (face == 0) { neighbors[main_edge] = 1; edges[main_edge] = primary_edge; }
+    else if (face == 1) {
+      neighbors[primary_edge] = 0; edges[primary_edge] = main_edge;
+      if (subfaces) { neighbors[crossing_edge] = 2; edges[crossing_edge] = secondary_internal; }
+    }
+    else {
+      neighbors[secondary_external] = 0; edges[secondary_external] = main_edge;
+      neighbors[secondary_internal] = 1; edges[secondary_internal] = crossing_edge;
+    }
+    const int log2 = face == 0 ? 2 : neighbor_log2;
+    const int resolution = 1 << log2;
+    const Ptex::FaceInfo info(Ptex::Res(log2, log2), neighbors, edges, subfaces && face != 0);
+    std::vector<float> pixels(size_t(resolution * resolution * 4));
+    for (int y = 0; y < resolution; ++y) {
+      for (int x = 0; x < resolution; ++x) {
+        float *pixel = &pixels[4 * (resolution * y + x)];
+        pixel[0] = face == 0 ? 2.0f : 0.0f;
+        pixel[1] = face == 1 ? 3.0f : 0.0f;
+        pixel[2] = face == 2 ? 4.0f : 0.0f;
+        if (!constant) {
+          for (int c = 0; c < 3; ++c) pixel[c] += float(x * x + 2 * y * y) / 64.0f;
+        }
+        pixel[3] = 1.0f;
+      }
+    }
+    Require(constant ? writer->writeConstantFace(face, info, pixels.data()) :
+                       writer->writeFace(face, info, pixels.data()), "write seam face");
+  }
+  Require(writer->close(error), "close seam fixture");
+  writer.reset();
+  Ptex::PtexPtr<Ptex::PtexTexture> source(Ptex::PtexTexture::open(path.string().c_str(), error));
+  Require(source.get() != nullptr, "open native Ptex seam reference");
+  Ptex::PtexPtr<Ptex::PtexFilter> filter(Ptex::PtexFilter::getFilter(source.get(),
+      Ptex::PtexFilter::Options(Ptex::PtexFilter::f_bilinear)));
+  std::atomic<int> lf{0}, tf{0};
+  ImageLoaderParams params{.colorspace = u_colorspace_data,
+      .alpha_type = IMAGE_ALPHA_CHANNEL_PACKED, .load_failure_num = lf, .tx_failure_num = tf};
+  Progress progress;
+  for (int border : {1, 2}) {
+    PtexImageLoader atlas(path.string(), PtexImageLoader::ATLAS, border);
+    PtexImageLoader table(path.string(), PtexImageLoader::TABLE, border);
+    ImageMetaData am, tm;
+    Require(atlas.load_metadata(am, params, progress) &&
+            table.load_metadata(tm, params, progress), "load seam metadata");
+    am.colorspace = u_colorspace_data;
+    am.is_unassociated_alpha = false;
+    std::vector<float> pixels(size_t(am.width * am.height * 4));
+    std::vector<float> rects(size_t(tm.width * tm.height * 4));
+    Require(atlas.load_pixels(am, pixels.data()) && table.load_pixels(tm, rects.data()),
+            "load seam atlas and table");
+    auto compare = [&](int face, float u, float v) {
+      const float *rect = &rects[4 * face];
+      const int resolution = 1 << (face == 0 ? 2 : neighbor_log2);
+      Require(rect[2] * am.width == resolution && rect[3] * am.height == resolution,
+              "constant faces retain logical resolution beside different neighbors");
+      const float x = (rect[0] + u * rect[2]) * am.width - 0.5f;
+      const float y = (rect[1] + v * rect[3]) * am.height - 0.5f;
+      const int ix = int(std::floor(x)), iy = int(std::floor(y));
+      const float tx = x - ix, ty = y - iy;
+      float expected[4];
+      filter->eval(expected, 0, 4, face, u, v, 0, 0, 0, 0);
+      for (int c = 0; c < 4; ++c) {
+        float actual = 0;
+        for (int dy = 0; dy < 2; ++dy) {
+          for (int dx = 0; dx < 2; ++dx) {
+            actual += pixels[4 * (size_t(iy + dy) * am.width + ix + dx) + c] *
+                      (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty);
+          }
+        }
+        if (std::abs(actual - expected[c]) > 1e-5f) {
+          std::cerr << path.filename() << " border=" << border << " face=" << face <<
+              " uv=" << u << ',' << v << " channel=" << c << " atlas=" << actual <<
+              " native=" << expected[c] << '\n';
+          throw std::runtime_error("atlas seam differs from native Ptex bilinear filter");
+        }
+      }
+    };
+    auto compare_edge = [&](int face, int edge, float along, float distance) {
+      switch (edge) {
+        case 0: compare(face, along, distance); break;
+        case 1: compare(face, 1 - distance, along); break;
+        case 2: compare(face, 1 - along, 1 - distance); break;
+        case 3: compare(face, distance, 1 - along); break;
+      }
+    };
+    for (float distance : {0.0f, 0.0625f, 0.125f}) {
+      for (float along : {0.1875f, 0.25f, 0.3125f, 0.6875f, 0.75f, 0.8125f}) {
+        compare_edge(0, main_edge, along, distance);
+      }
+      for (float along : {0.25f, 0.5f, 0.75f}) {
+        compare_edge(1, primary_edge, along, distance);
+        if (subfaces) compare_edge(2, (primary_edge + 1) % 4, along, distance);
+      }
+    }
+  }
+}
+
 int main(int argc, char **argv)
 {
   try {
@@ -154,9 +268,20 @@ int main(int argc, char **argv)
       Require(!before.equals(PtexImageLoader(path.string(), PtexImageLoader::ATLAS)),
               "Ptex disk edits invalidate image identity");
     }
+    for (bool subfaces : {false, true}) {
+      for (bool constant : {false, true}) {
+        for (int neighbor_log2 : {1, 2, 3}) {
+          for (int main_edge = 0; main_edge < 4; ++main_edge) {
+            for (int primary_edge = 0; primary_edge < 4; ++primary_edge) {
+              CheckSeamFiltering(directory, subfaces, constant, neighbor_log2, main_edge, primary_edge);
+            }
+          }
+        }
+      }
+    }
     CheckDeclaredAlpha(directory, 2, 1);
     CheckDeclaredAlpha(directory, 5, 4);
-    std::cout << "ptex_image_loader_tests: real quad/triangle HDR/alpha atlases, borders and reload passed\n";
+    std::cout << "ptex_image_loader_tests: real quad/triangle HDR/alpha atlases, native seam filtering and reload passed\n";
     return 0;
   }
   catch (const std::exception &error) {
