@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Qualify every renderable in a locked official ASWF MaterialX TestSuite.
+
+Native authoring is separate from runtime acceptance. There is no subset, skip,
+generate-only or unknown-node fallback path to a passing corpus receipt.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+
+from gate2_causal_ablations import make_env
+from texture_runtime import identities, sha
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/harness"))
+from runtime_command import run_logged_command
+
+CHECKS = ("native_renderer", "finite_image", "materialx_translation", "node_identity", "karma_comparison")
+REVISION = "3b79bd735036dc96942836a9d076b6af3bd8fbdf"
+
+
+def canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def command(argv: list, log: Path, timeout: int, env: dict | None = None, cwd: Path | None = None) -> dict:
+    return run_logged_command(argv, log, timeout=timeout, env=env, cwd=cwd).receipt()
+
+
+def read_log(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def image_stats(args, image: Path, stem: Path) -> dict:
+    run = command([args.oiiotool, "--stats", image], stem.with_suffix(".stats.log"), 60)
+    text = read_log(Path(run["log_path"]))
+    values = {}
+    for name in ("Avg", "Min", "Max", "NanCount", "InfCount"):
+        match = re.search(rf"Stats {name}:\s*(.*)", text)
+        if match:
+            values[name.lower()] = [float(x) for x in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", match[1])]
+    values["command"] = run
+    values["finite"] = (run["returncode"] == 0 and not run["timed_out"] and
+                         all(len(values.get(k, [])) >= 3 for k in ("avg", "min", "max")) and
+                         all(math.isfinite(v) for k in ("avg", "min", "max") for v in values.get(k, [])) and
+                         "nancount" in values and "infcount" in values and
+                         not any(values["nancount"]) and not any(values["infcount"]))
+    return values
+
+
+def image_diff(args, first: Path, second: Path, log: Path) -> dict:
+    run = command([args.oiiotool, "-v", first, second, "--diff"], log, 60)
+    text = read_log(log)
+    values = {}
+    for label in ("RMS", "Max", "Mean"):
+        match = re.search(rf"{label} error\s*=\s*([-+\d.eE]+)", text)
+        if match:
+            values[label.lower()] = float(match[1])
+    values["valid"] = (run["returncode"] in (0, 1, 2) and not run["timed_out"] and
+                       "rms" in values and all(math.isfinite(v) for v in values.values()))
+    values["command"] = run
+    return values
+
+
+def render(args, scene: Path, output: Path, env: dict, backend: str, shading: str,
+           *, karma: bool = False) -> dict:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        output.unlink()
+    log = output.with_suffix(".log")
+    argv = [args.husk, "-R", "BRAY_HdKarma" if karma else "HdCyclesPlugin", "-r", "128", "128",
+            "-s", "/Render/Settings", "-o", output]
+    if not karma and backend != "CPU":
+        argv.append("--gpu")
+    argv.append(scene)
+    run = command(argv, log, args.timeout_seconds, env)
+    text = read_log(log)
+    active = re.findall(r"HDCYCLES_ACTIVE_RENDER backend=(\w+) shading=(\w+)", text)
+    attested = ("BRAY_HdKarma" in text or "Karma" in text) if karma else bool(active and all(p == (backend, shading) for p in active))
+    failures = [marker for marker in ("HDCYCLES_MATERIAL_REJECTED", "HDCYCLES_SHADER_FALLBACK",
+                "could not be translated", "MaterialX libraries not found", "Unknown MaterialX",
+                "Failed to load image", "Unable to open image", "Invalid shader") if marker in text]
+    translated = bool(re.search(r"HDCYCLES_MATERIAL_GRAPH .*translator=MaterialX\b", text))
+    nodes = [{"material": m, "path": p, "identifier": i} for m, p, i in re.findall(
+             r"HDCYCLES_MATERIAL_NODE material=(\S+) node=(\S+) identifier=(\S+)", text)]
+    data = {"command": run, "image": str(output), "log_sha256": sha(log),
+            "scene_sha256": sha(scene), "attested": attested, "active_render": active,
+            "translated": translated, "failures": failures, "nodes": nodes}
+    if output.is_file():
+        data["image_sha256"] = sha(output)
+        data["stats"] = image_stats(args, output, output)
+    data["pass"] = (run["returncode"] == 0 and not run["timed_out"] and attested and
+                    output.is_file() and data.get("stats", {}).get("finite", False) and not failures)
+    return data
+
+
+def verified_corpus(args) -> dict:
+    lock_path = ROOT / "tests/fixtures/materialx/official_1_39_3_manifest.json"
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    if lock["revision"] != REVISION:
+        raise RuntimeError("Unreviewed official corpus revision")
+    actual = []
+    for asset in lock["assets"]:
+        path = args.corpus_dir / asset["path"]
+        if not path.is_file():
+            raise RuntimeError("Official corpus asset missing or modified: " + asset["path"])
+        payload = path.read_bytes()
+        git_blob = hashlib.sha1(b"blob " + str(len(payload)).encode() + b"\0" + payload).hexdigest()
+        if len(payload) != asset["bytes"] or git_blob != asset["git_blob_sha1"]:
+            raise RuntimeError("Official corpus Git blob mismatch: " + asset["path"])
+        actual.append(dict(asset, sha256=hashlib.sha256(payload).hexdigest()))
+    selected = ("libraries/", "resources/Materials/TestSuite/", "resources/Geometry/", "resources/Images/", "resources/Lights/")
+    files = {p.relative_to(args.corpus_dir).as_posix() for p in args.corpus_dir.rglob("*")
+             if p.is_file() and p.relative_to(args.corpus_dir).as_posix().startswith(selected)}
+    expected = {a["path"] for a in actual if a["path"].startswith(selected)}
+    if files != expected:
+        raise RuntimeError("Official corpus directory inventory differs from the independent source lock")
+    descriptors = [{k: a[k] for k in ("path", "git_blob_sha1", "bytes")} for a in actual]
+    if hashlib.sha256(canonical(descriptors)).hexdigest() != lock["tree_sha256"]:
+        raise RuntimeError("Official corpus lock inventory hash is inconsistent")
+    return dict(lock, assets=actual)
+
+
+def controls(args, out: Path, env: dict) -> list:
+    from gate_materialx_full_graph import scene as procedural_scene
+    images, results = {}, []
+    for name, frequency in (("baseline", 2), ("ablation", 9), ("invalid", 2)):
+        source = procedural_scene("mtlx", frequency)
+        if name == "invalid":
+            source = source.replace("ND_noise3d_float", "ND_corpus_invalid_node_definition")
+        scene = out / ("control_" + name + ".usda")
+        scene.write_text(source, encoding="utf-8")
+        images[name] = render(args, scene, out / ("control_" + name + ".exr"), env, "CPU", "SVM")
+    baseline, ablation, invalid = (images[n] for n in ("baseline", "ablation", "invalid"))
+    difference = image_diff(args, Path(baseline["image"]), Path(ablation["image"]), out / "control_parameter.diff.log") if baseline["pass"] and ablation["pass"] else {}
+    results.append({"name": "parameter_causality", "status": "pass" if
+                    baseline["pass"] and ablation["pass"] and baseline["translated"] and ablation["translated"] and
+                    difference.get("valid") and difference.get("rms", 0) > .005 else "fail",
+                    "baseline": baseline, "ablation": ablation, "difference": difference})
+    rejection_log = read_log(Path(invalid["command"]["log_path"]))
+    rejected = ("HDCYCLES_MATERIAL_REJECTED" in rejection_log and not invalid["pass"] and
+                "ND_corpus_invalid_node_definition" in rejection_log)
+    results.append({"name": "invalid_nodedef_rejected", "status": "pass" if rejected else "fail", "render": invalid})
+    return results
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("package-dir", "out-dir", "corpus-dir", "hython", "husk", "oiiotool"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--device", choices=("CPU", "CUDA", "OPTIX", "HIP", "METAL"), required=True)
+    parser.add_argument("--timeout-seconds", type=int, default=300)
+    parser.add_argument("--max-relative-rms", type=float, default=.15)
+    args = parser.parse_args()
+    if not 1 <= args.timeout_seconds <= 600 or not 0 < args.max_relative_rms <= .15:
+        parser.error("Timeout must be 1..600 seconds; relative RMS threshold must be >0 and <=.15")
+    for name in ("package_dir", "corpus_dir", "hython", "husk", "oiiotool"):
+        value = getattr(args, name).resolve()
+        if not value.exists():
+            parser.error(name + " does not exist")
+        setattr(args, name, value)
+    out = args.out_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        parser.error("Use a fresh output directory; stale native artifacts cannot qualify")
+    receipt = {"schema": 1, "gate": "materialx_official_corpus", "status": "fail",
+               "device_requested": args.device, "runs": [], "expected_case_ids": [], "executed_case_ids": [],
+               "controls": [], "renderer_sha256": identities(args.package_dir),
+               "kernel_sha256": identities(args.package_dir, True),
+               "native_binary_sha256": {str(p): sha(p) for p in (args.hython, args.husk, args.oiiotool)},
+               "gate_sha256": sha(Path(__file__)), "errors": []}
+    try:
+        if not receipt["renderer_sha256"] or not receipt["kernel_sha256"]:
+            raise RuntimeError("Packaged native renderer or kernel identity missing")
+        receipt["corpus"] = verified_corpus(args)
+        author_dir = out / "authoring"
+        author_env = os.environ.copy()
+        author_env["PATH"] = str(args.hython.parent) + os.pathsep + author_env.get("PATH", "")
+        custom_paths = sorted({str(p.parent) for p in (args.corpus_dir / "resources/Materials/TestSuite").rglob("*.mtlx")})
+        author_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+        author_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
+        author = command([args.hython, Path(__file__).with_name("materialx_corpus_author.py"),
+                          "--corpus-dir", args.corpus_dir, "--out-dir", author_dir],
+                         out / "authoring.log", 1800, author_env)
+        receipt["authoring_command"] = author
+        authored = json.loads((author_dir / "authoring.json").read_text(encoding="utf-8"))
+        receipt.update(sdk=authored["sdk"], inventory=authored["inventory"])
+        receipt["native_binary_sha256"].update(authored["sdk"]["native_binary_sha256"])
+        receipt["authored_sha256"] = {str(p): sha(p) for p in sorted(author_dir.rglob("*"))
+                                     if p.is_file() and p.suffix in (".usda", ".mtlx")}
+        inventory_lock = json.loads((ROOT / "tests/fixtures/materialx/renderables_1_39_3.json").read_text(encoding="utf-8"))
+        if authored["identities"] != {k: inventory_lock[k] for k in ("documents", "renderables")} or receipt["inventory"]["inventory_sha256"] != inventory_lock["inventory_sha256"]:
+            raise RuntimeError("Native discovered document/renderable denominator differs from independent lock")
+        if authored["sdk"]["materialx_version"] != receipt["corpus"]["materialx_version"]:
+            raise RuntimeError("This SDK MaterialX version has no reviewed official corpus lock")
+        backends = [("CPU", "SVM"), ("CPU", "OSL")]
+        if args.device != "CPU":
+            backends.append((args.device, "SVM"))
+        if args.device == "OPTIX":
+            backends.append(("OPTIX", "OSL"))
+        receipt["backends"] = [{"backend": b, "shading": s} for b, s in backends]
+        for element in receipt["inventory"]["renderables"]:
+            receipt["expected_case_ids"].extend(element["id"] + "@" + b + "/" + s for b, s in backends)
+        karma_env = make_env(args.package_dir, out / "preferences/karma", device="CPU")
+        karma_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+        karma_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
+        cpu_env = make_env(args.package_dir, out / "preferences/control", device="CPU")
+        cpu_env.update(CYCLES_USE_OSL="0", HDCYCLES_MATERIAL_DIAGNOSTICS="1")
+        receipt["controls"] = controls(args, out, cpu_env)
+        for element in receipt["inventory"]["renderables"]:
+            case_dir = out / "renders" / hashlib.sha256(element["id"].encode()).hexdigest()[:20]
+            case_dir.mkdir(parents=True, exist_ok=True)
+            karma = None
+            if element["status"] == "pass":
+                karma = render(args, Path(element["scene"]), case_dir / "karma.exr", karma_env, "CPU", "SVM", karma=True)
+            for backend, shading in backends:
+                identifier = element["id"] + "@" + backend + "/" + shading
+                run = {"id": identifier, "renderable_id": element["id"], "backend": backend,
+                       "shading": shading, "status": "fail", "checks": [], "karma": karma}
+                receipt["runs"].append(run)
+                values = {name: False for name in CHECKS}
+                if element["status"] != "pass":
+                    run["error"] = element["error"]
+                else:
+                    env = make_env(args.package_dir, out / ("preferences/" + backend + "_" + shading), device=backend)
+                    env.update(CYCLES_USE_OSL="1" if shading == "OSL" else "0",
+                               CYCLES_OPTIX_OSL="1" if backend == "OPTIX" and shading == "OSL" else "0",
+                               HDCYCLES_MATERIAL_DIAGNOSTICS="1")
+                    env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+                    env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
+                    actual = render(args, Path(element["scene"]), case_dir / (backend + "_" + shading + ".exr"), env, backend, shading)
+                    receipt["executed_case_ids"].append(identifier)
+                    run["actual"] = actual
+                    values["native_renderer"] = actual["attested"] and actual["command"]["returncode"] == 0 and not actual["command"]["timed_out"]
+                    values["finite_image"] = actual.get("stats", {}).get("finite", False)
+                    values["materialx_translation"] = actual["translated"] and not actual["failures"]
+                    expected_nodes = {(n["path"], n["identifier"]) for n in element["expected_nodes"]}
+                    observed = {(n["path"], n["identifier"]) for n in actual["nodes"] if n["material"] == element["usd_material_path"]}
+                    values["node_identity"] = bool(expected_nodes) and expected_nodes == observed
+                    run["expected_nodes"] = element["expected_nodes"]
+                    if actual["pass"] and karma and karma["pass"]:
+                        difference = image_diff(args, Path(actual["image"]), Path(karma["image"]), case_dir / (backend + "_" + shading + ".diff.log"))
+                        scale = max(.05, max(abs(v) for v in karma["stats"]["avg"][:3]))
+                        relative = difference.get("rms", math.inf) / scale
+                        run.update(difference=difference, relative_rms=relative if math.isfinite(relative) else None,
+                                   reference_scale=scale, max_relative_rms=args.max_relative_rms)
+                        values["karma_comparison"] = difference.get("valid", False) and relative <= args.max_relative_rms
+                run["checks"] = [{"name": name, "status": "pass" if passed else "fail"} for name, passed in values.items()]
+                run["status"] = "pass" if all(values.values()) else "fail"
+                (out / "materialx_corpus_runtime.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+                print(identifier + ": " + run["status"], flush=True)
+        complete = (author["returncode"] == 0 and not author["timed_out"] and
+                    receipt["expected_case_ids"] and sorted(receipt["executed_case_ids"]) == sorted(receipt["expected_case_ids"]) and
+                    all(d["status"] == "pass" for d in receipt["inventory"]["documents"]) and
+                    all(r["status"] == "pass" for r in receipt["inventory"]["renderables"]) and
+                    all(r["status"] == "pass" for r in receipt["runs"]) and
+                    all(c["status"] == "pass" for c in receipt["controls"]))
+        receipt["status"] = "pass" if complete else "fail"
+    except (OSError, RuntimeError, ValueError, KeyError) as error:
+        receipt["errors"].append(str(error))
+    receipt["artifact_stable"] = (receipt["renderer_sha256"] == identities(args.package_dir) and
+                                  receipt["kernel_sha256"] == identities(args.package_dir, True) and
+                                  all(Path(p).is_file() and sha(Path(p)) == value for p, value in receipt["native_binary_sha256"].items()) and
+                                  all(Path(p).is_file() and sha(Path(p)) == value for p, value in receipt.get("authored_sha256", {}).items()) and
+                                  all((args.corpus_dir / a["path"]).is_file() and sha(args.corpus_dir / a["path"]) == a["sha256"]
+                                      for a in receipt.get("corpus", {}).get("assets", [])))
+    if not receipt["artifact_stable"]:
+        receipt["status"] = "fail"
+    (out / "materialx_corpus_runtime.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"status": receipt["status"], "runs": len(receipt["runs"]), "errors": receipt["errors"]}), flush=True)
+    return 0 if receipt["status"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

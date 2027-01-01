@@ -1,0 +1,379 @@
+#!/usr/bin/env hython
+# SPDX-License-Identifier: Apache-2.0
+"""Native MaterialX discovery and UsdMtlx conversion for the official corpus gate."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import traceback
+
+import MaterialX as mx
+from MaterialX import PyMaterialXGenShader as gs
+from pxr import Gf, Sdf, Sdr, Usd, UsdGeom, UsdLux, UsdRender, UsdShade, Vt
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def canonical(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def read_obj(path: Path) -> tuple:
+    positions, texcoords, normals, counts, indices, uv, ns = [], [], [], [], [], [], []
+    for line in path.read_text(encoding="utf-8", errors="strict").splitlines():
+        tokens = line.split()
+        if not tokens or tokens[0].startswith("#"):
+            continue
+        if tokens[0] == "v":
+            positions.append(Gf.Vec3f(*map(float, tokens[1:4])))
+        elif tokens[0] == "vt":
+            texcoords.append(Gf.Vec2f(*map(float, tokens[1:3])))
+        elif tokens[0] == "vn":
+            normals.append(Gf.Vec3f(*map(float, tokens[1:4])))
+        elif tokens[0] == "f":
+            counts.append(len(tokens) - 1)
+            for token in tokens[1:]:
+                fields = token.split("/")
+                def offset(raw: str, size: int) -> int:
+                    value = int(raw)
+                    return value - 1 if value > 0 else size + value
+                indices.append(offset(fields[0], len(positions)))
+                uv.append(texcoords[offset(fields[1], len(texcoords))] if len(fields) > 1 and fields[1] else None)
+                ns.append(normals[offset(fields[2], len(normals))] if len(fields) > 2 and fields[2] else None)
+    if not positions or not counts or min(indices) < 0 or max(indices) >= len(positions):
+        raise RuntimeError("Official geometry has no valid polygon mesh")
+    return positions, counts, indices, uv, ns
+
+
+def connect(input_port, element) -> None:
+    if isinstance(element, mx.Output):
+        parent = element.getParent()
+        if isinstance(parent, mx.NodeGraph):
+            input_port.setNodeGraphString(parent.getName())
+            input_port.setOutputString(element.getName())
+        else:
+            input_port.setConnectedNode(element.getConnectedNode())
+            input_port.setOutputString(element.getOutputString())
+    else:
+        input_port.setConnectedNode(element)
+
+
+def attach_material(doc, element) -> str:
+    if element.getType() == "material":
+        if isinstance(element, mx.Node) and isinstance(element.getParent(), mx.Document):
+            return element.getName()
+        material_node = element.getConnectedNode() if isinstance(element, mx.Output) else element
+        source = material_node.getInput("surfaceshader") if material_node else None
+        if source is None:
+            raise RuntimeError("Nested material has no resolvable native surface input")
+        parent = material_node.getParent()
+        while source.getInterfaceName():
+            source = parent.getInput(source.getInterfaceName())
+            if source is None:
+                raise RuntimeError("Nested material interface is unresolved")
+        material = doc.addNode("surfacematerial", doc.createValidChildName("corpus_material"), "material")
+        target = material.addInput("surfaceshader", "surfaceshader")
+        if source.getNodeGraphString():
+            target.setNodeGraphString(source.getNodeGraphString())
+            graph = doc.getNodeGraph(source.getNodeGraphString())
+            target.setOutputString(source.getOutputString() or (graph.getOutputs()[0].getName() if graph and len(graph.getOutputs()) == 1 else ""))
+        elif source.getConnectedNode():
+            shader = source.getConnectedNode()
+            if isinstance(shader.getParent(), mx.NodeGraph):
+                graph = shader.getParent()
+                output = graph.addOutput(graph.createValidChildName("corpus_surface"), "surfaceshader")
+                output.setConnectedNode(shader)
+                connect(target, output)
+            else:
+                connect(target, shader)
+        else:
+            raise RuntimeError("Nested material surface connection is unresolved")
+        return material.getName()
+    name = doc.createValidChildName("corpus_surface")
+    if element.getType() == "displacementshader":
+        surface = doc.addNode("standard_surface", name, "surfaceshader")
+        surface.addInput("base_color", "color3").setValue(mx.Color3(.4, .4, .4))
+        material = doc.addNode("surfacematerial", doc.createValidChildName("corpus_material"), "material")
+        connect(material.addInput("surfaceshader", "surfaceshader"), surface)
+        connect(material.addInput("displacementshader", "displacementshader"), element)
+        return material.getName()
+    if element.getType() in ("matrix33", "matrix44"):
+        # A matrix has no native RGB display value. Evaluate the original
+        # matrix against each basis vector in visible spatial panels. For a
+        # 4x4 matrix the upper hemisphere displays W, the lower displays XYZ;
+        # all sixteen authored components can affect the actual image.
+        count = 3 if element.getType() == "matrix33" else 4
+        vector_type = "vector" + str(count)
+        def node(category, kind):
+            return doc.addNode(category, doc.createValidChildName("corpus_" + category), kind)
+        position = node("position", "vector3")
+        position.addInput("space", "string").setValue("object")
+        x = node("extract", "float")
+        connect(x.addInput("in", "vector3"), position)
+        x.addInput("index", "integer").setValue(0)
+        shifted = node("add", "float")
+        connect(shifted.addInput("in1", "float"), x)
+        shifted.addInput("in2", "float").setValue(1.0)
+        scaled = node("multiply", "float")
+        connect(scaled.addInput("in1", "float"), shifted)
+        scaled.addInput("in2", "float").setValue(count * .5)
+        index = node("floor", "float")
+        connect(index.addInput("in", "float"), scaled)
+        bounded = node("min", "float")
+        connect(bounded.addInput("in1", "float"), index)
+        bounded.addInput("in2", "float").setValue(float(count - 1))
+        basis = node("switch", vector_type)
+        for column in range(count):
+            values = [float(i == column) for i in range(count)]
+            basis.addInput("in" + str(column + 1), vector_type).setValue(
+                mx.Vector3(*values) if count == 3 else mx.Vector4(*values))
+        connect(basis.addInput("which", "float"), bounded)
+        product = node("transformmatrix", vector_type)
+        connect(product.addInput("in", vector_type), basis)
+        connect(product.addInput("mat", element.getType()), element)
+        color = node("convert", "color3")
+        connect(color.addInput("in", vector_type), product)
+        if count == 4:
+            w = node("extract", "float")
+            connect(w.addInput("in", "vector4"), product)
+            w.addInput("index", "integer").setValue(3)
+            w_color = node("convert", "color3")
+            connect(w_color.addInput("in", "float"), w)
+            y = node("extract", "float")
+            connect(y.addInput("in", "vector3"), position)
+            y.addInput("index", "integer").setValue(1)
+            selected = node("ifgreater", "color3")
+            connect(selected.addInput("value1", "float"), y)
+            selected.addInput("value2", "float").setValue(0.0)
+            connect(selected.addInput("in1", "color3"), w_color)
+            connect(selected.addInput("in2", "color3"), color)
+            color = selected
+        element = color
+    if element.getType() == "surfaceshader":
+        surface = element
+    elif element.getType() in ("color3", "color4", "float", "integer", "boolean", "vector2", "vector3", "vector4"):
+        value = element
+        if element.getType() != "color3":
+            convert = doc.addNode("convert", doc.createValidChildName("corpus_color"), "color3")
+            connect(convert.addInput("in", element.getType()), element)
+            value = convert
+        surface = doc.addNode("surface_unlit", name, "surfaceshader")
+        surface.addInput("emission", "float").setValue(1.0)
+        connect(surface.addInput("emission_color", "color3"), value)
+    else:
+        raise RuntimeError("No native surface display adapter for renderable type " + element.getType())
+    material = doc.addNode("surfacematerial", doc.createValidChildName("corpus_material"), "material")
+    connect(material.addInput("surfaceshader", "surfaceshader"), surface)
+    return material.getName()
+
+
+def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path) -> dict:
+    layer = Sdf.Layer.FindOrOpen(str(mtlx))
+    if not layer:
+        raise RuntimeError("Native USD MaterialX file format rejected the document")
+    converted = Usd.Stage.Open(layer)
+    materials = [p for p in converted.Traverse() if p.IsA(UsdShade.Material) and p.GetName() == material_name]
+    if len(materials) != 1:
+        raise RuntimeError("Native importer did not retain the selected material identity: " + material_name)
+    material_path = materials[0].GetPath()
+    stage = Usd.Stage.CreateNew(str(output))
+    stage.GetRootLayer().subLayerPaths.append(str(mtlx))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y)
+    UsdGeom.Xform.Define(stage, "/World")
+    stage.SetDefaultPrim(stage.GetPrimAtPath("/World"))
+    mesh = UsdGeom.Mesh.Define(stage, "/World/TestGeometry")
+    positions, counts, indices, uv, normals = read_obj(root / "resources/Geometry/sphere.obj")
+    mesh.CreatePointsAttr(positions)
+    mesh.CreateFaceVertexCountsAttr(counts)
+    mesh.CreateFaceVertexIndicesAttr(indices)
+    mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
+    if all(v is not None for v in uv):
+        UsdGeom.PrimvarsAPI(mesh).CreatePrimvar("st", Sdf.ValueTypeNames.TexCoord2fArray,
+                                               UsdGeom.Tokens.faceVarying).Set(Vt.Vec2fArray(uv))
+    if all(v is not None for v in normals):
+        mesh.CreateNormalsAttr(Vt.Vec3fArray(normals))
+        mesh.SetNormalsInterpolation(UsdGeom.Tokens.faceVarying)
+    UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(UsdShade.Material(stage.GetPrimAtPath(material_path)))
+    low = Gf.Vec3d(*(min(p[c] for p in positions) for c in range(3)))
+    high = Gf.Vec3d(*(max(p[c] for p in positions) for c in range(3)))
+    center, span = (low + high) * .5, max(high - low)
+    camera = UsdGeom.Camera.Define(stage, "/World/Camera")
+    camera.CreateProjectionAttr(UsdGeom.Tokens.orthographic)
+    camera.CreateHorizontalApertureAttr(span * 12)
+    camera.CreateVerticalApertureAttr(span * 12)
+    camera.AddTranslateOp().Set(center + Gf.Vec3d(0, 0, span * 3))
+    camera.CreateClippingRangeAttr(Gf.Vec2f(.001, span * 20))
+    camera.CreateShutterOpenAttr(0)
+    camera.CreateShutterCloseAttr(0)
+    dome = UsdLux.DomeLight.Define(stage, "/World/Environment")
+    dome.CreateTextureFileAttr(Sdf.AssetPath(str(root / "resources/Lights/san_giuseppe_bridge.hdr")))
+    dome.CreateIntensityAttr(1)
+    settings = UsdRender.Settings.Define(stage, "/Render/Settings")
+    settings.CreateCameraRel().SetTargets([camera.GetPath()])
+    settings.CreateResolutionAttr(Gf.Vec2i(128, 128))
+    for name, value, kind in (("cycles:samples", 64, Sdf.ValueTypeNames.Int),
+                              ("cycles:use_denoising", False, Sdf.ValueTypeNames.Bool),
+                              ("karma:global:engine", "cpu", Sdf.ValueTypeNames.Token),
+                              ("karma:global:pathsamples", 64, Sdf.ValueTypeNames.Int)):
+        settings.GetPrim().CreateAttribute(name, kind).Set(value)
+    stage.GetRootLayer().Save()
+    flattened = stage.Flatten()
+    if not flattened.Export(str(output)):
+        raise RuntimeError("Failed to freeze the exact same USD scene for both delegates")
+    reopened = Usd.Stage.Open(str(output))
+    material = UsdShade.Material(reopened.GetPrimAtPath(material_path))
+    source = material.ComputeSurfaceSource("mtlx")
+    if not source or not source[0]:
+        source = material.ComputeSurfaceSource("")
+    if not source or not source[0]:
+        raise RuntimeError("Imported MaterialX material has no connected native surface")
+    expected, visited = [], set()
+    registry = Sdr.Registry()
+    def visit(prim) -> None:
+        if str(prim.GetPath()) in visited:
+            return
+        visited.add(str(prim.GetPath()))
+        shader = UsdShade.Shader(prim)
+        if shader:
+            identifier = str(shader.GetIdAttr().Get() or "")
+            if identifier:
+                node = registry.GetShaderNodeByIdentifier(identifier)
+                expected.append({"path": str(prim.GetPath()), "identifier": identifier,
+                                 "sdr_found": bool(node),
+                                 "sdr_source_uri": str(node.GetResolvedDefinitionURI()) if node else ""})
+        for attr in prim.GetAttributes():
+            for connection in attr.GetConnections():
+                target = reopened.GetPrimAtPath(connection.GetPrimPath())
+                if target:
+                    visit(target)
+    visit(source[0].GetPrim())
+    displacement = material.ComputeDisplacementSource("mtlx")
+    if displacement and displacement[0]:
+        visit(displacement[0].GetPrim())
+    if not expected:
+        raise RuntimeError("Native USD conversion produced no reachable authored shader nodes")
+    return {"scene": str(output), "scene_sha256": digest(output),
+            "usd_material_path": str(material_path), "expected_nodes": expected,
+            "geometry": "resources/Geometry/sphere.obj",
+            "environment": "resources/Lights/san_giuseppe_bridge.hdr"}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--corpus-dir", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    args = parser.parse_args()
+    root, out = args.corpus_dir.resolve(), args.out_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    custom_paths = sorted({str(p.parent) for p in (root / "resources/Materials/TestSuite").rglob("*.mtlx")})
+    os.environ["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = os.pathsep.join(custom_paths)
+    os.environ["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(root / "libraries")
+    library = mx.createDocument()
+    search = mx.FileSearchPath(str(root))
+    mx.loadLibraries(["libraries"], search, library)
+    sdk_library = mx.createDocument()
+    mx.loadLibraries(mx.getDefaultDataLibraryFolders(), mx.getDefaultDataSearchPath(), sdk_library)
+    sdk_root = Path(mx.__file__).parent
+    native_root = Path(sys.executable).resolve().parent.parent / "houdini/materialx"
+    sdk_files = {prefix + "/" + p.relative_to(folder).as_posix(): digest(p)
+                 for prefix, folder in (("python", sdk_root), ("usd", native_root))
+                 for p in sorted((folder / "libraries").rglob("*")) if p.is_file()}
+    sdk_bin = Path(sys.executable).resolve().parent
+    binary_paths = set(sdk_bin.glob("*MaterialX*.dll")) | set(sdk_bin.glob("*pxr*.dll"))
+    binary_paths |= set(sdk_bin.glob("*MaterialX*.so*")) | set(sdk_bin.glob("*MaterialX*.dylib"))
+    result = {"sdk": {"materialx_version": mx.getVersionString(), "library_sha256": sdk_files,
+                       "custom_search_paths": custom_paths,
+                       "native_binary_sha256": {str(p): digest(p) for p in sorted(binary_paths) if p.is_file()},
+                       "node_defs": [{"name": nd.getName(), "type": nd.getType(),
+                                      "node": nd.getNodeString(), "node_group": nd.getNodeGroup(),
+                                      "source_uri": nd.getActiveSourceUri()} for nd in sdk_library.getNodeDefs()]},
+              "inventory": {"documents": [], "renderables": []}, "controls": []}
+    for source in sorted((root / "resources/Materials/TestSuite").rglob("*.mtlx")):
+        relative = source.relative_to(root).as_posix()
+        entry = {"id": relative, "path": relative, "sha256": digest(source),
+                 "status": "fail", "error": "", "renderable_ids": []}
+        result["inventory"]["documents"].append(entry)
+        try:
+            doc = mx.createDocument()
+            mx.readFromXmlFile(doc, str(source), search)
+            doc.importLibrary(library)
+            elements = gs.findRenderableElements(doc)
+            selected_paths = {element.getNamePath() for element in elements}
+            candidates = list(doc.getOutputs())
+            for graph in doc.getNodeGraphs():
+                candidates.extend(graph.getOutputs())
+            entry["non_renderable_outputs"] = [
+                {"element_path": output.getNamePath(), "type": output.getType(),
+                 "connected": bool(output.getConnectedNode()),
+                 "reason": "not selected by native MaterialX findRenderableElements"}
+                for output in candidates if output.getNamePath() not in selected_paths and
+                output.getActiveSourceUri() == doc.getActiveSourceUri()]
+            entry["selection_api"] = "MaterialX.PyMaterialXGenShader.findRenderableElements"
+            entry["validation"] = list(doc.validate())
+            for element in elements:
+                identifier = relative + "#" + element.getNamePath()
+                nd = element.getNodeDef() if isinstance(element, mx.Node) else None
+                item = {"id": identifier, "document": relative, "element_path": element.getNamePath(),
+                        "category": element.getCategory(), "type": element.getType(),
+                        "node_def": nd.getName() if nd else "", "status": "fail", "error": "",
+                        "display_adapter": ("matrix_basis_panels" if element.getType() in ("matrix33", "matrix44") else
+                                            "surface_plus_native_displacement" if element.getType() == "displacementshader" else
+                                            "native_surface" if element.getType() in ("surfaceshader", "material") else "emission_color")}
+                entry["renderable_ids"].append(identifier)
+                result["inventory"]["renderables"].append(item)
+                try:
+                    directory = out / hashlib.sha256(identifier.encode()).hexdigest()[:20]
+                    directory.mkdir(exist_ok=True)
+                    copy = mx.createDocument()
+                    # Native UsdMtlx already loads its SDK standard library.
+                    # Do not inject every target's implementation library as
+                    # document XIncludes; preserve the actual content document
+                    # and its own custom definitions instead.
+                    mx.readFromXmlFile(copy, str(source), search)
+                    for child in copy.traverseTree():
+                        uri = child.getSourceUri()
+                        if uri and not Path(uri).is_absolute():
+                            child.setSourceUri((source.parent / uri).resolve().as_posix())
+                    selected = copy.getDescendant(element.getNamePath())
+                    material_name = attach_material(copy, selected)
+                    # Resolve from the original source directory before moving
+                    # the document. Relative texture paths must not follow out/.
+                    paths = mx.FileSearchPath(str(source.parent))
+                    paths.append(str(root))
+                    paths.append(str(root / "resources"))
+                    mx.flattenFilenames(copy, paths)
+                    native = directory / "graph.mtlx"
+                    mx.writeToXmlFile(copy, str(native))
+                    item.update(scene_from_material(native, material_name, directory / "scene.usda", root))
+                    item["mtlx_sha256"] = digest(native)
+                    item["status"] = "pass"
+                except Exception as error:
+                    item["error"] = str(error)
+                    print(identifier + ": AUTHORING FAILED " + str(error), flush=True)
+            entry["status"] = "pass" if entry["validation"][0] else "fail"
+            if not entry["validation"][0]:
+                entry["error"] = entry["validation"][1]
+        except Exception as error:
+            entry["error"] = str(error)
+        print(relative + ": " + str(len(entry["renderable_ids"])) + " renderables", flush=True)
+    inventory = result["inventory"]
+    inventory["document_count"] = len(inventory["documents"])
+    inventory["renderable_count"] = len(inventory["renderables"])
+    identities = {"documents": [{"id": d["id"], "sha256": d["sha256"], "renderable_ids": d["renderable_ids"]}
+                                for d in inventory["documents"]],
+                  "renderables": [{k: r[k] for k in ("id", "document", "element_path", "category", "type", "node_def")}
+                                  for r in inventory["renderables"]]}
+    inventory["inventory_sha256"] = hashlib.sha256(canonical(identities)).hexdigest()
+    result["identities"] = identities
+    (out / "authoring.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return 0 if inventory["documents"] and all(d["status"] == "pass" for d in inventory["documents"]) and all(r["status"] == "pass" for r in inventory["renderables"]) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
