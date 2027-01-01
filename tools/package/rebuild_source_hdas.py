@@ -11,6 +11,8 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/package"))
+import hda_provenance
 
 
 def main() -> int:
@@ -21,6 +23,7 @@ def main() -> int:
     args = parser.parse_args()
     if hou.applicationVersionString() != args.expected_houdini:
         raise RuntimeError("Actual hython SDK differs from requested HDA generation SDK")
+    generation_inputs = hda_provenance.source_inputs(ROOT)
     python_root = ROOT / "houdini/python3.11libs"
     sys.path.insert(0, str(python_root))
     import cycles_houdini
@@ -92,8 +95,12 @@ def main() -> int:
             raise RuntimeError("Definition was resolved from a different HDA library: " + str(path))
         assets.append({"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                        "definitions": [item.nodeTypeName() for item in definitions]})
+    generation = hda_provenance.make_lock(ROOT, hou.applicationVersionString(), assets, manifest, generation_inputs)
+    generation_path = ROOT / "houdini" / hda_provenance.LOCK
+    generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     report = {"schema": 1, "status": "generated_not_qualified", "houdini_version": hou.applicationVersionString(),
-              "catalog_sha256": catalog.catalog_sha256, "shader_manifest": manifest, "assets": assets}
+              "catalog_sha256": catalog.catalog_sha256, "shader_manifest": manifest, "assets": assets,
+              "generation_lock": str(generation_path), "generation_lock_sha256": hda_provenance.digest(generation_path.read_bytes())}
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
