@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import traceback
@@ -93,7 +94,7 @@ def resolve_source(port, seen=None):
 
 
 def source_contract(element) -> dict:
-    nodes, edges = {}, []
+    nodes, edges, literals = {}, [], []
     def visit(node):
         path = node.getNamePath()
         if path in nodes:
@@ -107,6 +108,9 @@ def source_contract(element) -> dict:
                 edges.append({"from": source.getNamePath(), "output": output,
                               "to": path, "input": port.getName()})
                 visit(source)
+            elif literal is not None and literal.hasValueString():
+                literals.append({"to": path, "input": port.getName(), "type": literal.getType(),
+                                 "value": literal.getValueString()})
     if isinstance(element, mx.Node):
         visit(element)
     else:
@@ -114,7 +118,43 @@ def source_contract(element) -> dict:
         if source is not None:
             visit(source)
     return {"nodes": [value for value in nodes.values() if value["category"] not in ("surfacematerial", "volumematerial")],
-            "edges": edges}
+            "edges": edges, "literals": literals}
+
+
+def portable_value(value):
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, Sdf.AssetPath):
+        return value.path
+    try:
+        return [portable_value(item) for item in value]
+    except TypeError:
+        raise RuntimeError("Unrepresentable native USD literal type: " + type(value).__name__)
+
+
+def verify_literal(source: dict, actual: dict) -> None:
+    kind, raw = source["type"], source["value"]
+    value = actual["value"]
+    if kind in ("string", "filename", "geomname"):
+        equal = isinstance(value, str) and value == raw
+    elif kind == "boolean":
+        equal = isinstance(value, bool) and value == (raw.lower() == "true")
+    else:
+        numeric = ("float", "integer", "color", "vector", "matrix")
+        if not kind.startswith(numeric):
+            raise RuntimeError("No typed USD literal verifier for source type " + kind)
+        expected = [float(item) for item in re.split(r"[\s,;{}]+", raw.strip()) if item]
+        def flatten(item):
+            if isinstance(item, list):
+                return [number for child in item for number in flatten(child)]
+            if isinstance(item, (float, int)) and not isinstance(item, bool):
+                return [float(item)]
+            raise RuntimeError("Native USD literal has the wrong numeric representation")
+        observed = flatten(value)
+        equal = len(expected) == len(observed) and all(
+            abs(a - b) <= 2e-6 * max(1, abs(a), abs(b)) for a, b in zip(expected, observed))
+    if not equal:
+        raise RuntimeError("Original source operand changed during USD import: " + json.dumps(source))
 
 
 def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = None) -> dict:
@@ -140,7 +180,15 @@ def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = 
             raise RuntimeError("Original source dependency was lost or rewired: " + json.dumps(edge))
         if choices[0]["output"] != edge["output"] and not (edge["output"] == "out" and choices[0]["output"] in ("surface", "displacement")):
             raise RuntimeError("Original source output selection changed: " + json.dumps(edge))
-    return dict(contract, authored_paths=matched, verified=True, edges_verified=True)
+    for literal in contract.get("literals", []):
+        if literal["to"] not in matched:
+            continue
+        choices = [candidate for candidate in actual.get("expected_literals", [])
+                   if candidate["to"] == matched[literal["to"]] and candidate["input"] == literal["input"]]
+        if len(choices) != 1:
+            raise RuntimeError("Original source operand disappeared: " + json.dumps(literal))
+        verify_literal(literal, choices[0])
+    return dict(contract, authored_paths=matched, verified=True, edges_verified=True, literals_verified=True)
 
 
 def normalize_document(content, material_name: str, library):
@@ -369,7 +417,7 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
         source = material.ComputeSurfaceSource("")
     if not source or not source[0]:
         raise RuntimeError("Imported MaterialX material has no connected native surface")
-    expected, visited, expected_edges = [], set(), []
+    expected, visited, expected_edges, expected_literals = [], set(), [], []
     registry = Sdr.Registry()
     def shader_sources(attribute, seen=None):
         seen = set() if seen is None else seen
@@ -402,6 +450,21 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
                 for path, output in shader_sources(attr):
                     expected_edges.append({"from": path, "output": output,
                                            "to": str(prim.GetPath()), "input": attr.GetBaseName()})
+                def read_literal(attribute, seen=None):
+                    seen = set() if seen is None else seen
+                    if str(attribute.GetPath()) in seen:
+                        raise RuntimeError("Cyclic USD literal interface")
+                    seen.add(str(attribute.GetPath()))
+                    connections = attribute.GetConnections()
+                    if not connections:
+                        return attribute.Get()
+                    if len(connections) != 1 or shader_sources(attribute):
+                        return None
+                    return read_literal(reopened.GetAttributeAtPath(connections[0]), seen)
+                value = read_literal(attr)
+                if value is not None:
+                    expected_literals.append({"to": str(prim.GetPath()), "input": attr.GetBaseName(),
+                                              "usd_type": str(attr.GetTypeName()), "value": portable_value(value)})
             for connection in attr.GetConnections():
                 target = reopened.GetPrimAtPath(connection.GetPrimPath())
                 if target:
@@ -414,6 +477,7 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
         raise RuntimeError("Native USD conversion produced no reachable authored shader nodes")
     return {"scene": str(output), "scene_sha256": digest(output),
             "usd_material_path": str(material_path), "expected_nodes": expected, "expected_edges": expected_edges,
+            "expected_literals": expected_literals,
             "geometry": "resources/Geometry/sphere.obj",
             "environment": "resources/Lights/san_giuseppe_bridge.hdr"}
 
