@@ -18,6 +18,8 @@ import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tests" / "harness"))
+from metal_telemetry import configure_metal_telemetry, metal_telemetry_context
 sys.path.insert(0, str(REPO / "tests" / "e2e_viewport"))
 from vram_tracker import sample_pid_tree
 
@@ -119,13 +121,14 @@ def run_trial(args, scene_root, trial_index, identity):
     if not package_json:
         raise ValueError("Pass staged package root containing cycles.json")
     env["HOUDINI_PACKAGE_DIR"] = str(args.package_dir)
+    configure_metal_telemetry(env, out)
     if scene["scene"] == "07_live_cop":
         command.extend(["--prerender-script", str(Path(__file__).with_name("cop_preload.py"))])
         env["HC_GALLERY_COP_HIP"] = str(scene_root / "live_cop.hip")
         env["HC_GALLERY_COP_PRELOAD_RECEIPT"] = str(out / "cop_preload.json")
         env["HDCYCLES_TEXTURE_CACHE_DIR"] = str(out / "cop_cache")
     samples, modules = [], set()
-    with tempfile.TemporaryDirectory(prefix="hc-gallery-prefs-") as prefs:
+    with metal_telemetry_context(env), tempfile.TemporaryDirectory(prefix="hc-gallery-prefs-") as prefs:
         env["HOUDINI_USER_PREF_DIR"] = str(Path(prefs) / "houdini__HVER__")
         with (out / "husk.log").open("w", encoding="utf-8") as log:
             started = time.perf_counter()
@@ -144,7 +147,7 @@ def run_trial(args, scene_root, trial_index, identity):
     text = (out / "husk.log").read_text(encoding="utf-8", errors="replace")
     backends = sorted(set(re.findall(r"HDCYCLES_ACTIVE_RENDER backend=([A-Z0-9_]+)", text)))
     tool = args.hfs / "bin" / ("hoiiotool.exe" if os.name == "nt" else "hoiiotool")
-    stats = subprocess.run([str(tool), str(exr), "--info", "-v", "--stats"], capture_output=True, text=True, check=False) if exr.is_file() else None
+    stats = subprocess.run([str(tool), "--info", "-v", "--stats", str(exr)], capture_output=True, text=True, check=False) if exr.is_file() else None
     info = (stats.stdout + stats.stderr) if stats else ""
     (out / "image_info.log").write_text(info, encoding="utf-8")
     # Require variation in RGB, not just a nonzero alpha channel.
@@ -160,7 +163,7 @@ def run_trial(args, scene_root, trial_index, identity):
              "cache_policy": "fresh process and preference directory; system GPU/kernel/OS caches retained",
              "scene_contract": scene, "package_tree_sha256": identity["tree_sha256"],
              "controlled_environment": {key: env[key] for key in sorted(env)
-                                        if key.startswith(("CYCLES_", "HDCYCLES_", "HC_GALLERY_"))
+                                        if key.startswith(("CYCLES_", "HDCYCLES_", "HC_GALLERY_", "HC_METAL_"))
                                         or key in {"HOUDINI_PACKAGE_DIR", "HOUDINI_USER_PREF_DIR"}},
              "loaded_modules": sorted(modules), "active_backends": backends, "vram": samples,
              "exr_exists": exr.is_file(), "image_is_4k": bool(re.search(r"3840\s*x\s*2160", info)),

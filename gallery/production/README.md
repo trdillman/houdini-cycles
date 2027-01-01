@@ -60,6 +60,16 @@ trial. Windows uses WDDM per-process dedicated usage; Linux uses the repository'
 per-PID NVML/DRM sampler. These are process GPU allocation/residency observations,
 not a claim of total board VRAM. Unsupported telemetry fails explicitly.
 
+For Metal, each trial creates a fresh `metal-telemetry-*` directory in its output
+directory. The child renderer's `HC_METAL_TELEMETRY_DIR` and the external sampler
+use that same directory. The declared native Metal layer publishes the owning
+renderer's PID, timestamp and actual `MTLDevice.currentAllocatedSize`; this is
+device allocation memory, not resident VRAM. Foreign PID, future or more than
+two-second-old packets are rejected. The sampler environment is restored after
+the trial, while packets remain beside receipts for inspection. Remove them only
+when removing that run's evidence directory. Activation and host tests do not
+establish native macOS/Metal qualification.
+
 The live Cop scene adds `--prerender-script cop_preload.py`, loading its actual HIP
 into the husk process before texture resolution. `cop_preload.json` proves the
 node graph loaded; it does not prove image evaluation. The trial additionally

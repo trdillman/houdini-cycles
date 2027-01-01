@@ -31,6 +31,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 from houdini_runtime import executable_name, gpu_backend, houdini_executable, houdini_major_minor, ocio_config
+from metal_telemetry import configure_metal_telemetry
 
 HUSK_EXE = houdini_executable("husk")
 OIIO_EXE = houdini_executable("hoiiotool")
@@ -54,6 +55,7 @@ def make_env(package_dir: Path, tmp_root: Path, *, device: str | None = None) ->
         if selected_device not in {"CPU", "OPTIX", "CUDA", "HIP", "METAL"}:
             raise ValueError(f"Unsupported runtime gate device {device!r}")
     env["CYCLES_DEVICE"] = selected_device
+    configure_metal_telemetry(env, tmp_root)
     env["HDCYCLES_GPU_DIAGNOSTICS"] = "0"
     env.pop("PXR_PLUGINPATH_NAME", None)
     return env
