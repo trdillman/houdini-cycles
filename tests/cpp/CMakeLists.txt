@@ -275,7 +275,7 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
       CONTENT "$<TARGET_FILE:export_cycles_node_catalog>\n")
 
     foreach(_kernel_test glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests
-        hair_kernel_tests principled_transmission_kernel_tests)
+        hair_kernel_tests principled_transmission_kernel_tests mx_pattern_kernel_tests)
       add_executable(${_kernel_test} ${_kernel_test}.cpp)
       target_include_directories(${_kernel_test} PRIVATE
         "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/third_party/atomic")
@@ -303,12 +303,48 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
       "${_transmission_osl_headers}" "${_transmission_imath_headers}"
       "${_transmission_imath_headers}/Imath")
     target_link_libraries(principled_transmission_kernel_tests PRIVATE cycles_util)
+    target_sources(mx_pattern_kernel_tests PRIVATE
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src/kernel/device/cpu/globals.cpp")
+    target_include_directories(mx_pattern_kernel_tests SYSTEM PRIVATE
+      "${_transmission_osl_headers}" "${_transmission_imath_headers}" "${_transmission_imath_headers}/Imath")
+    target_link_libraries(mx_pattern_kernel_tests PRIVATE cycles_util)
+
+    if(WITH_CYCLES_OSL)
+      find_program(_mx_pattern_oslc NAMES oslc oslc.exe PATHS "${OSL_ROOT_DIR}/bin" NO_DEFAULT_PATH REQUIRED)
+      find_library(_mx_pattern_oslexec NAMES oslexec PATHS "${OSL_ROOT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+      find_library(_mx_pattern_oiio_util NAMES OpenImageIO_Util PATHS "${OPENIMAGEIO_ROOT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+      add_executable(mx_pattern_osl_tests mx_pattern_kernel_tests.cpp
+        "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src/kernel/device/cpu/globals.cpp")
+      target_include_directories(mx_pattern_osl_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src"
+        "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/third_party/atomic")
+      target_include_directories(mx_pattern_osl_tests SYSTEM PRIVATE
+        "${_transmission_osl_headers}" "${_transmission_imath_headers}" "${_transmission_imath_headers}/Imath")
+      target_compile_definitions(mx_pattern_osl_tests PRIVATE HDCYCLES_TEST_OSL_RUNTIME
+        "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+      target_link_libraries(mx_pattern_osl_tests PRIVATE cycles_util Houdini bf::dependencies::openimageio
+        "${_mx_pattern_oslexec}" "${_mx_pattern_oiio_util}")
+      set(_mx_shader_directory "${CMAKE_CURRENT_BINARY_DIR}/mx_pattern_shaders")
+      set(_mx_shader_command "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/run_native_mx_pattern_contracts.py"
+        --compile-only --engine-src "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" --oslc "${_mx_pattern_oslc}"
+        --out-dir "${_mx_shader_directory}" --timeout 180)
+      foreach(_runtime_dir IN LISTS HOUDINI_CYCLES_OSLC_RUNTIME_DIRS)
+        if(IS_DIRECTORY "${_runtime_dir}")
+          list(APPEND _mx_shader_command --dependency-dir "${_runtime_dir}")
+        endif()
+      endforeach()
+      add_test(NAME mx_pattern_shader_compile COMMAND ${_mx_shader_command})
+      set_tests_properties(mx_pattern_shader_compile PROPERTIES FIXTURES_SETUP native_mx_shaders
+        LABELS "native;osl;shader-fixtures" TIMEOUT 1000)
+      add_test(NAME mx_pattern_osl_tests COMMAND mx_pattern_osl_tests "${_mx_shader_directory}")
+      set_tests_properties(mx_pattern_osl_tests PROPERTIES FIXTURES_REQUIRED native_mx_shaders)
+      list(APPEND _native_image_tests mx_pattern_osl_tests)
+    endif()
 
     list(APPEND _native_image_tests dielectric_setting_tests deep_products_tests constant_primvar_tests mesh_face_values_tests
       deep_writer_tests deep_exr_verify houdini_rat_image_tests
       shader_expansion_tests houdini_shader_builder_tests materialx_translation_evidence_tests materialx_struct_tests gsplat_peeling_policy_tests denoiser_setting_tests lightgroup_aov_tests
       glint_kernel_tests openpbr_kernel_tests layered_kernel_tests dielectric_kernel_tests
-      hair_kernel_tests principled_transmission_kernel_tests)
+      hair_kernel_tests principled_transmission_kernel_tests mx_pattern_kernel_tests)
   endif()
   if(WITH_CYCLES_PTEX)
     add_executable(texture_runtime_fixtures texture_runtime_fixtures.cpp)
