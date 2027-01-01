@@ -759,11 +759,16 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
 
     auto *const delegate = static_cast<HdCyclesDelegate *>(
         sceneDelegate->GetRenderIndex().GetRenderDelegate());
-    for (const char *key : {"cycles:checkpoint_file", "cycles:checkpoint_identity",
-                           "cycles:checkpoint_resume", "cycles:checkpoint_interval",
-                           "cycles:checkpoint_max_mb"}) {
-      const auto setting = settings.find(key);
-      if (setting != settings.end()) delegate->SetRenderSetting(TfToken(key), setting->second);
+    const std::pair<const char *, VtValue> checkpointDefaults[] = {
+        {"cycles:checkpoint_file", VtValue(std::string())},
+        {"cycles:checkpoint_identity", VtValue(std::string())},
+        {"cycles:checkpoint_resume", VtValue(false)},
+        {"cycles:checkpoint_interval", VtValue(60.0)},
+        {"cycles:checkpoint_max_mb", VtValue(8192)}};
+    for (const auto &entry : checkpointDefaults) {
+      const auto setting = settings.find(entry.first);
+      delegate->SetRenderSetting(TfToken(entry.first),
+                                setting != settings.end() ? setting->second : entry.second);
     }
     for (const char *key : {"cycles:hud:enabled", "cycles:vram_limit_mb", "cycles:out_of_core"}) {
       const auto setting = settings.find(key);
