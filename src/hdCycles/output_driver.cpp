@@ -369,8 +369,13 @@ bool HdCyclesOutputDriver::read_render_tile(const Tile &tile)
   const BakeSettings bake = _renderParam->GetBakeSettings();
   if (bake.object.empty()) return false;
   Scene *scene = _renderParam->session->scene.get();
+  std::unique_lock sceneLock(scene->mutex, std::try_to_lock);
+  if (!sceneLock.owns_lock()) {
+    _renderParam->session->progress.set_error("Cycles bake scene is unavailable for snapshot");
+    return false;
+  }
   const uint64_t sceneVersion = _renderParam->GetSceneContentVersion();
-  if (scene->mutex.try_lock()) {
+  {
     std::vector<std::string> sources;
     std::istringstream input(bake.sources);
     for (std::string path; input >> path;) sources.push_back(path);
@@ -380,7 +385,6 @@ bool HdCyclesOutputDriver::read_render_tile(const Tile &tile)
       previous = _bakeMesh.sources;
     }
     BakeMesh snapshot = SnapshotBakeMesh(scene, bake, sources, unsigned(sceneVersion), previous);
-    scene->mutex.unlock();
     const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
     _bakeMesh = std::move(snapshot);
     _bakeMeshSettings = bake;
@@ -392,6 +396,7 @@ bool HdCyclesOutputDriver::read_render_tile(const Tile &tile)
     _renderParam->session->progress.set_error("Cycles bake target or UV snapshot is unavailable");
     return false;
   }
+  sceneLock.unlock();
   if (!FillBakeTile(_bakeMesh, tile)) {
     _renderParam->session->progress.set_error("Cycles could not initialize bake input passes");
     return false;
