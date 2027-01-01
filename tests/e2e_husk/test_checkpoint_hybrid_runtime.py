@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import pytest
+import checkpoint_hybrid_runtime as gate
 from checkpoint_hybrid_runtime import active_members
 
 
@@ -31,3 +32,24 @@ def test_two_physical_gpus_cannot_be_one_duplicated_gpu():
     assert len(active_members(two, expected)) == 2
     with pytest.raises(RuntimeError):
         active_members(two.replace('GPU-two', 'GPU-one'), expected)
+
+
+def test_reference_image_must_be_finite_and_nonblack(tmp_path, monkeypatch):
+    class Result:
+        returncode, timed_out, cleanup = 0, False, {'errors': []}
+        def __init__(self, log):
+            self.log_path = str(log)
+        def receipt(self):
+            return {'returncode': 0, 'timed_out': False, 'cleanup': self.cleanup}
+    def fake(maximum, nan):
+        def run(command, log, **kwargs):
+            log.write_text(f'Stats Max: {maximum} {maximum} {maximum} 1\nStats NanCount: {nan} 0 0 0\nStats InfCount: 0 0 0 0\n')
+            return Result(log)
+        return run
+    log = tmp_path / 'stats.log'
+    monkeypatch.setattr(gate, 'run_logged_command', fake('.5', '0'))
+    assert gate.image_witness('oiio', tmp_path / 'image.exr', log)['max'][0] == .5
+    for maximum, nan in (('0', '0'), ('.5', '1')):
+        monkeypatch.setattr(gate, 'run_logged_command', fake(maximum, nan))
+        with pytest.raises(RuntimeError):
+            gate.image_witness('oiio', tmp_path / 'image.exr', log)

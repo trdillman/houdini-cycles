@@ -62,6 +62,20 @@ def compare_images(oiiotool, first, second, log):
     return {'rms_reported': True, 'rms_error': value, 'command': run.receipt()}
 
 
+def image_witness(oiiotool, image, log):
+    run = run_logged_command([str(oiiotool), '--stats', str(image)], log, timeout=60)
+    text = Path(run.log_path).read_text(encoding='utf-8', errors='replace')
+    def numbers(label):
+        match = re.search(r'Stats ' + label + r':\s*(.*)', text)
+        return [float(value) for value in re.findall(r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?', match.group(1))] if match else []
+    maximum, nans, infs = numbers('Max'), numbers('NanCount'), numbers('InfCount')
+    if (run.returncode != 0 or run.timed_out or run.cleanup['errors'] or len(maximum) < 3 or
+            not nans or not infs or any(nans) or any(infs) or
+            not all(math.isfinite(value) for value in maximum) or max(maximum[:3]) <= .01):
+        raise RuntimeError('Reference render lacks finite nonblack pixels')
+    return {'max': maximum, 'nan_count': nans, 'inf_count': infs, 'command': run.receipt()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('package-dir', 'out-dir', 'hython', 'husk', 'oiiotool'):
@@ -137,7 +151,9 @@ def main():
             # Floating point accumulation order can change across independent
             # multi-device schedules, so compare actual images numerically.
             diff = compare_images(args.oiiotool, resumed, reference, case_dir / 'comparison.log')
+            witness = image_witness(args.oiiotool, reference, case_dir / 'reference_stats.log')
             result.update(partial_samples=int(samples[-1]), total_samples=1024, image_difference=diff,
+                          image_witness=witness,
                           resumed_film_sha256=hashlib.sha256(film.read_bytes()).hexdigest(),
                           reference_film_sha256=hashlib.sha256(reference_film.read_bytes()).hexdigest())
             if not diff.get('rms_reported') or diff.get('rms_error', 1) > 1e-5:
