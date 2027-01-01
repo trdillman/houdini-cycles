@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
 from package_provenance import verify_build, verify_staged_package
 from platform_layout import normalize_platform, plugin_paths
-from qualification import SCHEMA, digest, junit_results, materialx_execution_budget, materialx_lock_errors, required_gates, required_native_tests, result_errors
+from qualification import SCHEMA, digest, junit_results, materialx_execution_budget, materialx_lock_errors, required_gates, required_native_tests, result_errors, splat_artifact_errors
 from graph_error_qualification import artifact_errors as graph_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
 
@@ -257,6 +257,8 @@ def run(args) -> dict:
                     errors += materialx_lock_errors(payload, head)
                 if entry["name"] in {"native_material_errors", "graph_error_recovery"}:
                     errors += graph_artifact_errors(entry["name"], payload, out / entry["name"])
+                if entry["name"].startswith("splats"):
+                    errors += splat_artifact_errors(payload, out / entry["name"])
                 if errors:
                     raise ValueError("; ".join(errors))
                 check.update(status="pass", receipt_sha256=digest(receipt))

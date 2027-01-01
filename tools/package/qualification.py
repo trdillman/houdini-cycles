@@ -30,6 +30,7 @@ GALLERY_SAMPLES = dict(zip(("01_forest", "02_hair", "03_fire_smoke", "04_openpbr
                            (256, 256, 256, 256, 1024, 512, 256)))
 SHADER_FEATURES = {"scene_time", "integer_math", "boolean_math", "get_vector_component", "openpbr",
                    "layered", "glint", "outline", "parallax_occlusion", "dome_texture", "dielectric"}
+GPU_SPLAT_GATES = ("splats", "splats_peel", "splats_light_occlusion", "splats_motion_edges", "splats_dense")
 HOUDINI_CONTROL_PAIRS = {("hair_base", "hair_" + control, .0001) for control in
                         ("melanin", "tt", "trt", "seed", "identity", "tint", "thickness", "diffuse")} | {
                         ("principled_base", "principled_variant", .001), ("classic_base", "classic_variant", .001)}
@@ -192,6 +193,8 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
     primary = next((value.lower() for key, value in plugins.items() if key.endswith("/hdCycles.dll") or
                     key.endswith("/hdCycles.so") or key.endswith("/hdCycles.dylib")), "")
     valid = False
+    splat_kind = re.sub(r"_(CUDA|OPTIX)$", "", name)
+    splat_device = name.rsplit("_", 1)[1] if name.endswith(("_CUDA", "_OPTIX")) else "CPU"
     if name == "native_ctest":
         tests = data.get("tests", {})
         registered = data.get("registered_tests", [])
@@ -398,7 +401,7 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
             valid = valid and required_run <= {item.get("name") for item in checks if item.get("run") == run}
     elif name in {"lightgroups_CPU", "lightgroups_GPU"}:
         device = "CPU" if name.endswith("CPU") else backend
-        kinds = {"lights", "splats"} if device in {"CPU", "OPTIX"} else {"lights"}
+        kinds = {"lights", "splats"} if device in {"CPU", "CUDA", "OPTIX"} else {"lights"}
         runs, checks = data.get("runs", []), data.get("checks", [])
         expected = {kind + "_" + case for kind in kinds for case in ("base", "retagged")}
         invalid = data.get("invalid_empty_group", {})
@@ -465,24 +468,35 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
     elif name == "bake":
         valid = (data.get("pass") is True and data.get("self_normal_ok") is True and
                  data.get("projected_normal_ok") is True and data.get("invalid_source_rejected") is True)
-    elif name == "splats":
+    elif splat_kind == "splats":
         checks = data.get("checks", [])
         valid = (len(checks) == 6 and {item.get("channel") for item in checks} ==
                  {"position", "scale", "rotation", "opacity", "radiance", "displayColor"}
+                 and data.get("device_requested") == splat_device and primary in {value.lower() for value in data.get("plugin_sha256", {}).values()}
                  and all(item.get("pass") is True and not any(item.get("errors", [])) for item in checks))
-    elif name in {"splats_peel", "splats_light_occlusion", "splats_motion_edges", "splats_dense_CPU", "splats_dense_OPTIX"}:
+        for item in checks:
+            commands = item.get("commands", {})
+            expected = {"control", "animated"} | ({"motion_disabled"} if item["channel"] != "displayColor" else set())
+            valid = valid and set(commands) == expected and all(splat_command_valid(command, splat_device) for command in commands.values())
+            difference = item.get("difference", {})
+            valid = valid and difference.get("rms_reported") is True and difference.get("rms_error", 0) > .002
+            if item["channel"] != "displayColor":
+                difference = item.get("motion_disabled_difference", {})
+                valid = valid and difference.get("rms_reported") is True and 0 <= difference.get("rms_error", 1) < .002
+    elif splat_kind in {"splats_peel", "splats_light_occlusion", "splats_motion_edges", "splats_dense", "splats_dense_CPU"}:
         results = data.get("results", {})
         valid = data.get("pass") is True and primary in {value.lower() for value in data.get("plugin_sha256", {}).values()}
-        if name == "splats_peel":
-            valid = valid and data.get("device_requested") == "CPU" and data.get("center_ok") is True
+        valid = valid and data.get("device_requested") == splat_device
+        if splat_kind == "splats_peel":
+            valid = valid and data.get("center_ok") is True
             rendered = {"peel_low", "peel_high", "stochastic"}
             valid = valid and results.get("on_off", {}).get("rms_reported") is True and results["on_off"].get("rms_error", 0) > .002 and results.get("sampling", {}).get("rms_reported") is True and results["sampling"].get("rms_error", 1) < .04
-        elif name == "splats_light_occlusion":
+        elif splat_kind == "splats_light_occlusion":
             rendered = {"control", "splats_behind"}
             valid = valid and results.get("difference", {}).get("rms_reported") is True and results["difference"].get("rms_error", 1) < .002
             mean = results.get("center", {}).get("mean", [])
             valid = valid and len(mean) >= 3 and mean[1] > .01
-        elif name == "splats_motion_edges":
+        elif splat_kind == "splats_motion_edges":
             rendered = {"sh_sampled", "sh_midpoint", "sh_frame", "aces_fallback", "aces_reference", "aces_naive"}
             valid = valid and "acescg" in data.get("ocio_roles", {}).get("scene_linear", "").lower().replace(" ", "").replace("-", "") and data.get("ocio_roles", {}).get("aces_interchange") is True and bool(data.get("ocio_sha256"))
             for group in ("sh", "aces"):
@@ -492,7 +506,8 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
             rendered = {"control", "rear_bright"}
             valid = valid and data.get("device_requested") == device and data.get("stack_count") == (4200 if device == "CPU" else 1600) and data.get("front_opacity") == .004 and data.get("camera_projection") == "orthographic" and data.get("horizontal_aperture") == 2 and all(results.get(case, {}).get("active_backend_verified") is True for case in rendered)
             valid = valid and results.get("difference", {}).get("rms_reported") is True and results["difference"].get("rms_error", 0) > .00001
-        valid = valid and all(results.get(case, {}).get("rendered") is True and not results[case].get("error") for case in rendered)
+        valid = valid and all(results.get(case, {}).get("rendered") is True and not results[case].get("error") and
+                              splat_command_valid(results[case].get("command", {}), splat_device) for case in rendered)
     elif name == "textures":
         expected = {("CPU", "SVM"), ("CPU", "OSL"), (backend, "SVM")} | ({("OPTIX", "OSL")} if backend == "OPTIX" else set())
         runs = data.get("runs", [])
@@ -530,6 +545,41 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
         valid = valid and len(counts) == 7 and set(counts.values()) == {3}
     if not valid:
         errors.append("native gate payload is failed, partial or incomplete: " + name)
+    return errors
+
+
+def splat_command_valid(command: dict, device: str) -> bool:
+    active = command.get("active_render", [])
+    return (type(command.get("returncode")) is int and command["returncode"] == 0
+            and command.get("timed_out") is False and command.get("cleanup", {}).get("errors") == []
+            and command.get("device_requested") == device and command.get("active_backend_verified") is True
+            and bool(active) and all(list(pair) == [device, "SVM"] for pair in active) and bool(command.get("log_path")))
+
+
+def splat_commands(value):
+    if isinstance(value, dict):
+        if {"returncode", "active_render", "device_requested"} <= value.keys():
+            yield value
+        else:
+            for item in value.values():
+                yield from splat_commands(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from splat_commands(item)
+
+
+def splat_artifact_errors(data: dict, directory: Path) -> list[str]:
+    errors = []
+    for command in splat_commands(data):
+        filename = command["log_path"].replace("\\", "/").rsplit("/", 1)[-1] + ".command.json"
+        matching = [path for path in directory.rglob(filename) if json.loads(path.read_bytes()) == command]
+        if len(matching) != 1:
+            errors.append("native splat owned command sidecar is missing or ambiguous: " + filename)
+            continue
+        log = Path(str(matching[0])[:-len(".command.json")])
+        actual = re.findall(r"HDCYCLES_ACTIVE_RENDER backend=(\w+) shading=(\w+)", log.read_text(encoding="utf-8", errors="replace"))
+        if not actual or [list(pair) for pair in actual] != [list(pair) for pair in command["active_render"]]:
+            errors.append("native splat active backend log differs: " + filename)
     return errors
 
 
@@ -618,7 +668,8 @@ def zip_digest(archive: zipfile.ZipFile, name: str) -> str:
 def required_gates(platform: str, backend: str) -> set[str]:
     if backend not in MATRIX[(normalize_platform(platform), "21.0")]:
         raise ValueError("backend is outside the declared native asset contract")
-    return set(FEATURE_GATES) | {"gallery_" + backend} | ({"gpu_osl", "temporal_denoise", "splats_dense_OPTIX"} if backend == "OPTIX" else set())
+    return (set(FEATURE_GATES) | {"gallery_" + backend} | ({"gpu_osl", "temporal_denoise"} if backend == "OPTIX" else set())
+            | ({name + "_" + backend for name in GPU_SPLAT_GATES} if backend in {"CUDA", "OPTIX"} else set()))
 
 
 def _parity_errors(data: dict, head: str, manifest_sha: str, plugins: dict[str, str]) -> list[str]:
@@ -820,6 +871,8 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
             errors += materialx_lock_errors(raw_payload, head)
         if check["name"] in {"native_material_errors", "graph_error_recovery"}:
             errors += graph_artifact_errors(check["name"], raw_payload, root / "evidence" / check["name"])
+        if check["name"].startswith("splats"):
+            errors += splat_artifact_errors(raw_payload, root / "evidence" / check["name"])
         if errors:
             raise ValueError("; ".join(errors))
     if gate4.get("active_backend") != parity["backend"]:

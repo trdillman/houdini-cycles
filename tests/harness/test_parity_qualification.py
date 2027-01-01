@@ -159,7 +159,7 @@ def payloads(platform, backend, plugins):
         values["lpe_denoise"]["checks"].extend({"run": name, "name": check, "pass": True} for check in invocation |
             {"actual_render_sample_count", "native_backend_active", "active_plugin_resources_from_staged_package"})
     for name, device in (("lightgroups_CPU", "CPU"), ("lightgroups_GPU", backend)):
-        kinds = {"lights", "splats"} if device in {"CPU", "OPTIX"} else {"lights"}
+        kinds = {"lights", "splats"} if device in {"CPU", "CUDA", "OPTIX"} else {"lights"}
         values[name] = {"schema": 1, "gate": "hydra_lightgroup_aovs", "status": "pass", "device_requested": device,
             "kinds": sorted(kinds), "unchanged": True, "runs": [{"name": kind + "_" + case, "returncode": 0,
                 "timed_out": False, "cleanup": {"errors": []}, "image_sha256": "b" * 64} for kind in kinds for case in ("base", "retagged")],
@@ -207,7 +207,7 @@ def payloads(platform, backend, plugins):
             **{name: {"rendered": True, "error": ""} for name in ("sh_sampled", "sh_midpoint", "sh_frame", "aces_fallback", "aces_reference", "aces_naive")},
             **{name: {"rms_reported": True, "rms_error": .001 if name.endswith("match") else .01}
                for name in ("sh_match", "sh_control", "aces_match", "aces_control")}}}
-    for device in (["CPU", "OPTIX"] if backend == "OPTIX" else ["CPU"]):
+    for device in (["CPU", backend] if backend in {"CUDA", "OPTIX"} else ["CPU"]):
         values["splats_dense_" + device] = {"pass": True, "plugin_sha256": plugins, "device_requested": device,
             "stack_count": 4200 if device == "CPU" else 1600, "front_opacity": .004, "camera_projection": "orthographic", "horizontal_aperture": 2,
             "results": {**{name: {"rendered": True, "active_backend_verified": True, "error": ""} for name in ("control", "rear_bright")},
@@ -240,6 +240,33 @@ def payloads(platform, backend, plugins):
         values["gpu_osl"] = {"status": "pass", "runs": [{"name": name, "actual_optix_osl": True, "fallback": False,
             "returncode": 0, "timed_out": False, "cleanup": {"errors": []}, "image_sha256": "8" * 64, "optix_cache_verified": True}
             for name in ("cold", "warm", "ablation", "precompiled")]}
+    def splat_command(name, label, device):
+        return {"returncode": 0, "timed_out": False, "cleanup": {"errors": []}, "device_requested": device,
+                "active_render": [[device, "SVM"]], "active_backend_verified": True,
+                "log_path": "/native/" + name + "/" + label + ".log"}
+    for name, data in list(values.items()):
+        if not name.startswith("splats"):
+            continue
+        device = name.rsplit("_", 1)[-1] if name.startswith("splats_dense_") else "CPU"
+        data.update(device_requested=device, plugin_sha256=plugins)
+        if name == "splats":
+            for item in data["checks"]:
+                labels = {"control", "animated"} | ({"motion_disabled"} if item["channel"] != "displayColor" else set())
+                item["commands"] = {label: splat_command(name, item["channel"] + "_" + label, device) for label in labels}
+                item.update(difference={"rms_reported": True, "rms_error": .01}, motion_disabled_difference={"rms_reported": True, "rms_error": 0})
+        else:
+            for label, result in data["results"].items():
+                if result.get("rendered"):
+                    result["command"] = splat_command(name, label, device)
+    if backend in {"CUDA", "OPTIX"}:
+        for base in ("splats", "splats_peel", "splats_light_occlusion", "splats_motion_edges"):
+            name = base + "_" + backend
+            data = deepcopy(values[base])
+            data["device_requested"] = backend
+            for command in q.splat_commands(data):
+                command.update(device_requested=backend, active_render=[[backend, "SVM"]])
+                command["log_path"] = command["log_path"].replace("/" + base + "/", "/" + name + "/")
+            values[name] = data
     return values
 
 
@@ -377,6 +404,33 @@ def test_splats_reject_truncated_dense_stack_and_unobserved_backend():
             assert q.result_errors(name, data, "windows", plugins, "OPTIX")
 
 
+@pytest.mark.parametrize("backend", ["CUDA", "OPTIX"])
+def test_all_gpu_splat_witnesses_require_actual_selected_svm_and_clean_processes(backend):
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    values = payloads("windows", backend, plugins)
+    for base in q.GPU_SPLAT_GATES:
+        name = base + "_" + backend
+        assert name in q.required_gates("windows", backend)
+        for mutation in (lambda command: command.update(active_render=[["CPU", "SVM"]]),
+                         lambda command: command.update(active_render=[[backend, "SVM"], [backend, "OSL"]]),
+                         lambda command: command.update(cleanup={"errors": ["orphan"]}),
+                         lambda command: command.update(timed_out=True)):
+            data = deepcopy(values[name])
+            mutation(next(q.splat_commands(data)))
+            assert q.result_errors(name, data, "windows", plugins, backend), name
+    assert values["lightgroups_GPU"]["kinds"] == ["lights", "splats"]
+
+
+def test_transferred_splat_witness_rechecks_owned_sidecar_and_actual_backend_log(tmp_path):
+    packet = synthetic_packet(tmp_path / "packet", backend="CUDA")
+    data = json.loads((packet.parent / "evidence/splats_peel_CUDA.json").read_bytes())
+    directory = packet.parent / "evidence/splats_peel_CUDA"
+    assert not q.splat_artifact_errors(data, directory)
+    log = directory / "peel_low.log"
+    log.write_text("HDCYCLES_ACTIVE_RENDER backend=CPU shading=SVM\n")
+    assert q.splat_artifact_errors(data, directory)
+
+
 def test_corpus_accounts_for_utility_documents_and_all_native_runs():
     plugins = {key: "a" * 64 for key in plugin_paths().values()}
     source = payloads("windows", "OPTIX", plugins)["mtlx_corpus"]
@@ -474,6 +528,11 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name.startswith("splats"):
+            for command in q.splat_commands(data):
+                filename = command["log_path"].rsplit("/", 1)[-1]
+                retain(name + "/" + filename, ("HDCYCLES_ACTIVE_RENDER backend=" + command["device_requested"] + " shading=SVM\n").encode())
+                retain(name + "/" + filename + ".command.json", command)
         if name == "native_material_errors":
             for case, result in data["results"].items():
                 text = "HDCYCLES_GPU_DIAGNOSTICS active_session_device type=CPU\n"
