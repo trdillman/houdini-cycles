@@ -621,6 +621,7 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   vector<string> expressions;
   std::vector<std::string> expressionOwners;
   bool needVisibleLights = false;
+  bool hasVisibleLights = false;
   bool needHoldoutCoverage = false;
   for (const HdRenderPassAovBinding &binding : aovBindings) {
     if (binding.aovName.GetString().rfind("__hdcycles_lpe_", 0) == 0) {
@@ -628,7 +629,11 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       break;
     }
     CyclesPassMapping mapping;
-    if (!ResolveAovBindingPassMapping(binding, mapping) || !mapping.isLpe) {
+    if (!ResolveAovBindingPassMapping(binding, mapping)) {
+      continue;
+    }
+    hasVisibleLights |= mapping.type == PASS_VISIBLE_LIGHTS;
+    if (!mapping.isLpe) {
       continue;
     }
     needVisibleLights |= mapping.type == PASS_EMISSION;
@@ -737,7 +742,7 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       addPass(TfToken(LpeUnoccludedPassName(aovBinding.aovName.GetString())), companion);
     }
   }
-  if (needVisibleLights) {
+  if (needVisibleLights && !hasVisibleLights) {
     CyclesPassMapping visible;
     visible.type = PASS_VISIBLE_LIGHTS;
     visible.mode = PassMode::NOISY;
