@@ -373,6 +373,7 @@ def main() -> int:
         "-DEMBREE_ISPC_SUPPORT=OFF",
         "-DEMBREE_TUTORIALS=OFF",
         "-DEMBREE_TASKING_SYSTEM=TBB",
+        "-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON",
         f"-DTBB_DIR={args.tbb_dir.resolve()}",
         "-DEMBREE_MAX_ISA=AVX2",
         "-DEMBREE_COMPACT_POLYS=ON",
