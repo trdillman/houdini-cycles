@@ -102,6 +102,7 @@ def resolve_source(port, seen=None):
 
 def source_contract(element) -> dict:
     nodes, edges, literals = {}, [], []
+    selections = []
     def visit(node):
         path = node.getNamePath()
         if path in nodes:
@@ -120,12 +121,24 @@ def source_contract(element) -> dict:
                                  "value": literal.getValueString()})
     if isinstance(element, mx.Node):
         visit(element)
+        if element.getType() == "material":
+            for port in element.getInputs():
+                source, output, _ = resolve_source(port)
+                if source is not None:
+                    selections.append({"logical_path": source.getNamePath(), "output": output,
+                                       "type": port.getType()})
+        else:
+            definition = element.getNodeDef()
+            outputs = definition.getActiveOutputs() if definition is not None else []
+            selections.append({"logical_path": element.getNamePath(), "type": element.getType(),
+                               "output": outputs[0].getName() if len(outputs) == 1 else "out"})
     else:
-        source, _, _ = resolve_source(element)
+        source, output, _ = resolve_source(element)
         if source is not None:
             visit(source)
+            selections.append({"logical_path": source.getNamePath(), "output": output, "type": element.getType()})
     return {"nodes": [value for value in nodes.values() if value["category"] not in ("surfacematerial", "volumematerial")],
-            "edges": edges, "literals": literals}
+            "edges": edges, "literals": literals, "selections": selections}
 
 
 def portable_value(value):
@@ -180,6 +193,14 @@ def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = 
     if not matched:
         raise RuntimeError("The selected original renderable has no verified source computation")
     actual_edges = actual.get("expected_edges", [])
+    for selection in contract.get("selections", []):
+        path = matched.get(selection["logical_path"])
+        choices = [edge["output"] for edge in actual_edges if edge["from"] == path]
+        choices += [terminal["output"] for terminal in actual.get("expected_terminals", []) if terminal["node"] == path]
+        aliases = {"surfaceshader": "surface", "displacementshader": "displacement", "volumeshader": "volume"}
+        valid = selection["output"] in choices or selection["output"] == "out" and aliases.get(selection["type"]) in choices
+        if not valid:
+            raise RuntimeError("Original selected source output was lost: " + json.dumps(selection))
     for edge in contract["edges"]:
         if edge["from"] not in matched or edge["to"] not in matched:
             continue
@@ -197,7 +218,8 @@ def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = 
         if len(choices) != 1:
             raise RuntimeError("Original source operand disappeared: " + json.dumps(literal))
         verify_literal(literal, choices[0])
-    return dict(contract, authored_paths=matched, verified=True, edges_verified=True, literals_verified=True)
+    return dict(contract, authored_paths=matched, verified=True, edges_verified=True, literals_verified=True,
+                selections_verified=True)
 
 
 def normalize_document(content, material_name: str, library):
@@ -376,6 +398,14 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
     material = UsdShade.Material.Define(stage, "/MaterialX/Materials/" + material_name)
     registry, shaders = Sdr.Registry(), {}
     original = document.getNode(material_name)
+    def native_type(property, port):
+        if property and property.GetTypeAsSdfType().HasSdfType():
+            return property.GetTypeAsSdfType().GetSdfType()
+        # MaterialX closure values have native USD token ports even when Sdr's
+        # renderer-specific BSDF/EDF/VDF indicator has no registered Sdf type.
+        if property and port.getType() in ("BSDF", "EDF", "VDF", "surfaceshader", "displacementshader", "volumeshader"):
+            return Sdf.ValueTypeNames.Token
+        raise RuntimeError("Native Sdr has no typed original port " + port.getNamePath())
     def typed_value(port):
         kind, raw = port.getType(), port.getValueString()
         if kind in ("BSDF", "EDF", "VDF", "surfaceshader", "displacementshader", "volumeshader") and not raw:
@@ -407,9 +437,7 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
         shaders[node.getName()] = shader
         for port in node.getInputs():
             property = native.GetShaderInput(port.getName())
-            if not property or not property.GetTypeAsSdfType().HasSdfType():
-                raise RuntimeError("Native Sdr has no typed original input " + node.getName() + "/" + port.getName())
-            target = shader.CreateInput(port.getName(), property.GetTypeAsSdfType().GetSdfType())
+            target = shader.CreateInput(port.getName(), native_type(property, port))
             if port.hasValueString() and not port.getConnectedNode():
                 value = typed_value(port)
                 if value is not None and not target.Set(value):
@@ -418,9 +446,7 @@ def author_typed_usd(document, material_name: str, output: Path) -> None:
                 target.GetAttr().SetColorSpace(port.getColorSpace())
         for port in definition.getActiveOutputs():
             property = native.GetShaderOutput(port.getName())
-            if not property or not property.GetTypeAsSdfType().HasSdfType():
-                raise RuntimeError("Native Sdr has no typed original output " + identifier + "/" + port.getName())
-            shader.CreateOutput(port.getName(), property.GetTypeAsSdfType().GetSdfType())
+            shader.CreateOutput(port.getName(), native_type(property, port))
     for node in document.getNodes():
         for port in node.getInputs():
             source, output_name, _ = resolve_source(port)
