@@ -8,8 +8,6 @@ Each edited source variant is authored in a fresh SDK process and retained.
 from __future__ import annotations
 
 import argparse
-import copy
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,12 +15,13 @@ import re
 import sys
 
 from materialx_corpus_author import (author_selected_document, digest,
-    enrich_scene_evidence, prepare_document_scope, verify_source_contract)
+    enrich_scene_evidence, prepare_document_scope, scene_from_material, verify_source_contract)
 from runtime_command import run_logged_command
 
 
 def child(args) -> dict:
     import MaterialX as mx
+    from pxr import Gf, Usd
     source = args.corpus_dir / "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx"
     document = mx.createDocument(); mx.readFromXmlFile(document, str(source))
     library = mx.createDocument()
@@ -48,10 +47,14 @@ def child(args) -> dict:
         raise RuntimeError("Native reference lost the selected implementation operand")
     # Prove that independent source validation rejects an unchanged/default
     # reference substituted after native expansion.
-    negative = copy.deepcopy(reference)
-    for value in negative["expected_literals"]:
-        if value["to"] == path and value["input"] == "base_color":
-            value["value"] = [0.0, 0.0, 0.0]
+    negative_path = args.out_dir / "default_reference.usda"
+    Usd.Stage.Open(reference["scene"]).Flatten().Export(str(negative_path))
+    negative_stage = Usd.Stage.Open(str(negative_path))
+    negative_stage.GetPrimAtPath(path).GetAttribute("inputs:base_color").Set(Gf.Vec3f(0, 0, 0))
+    negative_stage.GetRootLayer().Save()
+    negative = scene_from_material(negative_path,
+        reference["usd_material_path"].rsplit("/", 1)[-1],
+        args.out_dir / "default_reference_checked.usda", args.corpus_dir)
     mapping = {logical: authored.rsplit("/", 1)[-1]
                for logical, authored in contract["authored_paths"].items()}
     rejected = False
@@ -64,7 +67,8 @@ def child(args) -> dict:
     return {"status": "pass", "variant": args.variant, "source": str(edited),
         "source_sha256": digest(edited), "original_official_source_sha256": digest(source),
         "source_edited": args.variant == "ablation", "native": item,
-        "observed_operand": operand[0], "default_reference_rejected": rejected}
+        "observed_operand": operand[0], "default_reference_rejected": rejected,
+        "default_reference_scene": str(negative_path), "default_reference_sha256": digest(negative_path)}
 
 
 def clean(command: dict) -> bool:
