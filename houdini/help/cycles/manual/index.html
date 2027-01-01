@@ -65,12 +65,14 @@ paths from these two front ends are different.</p>
 25.05, MSVC 14.39, CUDA 12.9 and OptiX 9.0</strong>. A package for another Houdini build
 must be compiled and qualified against that build. A recognized backend token
 does not mean a particular release includes that backend.</p>
-<p>These recipes describe source controls reviewed at integration <code>a033c8f</code>, plus
-the explicitly identified baking and temporal additions. The new engine target
+<p>These recipes cover the <strong>1.0 Windows H21 candidate</strong>, including the source
+version update <code>70d5bf5</code> and its subsequent integration fixes. The engine target
 is Cycles <code>b3f6262640f1a2f2d10b55b6ffccbf310ce0f981</code> with the repository's declared
 patch layers. <strong>Final-package runtime qualification for these new additions is
 pending.</strong> Check your package identity and receipts before relying on an advanced
-feature in production; older releases can lack these controls.</p>
+feature in production; older releases can lack these controls. The reflected
+shader catalog and generated HDAs must match the final native build. Manual
+authoring checks do not replace renderer or artist-interface qualification.</p>
 <p>The screenshot walkthrough (<code>docs/USER_GUIDE.md</code> in the source repository) remains useful for locating the
 Solaris interface. The production gallery (<code>gallery/production/README.md</code> in the source repository)
 contains seven reproducible 4K workloads and a separate native benchmark runner.</p></main></body></html>

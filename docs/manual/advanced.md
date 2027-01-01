@@ -48,6 +48,43 @@ builds against the selected Houdini SDK's oneTBB. Do not add an arbitrary second
 TBB DLL to a Houdini process. Selecting guiding on an unsupported device/build
 must report an error. GPU guiding is not implied by the CPU controls.
 
+## Gaussian splat depth peeling
+
+On a standard Render Settings LOP with the Cycles controls installed, open
+**Cycles Gaussian Splats** and enable **Gaussian Splat Depth Peeling**. On the
+dedicated **Cycles Render Settings** HDA, these controls are in **Sampling**.
+They author bool `cycles:integrator:use_gsplat_peeling` and float
+`cycles:integrator:gsplat_peel_transmittance_min` (default `0.0001`, range `0..1`).
+The cutoff stops collection when remaining transmittance becomes small; zero
+disables that early cutoff. This sorts and composites unlit Gaussian splats.
+It is separate from ordinary stochastic transparent-surface rendering.
+
+The renderer checks the actual active traversal before dispatch:
+
+| Active backend/traversal | Source support |
+| --- | --- |
+| CPU with Embree | Supported |
+| CPU software BVH2 | Requires the matching BVH2 peeling extension |
+| OptiX | Supported |
+| CUDA software BVH2 | Requires the matching BVH2 peeling extension |
+| HIP software BVH2 | Requires that extension and hardware ray tracing disabled |
+| HIPRT, Metal, oneAPI | Rejected for depth peeling |
+
+Every leaf of a selected multi-device configuration must support peeling.
+Unsupported selections report `HDCYCLES_GSPLAT_PEEL_UNSUPPORTED`; selecting a
+device name cannot enable a missing traversal. The final Windows H21 candidate's
+rendered CPU/GPU qualification is pending; source support on CUDA/HIP does not
+constitute qualification of another platform or package.
+
+Author overlapping splats with complete settings/products without rendering:
+
+```powershell
+& "$env:HFS/bin/hython.exe" docs/manual/examples/create_shader_examples.py --kind peeling --output D:/shots/splats.usda
+```
+
+See [geometry and Gaussian attributes](volumes.md) for the asset data, and use
+the [rendering device settings](rendering.md) to select the intended backend.
+
 ## Texture baking
 
 The baking addition (`b7b8d45`) adds **Add Texture Bake Controls** on a standard

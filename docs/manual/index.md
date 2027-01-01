@@ -24,12 +24,14 @@ The current native build target is **Windows x64, Houdini 21.0.440 / OpenUSD
 must be compiled and qualified against that build. A recognized backend token
 does not mean a particular release includes that backend.
 
-These recipes describe source controls reviewed at integration `a033c8f`, plus
-the explicitly identified baking and temporal additions. The new engine target
+These recipes cover the **1.0 Windows H21 candidate**, including the source
+version update `70d5bf5` and its subsequent integration fixes. The engine target
 is Cycles `b3f6262640f1a2f2d10b55b6ffccbf310ce0f981` with the repository's declared
 patch layers. **Final-package runtime qualification for these new additions is
 pending.** Check your package identity and receipts before relying on an advanced
-feature in production; older releases can lack these controls.
+feature in production; older releases can lack these controls. The reflected
+shader catalog and generated HDAs must match the final native build. Manual
+authoring checks do not replace renderer or artist-interface qualification.
 
 The [screenshot walkthrough](../USER_GUIDE.md) remains useful for locating the
 Solaris interface. The [production gallery](../../gallery/production/README.md)

@@ -31,6 +31,40 @@ occluder before applying it to a large hierarchy.</p>
 and provides intensity, exposure, color, group, mute and solo controls. Confirm
 the panel is observing the intended stage. Solo/mute is useful for diagnosing
 which light contributes to a <a href="aovs.html">light-group AOV</a>.</p>
+<h2 id="geometry-emitters-and-dome-lobe-weights">Geometry emitters and dome lobe weights</h2>
+<p>On standard Solaris lights, <strong>Diffuse</strong> and <strong>Specular</strong> author the USD LightAPI
+<code>inputs:diffuse</code> and <code>inputs:specular</code> float inputs. The same controls apply to
+dome illumination and actual mesh emitters. They are nonnegative contribution
+weights: <code>0</code> removes that lobe's lighting, <code>0.25</code> gives a quarter contribution,
+<code>1</code> is unchanged, and <code>2</code> doubles it. They affect direct light sampling and
+subsequent diffuse/glossy BSDF rays that hit the emitter or world. The other lobe's weight is
+independent. Dome camera/background visibility remains a separate control.</p>
+<p>For a mesh emitter, apply both <strong>LightAPI</strong> and <strong>MeshLightAPI</strong> to the geometry,
+then set its light intensity, color, normalization and material synchronization
+mode. An emission material alone does not apply the mesh-light controls.
+Use <code>noMaterialResponse</code> for light color/intensity alone or
+<code>materialGlowTintsLight</code> when the bound material supplies its glow. Keep the
+material and light values deliberate when comparing a bound emitter.</p>
+<p>The <a href="examples/create_shader_examples.py">example generator</a> supplies a mesh
+emitter, a dome and a tagged key light with a requested light-group output:</p>
+<pre><code class="language-powershell">&amp; &quot;$env:HFS/bin/hython.exe&quot; docs/manual/examples/create_shader_examples.py --kind lighting --output D:/shots/lighting.usda
+</code></pre>
+<p>It authors mesh diffuse/specular weights <code>0.25/2</code> and dome weights <code>1/0.5</code>.
+To inspect these on an existing stage in Houdini's Python shell:</p>
+<pre><code class="language-python">from pxr import Usd, UsdLux
+stage = Usd.Stage.Open('D:/shots/lighting.usda')
+mesh_light = UsdLux.LightAPI(stage.GetPrimAtPath('/World/Emitter'))
+mesh_light.CreateDiffuseAttr(0.25)
+mesh_light.CreateSpecularAttr(2.0)
+dome = UsdLux.DomeLight(stage.GetPrimAtPath('/World/Dome'))
+dome.CreateDiffuseAttr(1.0)
+dome.CreateSpecularAttr(0.5)
+stage.GetRootLayer().Save()
+</code></pre>
+<p>Use a diffuse receiver and a glossy receiver separately when checking the two
+weights. Keep a visible primary dome pixel in the comparison to verify that
+changing a lighting lobe does not change its background color. Final candidate
+CPU/GPU render qualification for the fractional-weight additions is pending.</p>
 <p>For procedural light shading, <code>cycles:light:material</code> references a compiled USD
 Material. Use a supported shader graph and compare its emitted pattern with the
 untextured light. Light intensity and the material's emission both affect the

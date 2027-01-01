@@ -18,21 +18,68 @@ the corresponding inputs and provide UV primvars. For normal maps, use a normal
 map node before the shader's normal input, and treat normal/bump data as data
 rather than display color.
 
-OpenPBR is translated into Cycles' principled shader. Base metalness, roughness,
-IOR, transmission, coat, fuzz, thin film and emission inputs have mappings.
-`specular_haze`/`specular_haze_spread` map to coat weight/roughness;
-`retroreflectivity` maps to sheen weight. These mappings are approximations of
-the respective models, not a promise of identical lobes in every renderer.
-Review the material under the shot's lighting and compare the relevant passes.
+The current Solaris MaterialX translator maps OpenPBR Surface to Cycles'
+native **OpenPBR BSDF**, including the specular haze, transmission, coat, fuzz,
+thin-film and emission inputs. This requires the matching native engine and
+MaterialX libraries. Review the material under the shot's lighting and compare
+the relevant passes; an older package's Principled approximation is different.
 
-Supported hair inputs on `kma_hair` include color, melanin, melanin redness, tint,
-longitudinal/radial roughness and IOR. Bind the material to actual BasisCurves;
-see [geometry](volumes.md). Primvar readers such as
+## Hair and independent transmission roughness
+
+In a Material Library LOP, use Houdini's **Karma Hair** shader (`kma_hair` or
+`kma_hair_surface`) and bind it to actual BasisCurves; see [geometry](volumes.md).
+Its advanced roughness controls translate to the native Chiang hair model:
+
+| Karma Hair parameter | Behavior |
+| --- | --- |
+| Advanced Roughness (`roughness_advanced`) | Enable the TT/TRT scale inputs below |
+| Roughness TT Scale (`roughness_ttscale`) | TT longitudinal variance scale; default `0.25` |
+| Roughness TRT Scale (`roughness_trtscale`) | TRT/residual longitudinal variance scale; default `4` |
+| Tint (`tint`) | RGB surface weight, independent of absorption/dye color; values above one are retained |
+| Custom Hair ID / Hair ID (`customHairID`, `hairID`) | Enable and supply an integer identity for randomization |
+| Random Seed (`randSeed`) | Seed for the identity/random hash |
+| Melanin Randomize / Roughness Randomize (`melaninRandomize`, `roughnessRandomize`) | Make identity/seed changes observable in melanin/roughness |
+
+Without a custom identity or nonzero seed, the curve's native random value is
+retained. A constant custom ID gives fibers the same identity; connect a varying
+ID when each fiber needs its own result. Keep the ID and seed fixed between
+frames to avoid changing the random material pattern.
+
+Inside **Cycles Material Builder**, the native **Principled Hair BSDF** has
+**TT Roughness Scale** (`tt_roughness_scale`), **TRT Roughness Scale**
+(`trt_roughness_scale`), and RGB **Weight** (`closure_weight`). Choose **Model =
+Chiang** to use the scales; Huang ignores them. They are variance multipliers, not unit-range
+roughness sliders: the UI's upper range is soft and the native limit is `10000`.
+The native **Random** socket accepts an explicit scalar; the Karma ID/seed
+controls above build the hash before that socket. **Weight** multiplies the
+surface closure; **Tint** changes the absorption/dye calculation.
+
+The native **Principled BSDF** has **Transmission Roughness**
+(`transmission_roughness`). Its default `-1` follows **Roughness**. Set `0` for
+smooth transmission or a positive value up to `1` for independent rough
+transmission; reflection continues to use **Roughness**. Preserve `-1` when
+restoring the default. Houdini Classic Shader's `refr_rough` maps to this
+independent input.
+
+Generate complete, editable USD examples from the repository root:
+
+```powershell
+& "$env:HFS/bin/hython.exe" docs/manual/examples/create_shader_examples.py --kind hair --output D:/shots/hair.usda --hair-tt-scale 2 --hair-tint 0.2 0.8 1.4 --hair-id 17 --hair-seed 7
+& "$env:HFS/bin/hython.exe" docs/manual/examples/create_shader_examples.py --kind glass --output D:/shots/glass.usda --transmission-roughness -1
+```
+
+Change one parameter, save to another path, and render both with the same
+lighting, samples, seed and view. The example generator only authors and reopens
+USD; it does not establish candidate image qualification. These new native
+controls require the matching reflected catalog and regenerated shader HDAs;
+an older package can omit them.
+
+Primvar readers such as
 `ND_geompropvalue_color3` and `UsdPrimvarReader_float` read named USD primvars.
 The primvar's name, type and interpolation must match the authored data.
 
-Unsupported nodes can produce a magenta diagnostic material and a log naming
-the node. Replace the unsupported operation or use a supported native graph;
+Rejected native, MaterialX or Houdini graphs report a material error and fail
+the render. Read the named node/socket in the log and repair that operation;
 changing the base color does not repair a failed shader translation.
 
 For disk textures, use paths that resolve on the rendering machine. `<UDIM>`,
@@ -52,6 +99,6 @@ checks graph loading, while actual image evaluation and live edits require
 separate native proof. Do not silently replace a live graph with a disk texture
 when live updates are required.
 
-Source: [shader translation](../../src/mtlx_translator/src/mtlx_cycles_compiler.cpp),
+Source: [Solaris MaterialX translation](../../src/hdCycles/light_materialx.cpp),
 [Hydra material implementation](../../src/hdCycles/material.cpp),
 [texture cache](../../src/common/src/tx_cache.cpp).

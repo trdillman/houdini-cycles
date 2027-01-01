@@ -14,6 +14,13 @@ from pxr import Usd, UsdGeom, UsdRender
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "houdini/python3.11libs"))
+import cycles_houdini
+cycles_houdini.__path__.insert(0, str(ROOT / "houdini/python3.11libs/cycles_houdini"))
+# Hython can preload an installed package before this script starts. Verify the
+# checked-out installers rather than retaining cached modules from that package.
+for name in tuple(sys.modules):
+    if name.startswith("cycles_houdini."):
+        sys.modules.pop(name)
 from cycles_houdini.camera_settings_bridge import install_cycles_camera_controls
 from cycles_houdini.light_settings_bridge import install_cycles_light_controls
 from cycles_houdini.render_settings_bridge import install_cycles_render_settings_controls
@@ -22,6 +29,13 @@ import cycles_houdini.render_settings_bridge as render_bridge
 
 def verify(scene: Path) -> dict:
     assert Path(render_bridge.__file__).resolve().is_relative_to(ROOT), "An older installed Python package shadowed this source"
+    implementations = {}
+    for installer in (install_cycles_render_settings_controls, install_cycles_camera_controls,
+                      install_cycles_light_controls):
+        source = Path(sys.modules[installer.__module__].__file__).resolve()
+        assert source.is_relative_to(ROOT), "An installed control installer shadowed this source"
+        implementations[installer.__module__] = {
+            "path": str(source), "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
     stage = Usd.Stage.Open(str(scene))
     assert stage and UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.y
     settings = UsdRender.Settings(stage.GetPrimAtPath("/Render/Settings"))
@@ -33,7 +47,9 @@ def verify(scene: Path) -> dict:
     assert var.GetSourceNameAttr().Get() == "color"
     checks = []
     for node_type, installer, names in (
-        ("rendersettings", install_cycles_render_settings_controls, ("cycles_samples", "cycles_device")),
+        ("rendersettings", install_cycles_render_settings_controls,
+         ("cycles_samples", "cycles_device", "cycles_use_gsplat_peeling",
+          "cycles_gsplat_peel_transmittance_min", "cycles_denoise_aovs")),
         ("camera", install_cycles_camera_controls, ("cycles_camera_type", "cycles_panorama_type", "cycles_fisheye_fov")),
         ("light", install_cycles_light_controls, ("cycles_light_group", "cycles_light_set", "cycles_light_camera_visibility")),
     ):
@@ -48,7 +64,8 @@ def verify(scene: Path) -> dict:
             node.destroy()
     return {"houdini_version": hou.applicationVersionString(), "scene": str(scene.resolve()),
             "scene_sha256": hashlib.sha256(scene.read_bytes()).hexdigest(),
-            "control_installers": checks, "rendered": False, "cooked": False,
+            "control_installers": checks, "implementations": implementations,
+            "rendered": False, "cooked": False,
             "verdict": "native_manual_authoring_pass"}
 
 

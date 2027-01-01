@@ -30,6 +30,50 @@ For light-path expressions, author a RenderVar with a supported Karma-style
 Assign the light's group consistently, and test the expression by muting that
 light. Merely writing an extra EXR channel does not establish correct isolation.
 
+## Select a named light group
+
+Set **Light Group** in a light LOP's installed **Cycles** controls to `key`, then
+create a standard **Render Var LOP** with **Source Type = Raw**, **Source Name =
+`lightgroup:key`**, and **Data Type = `color3f`**. Add that RenderVar's prim path
+to the Render Product's **Ordered Render Vars**. The group name after the colon
+must match the light tag, including its case. An empty `lightgroup:` is rejected.
+The native prefix also accepts `LIGHTGROUP:`, but use one spelling consistently.
+An existing `karma:light:lpetag` (or `inputs:karma:light:lpetag`) takes precedence
+over the Cycles group alias; confirm the composed tag when working with imports.
+
+The lighting example on the [lights page](lights.md#geometry-emitters-and-dome-lobe-weights)
+requests `/Render/Vars/Key` alongside beauty. To add it to the quickstart stage:
+
+```python
+from pxr import Sdf, Usd, UsdRender
+stage = Usd.Stage.Open('D:/shots/first/scene.usda')
+stage.GetPrimAtPath('/World/Key').CreateAttribute(
+    'inputs:cycles:light_group', Sdf.ValueTypeNames.Token).Set('key')
+key = UsdRender.Var.Define(stage, '/Render/Vars/Key')
+key.CreateSourceTypeAttr('raw')
+key.CreateSourceNameAttr('lightgroup:key')
+key.CreateDataTypeAttr('color3f')
+product = UsdRender.Product(stage.GetPrimAtPath('/Render/Products/Beauty'))
+product.CreateOrderedVarsRel().SetTargets([
+    Sdf.Path('/Render/Vars/Beauty'), key.GetPath()])
+stage.GetRootLayer().Save()
+```
+
+The Cycles Render Setup **AOVs** folder's **Ordered Render Vars** controls which
+passes are requested. Its **IPR Display AOV** menu contains predefined standard
+passes; it does not create arbitrary named light-group RenderVars. Inspect the
+requested group in the output EXR, and compare a muted or retagged light against
+the unchanged other groups. Light-group RGB and beauty coverage/alpha have
+different meanings; use the separate alpha output for coverage.
+
+Light groups remain noisy unless requested for denoising. On a standard Render
+Settings LOP, **Cycles Advanced Denoising → Denoise AOVs** accepts RenderVar or
+husk AOV names when **Use Denoising** is enabled. On the dedicated Cycles Render
+Settings HDA, use its **Denoising** folder. A per-RenderVar bool
+`driver:parameters:aov:cycles:denoise` overrides that list. Temporal OptiX history
+is beauty-only; these passes use spatial denoising. DLSS does not denoise light
+groups or LPEs.
+
 For Cryptomatte, request the object/material/asset category you need and its
 additional layer such as `cryptomatte_object01` where appropriate. Keep the EXR's
 float channels and Cryptomatte metadata intact; do not tone-map, quantize or

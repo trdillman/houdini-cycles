@@ -82,12 +82,27 @@ include <code>OPTIX</code>, <code>CUDA</code>, <code>CPU</code>, <code>OPTIX:0</
 recognizes <code>HIP</code>, <code>HIPRT</code>, <code>METAL</code> and <code>ONEAPI</code>; they require an appropriate build,
 OS, driver and actual hardware. <code>AUTO</code> requests automatic selection. Explicit
 unavailable GPU selections must report an error instead of silently becoming a
-CPU render. Use active-device diagnostics to confirm what rendered the frame.</p>
+CPU render. Use active-device diagnostics to confirm what rendered the frame.
+The native <code>HDCYCLES_ACTIVE_RENDER backend=... shading=...</code> log line is emitted
+at validated render dispatch. Match it to the requested backend and check the
+process exit status and finite image output; a device token alone is insufficient.</p>
 <p><code>cycles:vram_limit_mb</code> is not a hard total-VRAM allocation ceiling. It caps texture
 resolution for new image loads; geometry, BVHs, passes and engine allocations
 also use memory. Hydra disables engine auto-tiling to preserve output writes.
 Measure per-process GPU usage on the final workload instead of inferring it from
 this setting.</p>
+<h2 id="optional-source-only-dlss">Optional source-only DLSS</h2>
+<p>The standard release build keeps <code>WITH_CYCLES_DLSS=OFF</code>. DLSS is an optional
+developer source integration, not a denoiser available in the default package.
+An enabled developer build requires the pinned SDK, an assigned NGX application
+ID, a supported NVIDIA device/provider, and separate rendered qualification.
+With denoising enabled, an unsupported <code>cycles:denoiser="DLSS"</code> selection fails; it cannot
+silently become OIDN. Select OIDN/OptiX or disable denoising to recover.</p>
+<p>DLSS checkpoint replay is unsupported and rejected. The package stager rejects
+NGX runtime/feature DLLs; the header bootstrap does not grant distribution rights
+or stage those binaries. See the provider/build instructions (<code>docs/DLSS_PROVIDER.md</code> in the source repository)
+for the exact source options and current limits. No DLSS image qualification is
+implied by the 1.0 candidate's source version.</p>
 <p>Source: render settings bridge (<code>houdini/python3.11libs/cycles_houdini/render_settings_bridge.py</code> in the source repository),
 device grammar (<code>houdini/python3.11libs/cycles_houdini/device_selection.py</code> in the source repository),
 delegate settings (<code>src/hdCycles/render_delegate.cpp</code> in the source repository).</p></main></body></html>

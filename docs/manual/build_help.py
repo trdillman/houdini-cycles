@@ -54,7 +54,8 @@ def build():
         pages.append(destination.relative_to(ROOT).as_posix())
     examples = OUTPUT / "examples"
     examples.mkdir(exist_ok=True)
-    shutil.copyfile(MANUAL / "examples/create_quickstart.py", examples / "create_quickstart.py")
+    for name in ("create_quickstart.py", "create_shader_examples.py"):
+        shutil.copyfile(MANUAL / "examples" / name, examples / name)
     return pages
 
 

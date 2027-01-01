@@ -40,6 +40,50 @@ and provides intensity, exposure, color, group, mute and solo controls. Confirm
 the panel is observing the intended stage. Solo/mute is useful for diagnosing
 which light contributes to a [light-group AOV](aovs.md).
 
+## Geometry emitters and dome lobe weights
+
+On standard Solaris lights, **Diffuse** and **Specular** author the USD LightAPI
+`inputs:diffuse` and `inputs:specular` float inputs. The same controls apply to
+dome illumination and actual mesh emitters. They are nonnegative contribution
+weights: `0` removes that lobe's lighting, `0.25` gives a quarter contribution,
+`1` is unchanged, and `2` doubles it. They affect direct light sampling and
+subsequent diffuse/glossy BSDF rays that hit the emitter or world. The other lobe's weight is
+independent. Dome camera/background visibility remains a separate control.
+
+For a mesh emitter, apply both **LightAPI** and **MeshLightAPI** to the geometry,
+then set its light intensity, color, normalization and material synchronization
+mode. An emission material alone does not apply the mesh-light controls.
+Use `noMaterialResponse` for light color/intensity alone or
+`materialGlowTintsLight` when the bound material supplies its glow. Keep the
+material and light values deliberate when comparing a bound emitter.
+
+The [example generator](examples/create_shader_examples.py) supplies a mesh
+emitter, a dome and a tagged key light with a requested light-group output:
+
+```powershell
+& "$env:HFS/bin/hython.exe" docs/manual/examples/create_shader_examples.py --kind lighting --output D:/shots/lighting.usda
+```
+
+It authors mesh diffuse/specular weights `0.25/2` and dome weights `1/0.5`.
+To inspect these on an existing stage in Houdini's Python shell:
+
+```python
+from pxr import Usd, UsdLux
+stage = Usd.Stage.Open('D:/shots/lighting.usda')
+mesh_light = UsdLux.LightAPI(stage.GetPrimAtPath('/World/Emitter'))
+mesh_light.CreateDiffuseAttr(0.25)
+mesh_light.CreateSpecularAttr(2.0)
+dome = UsdLux.DomeLight(stage.GetPrimAtPath('/World/Dome'))
+dome.CreateDiffuseAttr(1.0)
+dome.CreateSpecularAttr(0.5)
+stage.GetRootLayer().Save()
+```
+
+Use a diffuse receiver and a glossy receiver separately when checking the two
+weights. Keep a visible primary dome pixel in the comparison to verify that
+changing a lighting lobe does not change its background color. Final candidate
+CPU/GPU render qualification for the fractional-weight additions is pending.
+
 For procedural light shading, `cycles:light:material` references a compiled USD
 Material. Use a supported shader graph and compare its emitted pattern with the
 untextured light. Light intensity and the material's emission both affect the

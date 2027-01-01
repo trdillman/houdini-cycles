@@ -36,6 +36,60 @@ elapsed time. A feature flag alone is not a measured speedup.</p>
 builds against the selected Houdini SDK's oneTBB. Do not add an arbitrary second
 TBB DLL to a Houdini process. Selecting guiding on an unsupported device/build
 must report an error. GPU guiding is not implied by the CPU controls.</p>
+<h2 id="gaussian-splat-depth-peeling">Gaussian splat depth peeling</h2>
+<p>On a standard Render Settings LOP with the Cycles controls installed, open
+<strong>Cycles Gaussian Splats</strong> and enable <strong>Gaussian Splat Depth Peeling</strong>. On the
+dedicated <strong>Cycles Render Settings</strong> HDA, these controls are in <strong>Sampling</strong>.
+They author bool <code>cycles:integrator:use_gsplat_peeling</code> and float
+<code>cycles:integrator:gsplat_peel_transmittance_min</code> (default <code>0.0001</code>, range <code>0..1</code>).
+The cutoff stops collection when remaining transmittance becomes small; zero
+disables that early cutoff. This sorts and composites unlit Gaussian splats.
+It is separate from ordinary stochastic transparent-surface rendering.</p>
+<p>The renderer checks the actual active traversal before dispatch:</p>
+<table>
+<thead>
+<tr>
+<th>Active backend/traversal</th>
+<th>Source support</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CPU with Embree</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>CPU software BVH2</td>
+<td>Requires the matching BVH2 peeling extension</td>
+</tr>
+<tr>
+<td>OptiX</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>CUDA software BVH2</td>
+<td>Requires the matching BVH2 peeling extension</td>
+</tr>
+<tr>
+<td>HIP software BVH2</td>
+<td>Requires that extension and hardware ray tracing disabled</td>
+</tr>
+<tr>
+<td>HIPRT, Metal, oneAPI</td>
+<td>Rejected for depth peeling</td>
+</tr>
+</tbody>
+</table>
+<p>Every leaf of a selected multi-device configuration must support peeling.
+Unsupported selections report <code>HDCYCLES_GSPLAT_PEEL_UNSUPPORTED</code>; selecting a
+device name cannot enable a missing traversal. The final Windows H21 candidate's
+rendered CPU/GPU qualification is pending; source support on CUDA/HIP does not
+constitute qualification of another platform or package.</p>
+<p>Author overlapping splats with complete settings/products without rendering:</p>
+<pre><code class="language-powershell">&amp; &quot;$env:HFS/bin/hython.exe&quot; docs/manual/examples/create_shader_examples.py --kind peeling --output D:/shots/splats.usda
+</code></pre>
+<p>See <a href="volumes.html">geometry and Gaussian attributes</a> for the asset data, and use
+the <a href="rendering.html">rendering device settings</a> to select the intended backend.</p>
 <h2 id="texture-baking">Texture baking</h2>
 <p>The baking addition (<code>b7b8d45</code>) adds <strong>Add Texture Bake Controls</strong> on a standard
 Render Settings LOP, or <code>cycles_houdini.bake_controls.install(node)</code> in Houdini.
