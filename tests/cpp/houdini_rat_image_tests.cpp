@@ -80,6 +80,34 @@ int main(int argc, char **argv)
       resolved.replace(resolved.find("<UDIM>"), 6, tile);
       Compare(directory / (std::string("tiles.") + tile + ".rat"), resolved);
     }
+    WriteRat(directory / "uvtiles.u1_v1.rat", 3.0f);
+    WriteRat(directory / "uvtiles.u2_v3.rat", 18.0f);
+    WriteRat(directory / "uvtiles.u10_v2.rat", 19.0f);
+    WriteRat(directory / "uvtiles.u9_v900.rat", 21.0f);
+    const auto uvpattern = HdCycles::ResolveHoudiniRatImage((directory / "uvtiles.<UVTILE>.rat").string());
+    Require(uvpattern.find("<UDIM>") != std::string::npos, "UVTILE materializes as canonical UDIM cache pattern");
+    for (const auto &tile : {std::pair{"u1_v1", "1001"}, {"u2_v3", "1022"}, {"u10_v2", "1020"}, {"u9_v900", "9999"}}) {
+      auto resolved = uvpattern;
+      resolved.replace(resolved.find("<UDIM>"), 6, tile.second);
+      Compare(directory / (std::string("uvtiles.") + tile.first + ".rat"), resolved);
+    }
+    Require(HdCycles::ResolveHoudiniRatImage((directory / "uvtiles.<uvtile>.rat").string()) == uvpattern,
+            "UVTILE token case does not relabel tiles");
+    WriteRat(directory / "uvtiles.u2_v3.rat", 32.0f);
+    const auto uvchanged = HdCycles::ResolveHoudiniRatImage((directory / "uvtiles.<UVTILE>.rat").string());
+    Require(uvchanged != uvpattern, "changing any UVTILE invalidates the combined cache key");
+    auto changedTile = uvchanged;
+    changedTile.replace(changedTile.find("<UDIM>"), 6, "1022");
+    Compare(directory / "uvtiles.u2_v3.rat", changedTile);
+    WriteRat(directory / "uvtiles.u10_v900.rat", 3.0f);
+    Require(HdCycles::ResolveHoudiniRatImage((directory / "uvtiles.<UVTILE>.rat").string()) == uvchanged,
+            "UVTILE outside the four-digit UDIM range cannot alias a valid tile");
+    WriteRat(directory / "uvtiles.u01_v1.rat", 3.0f);
+    bool duplicateRejected = false;
+    try { HdCycles::ResolveHoudiniRatImage((directory / "uvtiles.<UVTILE>.rat").string()); }
+    catch (const std::runtime_error &) { duplicateRejected = true; }
+    Require(duplicateRejected, "UVTILE aliases cannot silently overwrite the same cached ID");
+    fs::remove(directory / "uvtiles.u01_v1.rat");
     Require(HdCycles::ResolveHoudiniRatImage("op:/img/live/OUT") == "op:/img/live/OUT",
             "COP remains owned by live resolver");
     Require(HdCycles::ResolveHoudiniRatImage("tiles.<UDIM>.exr") == "tiles.<UDIM>.exr",
@@ -88,7 +116,7 @@ int main(int argc, char **argv)
     try { HdCycles::ResolveHoudiniRatImage((directory / "missing.rat").string()); }
     catch (const std::runtime_error &) { rejected = true; }
     Require(rejected, "missing RAT rejected explicitly");
-    std::cout << "houdini_rat_image_tests: real RAT HDR/alpha, reload and UDIM pixels passed\n";
+    std::cout << "houdini_rat_image_tests: real RAT HDR/alpha, reload, UDIM and UVTILE pixels passed\n";
     return 0;
   }
   catch (const std::exception &error) {

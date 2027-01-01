@@ -111,6 +111,12 @@ std::string ResolveHoudiniRatImage(const std::string &filename)
   const std::string lower = Lower(filename);
   size_t token_pos = lower.find("<udim>");
   size_t token_size = 6;
+  bool uvtile = false;
+  if (token_pos == std::string::npos) {
+    token_pos = lower.find("<uvtile>");
+    token_size = 8;
+    uvtile = token_pos != std::string::npos;
+  }
   if (token_pos == std::string::npos) {
     token_pos = lower.find("%04d");
     token_size = 4;
@@ -134,7 +140,7 @@ std::string ResolveHoudiniRatImage(const std::string &filename)
   const std::string name = source.filename().string();
   const size_t name_token = Lower(name).find(lower.substr(token_pos, token_size));
   if (name_token == std::string::npos) {
-    throw std::runtime_error("RAT UDIM token must be in the filename: " + filename);
+    throw std::runtime_error("RAT tile token must be in the filename: " + filename);
   }
   const std::string prefix = name.substr(0, name_token);
   const std::string suffix = name.substr(name_token + token_size);
@@ -142,13 +148,30 @@ std::string ResolveHoudiniRatImage(const std::string &filename)
   const fs::path directory = source.parent_path().empty() ? fs::path(".") : source.parent_path();
   for (const auto &entry : fs::directory_iterator(directory, ec)) {
     const std::string tile_name = entry.path().filename().string();
-    if (tile_name.size() != prefix.size() + 4 + suffix.size() ||
+    if (tile_name.size() <= prefix.size() + suffix.size() ||
+        (!uvtile && tile_name.size() != prefix.size() + 4 + suffix.size()) ||
         tile_name.compare(0, prefix.size(), prefix) != 0 ||
         tile_name.compare(tile_name.size() - suffix.size(), suffix.size(), suffix) != 0)
     {
       continue;
     }
-    const std::string tile = tile_name.substr(prefix.size(), 4);
+    std::string tile = tile_name.substr(prefix.size(), tile_name.size() - prefix.size() - suffix.size());
+    if (uvtile) {
+      const size_t split = tile.find("_v");
+      if (tile[0] != 'u' || split == std::string::npos) continue;
+      const auto parse = [](const std::string &value) -> unsigned int {
+        if (value.empty() || value.size() > 9 ||
+            !std::all_of(value.begin(), value.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) return 0;
+        return static_cast<unsigned int>(std::stoul(value));
+      };
+      const unsigned int u = parse(tile.substr(1, split - 1));
+      const unsigned int v = parse(tile.substr(split + 2));
+      // Cycles' UVTILE names are one-based and UDIMs have ten columns.
+      if (u < 1 || u > 10 || v < 1 || v > 900) continue;
+      const unsigned int id = 1001 + (u - 1) + 10 * (v - 1);
+      if (id > 9999) continue;
+      tile = std::to_string(id);
+    }
     if (tile >= "1001" && std::all_of(tile.begin(), tile.end(), [](unsigned char c) {
           return std::isdigit(c) != 0;
         }) && Nonempty(entry.path()))
@@ -157,9 +180,15 @@ std::string ResolveHoudiniRatImage(const std::string &filename)
     }
   }
   if (ec || tiles.empty()) {
-    throw std::runtime_error("RAT UDIM pattern has no readable tiles: " + filename);
+    throw std::runtime_error("RAT tile pattern has no readable tiles: " + filename);
   }
   std::sort(tiles.begin(), tiles.end());
+  for (size_t i = 1; i < tiles.size(); ++i) {
+    if (tiles[i - 1].first == tiles[i].first) {
+      throw std::runtime_error("RAT tile pattern has duplicate aliases for tile " +
+                               tiles[i].first + ": " + filename);
+    }
+  }
   // A common directory key changes when any source tile changes. Keep the
   // authored UDIM IDs; changing the pattern alone must not relabel tiles.
   std::string stamp;
