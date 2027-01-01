@@ -8,5 +8,7 @@
   "cmake/patches/cycles-ptex-seams.patch",
   "cmake/patches/cycles53-geometry-compat.patch",
   "cmake/patches/cycles53-osl-output-path.patch",
-  "cmake/patches/cycles-checkpoint-zero-interval.patch"
+  "cmake/patches/cycles-checkpoint-zero-interval.patch",
+  "cmake/patches/cycles-guiding-provider.patch",
+  "cmake/patches/cycles-ptex-triangle-point.patch"
 ]

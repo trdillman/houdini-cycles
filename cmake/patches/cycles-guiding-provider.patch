@@ -1,0 +1,71 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2a04bb75aad3976ccf740f678d8d1575e65eedd4..53eeb7e10f0eb0d02e44136f342b1c48eebbc62a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -131,6 +131,7 @@ option(WITH_CYCLES_OPENVDB          "Build with OpenVDB support" ON)
+ option(WITH_CYCLES_PUGIXML          "Build with XML support" ON)
+ option(WITH_CYCLES_NANOVDB          "Build with NanoVDB support" ON)
+ option(WITH_CYCLES_OSL              "Build with OSL support" ON)
++option(WITH_CYCLES_PATH_GUIDING     "Build CPU path guiding with OpenPGL" OFF)
+ option(WITH_CYCLES_DLSS             "Build optional source-only NVIDIA DLSS integration" OFF)
+ set(CYCLES_DLSS_ROOT_DIR "" CACHE PATH "User-provided NVIDIA DLSS SDK root (never redistributed)")
+ set(CYCLES_DLSS_APPLICATION_ID "" CACHE STRING "Registered NGX application ID for this integration")
+diff --git a/src/cmake/dependency_targets.cmake b/src/cmake/dependency_targets.cmake
+index 4d8786be5a520b2845d539c65ff99a4962d76a22..c29af65f310cb6d97200b9d6047544136018ae33 100644
+--- a/src/cmake/dependency_targets.cmake
++++ b/src/cmake/dependency_targets.cmake
+@@ -21,6 +21,11 @@ if(WITH_TBB)
+   target_compile_definitions(bf_deps_optional_tbb INTERFACE WITH_TBB)
+   target_include_directories(bf_deps_optional_tbb SYSTEM INTERFACE ${TBB_INCLUDE_DIRS})
+   target_link_libraries(bf_deps_optional_tbb INTERFACE ${TBB_LIBRARIES})
++  # The standalone Houdini provider exposes raw SDK TBB paths. OpenPGL's
++  # installed static target names TBB::tbb; bind it to that same ABI/provider.
++  if(WITH_CYCLES_PATH_GUIDING AND NOT TARGET TBB::tbb)
++    add_library(TBB::tbb ALIAS bf_deps_optional_tbb)
++  endif()
+ endif()
+ 
+ # -----------------------------------------------------------------------------
+diff --git a/src/cmake/external_libs.cmake b/src/cmake/external_libs.cmake
+index b4ecb80318fcd856e93443d75b16b4bdd3100cbf..999fead426a030b3b224947b02d2b091be23695d 100644
+--- a/src/cmake/external_libs.cmake
++++ b/src/cmake/external_libs.cmake
+@@ -351,23 +351,21 @@ endif()
+ ###########################################################################
+ 
+ if(WITH_CYCLES_PATH_GUIDING)
+-	if(NOT openpgl_DIR AND EXISTS ${_cycles_lib_dir})
+-		set(openpgl_DIR ${_cycles_lib_dir}/openpgl/lib/cmake/openpgl)
+-	endif()
+-
+-	find_package(openpgl QUIET)
+-	if(openpgl_FOUND)
+-		if(WIN32)
+-			get_target_property(OPENPGL_LIBRARIES_RELEASE openpgl::openpgl LOCATION_RELEASE)
+-			get_target_property(OPENPGL_LIBRARIES_DEBUG openpgl::openpgl LOCATION_DEBUG)
+-			set(OPENPGL_LIBRARIES optimized ${OPENPGL_LIBRARIES_RELEASE} debug ${OPENPGL_LIBRARIES_DEBUG})
+-		else()
+-			get_target_property(OPENPGL_LIBRARIES openpgl::openpgl LOCATION)
+-		endif()
+-		get_target_property(OPENPGL_INCLUDE_DIR openpgl::openpgl INTERFACE_INCLUDE_DIRECTORIES)
+-	else()
+-		set_and_warn_library_found("OpenPGL" openpgl_FOUND WITH_CYCLES_PATH_GUIDING)
+-	endif()
++  if(NOT openpgl_DIR AND EXISTS "${_cycles_lib_dir}/openpgl/lib/cmake")
++    file(GLOB _openpgl_configs LIST_DIRECTORIES TRUE
++      "${_cycles_lib_dir}/openpgl/lib/cmake/openpgl*")
++    list(SORT _openpgl_configs COMPARE NATURAL ORDER DESCENDING)
++    foreach(_openpgl_config IN LISTS _openpgl_configs)
++      if(EXISTS "${_openpgl_config}/openpglConfig.cmake")
++        set(openpgl_DIR "${_openpgl_config}")
++        break()
++      endif()
++    endforeach()
++  endif()
++  # A requested guiding build must not silently turn into an unguided build.
++  find_package(openpgl 0.6 REQUIRED CONFIG)
++  set(OPENPGL_LIBRARIES openpgl::openpgl)
++  get_target_property(OPENPGL_INCLUDE_DIR openpgl::openpgl INTERFACE_INCLUDE_DIRECTORIES)
+ endif()
+ 
+ ###########################################################################
