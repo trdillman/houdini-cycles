@@ -191,9 +191,18 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate,
       data.orientations = GetPrimvar(sceneDelegate, TfToken("orientations"));
       data.opacities = GetPrimvar(sceneDelegate, TfToken("opacities"));
       data.coefficients = GetPrimvar(sceneDelegate, TfToken("radiance:sphericalHarmonicsCoefficients"));
+      data.displayColor = GetPrimvar(sceneDelegate, HdTokens->displayColor);
       const VtValue degree = GetPrimvar(sceneDelegate, TfToken("radiance:sphericalHarmonicsDegree"));
       data.degree = degree.IsHolding<int>() ? degree.UncheckedGet<int>() : -1;
-      PopulateGaussianSplats(_geom, GetId(), data);
+      if (PopulateGaussianSplats(_geom, GetId(), data) && _useMotionBlur) {
+        double open, close;
+        static_cast<HdCyclesSession *>(renderParam)->GetShutterInterval(open, close);
+        if (!PopulateGaussianSplatMotion(_geom, sceneDelegate, GetId(), open, close,
+            static_cast<const Scene *>(_geom->get_owner())->need_motion() == Scene::MOTION_BLUR)) {
+          TF_WARN("Invalid or unsupported Gaussian splat motion on %s; no splats rendered", GetId().GetText());
+          _geom->clear(true);
+        }
+      }
       rebuild = true;
     }
     return;
@@ -390,6 +399,15 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
 void HdCyclesPoints::RefreshMotionForShutter(HdSceneDelegate *delegate, double open, double close, Scene *scene) const
 {
   if (!_geom || !_useMotionBlur || IsReusedPrototype()) return;
+  if (_geom->get_render_as() == PointCloud::RENDER_AS_GSPLATS) {
+    if (!PopulateGaussianSplatMotion(_geom, delegate, GetId(), open, close,
+                                     scene->need_motion() == Scene::MOTION_BLUR)) {
+      TF_WARN("Invalid or unsupported Gaussian splat motion on %s; no splats rendered", GetId().GetText());
+      _geom->clear(true);
+    }
+    _geom->tag_update(scene, false);
+    return;
+  }
   auto *self = const_cast<HdCyclesPoints *>(this);
   if (self->PopulatePoints(delegate)) {
     PopulatePointMotion(_geom, delegate, GetId(), open, close,

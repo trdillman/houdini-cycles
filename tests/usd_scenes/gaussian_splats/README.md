@@ -7,10 +7,15 @@ an ordinary USD Points prim opts in with constant boolean
 length. `radiance:sphericalHarmonicsDegree` is a constant integer 0–3 and
 `radiance:sphericalHarmonicsCoefficients` contains `(degree + 1)^2` RGB
 coefficients per point in 3DGS order, DC first. Scales and opacity are linear.
-Invalid input renders no splats and emits a warning. This route currently
-represents static samples only; it does not implement native USD particle-field
-schema import, animated splat attributes, displayColor fallback, relighting,
-or depth peeling.
+Invalid input renders no splats and emits a warning. `motion_splats.usda` also authors time-sampled positions, scales, rotations,
+opacity and degree-zero radiance, plus a separate constant `displayColor` fallback.
+The translator fills Cycles motion steps for those attributes when motion blur is
+active. Display colors are interpreted as linear Rec.709 and converted to the
+backend's sRGB-encoded 3DGS DC coefficients. Animated higher-order coefficients
+are rejected because the current Cycles kernel only evaluates their center sample.
+Native USD particle-field schema import and renderer-specific relighting or depth
+peeling are not implemented. Fixture parsing and object compilation do not prove
+motion, color or rendered behavior.
 
 For a causal runtime check, render this scene with the Cycles 5.3 delegate on
 CPU, then override the boolean to false and render again. The enabled image

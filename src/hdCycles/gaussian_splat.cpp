@@ -9,6 +9,8 @@
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/diagnostic.h>
 #include <pxr/base/vt/array.h>
+#include <pxr/imaging/hd/timeSampleArray.h>
+#include <pxr/imaging/hd/tokens.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -18,21 +20,40 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 bool PopulateGaussianSplats(PointCloud *cloud, const SdfPath &id, const GaussianSplatData &data)
 {
   cloud->clear(true);
+  cloud->set_motion_steps(1);
+  cloud->set_use_motion_blur(false);
   cloud->set_render_as(PointCloud::RENDER_AS_GSPLATS);
   const auto fail = [&]() {
     TF_WARN("Invalid static Gaussian splat data on %s; no splats rendered", id.GetText());
     return false;
   };
-  if (data.degree < 0 || data.degree > 3 ||
+  const bool hasCoefficients = data.coefficients.IsHolding<VtVec3fArray>();
+  const int degree = hasCoefficients ? data.degree : 0;
+  if (degree < 0 || degree > 3 ||
       !data.positions.IsHolding<VtVec3fArray>() || !data.scales.IsHolding<VtVec3fArray>() ||
       !data.orientations.IsHolding<VtQuatfArray>() || !data.opacities.IsHolding<VtFloatArray>() ||
-      !data.coefficients.IsHolding<VtVec3fArray>()) return fail();
+      (!hasCoefficients && !data.displayColor.IsHolding<VtVec3fArray>())) return fail();
   const auto &points = data.positions.UncheckedGet<VtVec3fArray>();
   const auto &scales = data.scales.UncheckedGet<VtVec3fArray>();
   const auto &quats = data.orientations.UncheckedGet<VtQuatfArray>();
   const auto &opacity = data.opacities.UncheckedGet<VtFloatArray>();
-  const auto &coeff = data.coefficients.UncheckedGet<VtVec3fArray>();
-  const size_t n = points.size(), count = size_t(data.degree + 1) * size_t(data.degree + 1);
+  const size_t n = points.size(), count = size_t(degree + 1) * size_t(degree + 1);
+  VtVec3fArray fallback;
+  if (!hasCoefficients) {
+    const auto &colors = data.displayColor.UncheckedGet<VtVec3fArray>();
+    if (colors.size() != n && colors.size() != 1) return fail();
+    fallback.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+      const auto &color = colors[colors.size() == 1 ? 0 : i];
+      for (int c = 0; c < 3; ++c) {
+        const float linear = color[c];
+        if (!std::isfinite(linear) || linear < 0) return fail();
+        const float srgb = linear <= 0.0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f/2.4f) - 0.055f;
+        fallback[i][c] = (srgb - 0.5f) / 0.28209479177387814f;
+      }
+    }
+  }
+  const auto &coeff = hasCoefficients ? data.coefficients.UncheckedGet<VtVec3fArray>() : fallback;
   if (n > size_t(std::numeric_limits<int>::max()) || scales.size() != n || quats.size() != n ||
       opacity.size() != n || n > std::numeric_limits<size_t>::max() / count || coeff.size() != n * count)
     return fail();
@@ -77,6 +98,121 @@ bool PopulateGaussianSplats(PointCloud *cloud, const SdfPath &id, const Gaussian
   auto used = cloud->get_used_shaders();
   if (used.empty() || used[0] == scene->default_surface) {
     used.resize(1); used[0] = scene->default_gsplat; cloud->set_used_shaders(used);
+  }
+  return true;
+}
+
+
+bool PopulateGaussianSplatMotion(PointCloud *cloud, HdSceneDelegate *delegate, const SdfPath &id,
+                                 double shutterOpen, double shutterClose, bool midpoint)
+{
+  for (const auto standard : {ATTR_STD_POSITION, ATTR_STD_GSPLAT_SCALE,
+                              ATTR_STD_GSPLAT_ROTATION, ATTR_STD_GSPLAT_RADIANCE_BASE}) {
+    if (Attribute *attribute = cloud->attributes.find(standard)) attribute->remove_motion();
+  }
+  cloud->set_motion_steps(1);
+  cloud->set_use_motion_blur(false);
+  if (shutterClose <= shutterOpen || cloud->num_points() == 0) return true;
+  constexpr unsigned int steps = 3;
+  const size_t n = cloud->num_points();
+  const float times[3] = {float(shutterOpen), float((shutterOpen + shutterClose) * 0.5),
+                          float(shutterClose)};
+  const TfToken names[] = {HdTokens->points, TfToken("scales"), TfToken("orientations"),
+                           TfToken("opacities"), TfToken("radiance:sphericalHarmonicsCoefficients"), HdTokens->displayColor};
+  HdTimeSampleArray<VtValue, steps> samples[6];
+  bool animated = false;
+  for (int k = 0; k < 6; ++k) {
+    delegate->SamplePrimvar(id, names[k], times[0], times[2], &samples[k]);
+    // Hd's array interpolation assumes matching lengths. Validate before resampling.
+    for (size_t j = 1; j < samples[k].count; ++j) {
+      if (samples[k].values[j].GetTypeid() != samples[k].values[0].GetTypeid() ||
+          samples[k].values[j].GetArraySize() != samples[k].values[0].GetArraySize()) {
+        TF_WARN("Changing Gaussian splat sample shape for %s on %s", names[k].GetText(), id.GetText());
+        return false;
+      }
+    }
+    animated |= samples[k].count > 1;
+  }
+  if (!animated) return true;
+  VtValue values[3][6];
+  for (int t = 0; t < 3; ++t) {
+    for (int k = 0; k < 6; ++k) {
+      values[t][k] = samples[k].count ? samples[k].Resample(times[t]) : delegate->Get(id, names[k]);
+    }
+    if (!values[t][4].IsHolding<VtVec3fArray>() && values[t][5].IsHolding<VtVec3fArray>()) {
+      const auto &colors = values[t][5].UncheckedGet<VtVec3fArray>();
+      if (colors.size() != 1 && colors.size() != n) return false;
+      VtVec3fArray coeff(n);
+      for (size_t i = 0; i < n; ++i) for (int c = 0; c < 3; ++c) {
+        const float linear = colors[colors.size() == 1 ? 0 : i][c];
+        if (!std::isfinite(linear) || linear < 0) return false;
+        const float srgb = linear <= 0.0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.0f/2.4f) - 0.055f;
+        coeff[i][c] = (srgb - 0.5f) / 0.28209479177387814f;
+      }
+      values[t][4] = VtValue(coeff);
+    }
+    if (!values[t][0].IsHolding<VtVec3fArray>() || !values[t][1].IsHolding<VtVec3fArray>() ||
+        !values[t][2].IsHolding<VtQuatfArray>() || !values[t][3].IsHolding<VtFloatArray>() ||
+        !values[t][4].IsHolding<VtVec3fArray>()) {
+      TF_WARN("Invalid Gaussian splat motion samples on %s", id.GetText()); return false;
+    }
+    const auto &points = values[t][0].UncheckedGet<VtVec3fArray>();
+    const auto &scales = values[t][1].UncheckedGet<VtVec3fArray>();
+    const auto &quats = values[t][2].UncheckedGet<VtQuatfArray>();
+    const auto &opacity = values[t][3].UncheckedGet<VtFloatArray>();
+    const auto &coeff = values[t][4].UncheckedGet<VtVec3fArray>();
+    if (points.size() != n || scales.size() != n || quats.size() != n || opacity.size() != n ||
+        coeff.size() < n || coeff.size() % n != 0) {
+      TF_WARN("Changing Gaussian splat topology or coefficient count on %s", id.GetText()); return false;
+    }
+    for (size_t i = 0; i < n; ++i) {
+      const auto &q = quats[i]; const auto &v = q.GetImaginary();
+      const float norm = q.GetReal()*q.GetReal() + v[0]*v[0] + v[1]*v[1] + v[2]*v[2];
+      if (!std::isfinite(norm) || norm < 1e-20f || !std::isfinite(opacity[i]) || opacity[i] < 0 || opacity[i] > 1) return false;
+      for (int c = 0; c < 3; ++c) {
+        if (!std::isfinite(points[i][c]) || !std::isfinite(scales[i][c]) || scales[i][c] <= 0 ||
+            !std::isfinite(coeff[i*(coeff.size()/n)][c])) return false;
+      }
+    }
+  }
+  const auto &centerCoeff = values[1][4].UncheckedGet<VtVec3fArray>();
+  const size_t coefficientCount = centerCoeff.size() / n;
+  for (int t : {0, 2}) {
+    const auto &coeff = values[t][4].UncheckedGet<VtVec3fArray>();
+    if (coeff.size() != centerCoeff.size()) return false;
+    for (size_t i = 0; i < n; ++i)
+      for (size_t k = 1; k < coefficientCount; ++k)
+        if (coeff[i*coefficientCount+k] != centerCoeff[i*coefficientCount+k]) {
+          TF_WARN("Animated higher-order Gaussian spherical harmonics are unsupported on %s", id.GetText());
+          return false;
+        }
+  }
+  cloud->set_motion_steps(steps);
+  cloud->set_use_motion_blur(true);
+  const AttributeStandard standards[] = {ATTR_STD_POSITION, ATTR_STD_GSPLAT_SCALE,
+                                        ATTR_STD_GSPLAT_ROTATION, ATTR_STD_GSPLAT_RADIANCE_BASE};
+  Attribute *attrs[4];
+  for (int k = 0; k < 4; ++k) { attrs[k] = cloud->attributes.find(standards[k]); attrs[k]->add_motion(cloud); }
+  for (int t = 0; t < 3; ++t) {
+    if (t == 1 && !midpoint) continue;
+    const int step = t == 0 ? 1 : t == 2 ? 2 : 0;
+    auto *pointsOut = attrs[0]->data_for_write<packed_float3>(step);
+    auto *scalesOut = attrs[1]->data_for_write<packed_float3>(step);
+    auto *quatsOut = attrs[2]->data_for_write<Quaternion>(step);
+    auto *baseOut = attrs[3]->data_for_write<float4>(step);
+    const auto &points = values[t][0].UncheckedGet<VtVec3fArray>();
+    const auto &scales = values[t][1].UncheckedGet<VtVec3fArray>();
+    const auto &quats = values[t][2].UncheckedGet<VtQuatfArray>();
+    const auto &opacity = values[t][3].UncheckedGet<VtFloatArray>();
+    const auto &coeff = values[t][4].UncheckedGet<VtVec3fArray>();
+    for (size_t i = 0; i < n; ++i) {
+      const auto &p = points[i]; const auto &s = scales[i]; const auto &q = quats[i];
+      const auto &v = q.GetImaginary(); const auto &dc = coeff[i * coefficientCount];
+      const float inv = 1.0f / std::sqrt(q.GetReal()*q.GetReal()+v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+      pointsOut[i] = make_float3(p[0],p[1],p[2]); scalesOut[i] = make_float3(s[0],s[1],s[2]);
+      quatsOut[i] = make_quaternion(q.GetReal()*inv,v[0]*inv,v[1]*inv,v[2]*inv);
+      baseOut[i] = make_float4(dc[0],dc[1],dc[2],opacity[i]);
+    }
   }
   return true;
 }
