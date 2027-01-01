@@ -26,6 +26,8 @@ from graph_error_qualification import artifact_errors as graph_artifact_errors
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors
 from qualification import materialx_adapter_budget, materialx_adapter_lock_errors, adapter_artifact_errors, source_materialx_library_lock
 from checkpoint_qualification import artifact_errors as checkpoint_artifact_errors
+from mx_pattern_qualification import artifact_errors as pattern_artifact_errors
+from subdivision_hituv_qualification import artifact_errors as subd_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
 from native_runtime_environment import configure_native_runtime
 
@@ -54,6 +56,13 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
     base = ["--package-dir", package]
     add("native_catalog", python, ROOT / "tools/verify_hdcycles_node_catalog.py", base +
         ["--native-build-dir", str(args.native_build_dir), "--out-dir", str(out / "native_catalog")], "native_catalog/native_catalog.json")
+    add("mx_patterns", python, scripts / "gate_mx_patterns.py", base +
+        ["--renderer-library", str(renderer), "--catalog", str(args.catalog), "--out-dir", str(out / "mx_patterns"),
+         "--husk", husk, "--hython", hython, "--oiiotool", oiio], "mx_patterns/gate_mx_patterns.json", 101 * (240 + 10) + 600)
+    add("subdivision_hituv", hython, scripts / "gate_subdivision_hituv.py", base +
+        ["--renderer-library", str(renderer), "--native-reference-receipt", str(args.subdivision_reference),
+         "--out-dir", str(out / "subdivision_hituv"), "--husk", husk, "--oiiotool", oiio],
+        "subdivision_hituv/gate_subdivision_hituv.json", 12 * (180 + 10) + 600)
     add("native_material_errors", hython, scripts / "native_material_errors_runtime.py", base +
         ["--output-dir", str(out / "native_material_errors"), "--source-sha", head],
         "native_material_errors/native_material_errors_receipt.json")
@@ -286,6 +295,12 @@ def run(args) -> dict:
                     errors += adapter_artifact_errors(payload, out / entry["name"], source_materialx_library_lock(head))
                 if entry["name"] == "checkpoint":
                     errors += checkpoint_artifact_errors(payload, out / "checkpoint")
+                if entry["name"] == "mx_patterns":
+                    errors += pattern_artifact_errors(payload, out / "mx_patterns")
+                    if digest(out / "mx_patterns/catalog.json") != digest(args.package_dir / "cycles/runtime_stage/config/cycles_node_catalog.json"):
+                        errors.append("pattern native catalog differs from the staged release")
+                if entry["name"] == "subdivision_hituv":
+                    errors += subd_artifact_errors(payload, out / "subdivision_hituv")
                 if entry["name"] in {"native_material_errors", "graph_error_recovery"}:
                     errors += graph_artifact_errors(entry["name"], payload, out / entry["name"])
                 if entry["name"].startswith("splats"):
@@ -329,7 +344,7 @@ def main() -> int:
     parser.add_argument("--backend", choices=["CUDA", "OPTIX", "HIP", "METAL"], required=True)
     parser.add_argument("--plan", action="store_true")
     args = parser.parse_args()
-    for name in ("package_dir", "native_build_dir", "gallery_assets", "aces_config", "materialx_corpus_dir", "hfs", "out_dir", "receipt", "catalog"):
+    for name in ("package_dir", "native_build_dir", "gallery_assets", "aces_config", "materialx_corpus_dir", "subdivision_reference", "hfs", "out_dir", "receipt", "catalog"):
         setattr(args, name, getattr(args, name).resolve())
     os.environ.update(HFS=str(args.hfs), HOUDINI_ROOT=str(args.hfs))
     if args.plan:

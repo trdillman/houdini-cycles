@@ -103,6 +103,7 @@ def main() -> int:
     parser.add_argument("--gallery-assets", type=Path, required=True, help="Complete seven generated production gallery workloads")
     parser.add_argument("--aces-config", type=Path, required=True, help="Actual OCIO config using ACEScg scene_linear and aces_interchange")
     parser.add_argument("--materialx-corpus-dir", type=Path, required=True, help="Pinned official ASWF MaterialX corpus with complete native inventory")
+    parser.add_argument("--subdivision-reference", type=Path, required=True, help="Actual independent native Karma subdivision reference receipt and its eighteen retained renders")
     parser.add_argument("--catalog", type=Path, default=Path(__file__).resolve().parents[2] / "src/hdCycles/resources/cycles_node_catalog.json")
     parser.add_argument("--backend", choices=["CUDA", "OPTIX", "HIP", "METAL"], default=gpu_backend())
     parser.add_argument("--native-packet", type=Path, action="append", default=[], help="Transferred qualification packets for the other native workers/backends")
@@ -156,6 +157,7 @@ def main() -> int:
          "--gallery-assets", str(args.gallery_assets.resolve()), "--hfs", str(args.hfs.resolve()),
          "--aces-config", str(args.aces_config.resolve()),
          "--materialx-corpus-dir", str(args.materialx_corpus_dir.resolve()),
+         "--subdivision-reference", str(args.subdivision_reference.resolve()),
          "--catalog", str(args.catalog.resolve()), "--backend", args.backend,
          "--out-dir", str(args.parity_out_dir or args.native_build_dir.resolve() / "qualification" / uuid.uuid4().hex),
          "--receipt", str(receipts_dir / "gate_parity.json")]),

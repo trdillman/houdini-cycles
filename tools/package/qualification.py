@@ -17,13 +17,15 @@ from graph_error_qualification import artifact_errors as graph_artifact_errors, 
 from native_catalog_qualification import artifact_errors as catalog_artifact_errors, receipt_valid as catalog_receipt_valid
 from materialx_adapter_qualification import artifact_errors as adapter_artifact_errors, receipt_errors as adapter_receipt_errors, lock_errors as adapter_source_errors, library_lock_errors as adapter_library_errors
 from checkpoint_qualification import artifact_errors as checkpoint_artifact_errors
+from mx_pattern_qualification import receipt_errors as pattern_receipt_errors, artifact_errors as pattern_artifact_errors
+from subdivision_hituv_qualification import receipt_errors as subd_receipt_errors, artifact_errors as subd_artifact_errors
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
 SCHEMA = "cycles_houdini.parity_qualification.v1"
 MATRIX = {(platform, version): backends for version in ("21.0", "22.0") for platform, backends in (
     ("windows", ("CUDA", "OPTIX")), ("linux", ("CUDA", "OPTIX", "HIP")), ("macos", ("METAL",)))}
-FEATURE_GATES = ("native_ctest", "native_catalog", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "mtlx", "mtlx_full_graph", "mtlx_corpus", "mtlx_adapters",
+FEATURE_GATES = ("native_ctest", "native_catalog", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "mx_patterns", "subdivision_hituv", "mtlx", "mtlx_full_graph", "mtlx_corpus", "mtlx_adapters",
                  "light_filters", "lighting_semantics", "instanced_lights", "geometry_lights", "material_override",
                  "native_material_errors", "graph_error_recovery",
                  "geometry_emitter_weights_CPU", "geometry_emitter_weights_GPU", "dome_weights_CPU", "dome_weights_GPU",
@@ -146,7 +148,7 @@ def required_native_tests(platform: str, backend: str) -> set[str]:
               "hair_kernel_tests", "houdini_shader_builder_tests", "subd_face_value_tests", "subd_mesh_domain_tests",
               "mx_pattern_kernel_tests", "mx_pattern_shader_compile", "mx_pattern_osl_tests",
               "uint_socket_tests", "uint_socket_native_tests", "materialx_struct_tests", "materialx_translation_evidence_tests"}
-    tests |= {"material_array_native_tests", "material_transform_native_tests"}
+    tests |= {"material_array_native_tests", "material_transform_native_tests", "viewport_aov_presentation_tests"}
     if backend in {"CUDA", "OPTIX"}:
         tests |= {"ptex_cuda_filter_tests", "ptex_cuda_ablate_footprint", "ptex_cuda_ablate_topology", "ptex_cuda_ablate_triangle"}
     if normalize_platform(platform) == "windows":
@@ -215,6 +217,10 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
         valid = catalog_receipt_valid(data)
     elif name == "mtlx_adapters":
         valid = not adapter_receipt_errors(data, backend) and primary in {value.lower() for value in data.get("renderer_sha256", {}).values()}
+    elif name == "mx_patterns":
+        valid = not pattern_receipt_errors(data, primary)
+    elif name == "subdivision_hituv":
+        valid = not subd_receipt_errors(data, primary)
     elif name == "native_material_errors":
         valid = material_errors_valid(data, primary)
     elif name == "graph_error_recovery":
@@ -949,6 +955,13 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
             errors += adapter_artifact_errors(raw_payload, root / "evidence/mtlx_adapters", source_materialx_library_lock(head))
         if check["name"] == "checkpoint":
             errors += checkpoint_artifact_errors(raw_payload, root / "evidence/checkpoint")
+        if check["name"] == "mx_patterns":
+            errors += pattern_artifact_errors(raw_payload, root / "evidence/mx_patterns")
+            with zipfile.ZipFile(root / "release.zip") as archive:
+                if digest(root / "evidence/mx_patterns/catalog.json") != zip_digest(archive, "cycles/runtime_stage/config/cycles_node_catalog.json"):
+                    errors.append("pattern gate native catalog differs from release ZIP")
+        if check["name"] == "subdivision_hituv":
+            errors += subd_artifact_errors(raw_payload, root / "evidence/subdivision_hituv")
         if check["name"] in {"native_material_errors", "graph_error_recovery"}:
             errors += graph_artifact_errors(check["name"], raw_payload, root / "evidence" / check["name"])
         if check["name"].startswith("splats"):

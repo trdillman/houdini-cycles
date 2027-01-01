@@ -4,10 +4,12 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import importlib.util
+from functools import lru_cache
 import json
 from pathlib import Path
 import sys
 import struct
+import tempfile
 from types import SimpleNamespace
 import zipfile
 import pytest
@@ -19,6 +21,7 @@ import graph_error_qualification as graph_q
 import native_catalog_qualification as catalog_q
 import test_materialx_adapter_qualification as adapter_fixtures
 import test_checkpoint_qualification as checkpoint_fixtures
+import test_native_pattern_evidence as native_pattern_fixtures
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -28,6 +31,10 @@ HEAD = "1" * 40
 
 def catalog_fixture():
     raw = {"schema": "cycles_houdini.native_node_reflection.v1", "nodes": [{"runtime_type": "surface", "inputs": [], "outputs": []}]}
+    for kind in ("mx_noise", "mx_flake", "mx_hextile"):
+        socket = lambda name, direction: {"name": name, "direction": direction, "type": "float", "label": name,
+            "default": 0, "enum_values": [], "flags": [], "linkable": True}
+        raw["nodes"].append({"runtime_type": kind, "inputs": [socket("position", "input")], "outputs": [socket("value", "output")]})
     identity = {"cycles_commit": "a" * 40, "source_tree_sha256": "b" * 64, "renderer_extensions_sha256": "c" * 64}
     features = ["WITH_CYCLES_OSL=ON"]
     tool = catalog_q.generator()
@@ -38,10 +45,19 @@ def catalog_fixture():
         "raw_reflection_sha256": catalog["provenance"]["raw_catalog_sha256"], "stored_raw_reflection_sha256": catalog["provenance"]["raw_catalog_sha256"],
         "generation_exporter_sha256": "d" * 64, "final_exporter_sha256": "e" * 64,
         "generation_exporter_role": "generation_executable_not_final_binary", "build_identity": identity, "build_features": features,
-        "registered_nodes": 1, "exposed_nodes": 1, "runtime_search_paths": ["/synthetic/sdk"],
+        "registered_nodes": 4, "exposed_nodes": 4, "runtime_search_paths": ["/synthetic/sdk"],
         "build": {"synthetic": True}, "package_manifest_sha256": "f" * 64,
         "exporter_process": {"returncode": 0, "timed_out": False, "cleanup": {"errors": []}}}
     return raw, catalog, annotations, tool.header(catalog, annotations), report
+
+
+@lru_cache(maxsize=1)
+def native_image_gate_payloads():
+    # Reuse the producer owners' explicit valid EXR unit packets; no rendering.
+    with tempfile.TemporaryDirectory(prefix="platform-native-image-controls-") as temporary:
+        base = Path(temporary)
+        return {"mx_patterns": native_pattern_fixtures.pattern_packet(base / "patterns"),
+                "subdivision_hituv": native_pattern_fixtures.subd_packet(base / "subd")}
 
 
 @pytest.mark.parametrize("platform,backend", [("windows", "CUDA"), ("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])
@@ -49,6 +65,7 @@ def test_command_plan_covers_every_applicable_gate_and_real_device_argument(tmp_
     monkeypatch.setattr(runner, "houdini_executable", lambda name: "/native/hfs/bin/" + name)
     args = SimpleNamespace(package_dir=tmp_path / "package", native_build_dir=tmp_path / "build", out_dir=tmp_path / "out", gallery_assets=tmp_path / "assets",
         catalog=tmp_path / "catalog.json", materialx_corpus_dir=tmp_path / "materialx", aces_config=tmp_path / "aces.ocio",
+        subdivision_reference=tmp_path / "native_reference.json",
         hfs=tmp_path / "hfs", backend=backend)
     entries = runner.command_plan(args, platform, tmp_path / "renderer", tmp_path / "verifier", tmp_path / "generator", HEAD)
     assert {entry["name"] for entry in entries} == q.required_gates(platform, backend) - {"native_ctest"}
@@ -100,6 +117,9 @@ def payloads(platform, backend, plugins):
                               for name in ("position", "scale", "rotation", "opacity", "radiance", "displayColor")]},
     }
     values["native_catalog"] = catalog_fixture()[-1]
+    for name, payload in native_image_gate_payloads().items():
+        values[name] = deepcopy(payload)
+        values[name]["renderer_sha256"] = primary
     helpers = {"graph_error_recovery_runner": "a" * 64, "texture_runtime_fixtures": "5" * 64, "export_cycles_node_catalog": "e" * 64}
     values["native_ctest"].update(auxiliary_executables_sha256=helpers)
     values["native_ctest"]["executables_sha256"].update(helpers)
@@ -595,6 +615,16 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name in {"mx_patterns", "subdivision_hituv"}:
+            (directory / "evidence" / name).mkdir(parents=True)
+            data = (native_pattern_fixtures.pattern_packet if name == "mx_patterns" else native_pattern_fixtures.subd_packet)(directory / "evidence" / name)
+            data["renderer_sha256"] = next(value for key, value in plugins.items() if "/hdCycles/hdCycles." in key)
+            if name == "mx_patterns":
+                (directory / "evidence" / name / "catalog.json").write_bytes(contents["cycles/runtime_stage/config/cycles_node_catalog.json"])
+                data["catalog_sha256"] = q.digest(directory / "evidence" / name / "catalog.json")
+            for path in (directory / "evidence" / name).rglob("*"):
+                if path.is_file():
+                    retain(path.relative_to(directory / "evidence").as_posix(), path.read_bytes())
         if name == "checkpoint":
             data = checkpoint_fixtures.populate(data, directory / "evidence/checkpoint")
             for path in (directory / "evidence/checkpoint").rglob("*"):
