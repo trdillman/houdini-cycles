@@ -85,6 +85,13 @@ class CheckpointIdentityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare_render(self.source, output, "/Render/Settings", checkpoint)
 
+    def test_selected_settings_are_part_of_film_identity(self):
+        UsdRender.Settings.Define(self.stage, "/Render/Other")
+        self.stage.GetRootLayer().Save()
+        first = prepare_render(self.source, self.root / "a.usda", "/Render/Settings", self.root / "a.film")
+        second = prepare_render(self.source, self.root / "b.usda", "/Render/Other", self.root / "b.film")
+        self.assertNotEqual(first["identity"], second["identity"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

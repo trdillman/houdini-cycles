@@ -38,7 +38,7 @@ def _hash_stable_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def scene_identity(stage: Any, frame: float, *, extra_dependencies: Iterable[Path] = ()) -> tuple[str, dict[str, Any]]:
+def scene_identity(stage: Any, frame: float, *, settings_path: str = "", extra_dependencies: Iterable[Path] = ()) -> tuple[str, dict[str, Any]]:
     """Hash composed USD values, frame and resolved external asset contents.
 
     Call this for every launch, including resume. The native adapter additionally
@@ -79,6 +79,7 @@ def scene_identity(stage: Any, frame: float, *, extra_dependencies: Iterable[Pat
     manifest = {
         "schema": 1,
         "frame": format(frame, ".17g"),
+        "settings": settings_path,
         "composed_usd_sha256": hashlib.sha256(_flatten_for_identity(stage)).hexdigest(),
         "dependencies": [
             {"path": str(path), "sha256": _hash_stable_file(path)}
@@ -124,7 +125,8 @@ def prepare_render(
     prim = stage.GetPrimAtPath(settings_path)
     if not prim or not prim.IsA(UsdRender.Settings):
         raise ValueError(f"Not a RenderSettings prim: {settings_path}")
-    identity, manifest = scene_identity(stage, frame, extra_dependencies=extra_dependencies)
+    identity, manifest = scene_identity(stage, frame, settings_path=settings_path,
+                                        extra_dependencies=extra_dependencies)
     prepared = stage.Flatten(addSourceFileComment=False)
     render_stage = Usd.Stage.Open(prepared)
     settings = render_stage.GetPrimAtPath(settings_path)

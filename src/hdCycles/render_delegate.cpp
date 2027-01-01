@@ -25,6 +25,7 @@
 #include "session/session.h"
 
 #include <pxr/base/tf/getenv.h>
+#include <pxr/base/arch/systemInfo.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/extComputation.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -509,7 +510,12 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
 {
   SessionParams params;
   params.threads = 0;
-  params.background = false;
+  std::string executable = ArchGetExecutablePath();
+  executable = executable.substr(executable.find_last_of("/\\") + 1);
+  std::transform(executable.begin(), executable.end(), executable.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  params.background = executable == "husk" || executable == "husk.exe";
   // Cycles' tiled render path assembles on disk instead of writing Hydra output tiles.
   params.use_auto_tile = false;
   params.use_resolution_divider = false;
