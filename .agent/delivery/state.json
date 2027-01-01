@@ -1,9 +1,9 @@
 {
   "goal": "Finish every remaining V0.3.0_ROADMAP item, establish full hcycles parity and beyond, qualify every supported platform and Houdini version on authorized native workers, and ship the final v1.0.0 release with real SHA-specific receipts. No hosted GitHub CI and no skipped mandatory requirements.",
-  "revision": 3,
+  "revision": 4,
   "owner": "MA",
-  "progress": "Integrated actual Cycles5.3 deep/LPE/Ptex layered engine, raw-film checkpoint adapters and identity launcher, native lookdev HDAs/overrides, static Gaussian splats and 5.3 frontend/HDK migration. Seven host CTests and eight native USD identity checks pass. First immutable native candidate configured, CUDA and frontend object compilation in progress; no integrated render qualification claimed.",
-  "next": "Compile and repair candidate, stage with exact provenance, execute deep/checkpoint/OSL/Ptex/lookdev/override/splat/implicit image gates. Continue bake, advanced nodes, guiding, texture filtering, viewport, production4K gallery, and native platform requirements through final zero-skip release.",
+  "progress": "Baseline native package f131fdf renders corrected foam and UV brushed-metal causal cases successfully. Native wireframe production GL ON/OFF and state restoration passed on RTX4080S. Advanced27-layer immutable Cycles snapshot verified; integrating full native lighting/MaterialX/deep/baking/guiding/temporal/LPE/Ptex frontends for next qualified candidate. Runtime diagnostics exposed husk error-status contract and missing GPU-OSL fixture products; fixes in progress.",
+  "next": "Complete advanced integration, compile actual dual frontends and GPU/OSL kernels, export native catalog and regenerate artist HDAs, stage exact-SHA candidate; execute causal image/native GUI/4K performance gates and native supported-platform qualification, then release only zero-skip hash-matched artifacts.",
   "evidence": [
     {
       "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_checkpoint_host_tests.log",
@@ -14,9 +14,7 @@
       "sha256": "2d1308175b4c7d591e8496591c7de85748f968f6065dfe60d5ff72295c01899c"
     }
   ],
-  "holds": [
-    "No publication/merge without existing authority"
-  ],
+  "holds": [],
   "decisions": [],
   "findings": []
 }
