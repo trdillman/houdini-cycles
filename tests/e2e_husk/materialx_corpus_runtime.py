@@ -322,6 +322,10 @@ def main() -> int:
         author_env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(args.corpus_dir / "libraries")
         receipt["author_source_sha256"] = sha(Path(__file__).with_name("materialx_corpus_author.py"))
         receipt["contract_source_sha256"] = sha(Path(__file__).with_name("materialx_corpus_contract.py"))
+        dependencies = tuple("tests/e2e_husk/" + name for name in (
+            "materialx_corpus_author.py", "materialx_corpus_contract.py", "materialx_asset_contract.py",
+            "materialx_numeric_contract.py", "materialx_adapter_causality.py")) + ("tests/harness/runtime_command.py",)
+        receipt["source_file_sha256"] = {name: sha(ROOT / name) for name in dependencies}
         inventory_lock = json.loads((ROOT / "tests/fixtures/materialx/renderables_1_39_3.json").read_text(encoding="utf-8"))
         author = command([args.hython, Path(__file__).with_name("materialx_corpus_author.py"),
                           "--corpus-dir", args.corpus_dir, "--out-dir", author_dir],
@@ -349,6 +353,7 @@ def main() -> int:
         if (author["returncode"] != 0 or author["timed_out"] or author["cleanup"]["errors"] or
                 authored.get("source_stable") is not True or
                 authored.get("author_source_sha256") != receipt["author_source_sha256"] or
+                authored.get("source_file_sha256") != receipt["source_file_sha256"] or
                 authored.get("contract_source_sha256") != receipt["contract_source_sha256"] or
                 any(d["status"] != "pass" for d in receipt["inventory"]["documents"]) or
                 any(r["status"] != "pass" for r in receipt["inventory"]["renderables"])):
@@ -440,6 +445,7 @@ def main() -> int:
     except (OSError, RuntimeError, ValueError, KeyError) as error:
         receipt["errors"].append(str(error))
     receipt["artifact_stable"] = (receipt["renderer_sha256"] == identities(args.package_dir) and
+                                  all(sha(ROOT / name) == value for name, value in receipt.get("source_file_sha256", {}).items()) and
                                   receipt["kernel_sha256"] == identities(args.package_dir, True) and
                                   all(Path(p).is_file() and sha(Path(p)) == value for p, value in receipt["native_binary_sha256"].items()) and
                                   all(Path(p).is_file() and sha(Path(p)) == value for p, value in receipt.get("authored_sha256", {}).items()) and

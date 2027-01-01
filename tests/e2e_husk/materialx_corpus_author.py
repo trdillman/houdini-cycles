@@ -15,6 +15,11 @@ import traceback
 
 AUTHOR_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 CONTRACT_SOURCE_SHA256 = hashlib.sha256(Path(__file__).with_name("materialx_corpus_contract.py").read_bytes()).hexdigest()
+SOURCE_FILES = tuple("tests/e2e_husk/" + name for name in (
+    "materialx_corpus_author.py", "materialx_corpus_contract.py", "materialx_asset_contract.py",
+    "materialx_numeric_contract.py", "materialx_adapter_causality.py")) + ("tests/harness/runtime_command.py",)
+SOURCE_FILE_SHA256 = {name: hashlib.sha256((Path(__file__).resolve().parents[2] / name).read_bytes()).hexdigest()
+                      for name in SOURCE_FILES}
 
 import MaterialX as mx
 from MaterialX import PyMaterialXGenShader as gs
@@ -1161,6 +1166,7 @@ def author_document(source: Path, root: Path, out: Path, library, search) -> int
     receipt = {"document": relative, "custom_library": scope, "materialx_version": mx.getVersionString(),
                "isolated_process": True, "author_source_sha256": AUTHOR_SOURCE_SHA256,
                "contract_source_sha256": CONTRACT_SOURCE_SHA256,
+               "source_file_sha256": SOURCE_FILE_SHA256,
                "renderables": [], "status": "fail"}
     halted = ""
     for element in gs.findRenderableElements(document):
@@ -1180,7 +1186,8 @@ def author_document(source: Path, root: Path, out: Path, library, search) -> int
             halted = item["id"] + ": " + str(error)
             print(halted, flush=True)
         (out / "document_authoring.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-    stable = (digest(Path(__file__)) == receipt["author_source_sha256"] and
+    stable = (all(digest(Path(__file__).resolve().parents[2] / name) == value for name, value in SOURCE_FILE_SHA256.items()) and
+              digest(Path(__file__)) == receipt["author_source_sha256"] and
               digest(Path(__file__).with_name("materialx_corpus_contract.py")) == receipt["contract_source_sha256"])
     receipt["source_stable"] = stable
     if not stable:
@@ -1230,6 +1237,7 @@ def main() -> int:
               "inventory": {"documents": [], "renderables": []}, "controls": [], "authoring_processes": [],
               "author_source_sha256": AUTHOR_SOURCE_SHA256,
               "contract_source_sha256": CONTRACT_SOURCE_SHA256}
+    result["source_file_sha256"] = SOURCE_FILE_SHA256
     halted_reason = ""
     for source in sorted((root / "resources/Materials/TestSuite").rglob("*.mtlx")):
         relative = source.relative_to(root).as_posix()
@@ -1308,6 +1316,7 @@ def main() -> int:
                     authored["status"] != "pass" or authored["materialx_version"] != mx.getVersionString() or
                     authored["isolated_process"] is not True or authored.get("source_stable") is not True or
                     authored.get("author_source_sha256") != result["author_source_sha256"] or
+                    authored.get("source_file_sha256") != result["source_file_sha256"] or
                     authored.get("contract_source_sha256") != result["contract_source_sha256"]):
                 raise RuntimeError("Isolated native document authoring failed: " + entry["id"])
         except Exception as error:
@@ -1318,7 +1327,8 @@ def main() -> int:
         result["fail_fast_reason"] = halted_reason
         (out / "authoring.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     result["fail_fast_reason"] = halted_reason
-    result["source_stable"] = (digest(Path(__file__)) == result["author_source_sha256"] and
+    result["source_stable"] = (all(digest(Path(__file__).resolve().parents[2] / name) == value for name, value in SOURCE_FILE_SHA256.items()) and
+                               digest(Path(__file__)) == result["author_source_sha256"] and
                                digest(Path(__file__).with_name("materialx_corpus_contract.py")) == result["contract_source_sha256"])
     if not result["source_stable"]:
         halted_reason = result["fail_fast_reason"] = "Native authoring source changed during corpus dispatch"
