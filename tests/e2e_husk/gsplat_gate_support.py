@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import re
 
@@ -57,6 +58,8 @@ def oiio_diff_metrics(first, second, diff_out=None):
         result[label.lower() + '_error'] = float(match.group(1)) if match else 0.0
         if label == 'RMS':
             result['rms_reported'] = bool(match)
+    if not all(math.isfinite(result[k]) for k in ('mean_error', 'max_error', 'rms_error')):
+        raise RuntimeError('Image difference contains a non-finite metric')
     result['diff_exr'] = ''
     return result
 
