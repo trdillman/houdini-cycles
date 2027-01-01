@@ -72,6 +72,10 @@ def resolve_source(port, seen=None):
     if key in seen:
         raise RuntimeError("Cyclic source port resolution: " + key)
     seen.add(key)
+    # A multioutput node's own output is a value produced by that node. Its
+    # optional empty value attribute is not a disconnected graph interface.
+    if isinstance(port, mx.Output) and isinstance(port.getParent(), mx.Node):
+        return port.getParent(), port.getName(), None
     output = port.getConnectedOutput()
     if output is not None:
         return resolve_source(output, seen)
@@ -362,8 +366,81 @@ def attach_material(doc, element) -> str:
     return material.getName()
 
 
+def author_multishader_usd(document, material_name: str, output: Path) -> None:
+    """Preserve typed multi-surface outputs that UsdMtlx 25.05 omits.
+
+    Use native UsdShade/Sdr APIs and the same selected source graph. This does
+    not expand or evaluate any computation; both renderers receive its NodeDefs.
+    """
+    stage = Usd.Stage.CreateNew(str(output))
+    material = UsdShade.Material.Define(stage, "/MaterialX/Materials/" + material_name)
+    registry, shaders = Sdr.Registry(), {}
+    original = document.getNode(material_name)
+    def typed_value(port):
+        kind, raw = port.getType(), port.getValueString()
+        if kind in ("BSDF", "EDF", "VDF", "surfaceshader", "displacementshader", "volumeshader") and not raw:
+            return None
+        if kind in ("string", "geomname") or document.getTypeDef(kind) and document.getTypeDef(kind).getChildren():
+            return raw
+        if kind == "filename":
+            return Sdf.AssetPath(raw)
+        if kind == "boolean":
+            return raw.lower() == "true"
+        numbers = [float(item) for item in re.split(r"[\s,;{}]+", raw.strip()) if item]
+        constructors = {"float": lambda *v: v[0], "integer": lambda *v: int(v[0]),
+                        "color3": Gf.Vec3f, "color4": Gf.Vec4f, "vector2": Gf.Vec2f,
+                        "vector3": Gf.Vec3f, "vector4": Gf.Vec4f,
+                        "matrix33": Gf.Matrix3d, "matrix44": Gf.Matrix4d}
+        if kind not in constructors:
+            raise RuntimeError("No native typed multi-surface USD value author for " + kind)
+        return constructors[kind](*numbers)
+    for node in document.getNodes():
+        if node == original:
+            continue
+        definition = node.getNodeDef()
+        identifier = definition.getName() if definition is not None else ""
+        native = registry.GetShaderNodeByIdentifier(identifier)
+        if not native:
+            raise RuntimeError("Native Sdr cannot resolve original multi-surface NodeDef " + identifier)
+        shader = UsdShade.Shader.Define(stage, material.GetPath().AppendChild(node.getName()))
+        shader.CreateIdAttr(identifier)
+        shaders[node.getName()] = shader
+        for port in node.getInputs():
+            property = native.GetShaderInput(port.getName())
+            if not property or not property.GetTypeAsSdfType().HasSdfType():
+                raise RuntimeError("Native Sdr has no typed original input " + node.getName() + "/" + port.getName())
+            target = shader.CreateInput(port.getName(), property.GetTypeAsSdfType().GetSdfType())
+            if port.hasValueString() and not port.getConnectedNode():
+                value = typed_value(port)
+                if value is not None and not target.Set(value):
+                    raise RuntimeError("Native USD rejected an original typed operand")
+            if port.getColorSpace():
+                target.GetAttr().SetColorSpace(port.getColorSpace())
+        for port in definition.getActiveOutputs():
+            property = native.GetShaderOutput(port.getName())
+            if not property or not property.GetTypeAsSdfType().HasSdfType():
+                raise RuntimeError("Native Sdr has no typed original output " + identifier + "/" + port.getName())
+            shader.CreateOutput(port.getName(), property.GetTypeAsSdfType().GetSdfType())
+    for node in document.getNodes():
+        for port in node.getInputs():
+            source, output_name, _ = resolve_source(port)
+            if source is None:
+                continue
+            upstream = shaders[source.getName()].GetOutput(output_name)
+            if not upstream:
+                raise RuntimeError("Native USD lost original selected multi-surface output")
+            if node == original:
+                names = {"surfaceshader": "surface", "displacementshader": "displacement", "volumeshader": "volume"}
+                if port.getName() not in names:
+                    raise RuntimeError("Unexpected native material terminal " + port.getName())
+                material.GetPrim().CreateAttribute("outputs:mtlx:" + names[port.getName()], Sdf.ValueTypeNames.Token).SetConnections([upstream.GetAttr().GetPath()])
+            elif not shaders[node.getName()].GetInput(port.getName()).ConnectToSource(upstream):
+                raise RuntimeError("Native USD rejected original multi-surface dependency")
+    stage.GetRootLayer().Save()
+
+
 def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path,
-                        literal_repairs: list | None = None) -> dict:
+                        literal_repairs: list | None = None, document=None) -> dict:
     layer = Sdf.Layer.FindOrOpen(str(mtlx))
     if not layer:
         raise RuntimeError("Native USD MaterialX file format rejected the document")
@@ -371,6 +448,16 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
     materials = [p for p in converted.Traverse() if p.IsA(UsdShade.Material) and p.GetName() == material_name]
     if len(materials) != 1:
         raise RuntimeError("Native importer did not retain the selected material identity: " + material_name)
+    conversion = "UsdMtlx_file_format"
+    if not UsdShade.Material(materials[0]).ComputeSurfaceSource("mtlx")[0] and document is not None:
+        if not any(node.getType() == "multioutput" and any(port.getType() == "surfaceshader" for port in node.getOutputs())
+                   for node in document.getNodes()):
+            raise RuntimeError("Native USD importer omitted the original material surface")
+        mtlx = output.with_name("native_multishader.usda")
+        author_multishader_usd(document, material_name, mtlx)
+        layer, converted = Sdf.Layer.FindOrOpen(str(mtlx)), Usd.Stage.Open(str(mtlx))
+        materials = [p for p in converted.Traverse() if p.IsA(UsdShade.Material) and p.GetName() == material_name]
+        conversion = "UsdShade_Sdr_typed_multi_surface"
     material_path = materials[0].GetPath()
     stage = Usd.Stage.CreateNew(str(output))
     stage.GetRootLayer().subLayerPaths.append(str(mtlx))
@@ -489,15 +576,20 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
                 if target:
                     visit(target)
     visit(source[0].GetPrim())
+    expected_terminals = [{"terminal": "surface", "node": str(source[0].GetPath()), "output": str(source[1])}]
     displacement = material.ComputeDisplacementSource("mtlx")
     if displacement and displacement[0]:
         visit(displacement[0].GetPrim())
+        expected_terminals.append({"terminal": "displacement", "node": str(displacement[0].GetPath()),
+                                   "output": str(displacement[1])})
     if not expected:
         raise RuntimeError("Native USD conversion produced no reachable authored shader nodes")
     return {"scene": str(output), "scene_sha256": digest(output),
             "usd_material_path": str(material_path), "expected_nodes": expected, "expected_edges": expected_edges,
             "expected_literals": expected_literals,
+            "expected_terminals": expected_terminals,
             "native_import_repairs": repaired,
+            "native_conversion": conversion,
             "geometry": "resources/Geometry/sphere.obj",
             "environment": "resources/Lights/san_giuseppe_bridge.hdr"}
 
@@ -544,7 +636,7 @@ def author_selected_document(content, element_path: str, source: Path, directory
     if repairs:
         imported = directory / "native_import.mtlx"
         mx.writeToXmlFile(normalized, str(imported))
-    result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs)
+    result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs, normalized)
     result["source_contract"] = verify_source_contract(contract, result, mapping)
     result["mtlx_sha256"] = digest(native)
     result["normalization"] = "resolved_single_document_graph"
