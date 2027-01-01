@@ -1,0 +1,93 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/Settings"
+)
+def Xform "World" {
+    def Camera "Camera" {
+        float focalLength = 35
+        float horizontalAperture = 24
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Mesh "Layer0" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-8,-8,2), (8,-8,2), (8,8,2), (-8,8,2)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Material0>
+    }
+    def Material "Material0" {
+        token outputs:surface.connect = </World/Material0/Surface.outputs:surface>
+        def Shader "Surface" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0,0,0)
+            color3f inputs:emissiveColor = (0.8, 0.1, 0.05)
+            float inputs:opacity = 0.5
+            token outputs:surface
+        }
+    }
+    def Mesh "Layer1" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-8,-8,0), (8,-8,0), (8,8,0), (-8,8,0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Material1>
+    }
+    def Material "Material1" {
+        token outputs:surface.connect = </World/Material1/Surface.outputs:surface>
+        def Shader "Surface" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0,0,0)
+            color3f inputs:emissiveColor = (0.1, 0.8, 0.05)
+            float inputs:opacity = 0.5
+            token outputs:surface
+        }
+    }
+    def Mesh "Layer2" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-8,-8,-2), (8,-8,-2), (8,8,-2), (-8,8,-2)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Material2>
+    }
+    def Material "Material2" {
+        token outputs:surface.connect = </World/Material2/Surface.outputs:surface>
+        def Shader "Surface" {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0,0,0)
+            color3f inputs:emissiveColor = (0.05, 0.1, 0.8)
+            float inputs:opacity = 0.5
+            token outputs:surface
+        }
+    }
+}
+def Scope "Render" {
+    def RenderSettings "Settings" {
+        rel camera = </World/Camera>
+        int2 resolution = (64, 64)
+        custom int cycles:samples = 64
+        rel products = [</Render/Beauty>, </Render/Deep>]
+    }
+    def RenderVar "Color" {
+        token dataType = "color4f"
+        token sourceType = "raw"
+        string sourceName = "color"
+    }
+    def RenderProduct "Beauty" {
+        token productName = "deep_layers.beauty.exr"
+        token productType = "raster"
+        rel orderedVars = [</Render/Color>]
+    }
+    def RenderProduct "Deep" {
+        token productName = "deep_layers.deep.exr"
+        token productType = "deepRaster"
+        custom int cycles:deep_slots = 16
+        custom float cycles:deep_z_tolerance = 0.001
+        rel orderedVars = [</Render/Color>]
+    }
+}
