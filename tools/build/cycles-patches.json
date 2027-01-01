@@ -1,0 +1,5 @@
+[
+  "tools/build/cycles-h21.patch",
+  "cmake/patches/cycles-deep.patch",
+  "cmake/patches/cycles-metal-telemetry.patch"
+]

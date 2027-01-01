@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Prove actual OptiX OSL execution, parameter causality, and cached OSO reuse."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from gate2_causal_ablations import make_env, oiio_diff_metrics, oiio_stats
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "package"))
+from package_provenance import verify_staged_package  # noqa: E402
+
+
+def scene(shader: Path, frequency: float) -> str:
+    return f'''#usda 1.0
+(
+    defaultPrim = "World"
+    renderSettingsPrimPath = "/Render/Settings"
+)
+def Xform "World" {{
+    def Camera "Camera" {{
+        float focalLength = 24
+        float horizontalAperture = 24
+        float verticalAperture = 13.5
+        double3 xformOp:translate = (0, 0, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Material "Material" {{
+        token outputs:surface.connect = </World/Material/OSL.outputs:CL>
+        def Shader "OSL" {{
+            uniform token info:id = "CyclesOSLShader"
+            string inputs:filepath = "{shader.as_posix()}"
+            float inputs:Freq = {frequency}
+            token outputs:CL
+        }}
+    }}
+    def Mesh "Quad" (prepend apiSchemas = ["MaterialBindingAPI"]) {{
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.8,-1,0),(1.8,-1,0),(1.8,1,0),(-1.8,1,0)]
+        rel material:binding = </World/Material>
+    }}
+    def DomeLight "BlackEnvironment" {{ float inputs:intensity = 0 }}
+}}
+def Scope "Render" {{
+    def RenderSettings "Settings" {{
+        rel camera = </World/Camera>
+        custom int cycles:samples = 4
+        custom token cycles:device_type = "OPTIX"
+    }}
+}}
+'''
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--package-dir", type=Path, required=True)
+    parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--husk", type=Path, required=True)
+    parser.add_argument("--oiiotool", type=Path, required=True)
+    parser.add_argument("--timeout-seconds", type=int, default=180, metavar="1..300")
+    args = parser.parse_args()
+    if not 1 <= args.timeout_seconds <= 300:
+        parser.error("--timeout-seconds must be between 1 and 300")
+    out = args.out_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    receipt = {"gate": "gpu_osl", "status": "fail", "runs": []}
+    try:
+        manifest, _, manifest_bytes = verify_staged_package(ROOT, args.package_dir)
+        receipt["build"] = manifest["build"]
+        receipt["package_manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
+        cache = out / "cache"
+        if cache.exists():
+            raise RuntimeError("Use a fresh output directory so the cold compile is observable")
+        cache.mkdir()
+        shader = out / "stripe_emit.osl"
+        shader.write_text(
+            "shader stripe_emit(float Freq=6, output closure color CL=0) {\n"
+            "  float s = sin(P[0]*Freq)>0 ? 1 : 0;\n"
+            "  CL=emission()*mix(color(.05,.2,.9),color(.95,.75,.05),s);\n}\n",
+            encoding="utf-8",
+        )
+        env = make_env(args.package_dir, out)
+        env.update(CYCLES_DEVICE="OPTIX", CYCLES_USE_OSL="1", CYCLES_OPTIX_OSL="1",
+                   CYCLES_OSL_CACHE_DIR=str(cache), HDCYCLES_GPU_DIAGNOSTICS="1")
+        # The existing metric helpers accept an explicitly selected native tool.
+        import gate2_causal_ablations as metrics
+        metrics.OIIO_EXE = str(args.oiiotool)
+        for name, frequency in (("cold", 6), ("warm", 6), ("ablation", 12), ("precompiled", 6)):
+            source = shader
+            if name == "precompiled":
+                shaders = list(cache.glob("stripe_emit_*.oso"))
+                if len(shaders) != 1:
+                    raise RuntimeError(f"Expected one content-addressed OSO, found {len(shaders)}")
+                source = shaders[0]
+            usd, exr = out / f"{name}.usda", out / f"{name}.exr"
+            usd.write_text(scene(source, frequency), encoding="utf-8")
+            command = [str(args.husk), "-R", "HdCyclesPlugin", "--gpu", "-r", "160", "90",
+                       "-s", "/Render/Settings", "-o", str(exr), str(usd)]
+            start = time.perf_counter()
+            result = subprocess.run(command, env=env, capture_output=True, text=True,
+                                    timeout=args.timeout_seconds, check=False)
+            log = result.stdout + "\n" + result.stderr
+            (out / f"{name}.log").write_text(log, encoding="utf-8")
+            actual = "HDCYCLES_ACTIVE_RENDER backend=OPTIX shading=OSL" in log
+            fallback = any(marker in log for marker in (
+                "event=gpu_osl_deferred", "event=gpu_osl_unsupported", "HDCYCLES_OSL_FALLBACK"))
+            record = {"name": name, "returncode": result.returncode,
+                      "elapsed_seconds": time.perf_counter() - start,
+                      "actual_optix_osl": actual, "fallback": fallback,
+                      "image_sha256": hashlib.sha256(exr.read_bytes()).hexdigest() if exr.is_file() else None}
+            receipt["runs"].append(record)
+            if result.returncode or not exr.is_file() or not actual or fallback:
+                raise RuntimeError(f"{name}: actual OptiX OSL rendering failed; inspect {name}.log")
+            if name == "cold" and "HDCYCLES_OSL_CACHE status=miss" not in log:
+                raise RuntimeError("Cold run did not compile the authored OSL shader")
+            if name == "warm" and "HDCYCLES_OSL_CACHE status=hit" not in log:
+                raise RuntimeError("Warm run did not use the compiled shader cache")
+            stats = oiio_stats(exr)
+            if not stats.get("max") or max(stats["max"][:3]) <= 0.05:
+                raise RuntimeError(f"{name}: shader emitted no observable light")
+        for name, threshold, expect_equal in (("warm", 0.000001, True),
+                                               ("ablation", 0.05, False),
+                                               ("precompiled", 0.000001, True)):
+            difference = oiio_diff_metrics(out / "cold.exr", out / f"{name}.exr")
+            receipt[f"cold_vs_{name}"] = difference
+            rms = difference.get("rms_error", 0)
+            if not difference.get("rms_reported") or (rms > threshold if expect_equal else rms <= threshold):
+                raise RuntimeError(f"{name}: causal image comparison failed: {difference}")
+        receipt["status"] = "pass"
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+        receipt["error"] = str(error)
+    (out / "gate_gpu_osl.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({key: value for key, value in receipt.items() if key != "build"}, indent=2))
+    return 0 if receipt["status"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

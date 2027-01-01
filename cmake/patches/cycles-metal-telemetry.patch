@@ -1,0 +1,111 @@
+diff --git a/src/device/metal/device_impl.h b/src/device/metal/device_impl.h
+index b5b54a0517ed81b7122ef421a53700f742c6f9e6..a50cc69ca76b73a5e057ca1403f57901940451a5 100644
+--- a/src/device/metal/device_impl.h
++++ b/src/device/metal/device_impl.h
+@@ -109,6 +109,9 @@ class MetalDevice : public Device {
+ 
+   static bool is_device_cancelled(const int device_id);
+ 
++  /* Publish actual per-process allocation totals from all owned Metal devices. */
++  static void publish_memory_telemetry();
++
+   static MetalDevice *get_device_by_ID(const int device_idID,
+                                        thread_scoped_lock &existing_devices_mutex_lock);
+ 
+diff --git a/src/device/metal/device_impl.mm b/src/device/metal/device_impl.mm
+index 5ca846225ee15730dbe541374158d486edda7d45..8a7e0e9767046d10bf3eabbbe9d64c7c6196089c 100644
+--- a/src/device/metal/device_impl.mm
++++ b/src/device/metal/device_impl.mm
+@@ -6,6 +6,9 @@
+ 
+ #  include <map>
+ #  include <mutex>
++#  include <set>
++#  include <unistd.h>
++#  import <Foundation/Foundation.h>
+ 
+ #  include "device/metal/device.h"
+ #  include "device/metal/device_impl.h"
+@@ -29,6 +32,47 @@ class MetalDevice;
+ thread_mutex MetalDevice::existing_devices_mutex;
+ std::map<int, MetalDevice *> MetalDevice::active_device_ids;
+ 
++namespace {
++std::mutex telemetry_mutex;
++std::map<const MetalDevice *, id<MTLDevice>> telemetry_devices;
++}
++
++void MetalDevice::publish_memory_telemetry()
++{
++  const char *directory = getenv("HC_METAL_TELEMETRY_DIR");
++  if (!directory || !directory[0]) {
++    return;
++  }
++  std::lock_guard<std::mutex> lock(telemetry_mutex);
++  @autoreleasepool {
++    std::set<uint64_t> unique_devices;
++    uint64_t allocated_bytes = 0;
++    for (const auto &[owner, device] : telemetry_devices) {
++      (void)owner;
++      if (device && unique_devices.insert(uint64_t(device.registryID)).second) {
++        allocated_bytes += uint64_t(device.currentAllocatedSize);
++      }
++    }
++    // A cancelled renderer remains registered until its resources are freed.
++    // Never substitute Cycles allocator counters or another process's device.
++    if (unique_devices.empty()) {
++      return;
++    }
++    NSDictionary *sample = @{
++      @"pid": @(getpid()),
++      @"timestamp": @([[NSDate date] timeIntervalSince1970]),
++      @"source": @"MTLDevice.currentAllocatedSize",
++      @"allocated_bytes": @(allocated_bytes)
++    };
++    NSData *json = [NSJSONSerialization dataWithJSONObject:sample options:0 error:nullptr];
++    NSString *folder = [NSString stringWithUTF8String:directory];
++    NSString *path = [folder stringByAppendingPathComponent:
++        [NSString stringWithFormat:@"%d.json", getpid()]];
++    // Foundation writes a sibling temporary and atomically replaces the file.
++    [json writeToFile:path options:NSDataWritingAtomic error:nullptr];
++  }
++}
++
+ /* Thread-safe device access for async work. Calling code must pass an appropriately scoped lock
+  * to existing_devices_mutex to safeguard against destruction of the returned instance. */
+ MetalDevice *MetalDevice::get_device_by_ID(const int ID,
+@@ -85,6 +129,10 @@ MetalDevice::MetalDevice(const DeviceInfo &info, Stats &stats, Profiler &profile
+     auto usable_devices = MetalInfo::get_usable_devices();
+     assert(mtlDevId < usable_devices.size());
+     mtlDevice = usable_devices[mtlDevId];
++    {
++      std::lock_guard<std::mutex> lock(telemetry_mutex);
++      telemetry_devices[this] = mtlDevice;
++    }
+     metal_printf("Creating new Cycles Metal device: %s", info.description.c_str());
+ 
+     /* Enable increased concurrent shader compiler limit.
+@@ -244,6 +292,11 @@ MetalDevice::~MetalDevice()
+   if (mtlCounterSampleBuffer) {
+     [mtlCounterSampleBuffer release];
+   }
++  publish_memory_telemetry();
++  {
++    std::lock_guard<std::mutex> telemetry_lock(telemetry_mutex);
++    telemetry_devices.erase(this);
++  }
+   [mtlDevice release];
+ }
+ 
+diff --git a/src/device/metal/queue.mm b/src/device/metal/queue.mm
+index 5f6852ef9554346c86a7194537177b54e2487ef2..91ab46cb2abde2e34ebbaec30741be8ae128e137 100644
+--- a/src/device/metal/queue.mm
++++ b/src/device/metal/queue.mm
+@@ -675,6 +675,7 @@ bool MetalDeviceQueue::synchronize()
+     }
+ 
+     debug_synchronize();
++    MetalDevice::publish_memory_telemetry();
+ 
+     return !(metal_device_->have_error());
+   }
