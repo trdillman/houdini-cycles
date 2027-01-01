@@ -78,7 +78,12 @@ they never replace the original computation with a constant.
 
 The source contract checks original logical node paths, NodeDefs, dependency
 edges, output selections and typed operands against the reachable USD network.
-Graph interfaces are resolved before conversion. Explicit geometric defaults
+Graph interfaces in document and NodeGraph scopes are resolved before
+conversion and retain their actual bindings; resolving an
+interface precedes implicit native-node traversal so named multi-output
+selections survive. `materialx_interface_author_contract.py` verifies both
+selected outputs and a document-level color input, then changes the actual saved
+USD connections/operand and requires source-contract rejection. Explicit geometric defaults
 such as UV0 become real texcoord/geomprop computations, with their actual edges
 and parameters checked. Displacement scenes receive two recorded refinement
 steps, including interpolated UVs and normals. The separate adapter gate adds
