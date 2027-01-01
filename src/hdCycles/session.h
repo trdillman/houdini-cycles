@@ -6,6 +6,7 @@
 #pragma once
 
 #include "config.h"
+#include "material_override.h"
 #include "scene/pass.h"
 #include "util/thread.h"
 #include "viewport_hud.h"
@@ -171,6 +172,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   CCL_NS::Session *session;
   bool keep_nodes;
+  MaterialOverrideState materialOverride;
 
  private:
   friend struct SceneLock;

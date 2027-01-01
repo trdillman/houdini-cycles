@@ -8,6 +8,7 @@
 #include "render_pass.h"
 #include "camera.h"
 #include "mesh.h"
+#include "material.h"
 #include "curves.h"
 #include "pointcloud.h"
 #include "render_buffer.h"
@@ -391,6 +392,33 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
     const bool bufferParamsChanged =
         !_hasBufferParams || buffer_params.modified(_lastBufferParams);
+    const VtValue overrideSetting = renderDelegate->GetRenderSetting(
+        TfToken("cycles:material_override"));
+    std::string materialOverride;
+    if (overrideSetting.IsHolding<std::string>()) {
+      materialOverride = overrideSetting.UncheckedGet<std::string>();
+    }
+    else if (overrideSetting.IsHolding<TfToken>()) {
+      materialOverride = overrideSetting.UncheckedGet<TfToken>().GetString();
+    }
+    else if (overrideSetting.IsHolding<SdfPath>()) {
+      materialOverride = overrideSetting.UncheckedGet<SdfPath>().GetString();
+    }
+    Shader *overrideShader = nullptr;
+    if (!materialOverride.empty() && materialOverride != "clay") {
+      const SdfPath materialPath(materialOverride);
+      if (materialPath.IsAbsolutePath() && materialPath.IsPrimPath()) {
+        if (const auto *material = dynamic_cast<const HdCyclesMaterial *>(
+                GetRenderIndex()->GetSprim(HdPrimTypeTokens->material, materialPath))) {
+          overrideShader = material->GetCyclesShader();
+        }
+      }
+      if (!overrideShader) {
+        TF_WARN("HDCYCLES_MATERIAL_OVERRIDE_REJECTED material=%s: expected clay or an existing material prim",
+                materialOverride.c_str());
+      }
+    }
+    _renderParam->materialOverride.Apply(scene, materialOverride, overrideShader);
     const bool sceneNeedsReset = scene->need_reset();
     const bool resetInputsChanged = aovBindingsChanged || _displayAovResetPending ||
                                     bufferParamsChanged ||

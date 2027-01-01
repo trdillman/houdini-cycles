@@ -42,6 +42,7 @@ set(SRC_HD_CYCLES_HEADERS
   instancer_transform.h
   light.h
   material.h
+  material_override.h
   mesh.h
   node_util.h
   output_driver.h
@@ -69,6 +70,7 @@ set(SRC_HD_CYCLES
   instancer.cpp
   light.cpp
   material.cpp
+  material_override.cpp
   mesh.cpp
   node_util.cpp
   output_driver.cpp

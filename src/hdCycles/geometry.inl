@@ -600,6 +600,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
   }
 
+  if (!_isSharedPrototypeReused) {
+    static_cast<HdCyclesSession *>(renderParam)->materialOverride.RestoreGeometryShaders(
+        lock.scene, _geom);
+  }
   if (materialDirty || forcePopulate) {
     for (size_t shaderIndex = 0; shaderIndex < usedShaders.size(); ++shaderIndex) {
       Shader *shader = static_cast<Shader *>(usedShaders[shaderIndex]);
@@ -974,6 +978,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
     const bool isShadowCatcher = readBoolAttr("cycles:object:is_shadow_catcher", "cycles_is_shadow_catcher", false);
     const bool isHoldout = readBoolAttr("cycles:object:is_holdout", "cycles_is_holdout", false);
+    const bool hideOnMaterialOverride = readBoolAttr(
+        "cycles:object:hide_on_material_override", "cycles_hide_on_material_override", false);
     auto readRayVisibility = [&](const char *ray, const char *legacyRay) -> bool {
       const std::string canonical = std::string("cycles:object:visibility:") + ray;
       const std::string shortName = std::string("cycles_vis_") + ray;
@@ -1018,6 +1024,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       instance->set_is_shadow_catcher(isShadowCatcher);
       instance->set_use_holdout(isHoldout);
       instance->set_visibility(Base::IsVisible() && _instanceCount > 0 ? visMask : 0);
+      static_cast<HdCyclesSession *>(renderParam)->materialOverride.SetObjectVisibility(
+          lock.scene, instance, instance->get_visibility(), hideOnMaterialOverride);
     }
     if (isShadowCatcher) {
       lock.scene->film->set_use_approximate_shadow_catcher(true);
@@ -1059,6 +1067,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const HdDirtyBits populateDirtyBits =
         forcePopulate ? (*dirtyBits | HdChangeTracker::AllDirty) : *dirtyBits;
     Populate(sceneDelegate, renderParam, populateDirtyBits, rebuild);
+    // Mesh Populate adds face-subset material slots. Capture after that step,
+    // with the source bindings restored before any topology or material edit.
+    static_cast<HdCyclesSession *>(renderParam)->materialOverride.SetGeometryShaders(
+        lock.scene, _geom, _geom->get_used_shaders());
 
     _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
 

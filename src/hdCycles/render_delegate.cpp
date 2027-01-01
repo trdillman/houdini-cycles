@@ -779,6 +779,9 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
       delegate->SetRenderSetting(TfToken(entry.first),
                                 setting != settings.end() ? setting->second : entry.second);
     }
+    const auto materialOverride = settings.find("cycles:material_override");
+    delegate->SetRenderSetting(TfToken("cycles:material_override"),
+        materialOverride != settings.end() ? materialOverride->second : VtValue(std::string()));
     for (const char *key : {"cycles:hud:enabled", "cycles:vram_limit_mb", "cycles:out_of_core"}) {
       const auto setting = settings.find(key);
       if (setting != settings.end()) {
@@ -1533,6 +1536,10 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   HdRenderSettingDescriptorList descriptors;
 
   descriptors.push_back({
+      "Material Override", TfToken("cycles:material_override"), VtValue(std::string()),
+  });
+
+  descriptors.push_back({
       "Device",
       HdCyclesRenderSettingsTokens->device,
       VtValue(TfToken(Device::string_from_type(_renderParam->session->params.device.type))),
@@ -1654,7 +1661,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     ++_settingsVersion;
     return;
   }
-  if (key.GetString().rfind("cycles:checkpoint_", 0) == 0) {
+  if (key.GetString().rfind("cycles:checkpoint_", 0) == 0 ||
+      key == TfToken("cycles:material_override")) {
     if (HdRenderDelegate::GetRenderSetting(key) != value) {
       HdRenderDelegate::SetRenderSetting(key, value);
       ++_settingsVersion;
@@ -1933,7 +1941,8 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     const bool isFrame = key == TfToken("cycles:scene_frame") || key == TfToken("houdini:frame");
     return HdRenderDelegate::GetRenderSetting(TfToken(isFrame ? "cycles:scene_frame" : "cycles:scene_fps"));
   }
-  if (key.GetString().rfind("cycles:checkpoint_", 0) == 0) {
+  if (key.GetString().rfind("cycles:checkpoint_", 0) == 0 ||
+      key == TfToken("cycles:material_override")) {
     return HdRenderDelegate::GetRenderSetting(key);
   }
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
