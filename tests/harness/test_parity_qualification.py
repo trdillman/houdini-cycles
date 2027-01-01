@@ -83,6 +83,8 @@ def test_command_plan_covers_every_applicable_gate_and_real_device_argument(tmp_
             assert entry["command"][index + 1] == ("CPU" if entry["name"].endswith("_CPU") else backend)
     controls = next(entry for entry in entries if entry["name"] == "houdini_shader_controls")["command"]
     assert controls[-4:] == ["--backend", "SVM", "--backend", "OSL"]
+    connected = next(entry for entry in entries if entry["name"] == "houdini_connected_controls")["command"]
+    assert connected[-5:] == ["--backend", "SVM", "--backend", "OSL", "--connected-inputs"]
 
 
 def payloads(platform, backend, plugins):
@@ -164,6 +166,17 @@ def payloads(platform, backend, plugins):
                      "cleanup": {"errors": []}, "image_sha256": "b" * 64, "fixture_sha256": "c" * 64}
                     for shading in ("SVM", "OSL") for case in sorted(q.HOUDINI_CONTROL_CASES)],
         "comparisons": [{**item, "backend": shading, "rms": .01} for shading in ("SVM", "OSL") for item in control_pairs]}
+    connected = deepcopy(values["houdini_shader_controls"])
+    connected.update(connected_inputs=True, fixture_schema="cycles_houdini.vex_connected_controls.v1")
+    connected["fixture_manifest"] = {"schema": connected["fixture_schema"],
+        "cases": [{"id": case} for case in sorted(q.HOUDINI_CONNECTED_CASES)],
+        "comparisons": [{"a": a, "b": b, "minimum_rms": minimum} for a, b, minimum in sorted(q.HOUDINI_CONNECTED_PAIRS)]}
+    template = deepcopy(connected["renders"][0])
+    connected["renders"] = [{**template, "id": case, "backend": shading}
+        for shading in ("SVM", "OSL") for case in sorted(q.HOUDINI_CONNECTED_CASES)]
+    connected["comparisons"] = [{**item, "backend": shading, "rms": .01}
+        for shading in ("SVM", "OSL") for item in connected["fixture_manifest"]["comparisons"]]
+    values["houdini_connected_controls"] = connected
     for check in values["deep"]["checks"]:
         if check["name"].startswith("camera_frame_"):
             check["expected_camera_z"] = 7 if check["name"].endswith("1") else 8
@@ -391,6 +404,20 @@ def test_houdini_controls_require_every_native_case_and_causal_pair():
         data = deepcopy(original)
         data["renders"][0][field] = value
         assert q.result_errors("houdini_shader_controls", data, "windows", plugins, "OPTIX")
+
+
+def test_connected_vex_requires_all_original_operands_in_both_shading_systems():
+    plugins = {key: "a" * 64 for key in plugin_paths().values()}
+    original = payloads("windows", "OPTIX", plugins)["houdini_connected_controls"]
+    assert not q.result_errors("houdini_connected_controls", original, "windows", plugins, "OPTIX")
+    for mutate in (lambda data: data.update(connected_inputs=False),
+                   lambda data: data.update(fixture_schema="cycles_houdini.houdini_shader_controls.v1"),
+                   lambda data: data["renders"].pop(), lambda data: data["comparisons"].pop(),
+                   lambda data: data["comparisons"][0].update(rms=0),
+                   lambda data: data["renders"][0].update(backend_verified=False)):
+        data = deepcopy(original)
+        mutate(data)
+        assert q.result_errors("houdini_connected_controls", data, "windows", plugins, "OPTIX")
 
 
 def test_lpe_and_temporal_require_native_invocation_and_causal_checks():
@@ -688,7 +715,7 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
         if name == "native_ctest":
             data["registry_sha256"] = retain("native_ctest_registry.json", {"schema": 1, "tests": data["registered_tests"], "targets": data["registered_tests"]})
             retain("native_ctest.xml", ('<testsuite>' + ''.join('<testcase name="' + test + '"/>' for test in data["registered_tests"]) + '</testsuite>').encode())
-        if name in {"native_shaders", "houdini_shader_controls"}:
+        if name in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls"}:
             retain(name + "/fixtures/manifest.json", data["fixture_manifest"])
             filename = "native_shader_parity.json" if name == "native_shaders" else "gate_houdini_shader_controls.json"
             data["raw_receipt_sha256"] = retain(name + "/" + filename, {key: value for key, value in data.items() if key != "fixture_manifest"})

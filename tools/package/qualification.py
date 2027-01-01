@@ -26,7 +26,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = "cycles_houdini.parity_qualification.v1"
 MATRIX = {(platform, version): backends for version in ("21.0", "22.0") for platform, backends in (
     ("windows", ("CUDA", "OPTIX")), ("linux", ("CUDA", "OPTIX", "HIP")), ("macos", ("METAL",)))}
-FEATURE_GATES = ("native_ctest", "native_catalog", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "mx_patterns", "subdivision_hituv", "mtlx", "mtlx_full_graph", "mtlx_corpus", "mtlx_adapters",
+FEATURE_GATES = ("native_ctest", "native_catalog", "checkpoint", "deep", "native_shaders", "houdini_shader_controls", "houdini_connected_controls", "mx_patterns", "subdivision_hituv", "mtlx", "mtlx_full_graph", "mtlx_corpus", "mtlx_adapters",
                  "light_filters", "lighting_semantics", "instanced_lights", "geometry_lights", "material_override",
                  "native_material_errors", "graph_error_recovery",
                  "geometry_emitter_weights_CPU", "geometry_emitter_weights_GPU", "dome_weights_CPU", "dome_weights_GPU",
@@ -41,6 +41,9 @@ HOUDINI_CONTROL_PAIRS = {("hair_base", "hair_" + control, .0001) for control in
                         ("melanin", "tt", "trt", "seed", "identity", "tint", "thickness", "diffuse")} | {
                         ("principled_base", "principled_variant", .001), ("classic_base", "classic_variant", .001)}
 HOUDINI_CONTROL_CASES = {case for a, b, _ in HOUDINI_CONTROL_PAIRS for case in (a, b)}
+HOUDINI_CONNECTED_PAIRS = {(group + "_0", group + "_1", .001) for group in
+                           ("principled_rough", "classic_rough", "principled_color", "principled_normal")}
+HOUDINI_CONNECTED_CASES = {case for a, b, _ in HOUDINI_CONNECTED_PAIRS for case in (a, b)}
 WEIGHT_GROUPS = {"diffuse_nee", "diffuse_path", "glossy_nee", "glossy_path"}
 
 
@@ -146,7 +149,7 @@ def required_native_tests(platform: str, backend: str) -> set[str]:
               "viewport_wireframe_tests", "geometry_light_scene_index_tests", "aov_engine_contract_tests",
               "direct_device_policy_tests"}
     tests |= {"gsplat_peeling_policy_tests", "denoiser_setting_tests", "lightgroup_aov_tests", "principled_transmission_kernel_tests",
-              "hair_kernel_tests", "houdini_shader_builder_tests", "subd_face_value_tests", "subd_mesh_domain_tests",
+              "hair_kernel_tests", "houdini_shader_builder_tests", "houdini_shader_connections_tests", "materialx_colorspace_tests", "subd_face_value_tests", "subd_mesh_domain_tests",
               "mx_pattern_kernel_tests", "mx_pattern_shader_compile", "mx_pattern_osl_tests",
               "uint_socket_tests", "uint_socket_native_tests", "materialx_struct_tests", "materialx_translation_evidence_tests"}
     tests |= {"material_array_native_tests", "material_transform_native_tests", "viewport_aov_presentation_tests"}
@@ -301,19 +304,25 @@ def _result_errors(name: str, data: dict, platform: str, plugins: dict[str, str]
                     valid = valid and render.get("returncode") == 0 and bool(render.get("image_sha256")) and render.get("missing_native_backend_nodes") == []
             valid = valid and len(checks) == len(specifications) and all(
                 sum(all(item.get(key) == value for key, value in specification.items()) for item in checks) == 1 for specification in specifications)
-    elif name == "houdini_shader_controls":
+    elif name in {"houdini_shader_controls", "houdini_connected_controls"}:
+        connected = name == "houdini_connected_controls"
+        expected_cases = HOUDINI_CONNECTED_CASES if connected else HOUDINI_CONTROL_CASES
+        expected_pairs = HOUDINI_CONNECTED_PAIRS if connected else HOUDINI_CONTROL_PAIRS
+        fixture_schema = "cycles_houdini.vex_connected_controls.v1" if connected else "cycles_houdini.houdini_shader_controls.v1"
         manifest = data.get("fixture_manifest", {})
         cases, comparisons = manifest.get("cases", []), manifest.get("comparisons", [])
         pairs = {(item["a"], item["b"], item["minimum_rms"]) for item in comparisons}
         valid = (data.get("status") == "pass" and data.get("gpu_used") is False
-                 and data.get("schema") == manifest.get("schema") == "cycles_houdini.houdini_shader_controls.v1"
+                 and data.get("schema") == "cycles_houdini.houdini_shader_controls.v1"
+                 and manifest.get("schema") == fixture_schema
+                 and (not connected or (data.get("connected_inputs") is True and data.get("fixture_schema") == fixture_schema))
                  and set(data.get("backends", [])) == {"SVM", "OSL"} and data.get("skipped_backends") == []
-                 and len(cases) == len(HOUDINI_CONTROL_CASES) and {item["id"] for item in cases} == HOUDINI_CONTROL_CASES
-                 and len(comparisons) == len(HOUDINI_CONTROL_PAIRS) and pairs == HOUDINI_CONTROL_PAIRS)
+                 and len(cases) == len(expected_cases) and {item["id"] for item in cases} == expected_cases
+                 and len(comparisons) == len(expected_pairs) and pairs == expected_pairs)
         for shading in ("SVM", "OSL"):
             renders = [item for item in data.get("renders", []) if item.get("backend") == shading]
             checks = [item for item in data.get("comparisons", []) if item.get("backend") == shading]
-            valid = valid and len(renders) == len(cases) and {item["id"] for item in renders} == HOUDINI_CONTROL_CASES
+            valid = valid and len(renders) == len(cases) and {item["id"] for item in renders} == expected_cases
             valid = valid and all(item.get("returncode") == 0 and item.get("timed_out") is False
                 and item.get("cleanup", {}).get("errors") == [] and bool(item.get("fixture_sha256"))
                 and item.get("backend_verified") is True and item.get("translator_verified") is True
@@ -941,7 +950,7 @@ def validate_native_packet(path: Path, head: str) -> tuple[str, str, str, str]:
                 raise ValueError("native CTest registry differs from executed denominator")
             if junit_results(relative_file(root, "evidence/native_ctest.xml"), set(raw_payload["registered_tests"])) != raw_payload["tests"]:
                 raise ValueError("raw native CTest JUnit results differ from qualification")
-        if check["name"] in {"native_shaders", "houdini_shader_controls"}:
+        if check["name"] in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls"}:
             directory = check["name"]
             filename = "native_shader_parity.json" if directory == "native_shaders" else "gate_houdini_shader_controls.json"
             raw_receipt = relative_file(root, "evidence/" + directory + "/" + filename)

@@ -86,6 +86,10 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
     add("houdini_shader_controls", python, scripts / "gate_houdini_shader_controls.py", base +
         ["--out-dir", str(out / "houdini_shader_controls"), "--husk", husk, "--hython", hython,
          "--oiiotool", oiio, "--backend", "SVM", "--backend", "OSL"], "houdini_shader_controls/gate_houdini_shader_controls.json")
+    add("houdini_connected_controls", python, scripts / "gate_houdini_shader_controls.py", base +
+        ["--out-dir", str(out / "houdini_connected_controls"), "--husk", husk, "--hython", hython,
+         "--oiiotool", oiio, "--backend", "SVM", "--backend", "OSL", "--connected-inputs"],
+        "houdini_connected_controls/gate_houdini_shader_controls.json", 16 * (180 + 10) + 600)
     if args.backend == "OPTIX":
         add("gpu_osl", python, scripts / "gate_gpu_osl.py", base + ["--out-dir", str(out / "gpu_osl"),
             "--husk", husk, "--oiiotool", oiio], "gpu_osl/gate_gpu_osl.json")
@@ -273,7 +277,7 @@ def run(args) -> dict:
                         receipt.write_text(json.dumps({"summary": json.loads((directory / "summary.json").read_bytes()),
                             "verified_assets": json.loads((out / "gallery_assets.json").read_bytes()),
                             "trials": [json.loads(path.read_bytes()) for path in sorted(directory.glob("*/trial-*/receipt.json"))]}, indent=2) + "\n")
-                if entry["name"] in {"native_shaders", "houdini_shader_controls"}:
+                if entry["name"] in {"native_shaders", "houdini_shader_controls", "houdini_connected_controls"}:
                     raw = json.loads(receipt.read_bytes())
                     directory = out / entry["name"]
                     raw["fixture_manifest"] = json.loads((directory / "fixtures/manifest.json").read_bytes())
