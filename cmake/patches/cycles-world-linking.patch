@@ -1,0 +1,114 @@
+From c8eb219c65ddff6c561e418896f310442d92f9e3 Mon Sep 17 00:00:00 2001
+From: Devanshu Tak <devanshutak25@gmail.com>
+Date: Mon, 21 Dec 2026 03:23:59 +0530
+Subject: [PATCH] Cycles: Support light and shadow linking of the world light
+
+Only light samples of the world followed its links. A bounce ray that
+reached the world ignored them, so an object excluded from the world's
+light stayed lit, and a world of one color, which is not sampled as a
+light, ignored the links altogether.
+
+Test the links of the world light where a ray reaches the world, as for
+sun lights. A shadow-linked world is accumulated by the dedicated light
+kernels, which now also pick the world when a ray reaches it. A linked
+world is always a light, so the kernel finds its links.
+---
+ src/kernel/integrator/shade_background.h      | 17 +++++++++++++++++
+ src/kernel/integrator/shade_dedicated_light.h | 14 +++++++++++++-
+ src/kernel/light/light.h                      |  7 +++++++
+ src/scene/light.cpp                           |  5 ++++-
+ 4 files changed, 41 insertions(+), 2 deletions(-)
+
+diff --git a/src/kernel/integrator/shade_background.h b/src/kernel/integrator/shade_background.h
+index 7de44a1fac46fa23118f27d1e8019f2fdb4b44ab..6b5cdcd85eb0d6553c987f49defabde63c526a14 100644
+--- a/src/kernel/integrator/shade_background.h
++++ b/src/kernel/integrator/shade_background.h
+@@ -132,6 +132,23 @@ ccl_device_inline ShaderEvalResult integrate_background(
+   }
+ #endif /* __MNEE__ */
+ 
++  /* Light and shadow linking of the world light, as for sun lights. Without an enabled world
++   * light the links are not set. */
++  if (!(path_visibility & PATH_RAY_VISIBILITY_CAMERA) && kernel_data.background.use_mis) {
++    const int object = kernel_data.background.object_index;
++#ifdef __LIGHT_LINKING__
++    if (!light_link_object_match(kg, light_link_receiver_forward(kg, state), object)) {
++      eval_background = false;
++    }
++#endif
++#ifdef __SHADOW_LINKING__
++    /* Accumulated by the dedicated light kernels instead. */
++    if (kernel_data_fetch(objects, object).shadow_set_membership != LIGHT_LINK_MASK_ALL) {
++      eval_background = false;
++    }
++#endif
++  }
++
+   /* Evaluate background shader. */
+   Spectrum L = zero_spectrum();
+ 
+diff --git a/src/kernel/integrator/shade_dedicated_light.h b/src/kernel/integrator/shade_dedicated_light.h
+index e8f0d3d670e8d976f4c1cf0ccd28286190caed47..bb706920db247f71e27a108ef48d80ac480a2470 100644
+--- a/src/kernel/integrator/shade_dedicated_light.h
++++ b/src/kernel/integrator/shade_dedicated_light.h
+@@ -27,6 +27,13 @@ shadow_linking_light_eval_from_intersection(KernelGlobals kg,
+   const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
+   const LightType type = LightType(klight->type);
+ 
++  if (type == LIGHT_BACKGROUND) {
++    /* The PDF is computed by the MIS weight. */
++    LightEval eval;
++    eval.eval_fac = 1.0f;
++    return eval;
++  }
++
+   return (type == LIGHT_SUN) ?
+              sun_light_eval_from_intersection(klight, ray.D) :
+              light_eval_from_intersection(kg, &isect, ray.P, ray.D, N, path_flag);
+@@ -42,7 +49,12 @@ ccl_device_inline float shadow_linking_light_sample_mis_weight(
+     const float light_sample_pdf,
+     const float3 P)
+ {
+-  if (kernel_data_fetch(lights, light_id).type == LIGHT_SUN) {
++  const LightType type = LightType(kernel_data_fetch(lights, light_id).type);
++  if (type == LIGHT_BACKGROUND) {
++    /* The state holds the ray of the main path, which goes to the world. */
++    return light_sample_mis_weight_forward_background(kg, state, path_visibility, path_flag);
++  }
++  if (type == LIGHT_SUN) {
+     return light_sample_mis_weight_forward_distant(
+         kg, state, path_visibility, path_flag, object_id, light_sample_pdf);
+   }
+diff --git a/src/kernel/light/light.h b/src/kernel/light/light.h
+index cf0c66395d18e5c3d7d66f8d0e07721c6d3d2033..9b324b7cf8e946527595c0eef5faee394d58c3e8 100644
+--- a/src/kernel/light/light.h
++++ b/src/kernel/light/light.h
+@@ -349,6 +349,13 @@ ccl_device_forceinline int lights_intersect_impl(KernelGlobals kg,
+         continue;
+       }
+     }
++    else if (type == LIGHT_BACKGROUND) {
++      /* Only for shadow linking: the main path evaluates the world in shade_background. */
++      if (is_main_path || ray->tmax != FLT_MAX) {
++        continue;
++      }
++      t = FLT_MAX;
++    }
+     else {
+       continue;
+     }
+diff --git a/src/scene/light.cpp b/src/scene/light.cpp
+index 3db269ca0a7da6965e50a7c6d432f9ea27e180d0..38ad56b61da297c99d37a6ea69324196067e7777 100644
+--- a/src/scene/light.cpp
++++ b/src/scene/light.cpp
+@@ -561,8 +561,9 @@ void LightManager::test_enabled_lights(Scene *scene)
+       /* Shadow Color only tints light sampling, so a shadow-colored world needs it even when
+        * the world is uniform. */
+       const bool has_shadow_color = reduce_max(object->get_shadow_color()) > 0.0f;
++      const bool is_linked = object->has_light_linking() || object->has_shadow_linking();
+       light->is_enabled = has_portal || (light->use_mis && (shader->has_surface_spatial_varying ||
+-                                                            has_shadow_color ||
++                                                            has_shadow_color || is_linked ||
+           (scene->dscene.data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED)));
+       if (light->is_enabled) {
+         background_enabled = true;

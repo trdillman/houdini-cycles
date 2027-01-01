@@ -45,7 +45,10 @@ inline bool PrepareTemporalDenoise(CCL_NS::Session *session,
   auto *integrator = session->scene->integrator;
   if (!integrator->denoise_temporal) return true;
   const auto &device = session->params.denoise_device;
-  if (!session->params.background || session->params.pixel_size != 1 ||
+  if (session->checkpoint_restore_cb || session->checkpoint_written_cb) {
+    error = "Temporal denoiser history is not represented by the current checkpoint schema";
+  }
+  else if (!session->params.background || session->params.pixel_size != 1 ||
       session->params.use_auto_tile) {
     error = "Temporal denoising requires a full-resolution, single-tile final render";
   }

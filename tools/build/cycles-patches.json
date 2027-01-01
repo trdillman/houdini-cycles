@@ -19,5 +19,9 @@
   "cmake/patches/cycles-openpbr.patch",
   "cmake/patches/cycles-layered.patch",
   "cmake/patches/cycles-lpe-denoise.patch",
-  "cmake/patches/cycles-lighting.patch"
+  "cmake/patches/cycles-lighting.patch",
+  "cmake/patches/cycles-ptex-native-filter.patch",
+  "cmake/patches/cycles-ptex-face-kind.patch",
+  "cmake/patches/cycles-world-linking.patch",
+  "cmake/patches/cycles53-osl-output-path.patch"
 ]

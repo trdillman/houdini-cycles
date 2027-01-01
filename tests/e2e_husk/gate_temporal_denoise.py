@@ -200,6 +200,23 @@ def main() -> int:
         receipt["reference_corrected_flicker_mse"] = flicker
         if flicker["spatial"] <= 1e-10 or flicker["temporal"] >= flicker["spatial"] * 0.95:
             raise RuntimeError("Temporal history did not reduce residual frame variance by at least 5%")
+        # Requesting temporal denoising on CPU must fail visibly before an image
+        # can be mistaken for a spatial fallback.
+        invalid_usd = out / "invalid_cpu.usda"
+        invalid_usd.write_text(scene(True, 4), encoding="utf-8")
+        invalid_image = out / "invalid_cpu.exr"
+        invalid_env = dict(env, CYCLES_DEVICE="CPU")
+        invalid_command = [str(args.husk), "-R", "HdCyclesPlugin", "-r", "32", "24",
+                           "-s", "/Render/Settings", "-o", str(invalid_image), str(invalid_usd)]
+        invalid = subprocess.run(invalid_command, env=invalid_env, capture_output=True,
+                                 text=True, timeout=args.timeout_seconds, check=False)
+        invalid_log = invalid.stdout + "\n" + invalid.stderr
+        (out / "invalid_cpu.log").write_text(invalid_log, encoding="utf-8")
+        receipt["invalid_cpu"] = {"returncode": invalid.returncode,
+                                   "image_created": invalid_image.exists()}
+        if ("Temporal denoising requires the active OptiX denoiser" not in invalid_log or
+                invalid_image.exists()):
+            raise RuntimeError("CPU temporal request did not fail closed before output")
         receipt["status"] = "pass"
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         receipt["error"] = str(error)

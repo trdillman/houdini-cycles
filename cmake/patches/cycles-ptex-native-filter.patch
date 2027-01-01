@@ -1,0 +1,1861 @@
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index 0500e64097f8359011900fed422160f50a94f493..d4178aea2045ef4bccf8f232f49e76eefff36e8e 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -309,6 +309,8 @@ set(SRC_UTIL_HEADERS
+   ../util/math_quaternion.h
+   ../util/math_spherical_harmonics.h
+   ../util/projection.h
++  ../util/ptex_filter.h
++  ../util/ptex_filter_types.h
+   ../util/projection_inverse.h
+   ../util/rect.h
+   ../util/static_assert.h
+diff --git a/src/kernel/osl/shaders/CMakeLists.txt b/src/kernel/osl/shaders/CMakeLists.txt
+index 03f6fb8cfb80a11e64723358882e907ff8b96854..2a294f25d14baa51581f8f8d62530f25af581e2e 100644
+--- a/src/kernel/osl/shaders/CMakeLists.txt
++++ b/src/kernel/osl/shaders/CMakeLists.txt
+@@ -168,6 +168,9 @@ set(SRC_OSL_HEADERS
+   node_noise.h
+   node_ramp_util.h
+   node_radial_tiling_shared.h
++  node_ptex.h
++  ${CMAKE_CURRENT_SOURCE_DIR}/../../../util/ptex_filter.h
++  ${CMAKE_CURRENT_SOURCE_DIR}/../../../util/ptex_filter_types.h
+   node_scatter.h
+   node_voronoi.h
+   stdcycles.h
+@@ -204,6 +207,7 @@ foreach(_file ${SRC_OSL})
+       "${OSL_COMPILER}" -q -O2
+         "-I${CMAKE_CURRENT_SOURCE_DIR}"
+         "-I${OSL_SHADER_DIR}"
++        "-I${CMAKE_CURRENT_SOURCE_DIR}/../../../util"
+         -o ${_OSO_FILE}
+         ${_OSL_FILE}
+     DEPENDS ${_OSL_FILE} ${SRC_OSL_HEADERS} ${OSL_COMPILER}
+diff --git a/src/kernel/osl/shaders/node_image_texture.osl b/src/kernel/osl/shaders/node_image_texture.osl
+index 0ca1e920b3b3f67db66fce4f57456d709d3b96af..196f8b2858f1b5bc7fddac9c451d56aedb66cbbc 100644
+--- a/src/kernel/osl/shaders/node_image_texture.osl
++++ b/src/kernel/osl/shaders/node_image_texture.osl
+@@ -4,6 +4,7 @@
+ 
+ #include "node_color.h"
+ #include "stdcycles.h"
++#include "node_ptex.h"
+ 
+ point texco_remap_square(point co)
+ {
+@@ -103,6 +104,7 @@ shader node_image_texture(int use_mapping = 0,
+                           int is_float = 1,
+                           string ptex_table = "",
+                           int ptex_table_width = 1,
++                          int ptex_table_height = 1,
+                           int ptex_num_faces = 0,
+                           int ptex_triangle = 0,
+                           int ptex_atlas_width = 1,
+@@ -278,37 +280,17 @@ shader node_image_texture(int use_mapping = 0,
+       else if (bump_offset == "dy") {
+         uv += Dy(uv) * bump_filter_width;
+       }
+-      int table_height = (ptex_num_faces + ptex_table_width - 1) / ptex_table_width;
+-      float rect_h;
+-      color rect = (color)texture(ptex_table,
+-                                  (float(face % ptex_table_width) + 0.5) / float(ptex_table_width),
+-                                  (float(face / ptex_table_width) + 0.5) / float(table_height),
+-                                  "alpha",
+-                                  rect_h);
+-      if (ptex_triangle && interpolation == "closest" && rect[2] > 0.0 && rect_h > 0.0) {
+-        /* Same analytic point selection as util/ptex.h in SVM. */
+-        float r = max(1.0, round(rect[2] * ptex_atlas_width * 0.5));
+-        float s = max(1.0, round(rect_h * ptex_atlas_height * 0.5));
+-        float pu = clamp(uv[0], 0.0, 1.0) * r;
+-        float pv = clamp(uv[1], 0.0, 1.0) * s;
+-        int i = min(int(pu), int(r) - 1);
+-        int j = min(int(pv), int(s) - 1);
+-        float inverted = (pu - i + pv - j > 1.0) ? 1.0 : 0.0;
+-        uv[0] = (2.0 * i + inverted + 0.5) / (2.0 * r);
+-        uv[1] = (2.0 * j + inverted + 0.5) / (2.0 * s);
+-      }
+-      Color = image_texture_lookup(filename,
+-                                   rect[0] + clamp(uv[0], 0.0, 1.0) * rect[2],
+-                                   rect[1] + clamp(uv[1], 0.0, 1.0) * rect_h,
+-                                   Alpha,
+-                                   compress_as_srgb,
+-                                   ignore_alpha,
+-                                   unassociate_alpha,
+-                                   is_float,
+-                                   interpolation,
+-                                   extension,
+-                                   Missing,
+-                                   MissingAlpha);
++      PtexAccess ctx;
++      ctx.data=filename;ctx.table=ptex_table;
++      ctx.data_width=ptex_atlas_width;ctx.data_height=ptex_atlas_height;
++      ctx.table_width=ptex_table_width;ctx.table_height=ptex_table_height;
++      int filter=interpolation=="closest" ? 0 : interpolation=="linear" ? 1 : 2;
++      PtexRGBA filtered=ptex_native_filter(ctx,face,uv[0],uv[1],
++                                           Dx(uv[0]),Dx(uv[1]),Dy(uv[0]),Dy(uv[1]),filter);
++      Color=color(filtered.x,filtered.y,filtered.z);Alpha=filtered.w;
++      if(ignore_alpha)Alpha=1.0;
++      else if(unassociate_alpha)Color=color_unpremultiply(Color,Alpha);
++      if(compress_as_srgb)Color=color_srgb_to_scene_linear(Color);
+     }
+     else {
+       Color = Missing;
+diff --git a/src/kernel/osl/shaders/node_ptex.h b/src/kernel/osl/shaders/node_ptex.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fe03e1f27d6bd8e2b0a8a8c7a4056bf4cde8eb19
+--- /dev/null
++++ b/src/kernel/osl/shaders/node_ptex.h
+@@ -0,0 +1,52 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++#pragma once
++#define PTEX_OSL
++#include "ptex_filter_types.h"
++struct PtexAccess {
++  string data;
++  string table;
++  int data_width;
++  int data_height;
++  int table_width;
++  int table_height;
++};
++PtexRGBA ptex_osl_table(PtexAccess ctx, int index)
++{
++  float alpha;
++  color c = texture(ctx.table,
++                    (float(index % ctx.table_width) + 0.5) / ctx.table_width,
++                    (float(index / ctx.table_width) + 0.5) / ctx.table_height,
++                    "interp",
++                    "closest",
++                    "alpha",
++                    alpha);
++  PtexRGBA p;
++  p.x = c[0];
++  p.y = c[1];
++  p.z = c[2];
++  p.w = alpha;
++  return p;
++}
++PtexRGBA ptex_osl_data(PtexAccess ctx, int index)
++{
++  float alpha;
++  color c = texture(ctx.data,
++                    (float(index % ctx.data_width) + 0.5) / ctx.data_width,
++                    (float(index / ctx.data_width) + 0.5) / ctx.data_height,
++                    "interp",
++                    "closest",
++                    "alpha",
++                    alpha);
++  PtexRGBA p;
++  p.x = c[0];
++  p.y = c[1];
++  p.z = c[2];
++  p.w = alpha;
++  return p;
++}
++#define PTEX_READ_TABLE(ctx, index) ptex_osl_table(ctx, index)
++#define PTEX_READ_DATA(ctx, index) ptex_osl_data(ctx, index)
++#include "ptex_filter.h"
++#undef PTEX_READ_TABLE
++#undef PTEX_READ_DATA
++#undef PTEX_OSL
+diff --git a/src/kernel/svm/node_types.h b/src/kernel/svm/node_types.h
+index a243068b7af78f2e6085a1cbcd067b322c7b3c31..0ea4e9be37dfffabcb053e719d97cddef1aee8b8 100644
+--- a/src/kernel/svm/node_types.h
++++ b/src/kernel/svm/node_types.h
+@@ -787,6 +787,7 @@ struct SVMNodeTexPtex {
+   int atlas_height;
+   int table_id;
+   int table_width;
++  int table_height;
+   int num_faces;
+   SVMInputFloat3 missing;
+   SVMInputFloat missing_alpha;
+@@ -798,7 +799,7 @@ struct SVMNodeTexPtex {
+   /* Triangle mesh type file: the face id attribute holds -(face + 2) on polygon meshes (see
+    * hydra/mesh.cpp) and the sub-face 3 face + corner on subdivided ones, see svm_node_tex_ptex. */
+   uint8_t triangle;
+-  uint8_t closest;
++  uint8_t filter;
+   uint8_t _pad[2];
+ };
+ static_assert(alignof(SVMNodeTexPtex) <= alignof(uint));
+diff --git a/src/kernel/svm/ptex.h b/src/kernel/svm/ptex.h
+index e3e0293d3ef9be1f402029d5ba17b30b9855b5ee..b0830a42e48944f3310c234bd641ce9cd03bf3bc 100644
+--- a/src/kernel/svm/ptex.h
++++ b/src/kernel/svm/ptex.h
+@@ -10,13 +10,49 @@
+ #include "kernel/svm/node_types.h"
+ #include "kernel/svm/util.h"
+ 
+-#include "util/ptex.h"
+-
+ CCL_NAMESPACE_BEGIN
+ 
+-/* Sub-face `corner` of a subdivided triangle (the quad from that corner, u towards the next corner's
+- * edge midpoint, v towards the previous one's, (1, 1) at the centre) mapped bilinearly to the Ptex
+- * triangle (u, v): the weights of corners 1 and 2, corners at (0, 0) (1, 0) (0, 1). */
++#include "util/ptex_filter_types.h"
++
++struct PtexAccess {
++  KernelGlobals kg;
++  ccl_private ShaderData *sd;
++  int data_id, table_id, data_width, data_height, table_width, table_height;
++};
++
++ccl_device_inline PtexRGBA ptex_svm_table(const PtexAccess &ctx, const int index)
++{
++  const float2 uv = make_float2((float(index % ctx.table_width) + 0.5f) / ctx.table_width,
++                                (float(index / ctx.table_width) + 0.5f) / ctx.table_height);
++  const float4 v = kernel_image_interp(ctx.kg, ctx.sd, ctx.table_id, dual2(uv), zero_float4());
++  PtexRGBA p;
++  p.x = v.x;
++  p.y = v.y;
++  p.z = v.z;
++  p.w = v.w;
++  return p;
++}
++ccl_device_inline PtexRGBA ptex_svm_data(const PtexAccess &ctx, const int index)
++{
++  const float2 uv = make_float2((float(index % ctx.data_width) + 0.5f) / ctx.data_width,
++                                (float(index / ctx.data_width) + 0.5f) / ctx.data_height);
++  const float4 v = kernel_image_interp(ctx.kg, ctx.sd, ctx.data_id, dual2(uv), zero_float4());
++  PtexRGBA p;
++  p.x = v.x;
++  p.y = v.y;
++  p.z = v.z;
++  p.w = v.w;
++  return p;
++}
++#define PTEX_READ_TABLE(ctx, index) ptex_svm_table(ctx, index)
++#define PTEX_READ_DATA(ctx, index) ptex_svm_data(ctx, index)
++#include "util/ptex_filter.h"
++#undef PTEX_READ_TABLE
++#undef PTEX_READ_DATA
++
++/* Sub-face `corner` of a subdivided triangle (the quad from that corner, u towards the next
++ * corner's edge midpoint, v towards the previous one's, (1, 1) at the centre) mapped bilinearly to
++ * the Ptex triangle (u, v): the weights of corners 1 and 2, corners at (0, 0) (1, 0) (0, 1). */
+ ccl_device_inline dual2 ptex_triangle_subface_uv(const int corner, const dual2 st)
+ {
+   const float2 p = make_float2(float(corner == 1), float(corner == 2));
+@@ -32,9 +68,8 @@ ccl_device_inline dual2 ptex_triangle_subface_uv(const int corner, const dual2 s
+                ds * st.dy.x + dt * st.dy.y);
+ }
+ 
+-/* Ptex texture lookup. The Ptex file is loaded as two images (scene/image_ptex.cpp): a face table
+- * with each face's rectangle in the atlas, and the atlas itself. The face id and the face (u, v)
+- * come from the ptex_face_id and ptex_uv attributes. */
++/* Native Ptex lookup from the lossless mip/topology images. Face coordinates
++ * and their ray differentials come from ptex_face_id and ptex_uv attributes. */
+ ccl_device_noinline void svm_node_tex_ptex(KernelGlobals kg,
+                                            ccl_private ShaderData *sd,
+                                            ccl_private float *ccl_restrict stack,
+@@ -66,21 +101,26 @@ ccl_device_noinline void svm_node_tex_ptex(KernelGlobals kg,
+       uv.val += uv.dy * node.bump_filter_width;
+     }
+ 
+-    const int table_height = (node.num_faces + node.table_width - 1) / node.table_width;
+-    const float2 table_uv = make_float2(
+-        (float(face % node.table_width) + 0.5f) / float(node.table_width),
+-        (float(face / node.table_width) + 0.5f) / float(table_height));
+-    const float4 rect = kernel_image_interp(kg, sd, node.table_id, dual2(table_uv), zero_float4());
+-
+-    float2 face_uv = uv.val;
+-    if (node.triangle && node.closest && rect.z > 0.0f && rect.w > 0.0f) {
+-      const float2 resolution = make_float2(max(1.0f, roundf(rect.z * node.atlas_width * 0.5f)),
+-                                             max(1.0f, roundf(rect.w * node.atlas_height * 0.5f)));
+-      face_uv = ptex_triangle_point_uv(face_uv, resolution);
++    PtexAccess ctx;
++    ctx.kg = kg;
++    ctx.sd = sd;
++    ctx.data_id = node.atlas_id;
++    ctx.table_id = node.table_id;
++    ctx.data_width = node.atlas_width;
++    ctx.data_height = node.atlas_height;
++    ctx.table_width = node.table_width;
++    ctx.table_height = node.table_height;
++    const PtexRGBA filtered = ptex_native_filter(
++        ctx, face, uv.val.x, uv.val.y, uv.dx.x, uv.dx.y, uv.dy.x, uv.dy.y, node.filter);
++    f = make_float4(filtered.x, filtered.y, filtered.z, filtered.w);
++    const float alpha = f.w;
++    if ((node.flags & NODE_IMAGE_ALPHA_UNASSOCIATE) && alpha != 0.0f && alpha != 1.0f) {
++      f /= alpha;
++      f.w = alpha;
++    }
++    if (node.flags & NODE_IMAGE_COMPRESS_AS_SRGB) {
++      f = color_srgb_to_linear_v4(f);
+     }
+-    const float2 atlas_uv = make_float2(rect.x + saturatef(face_uv.x) * rect.z,
+-                                        rect.y + saturatef(face_uv.y) * rect.w);
+-    f = svm_image_texture(kg, sd, node.atlas_id, dual2(atlas_uv), node.flags, f);
+   }
+ 
+   if (stack_valid(node.out_offset)) {
+diff --git a/src/scene/image_ptex.cpp b/src/scene/image_ptex.cpp
+index acdf54266e847bf6a55b448a332c058d5482a420..079c3376c7afb7bac905144e176c70668c923665 100644
+--- a/src/scene/image_ptex.cpp
++++ b/src/scene/image_ptex.cpp
+@@ -63,6 +63,122 @@ PtexTexturePtr ptex_open(const string &filepath)
+   return texture;
+ }
+ 
++/* Native filter transport: every face's actual anisotropic Ptex mip levels,
++ * plus topology. Integer offsets use two exact 16-bit float components. The
++ * device filter never resamples packed triangle data into a square grid. */
++struct PtexFilterMip {
++  int face, ulog2, vlog2;
++  int64_t offset;
++  bool constant;
++};
++struct PtexFilterLayout {
++  vector<float4> table;
++  vector<PtexFilterMip> mips;
++  int width = 0, height = 0;
++  int64_t size = 0;
++};
++
++bool ptex_filter_layout(Ptex::PtexTexture *texture, PtexFilterLayout &layout)
++{
++  const int faces = texture->numFaces();
++  if (faces > 16777216) {
++    return false;
++  }
++  const bool triangle = texture->meshType() == Ptex::mt_triangle;
++  layout.table.resize(2 + 3 * faces);
++  layout.table[0] = make_float4(
++      float(faces), float(triangle), float(texture->uBorderMode()), float(texture->vBorderMode()));
++  layout.table[1] = make_float4(float(texture->edgeFilterMode()), 0, 0, 0);
++  for (int f = 0; f < faces; f++) {
++    const Ptex::FaceInfo &info = texture->getFaceInfo(f);
++    const int levels = int(layout.table.size());
++    layout.table[2 + 3 * f] = make_float4(
++        float(info.res.ulog2), float(info.res.vlog2), float(info.flags), float(levels));
++    layout.table[3 + 3 * f] = make_float4(float(info.adjface(0)),
++                                          float(info.adjface(1)),
++                                          float(info.adjface(2)),
++                                          float(info.adjface(3)));
++    layout.table[4 + 3 * f] = make_float4(float(info.adjedge(0)),
++                                          float(info.adjedge(1)),
++                                          float(info.adjedge(2)),
++                                          float(info.adjedge(3)));
++    for (int u = 0; u <= info.res.ulog2; u++) {
++      for (int v = 0; v <= info.res.vlog2; v++) {
++        if (triangle && v != u) {
++          continue;
++        }
++        Ptex::PtexPtr<Ptex::PtexFaceData> level(texture->getData(f, Ptex::Res(u, v)));
++        if (!level.get()) {
++          return false;
++        }
++        const bool constant = level->isConstant();
++        const int64_t offset = layout.size;
++        const int width = constant ? 1 : 1 << u;
++        const int height = constant ? 1 : 1 << v;
++        layout.table.push_back(make_float4(
++            float(offset % 65536), float(offset / 65536), float(width), float(height)));
++        layout.mips.push_back({f, u, v, offset, constant});
++        layout.size += int64_t(width) * height;
++      }
++    }
++  }
++  layout.width = int(
++      std::clamp<int64_t>(next_power_of_two(uint(std::ceil(std::sqrt(double(layout.size))))),
++                          1024,
++                          PTEX_ATLAS_MAX_WIDTH));
++  layout.height = int(divide_up(layout.size, int64_t(layout.width)));
++  if (layout.height > PTEX_ATLAS_MAX_HEIGHT || layout.table.size() > 16777216) {
++    return false;
++  }
++  layout.table[1].y = float(layout.width);
++  layout.table[1].z = float(layout.height);
++  return true;
++}
++
++bool ptex_filter_pixels(Ptex::PtexTexture *texture,
++                        const PtexFilterLayout &layout,
++                        const bool table,
++                        const ImageMetaData &metadata,
++                        float *pixels)
++{
++  std::fill_n(pixels, size_t(metadata.width) * metadata.height * 4, 0.0f);
++  if (table) {
++    memcpy(pixels, layout.table.data(), layout.table.size() * sizeof(float4));
++    return true;
++  }
++  const int channels = texture->numChannels();
++  const int alpha = texture->alphaChannel();
++  const int colors = channels - int(alpha >= 0);
++  vector<uint8_t> bytes;
++  vector<float> values;
++  for (const PtexFilterMip &mip : layout.mips) {
++    const int64_t count = mip.constant ? 1 : int64_t(1 << mip.ulog2) * (1 << mip.vlog2);
++    bytes.resize(size_t(count) * channels * Ptex::DataSize(texture->dataType()));
++    values.resize(size_t(count) * channels);
++    if (mip.constant) {
++      Ptex::PtexPtr<Ptex::PtexFaceData> level(
++          texture->getData(mip.face, Ptex::Res(mip.ulog2, mip.vlog2)));
++      memcpy(bytes.data(), level->getData(), bytes.size());
++    }
++    else {
++      texture->getData(mip.face, bytes.data(), 0, Ptex::Res(mip.ulog2, mip.vlog2));
++    }
++    Ptex::ConvertToFloat(values.data(), bytes.data(), texture->dataType(), int(count * channels));
++    for (int64_t i = 0; i < count; i++) {
++      const float *source = values.data() + i * channels;
++      float *target = pixels + (mip.offset + i) * 4;
++      for (int c = 0; c < 3; c++) {
++        const int color = colors == 1 ? 0 : c;
++        const int index = color + int(alpha >= 0 && color >= alpha);
++        target[c] = color < colors ? source[index] : 0.0f;
++      }
++      target[3] = alpha >= 0 ? source[alpha] : 1.0f;
++    }
++  }
++  metadata.conform_pixels(pixels);
++  return true;
++}
++
+ /* Shelf packing, sorted by tile height then width. Deterministic, so the atlas and the table
+  * loader compute the same layout independently. */
+ bool ptex_atlas_layout(Ptex::PtexTexture *texture,
+@@ -251,8 +367,8 @@ void ptex_fill_borders(Ptex::PtexTexture *texture,
+                                             false))[c]);
+                 }
+               }
+-              dst[c] = util_image_cast_from_float<StorageType>(
+-                  sum / float(reduction_i * reduction_d));
++              dst[c] = util_image_cast_from_float<StorageType>(sum /
++                                                               float(reduction_i * reduction_d));
+             }
+           }
+           else {
+@@ -263,8 +379,7 @@ void ptex_fill_borders(Ptex::PtexTexture *texture,
+             float dpos = (diag ? float(d + 1) : float(d) + 0.5f) / float(rows) * float(nrows) -
+                          (ndiag ? 0.0f : 0.5f);
+             const float edge_along = diag ? (float(i) - 0.5f * float(d)) / float(len) : along;
+-            float pos = (1.0f - edge_along) * float(nlen) -
+-                        (ndiag ? 0.5f * (1.0f + dpos) : 0.5f);
++            float pos = (1.0f - edge_along) * float(nlen) - (ndiag ? 0.5f * (1.0f + dpos) : 0.5f);
+             dpos = std::clamp(dpos, 0.0f, float(nrows - 1));
+             pos = std::clamp(pos, 0.0f, float(nlen - 1));
+             const int d0 = int(dpos), d1 = std::min(d0 + 1, nrows - 1);
+@@ -414,6 +529,32 @@ bool PtexImageLoader::load_metadata(ImageMetaData &metadata,
+                                     Progress & /*progress*/)
+ {
+   PtexTexturePtr texture = ptex_open(filepath);
++  if (mode == FILTER_DATA || mode == FILTER_TABLE) {
++    PtexFilterLayout filter;
++    if (!texture || !ptex_filter_layout(texture.get(), filter)) {
++      params.load_failure_num++;
++      return false;
++    }
++    metadata.width = mode == FILTER_DATA ?
++                         filter.width :
++                         std::min(int(filter.table.size()), PTEX_TABLE_MAX_WIDTH);
++    metadata.height = mode == FILTER_DATA ?
++                          filter.height :
++                          divide_up(int(filter.table.size()), int(metadata.width));
++    metadata.channels = 4;
++    metadata.type = IMAGE_DATA_TYPE_FLOAT4;
++    metadata.ignore_resolution_limit = true;
++    metadata.ptex_triangle = texture->meshType() == Ptex::mt_triangle;
++    metadata.ptex_num_faces = texture->numFaces();
++    if (mode == FILTER_TABLE) {
++      metadata.colorspace = u_colorspace_data;
++    }
++    else {
++      metadata.colorspace_file_format = "ptex";
++      metadata.is_unassociated_alpha = texture->alphaChannel() >= 0;
++    }
++    return true;
++  }
+   PtexAtlasLayout layout;
+   if (!texture || !ptex_atlas_layout(texture.get(), filepath, border, layout)) {
+     params.load_failure_num++;
+@@ -462,6 +603,24 @@ bool PtexImageLoader::load_metadata(ImageMetaData &metadata,
+ bool PtexImageLoader::load_pixels(const ImageMetaData &metadata, void *pixels)
+ {
+   PtexTexturePtr texture = ptex_open(filepath);
++  if (mode == FILTER_DATA || mode == FILTER_TABLE) {
++    PtexFilterLayout filter;
++    if (!texture || !ptex_filter_layout(texture.get(), filter)) {
++      return false;
++    }
++    const int width = mode == FILTER_DATA ?
++                          filter.width :
++                          std::min(int(filter.table.size()), PTEX_TABLE_MAX_WIDTH);
++    const int height = mode == FILTER_DATA ? filter.height :
++                                             divide_up(int(filter.table.size()), width);
++    if (metadata.width != width || metadata.height != height || metadata.channels != 4 ||
++        metadata.type != IMAGE_DATA_TYPE_FLOAT4)
++    {
++      return false;
++    }
++    return ptex_filter_pixels(
++        texture.get(), filter, mode == FILTER_TABLE, metadata, static_cast<float *>(pixels));
++  }
+   PtexAtlasLayout layout;
+   if (!texture || !ptex_atlas_layout(texture.get(), filepath, border, layout)) {
+     return false;
+@@ -527,6 +686,12 @@ bool PtexImageLoader::load_pixels(const ImageMetaData &metadata, void *pixels)
+ 
+ string PtexImageLoader::name() const
+ {
++  if (mode == FILTER_DATA) {
++    return filepath + "#ptex_native_data";
++  }
++  if (mode == FILTER_TABLE) {
++    return filepath + "#ptex_native_topology";
++  }
+   const string name = (mode == TABLE) ? filepath + "#ptex_table" : filepath;
+   return (border == 1) ? name : name + "#border" + std::to_string(border);
+ }
+diff --git a/src/scene/image_ptex.h b/src/scene/image_ptex.h
+index 916b91f3bf43a6f6cb4f929bf2c8cd0f984c9a6c..2dc99d0d4a3cb9bb334a8c80c7aec6168d5e6a79 100644
+--- a/src/scene/image_ptex.h
++++ b/src/scene/image_ptex.h
+@@ -18,7 +18,7 @@ CCL_NAMESPACE_BEGIN
+  * Both modes compute the same deterministic layout from the file's face info. */
+ class PtexImageLoader : public ImageLoader {
+  public:
+-  enum Mode { ATLAS, TABLE };
++  enum Mode { ATLAS, TABLE, FILTER_DATA, FILTER_TABLE };
+ 
+   PtexImageLoader(const string &filepath, Mode mode, int border = 1);
+   ~PtexImageLoader() override;
+diff --git a/src/scene/shader_nodes.cpp b/src/scene/shader_nodes.cpp
+index 00526b931bfa7bf29e5dc125edf593dd10b4a868..779664cad9648a854b2bcf58403b348a9752be72 100644
+--- a/src/scene/shader_nodes.cpp
++++ b/src/scene/shader_nodes.cpp
+@@ -428,16 +428,13 @@ static void ptex_add_images(ImageTextureNode &node, ImageManager *image_manager)
+   if (!node.handle.empty()) {
+     return;
+   }
+-  /* No UDIM tiles, no texture cache. Cubic (and smart, cubic in the kernel) reads two texels
+-   * past the sample, so its atlas has a two texel border. */
++  /* Lossless native mip/topology images. Hardware sampling is nearest; the
++   * portable Ptex kernel owns filtering and footprint selection. */
+   ImageParams params = node.image_params();
+   params.extension = EXTENSION_EXTEND;
+-  const int border = (params.interpolation == INTERPOLATION_CUBIC ||
+-                      params.interpolation == INTERPOLATION_SMART) ?
+-                         2 :
+-                         1;
++  params.interpolation = INTERPOLATION_CLOSEST;
+   node.handle = image_manager->add_image(
+-      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::ATLAS, border),
++      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::FILTER_DATA),
+       params,
+       false);
+ 
+@@ -446,7 +443,7 @@ static void ptex_add_images(ImageTextureNode &node, ImageManager *image_manager)
+   table_params.extension = EXTENSION_EXTEND;
+   table_params.colorspace = u_colorspace_data;
+   node.ptex_table_handle = image_manager->add_image(
+-      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::TABLE, border),
++      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::FILTER_TABLE),
+       table_params,
+       false);
+ }
+@@ -457,6 +454,7 @@ void ImageTextureNode::update_images(const SVMCompiler &compiler)
+ #ifdef WITH_PTEX
+   if (is_ptex()) {
+     ptex_add_images(*this, compiler.scene->image_manager.get());
++    set_need_derivatives();
+     return;
+   }
+ #endif
+@@ -518,6 +516,7 @@ void ImageTextureNode::compile(SVMCompiler &compiler)
+                           .atlas_height = int(metadata.height),
+                           .table_id = ptex_table_handle.kernel_id(),
+                           .table_width = std::max(int(table.width), 1),
++                          .table_height = std::max(int(table.height), 1),
+                           .num_faces = table.ptex_num_faces,
+                           .missing = compiler.input_float3("Missing"),
+                           .missing_alpha = compiler.input_float("Missing Alpha"),
+@@ -527,7 +526,8 @@ void ImageTextureNode::compile(SVMCompiler &compiler)
+                           .out_offset = compiler.output("Color"),
+                           .alpha_offset = compiler.output("Alpha"),
+                           .triangle = uint8_t(table.ptex_triangle),
+-                          .closest = uint8_t(interpolation == INTERPOLATION_CLOSEST),
++                          .filter = uint8_t(interpolation == INTERPOLATION_CLOSEST ? 0 :
++                                             interpolation == INTERPOLATION_LINEAR ? 1 : 2),
+                       });
+     return;
+   }
+@@ -593,6 +593,7 @@ void ImageTextureNode::compile(OSLCompiler &compiler)
+     const ImageMetaData table = ptex_table_handle.metadata(*compiler.progress);
+     compiler.parameter_texture("ptex_table", ptex_table_handle);
+     compiler.parameter("ptex_table_width", std::max(int(table.width), 1));
++    compiler.parameter("ptex_table_height", std::max(int(table.height), 1));
+     /* A table that failed to load gives 0 faces: the Missing color everywhere. */
+     compiler.parameter("ptex_num_faces", table.ptex_num_faces);
+     compiler.parameter("ptex_triangle", int(table.ptex_triangle));
+diff --git a/src/util/CMakeLists.txt b/src/util/CMakeLists.txt
+index 236a255b89db02a8ae41627c47fcc4ec567eb60a..236042006a540042582a2eeaa14a5f7491e056eb 100644
+--- a/src/util/CMakeLists.txt
++++ b/src/util/CMakeLists.txt
+@@ -83,6 +83,8 @@ set(SRC_HEADERS
+   math_intersect.h
+   math_float2.h
+   ptex.h
++  ptex_filter.h
++  ptex_filter_types.h
+   math_float3.h
+   math_float4.h
+   math_float8.h
+diff --git a/src/util/ptex_filter.h b/src/util/ptex_filter.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa4a90a93bd54de4c2d2db335a217b797eb1828c
+--- /dev/null
++++ b/src/util/ptex_filter.h
+@@ -0,0 +1,1155 @@
++/* Native Ptex filtering, adapted from WDAS Ptex 2.4.3.
++ * The Disney license is retained in ptex_filter_types.h and docs/licenses/Ptex.txt.
++ * This source is shared by C++ device kernels and OSL. */
++#pragma once
++
++#ifdef PTEX_OSL
++#  define PTEX_FN
++#  define PTEX_FLOOR floor
++#  define PTEX_CEIL ceil
++#  define PTEX_SQRT sqrt
++#  define PTEX_EXP exp
++#  define PTEX_ABS abs
++#  define PTEX_NOINLINE
++#  define PTEX_REF(T) output T
++#  define PTEX_CTX PtexAccess
++#else
++#  define PTEX_FN ccl_device_inline
++#  define PTEX_FLOOR floorf
++#  define PTEX_CEIL ceilf
++#  define PTEX_SQRT sqrtf
++#  define PTEX_EXP expf
++#  define PTEX_ABS fabsf
++#  define PTEX_NOINLINE ccl_device_noinline
++#  define PTEX_REF(T) T &
++#  define PTEX_CTX const PtexAccess &
++#endif
++
++PTEX_FN PtexRGBA ptex_rgba(float arg_x, float arg_y, float arg_z, float arg_w)
++{
++  float x = arg_x;
++  float y = arg_y;
++  float z = arg_z;
++  float w = arg_w;
++  PtexRGBA p;
++  p.x = x;
++  p.y = y;
++  p.z = z;
++  p.w = w;
++  return p;
++}
++PTEX_FN PtexRGBA ptex_add(PtexRGBA arg_a, PtexRGBA arg_b)
++{
++  PtexRGBA a = arg_a;
++  PtexRGBA b = arg_b;
++  return ptex_rgba(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w);
++}
++PTEX_FN PtexRGBA ptex_scale(PtexRGBA arg_a, float arg_s)
++{
++  PtexRGBA a = arg_a;
++  float s = arg_s;
++  return ptex_rgba(a.x * s, a.y * s, a.z * s, a.w * s);
++}
++PTEX_FN float ptex_component(PtexRGBA arg_p, int arg_c)
++{
++  PtexRGBA p = arg_p;
++  int c = arg_c;
++  if (c == 0)
++    return p.x;
++  if (c == 1)
++    return p.y;
++  if (c == 2)
++    return p.z;
++  return p.w;
++}
++PTEX_FN PtexInfo ptex_info(PTEX_CTX ctx, int arg_face)
++{
++  int face = arg_face;
++  PtexRGBA p = PTEX_READ_TABLE(ctx, 2 + 3 * face);
++  PtexRGBA a = PTEX_READ_TABLE(ctx, 3 + 3 * face);
++  PtexRGBA e = PTEX_READ_TABLE(ctx, 4 + 3 * face);
++  PtexInfo f;
++  f.ulog = int(p.x);
++  f.vlog = int(p.y);
++  f.flags = int(p.z);
++  f.levels = int(p.w);
++  for (int i = 0; i < 4; i++) {
++    f.adj[i] = int(ptex_component(a, i));
++    f.edge[i] = int(ptex_component(e, i));
++  }
++  return f;
++}
++PTEX_FN int ptex_log2(int arg_value)
++{
++  int value = arg_value;
++  int r = 0;
++  while (value > 1) {
++    value /= 2;
++    r++;
++  }
++  return r;
++}
++PTEX_FN int ptex_resolution(float arg_width)
++{
++  float width = arg_width;
++  int r = 0;
++  float w = 1;
++  while (w > width && r < 30) {
++    r++;
++    w *= 0.5;
++  }
++  return r;
++}
++PTEX_FN PtexRGBA
++ptex_pixel(PTEX_CTX ctx, int arg_face, int arg_ulog, int arg_vlog, int arg_u, int arg_v)
++{
++  int face = arg_face;
++  int ulog = arg_ulog;
++  int vlog = arg_vlog;
++  int u = arg_u;
++  int v = arg_v;
++  PtexInfo f = ptex_info(ctx, face);
++  PtexRGBA header = PTEX_READ_TABLE(ctx, 0);
++  int level = int(header.y) != 0 ? ulog : ulog * (f.vlog + 1) + vlog;
++  PtexRGBA mip = PTEX_READ_TABLE(ctx, f.levels + level);
++  int offset = int(mip.x) + 65536 * int(mip.y);
++  if (int(mip.z) == 1 && int(mip.w) == 1) {
++    u = 0;
++    v = 0;
++  }
++  return PTEX_READ_DATA(ctx, offset + v * int(mip.z) + u);
++}
++PTEX_FN float ptex_weight(PtexKernel arg_k)
++{
++  PtexKernel k = arg_k;
++  float u = 0, v = 0;
++  for (int i = 0; i < k.uw; i++)
++    u += k.ku[i];
++  for (int i = 0; i < k.vw; i++)
++    v += k.kv[i];
++  return u * v;
++}
++PTEX_FN void ptex_down_u(PTEX_REF(PtexKernel) k)
++{
++  float values[10];
++  for (int i = 0; i < k.uw; i++)
++    values[i] = k.ku[i];
++  int start = (k.u & 1) != 0 ? 1 : 0;
++  int n = start;
++  if (start != 0)
++    k.ku[0] = values[0];
++  for (int i = start; i < k.uw; i += 2) {
++    k.ku[n] = values[i];
++    if (i + 1 < k.uw)
++      k.ku[n] += values[i + 1];
++    n++;
++  }
++  k.u /= 2;
++  k.uw = n;
++  k.ru /= 2;
++}
++PTEX_FN void ptex_down_v(PTEX_REF(PtexKernel) k)
++{
++  float values[10];
++  for (int i = 0; i < k.vw; i++)
++    values[i] = k.kv[i];
++  int start = (k.v & 1) != 0 ? 1 : 0;
++  int n = start;
++  if (start != 0)
++    k.kv[0] = values[0];
++  for (int i = start; i < k.vw; i += 2) {
++    k.kv[n] = values[i];
++    if (i + 1 < k.vw)
++      k.kv[n] += values[i + 1];
++    n++;
++  }
++  k.v /= 2;
++  k.vw = n;
++  k.rv /= 2;
++}
++PTEX_FN void ptex_up_u(PTEX_REF(PtexKernel) k)
++{
++  for (int i = k.uw - 1; i >= 0; i--) {
++    k.ku[2 * i] = k.ku[2 * i + 1] = k.ku[i] * 0.5;
++  }
++  k.u *= 2;
++  k.uw *= 2;
++  k.ru *= 2;
++}
++PTEX_FN void ptex_up_v(PTEX_REF(PtexKernel) k)
++{
++  for (int i = k.vw - 1; i >= 0; i--) {
++    k.kv[2 * i] = k.kv[2 * i + 1] = k.kv[i] * 0.5;
++  }
++  k.v *= 2;
++  k.vw *= 2;
++  k.rv *= 2;
++}
++PTEX_FN void ptex_rotate(PTEX_REF(PtexKernel) k, int arg_rotation)
++{
++  int rotation = arg_rotation;
++  int r = rotation & 3;
++  if (r == 1 || r == 2) {
++    k.u = k.ru - k.u - k.uw;
++    for (int i = 0; i < k.uw / 2; i++) {
++      float t = k.ku[i];
++      k.ku[i] = k.ku[k.uw - 1 - i];
++      k.ku[k.uw - 1 - i] = t;
++    }
++  }
++  if (r == 2 || r == 3) {
++    k.v = k.rv - k.v - k.vw;
++    for (int i = 0; i < k.vw / 2; i++) {
++      float t = k.kv[i];
++      k.kv[i] = k.kv[k.vw - 1 - i];
++      k.kv[k.vw - 1 - i] = t;
++    }
++  }
++  if (r == 1 || r == 3) {
++    int t = k.ru;
++    k.ru = k.rv;
++    k.rv = t;
++    t = k.u;
++    k.u = k.v;
++    k.v = t;
++    t = k.uw;
++    k.uw = k.vw;
++    k.vw = t;
++    for (int i = 0; i < 10; i++) {
++      float w = k.ku[i];
++      k.ku[i] = k.kv[i];
++      k.kv[i] = w;
++    }
++  }
++  k.rot = (k.rot + rotation) & 3;
++}
++PTEX_FN void ptex_merge(PTEX_REF(PtexKernel) k, int arg_edge, int arg_mode)
++{
++  int edge = arg_edge;
++  int mode = arg_mode;
++  if (edge == 0) {
++    int n = -k.v;
++    float w = 0;
++    for (int i = 0; i < n; i++)
++      w += k.kv[i];
++    for (int i = n; i < k.vw; i++)
++      k.kv[i - n] = k.kv[i];
++    k.vw -= n;
++    k.v = 0;
++    if (mode != 1)
++      k.kv[0] += w;
++  }
++  if (edge == 1) {
++    int n = k.u + k.uw - k.ru;
++    float w = 0;
++    for (int i = k.uw - n; i < k.uw; i++)
++      w += k.ku[i];
++    k.uw -= n;
++    if (mode != 1)
++      k.ku[k.uw - 1] += w;
++  }
++  if (edge == 2) {
++    int n = k.v + k.vw - k.rv;
++    float w = 0;
++    for (int i = k.vw - n; i < k.vw; i++)
++      w += k.kv[i];
++    k.vw -= n;
++    if (mode != 1)
++      k.kv[k.vw - 1] += w;
++  }
++  if (edge == 3) {
++    int n = -k.u;
++    float w = 0;
++    for (int i = 0; i < n; i++)
++      w += k.ku[i];
++    for (int i = n; i < k.uw; i++)
++      k.ku[i - n] = k.ku[i];
++    k.uw -= n;
++    k.u = 0;
++    if (mode != 1)
++      k.ku[0] += w;
++  }
++}
++PTEX_FN void ptex_split(PTEX_REF(PtexKernel) k, PTEX_REF(PtexKernel) other, int arg_edge)
++{
++  int edge = arg_edge;
++  other = k;
++  if (edge == 0) {
++    int n = -k.v;
++    other.v = k.rv - n;
++    other.vw = min(n, k.vw);
++    for (int i = n; i < k.vw; i++)
++      k.kv[i - n] = k.kv[i];
++    k.v = 0;
++    k.vw = max(0, k.vw - n);
++  }
++  if (edge == 1) {
++    int n = k.u + k.uw - k.ru;
++    other.u = max(0, k.u - k.ru);
++    other.uw = min(n, k.uw);
++    for (int i = 0; i < other.uw; i++)
++      other.ku[i] = k.ku[k.uw - other.uw + i];
++    k.uw = max(0, k.uw - n);
++  }
++  if (edge == 2) {
++    int n = k.v + k.vw - k.rv;
++    other.v = max(0, k.v - k.rv);
++    other.vw = min(n, k.vw);
++    for (int i = 0; i < other.vw; i++)
++      other.kv[i] = k.kv[k.vw - other.vw + i];
++    k.vw = max(0, k.vw - n);
++  }
++  if (edge == 3) {
++    int n = -k.u;
++    other.u = k.ru - n;
++    other.uw = min(n, k.uw);
++    for (int i = n; i < k.uw; i++)
++      k.ku[i - n] = k.ku[i];
++    k.u = 0;
++    k.uw = max(0, k.uw - n);
++  }
++}
++PTEX_FN int ptex_main_to_sub(PTEX_REF(PtexKernel) k, int arg_edge)
++{
++  int edge = arg_edge;
++  if (k.ru == 1)
++    ptex_up_u(k);
++  if (k.rv == 1)
++    ptex_up_v(k);
++  k.ru /= 2;
++  k.rv /= 2;
++  int primary = 0;
++  if ((edge & 3) == 0) {
++    primary = k.u < k.ru;
++    k.v -= k.rv;
++    if (primary == 0)
++      k.u -= k.ru;
++  }
++  if ((edge & 3) == 1) {
++    primary = k.v < k.rv;
++    if (primary == 0)
++      k.v -= k.rv;
++  }
++  if ((edge & 3) == 2) {
++    primary = k.u >= k.ru;
++    if (primary != 0)
++      k.u -= k.ru;
++  }
++  if ((edge & 3) == 3) {
++    primary = k.v >= k.rv;
++    k.u -= k.ru;
++    if (primary != 0)
++      k.v -= k.rv;
++  }
++  return primary;
++}
++PTEX_FN void ptex_sub_to_main(PTEX_REF(PtexKernel) k, int arg_edge)
++{
++  int edge = arg_edge;
++  if ((edge & 3) == 0)
++    k.v += k.rv;
++  if ((edge & 3) == 2)
++    k.u += k.ru;
++  if ((edge & 3) == 3) {
++    k.u += k.ru;
++    k.v += k.rv;
++  }
++  k.ru *= 2;
++  k.rv *= 2;
++}
++PTEX_FN void ptex_push(PTEX_REF(PtexJobs) jobs, PtexKernel arg_k, int arg_face, int arg_split)
++{
++  PtexKernel k = arg_k;
++  int face = arg_face;
++  int split = arg_split;
++  if (k.uw <= 0 || k.vw <= 0)
++    return;
++  int n = jobs.count;
++  jobs.count++;
++  int j = 9 * n;
++  jobs.state[j] = face;
++  jobs.state[j + 1] = split;
++  jobs.state[j + 2] = k.ru;
++  jobs.state[j + 3] = k.rv;
++  jobs.state[j + 4] = k.u;
++  jobs.state[j + 5] = k.v;
++  jobs.state[j + 6] = k.uw;
++  jobs.state[j + 7] = k.vw;
++  jobs.state[j + 8] = k.rot;
++  for (int i = 0; i < 10; i++) {
++    jobs.weights[20 * n + i] = k.ku[i];
++    jobs.weights[20 * n + 10 + i] = k.kv[i];
++  }
++}
++PTEX_FN void ptex_pop(PTEX_REF(PtexJobs) jobs,
++                      PTEX_REF(PtexKernel) k,
++                      PTEX_REF(int) face,
++                      PTEX_REF(int) split)
++{
++  jobs.count--;
++  int n = jobs.count;
++  int j = 9 * n;
++  face = jobs.state[j];
++  split = jobs.state[j + 1];
++  k.ru = jobs.state[j + 2];
++  k.rv = jobs.state[j + 3];
++  k.u = jobs.state[j + 4];
++  k.v = jobs.state[j + 5];
++  k.uw = jobs.state[j + 6];
++  k.vw = jobs.state[j + 7];
++  k.rot = jobs.state[j + 8];
++  for (int i = 0; i < 10; i++) {
++    k.ku[i] = jobs.weights[20 * n + i];
++    k.kv[i] = jobs.weights[20 * n + 10 + i];
++  }
++}
++PTEX_FN void ptex_across(PTEX_CTX ctx,
++                         PTEX_REF(PtexJobs) jobs,
++                         PtexKernel arg_k,
++                         int arg_face,
++                         PtexInfo arg_f,
++                         int arg_edge)
++{
++  PtexKernel k = arg_k;
++  int face = arg_face;
++  PtexInfo f = arg_f;
++  int edge = arg_edge;
++  int next = f.adj[edge];
++  int ae = f.edge[edge];
++  PtexInfo af = ptex_info(ctx, next);
++  int rotation = edge - ae + 2;
++  if ((f.flags & 8) != (af.flags & 8)) {
++    if ((af.flags & 8) != 0) {
++      int primary = ptex_main_to_sub(k, edge);
++      if (primary == 0) {
++        int ne = (ae + 3) % 4;
++        next = af.adj[ne];
++        ae = af.edge[ne];
++        af = ptex_info(ctx, next);
++        rotation += ne - ae + 2;
++      }
++    }
++    else {
++      int primary = af.adj[ae] == face;
++      ptex_sub_to_main(k, edge - primary);
++    }
++  }
++  ptex_rotate(k, rotation);
++  ptex_push(jobs, k, next, (af.flags & 8) != 0);
++}
++PTEX_FN void ptex_corner_face(PTEX_CTX ctx,
++                              PTEX_REF(PtexJobs) jobs,
++                              PtexKernel arg_k,
++                              PtexInfo arg_f,
++                              int arg_edge,
++                              int arg_face,
++                              int arg_ce)
++{
++  PtexKernel k = arg_k;
++  PtexInfo f = arg_f;
++  int edge = arg_edge;
++  int face = arg_face;
++  int ce = arg_ce;
++  PtexInfo cf = ptex_info(ctx, face);
++  if ((f.flags & 8) != (cf.flags & 8)) {
++    if ((cf.flags & 8) != 0) {
++      int ignored = ptex_main_to_sub(k, edge + 3);
++    }
++    else
++      ptex_sub_to_main(k, edge + 3);
++  }
++  ptex_rotate(k, edge - ce + 2);
++  ptex_push(jobs, k, face, (cf.flags & 8) != 0);
++}
++PTEX_FN void ptex_corner(PTEX_CTX ctx,
++                         PTEX_REF(PtexJobs) jobs,
++                         PtexKernel arg_k,
++                         int arg_face,
++                         PtexInfo arg_f,
++                         int arg_edge,
++                         PTEX_REF(float) weight)
++{
++  PtexKernel k = arg_k;
++  int face = arg_face;
++  PtexInfo f = arg_f;
++  int edge = arg_edge;
++  int aface = face, ae = edge, prevsub = (f.flags & 8) != 0;
++  PtexInfo af = f;
++  int faces[10];
++  int edges[10];
++  int corners = 0;
++  for (int i = 0; i < 10; i++) {
++    int previous = aface;
++    aface = af.adj[ae];
++    ae = (af.edge[ae] + 1) % 4;
++    if (aface < 0 || (aface == face && ae == edge)) {
++      corners = i - 2;
++      break;
++    }
++    af = ptex_info(ctx, aface);
++    faces[i] = aface;
++    edges[i] = ae;
++    int sub = (af.flags & 8) != 0;
++    if (prevsub != 0 && sub == 0 && af.adj[(ae + 3) % 4] == previous) {
++      int primary = i == 1;
++      ptex_sub_to_main(k, edge + primary * 2);
++      ptex_rotate(k, edge - ae + 3 - primary);
++      ptex_push(jobs, k, aface, 1);
++      return;
++    }
++    prevsub = sub;
++  }
++  if (corners == 1)
++    ptex_corner_face(ctx, jobs, k, f, edge, faces[1], edges[1]);
++  else if (corners > 1) {
++    ptex_rotate(k, edge + 2);
++    float initial = ptex_weight(k);
++    while (k.ru > k.rv)
++      ptex_down_u(k);
++    while (k.rv > k.ru)
++      ptex_down_v(k);
++    k.uw = min(k.uw, k.vw);
++    k.vw = k.uw;
++    float sum = 0;
++    for (int i = 0; i < k.uw; i++) {
++      float s = k.ku[i] + k.kv[i];
++      k.ku[i] = s;
++      k.kv[i] = s;
++      sum += s;
++    }
++    float nw = sum * sum;
++    float scale = nw == 0 ? 1 : initial / nw;
++    if (scale < 1) {
++      if (scale < -1) {
++        for (int i = 0; i < k.uw; i++)
++          k.ku[i] *= -1;
++        nw = -nw;
++      }
++      else {
++        for (int i = 0; i < k.uw; i++)
++          k.ku[i] *= scale;
++        nw = initial;
++      }
++    }
++    for (int i = 1; i <= corners; i++)
++      ptex_corner_face(ctx, jobs, k, f, 2, faces[i], edges[i]);
++    weight += nw * float(corners) - initial;
++  }
++  else
++    weight -= ptex_weight(k);
++}
++PTEX_FN PtexRGBA ptex_apply(PTEX_CTX ctx, PtexKernel arg_k, int arg_face)
++{
++  PtexKernel k = arg_k;
++  int face = arg_face;
++  PtexInfo f = ptex_info(ctx, face);
++  while (k.ru > (1 << f.ulog))
++    ptex_down_u(k);
++  while (k.rv > (1 << f.vlog))
++    ptex_down_v(k);
++  PtexRGBA result = ptex_rgba(0, 0, 0, 0);
++  int ul = ptex_log2(k.ru), vl = ptex_log2(k.rv);
++  for (int y = 0; y < k.vw; y++)
++    for (int x = 0; x < k.uw; x++)
++      result = ptex_add(
++          result, ptex_scale(ptex_pixel(ctx, face, ul, vl, k.u + x, k.v + y), k.ku[x] * k.kv[y]));
++  PtexRGBA header = PTEX_READ_TABLE(ctx, 1);
++  PtexRGBA mip = PTEX_READ_TABLE(ctx, f.levels + ul * (f.vlog + 1) + vl);
++  if (int(header.x) == 1 && (int(mip.z) > 1 || int(mip.w) > 1)) {
++    float x = result.x, y = result.y;
++    if (k.rot == 1) {
++      result.x = -y;
++      result.y = x;
++    }
++    if (k.rot == 2) {
++      result.x = -x;
++      result.y = -y;
++    }
++    if (k.rot == 3) {
++      result.x = y;
++      result.y = -x;
++    }
++  }
++  return result;
++}
++PTEX_NOINLINE PtexRGBA ptex_quad_apply(PTEX_CTX ctx, PtexKernel arg_initial, int arg_face)
++{
++  PtexKernel initial = arg_initial;
++  int face = arg_face;
++  PtexJobs jobs;
++  jobs.count = 0;
++  ptex_push(jobs, initial, face, 1);
++  float weight = ptex_weight(initial);
++  PtexRGBA result = ptex_rgba(0, 0, 0, 0);
++  PtexRGBA header = PTEX_READ_TABLE(ctx, 0);
++  int umode = int(header.z), vmode = int(header.w);
++  while (jobs.count > 0) {
++    PtexKernel k;
++    int current, split;
++    ptex_pop(jobs, k, current, split);
++    if (split == 0) {
++      result = ptex_add(result, ptex_apply(ctx, k, current));
++      continue;
++    }
++    PtexInfo f = ptex_info(ctx, current);
++    int right = k.u + k.uw > k.ru, left = k.u<0, top = k.v + k.vw> k.rv, bottom = k.v < 0;
++    PtexKernel a, c;
++    if (right != 0) {
++      if (f.adj[1] >= 0) {
++        ptex_split(k, a, 1);
++        if (top != 0) {
++          if (f.adj[2] >= 0) {
++            ptex_split(a, c, 2);
++            ptex_corner(ctx, jobs, c, current, f, 2, weight);
++          }
++          else
++            ptex_merge(a, 2, vmode);
++        }
++        if (bottom != 0) {
++          if (f.adj[0] >= 0) {
++            ptex_split(a, c, 0);
++            ptex_corner(ctx, jobs, c, current, f, 1, weight);
++          }
++          else
++            ptex_merge(a, 0, vmode);
++        }
++        ptex_across(ctx, jobs, a, current, f, 1);
++      }
++      else
++        ptex_merge(k, 1, umode);
++    }
++    if (left != 0) {
++      if (f.adj[3] >= 0) {
++        ptex_split(k, a, 3);
++        if (top != 0) {
++          if (f.adj[2] >= 0) {
++            ptex_split(a, c, 2);
++            ptex_corner(ctx, jobs, c, current, f, 3, weight);
++          }
++          else
++            ptex_merge(a, 2, vmode);
++        }
++        if (bottom != 0) {
++          if (f.adj[0] >= 0) {
++            ptex_split(a, c, 0);
++            ptex_corner(ctx, jobs, c, current, f, 0, weight);
++          }
++          else
++            ptex_merge(a, 0, vmode);
++        }
++        ptex_across(ctx, jobs, a, current, f, 3);
++      }
++      else
++        ptex_merge(k, 3, umode);
++    }
++    if (top != 0) {
++      if (f.adj[2] >= 0) {
++        ptex_split(k, a, 2);
++        ptex_across(ctx, jobs, a, current, f, 2);
++      }
++      else
++        ptex_merge(k, 2, vmode);
++    }
++    if (bottom != 0) {
++      if (f.adj[0] >= 0) {
++        ptex_split(k, a, 0);
++        ptex_across(ctx, jobs, a, current, f, 0);
++      }
++      else
++        ptex_merge(k, 0, vmode);
++    }
++    if (k.uw > 0 && k.vw > 0)
++      result = ptex_add(result, ptex_apply(ctx, k, current));
++  }
++  return ptex_scale(result, 1 / weight);
++}
++
++PTEX_FN float ptex_bspline(float arg_x)
++{
++  float x = arg_x;
++  x = PTEX_ABS(x);
++  if (x < 1)
++    return (0.5 * x - 1) * x * x + 2.0 / 3.0;
++  if (x < 2)
++    return ((-x / 6 + 1) * x - 2) * x + 4.0 / 3.0;
++  return 0;
++}
++PTEX_FN float ptex_blur(float arg_x)
++{
++  float x = arg_x;
++  x = PTEX_ABS(x);
++  return x < 1 ? (2 * x - 3) * x * x + 1 : 0;
++}
++PTEX_FN PtexKernel ptex_axis(float arg_u, float arg_width, int arg_face_log, int arg_cubic)
++{
++  float u = arg_u;
++  float width = arg_width;
++  int face_log = arg_face_log;
++  int cubic = arg_cubic;
++  PtexKernel k;
++  k.ru = 1;
++  k.rv = 1;
++  k.u = 0;
++  k.v = 0;
++  k.uw = 0;
++  k.vw = 0;
++  k.rot = 0;
++  for (int i = 0; i < 10; i++) {
++    k.ku[i] = 0;
++    k.kv[i] = 0;
++  }
++  if (cubic == 0)
++    width = min(width, float(1));
++  width = max(width, float(1) / float(1 << face_log));
++  int resolution = ptex_resolution(width);
++  k.ru = 1 << resolution;
++  if (cubic == 0) {
++    float p = u * float(k.ru) - 0.5;
++    float lower = PTEX_FLOOR(p);
++    float fraction = p - lower;
++    k.u = int(lower);
++    k.uw = 2;
++    k.ku[0] = 1 - fraction;
++    k.ku[1] = fraction;
++    return k;
++  }
++  if (width >= 0.25) {
++    if (width < 0.5) {
++      k.ru = 4;
++      float p = u * 4 - 0.5;
++      int lower = int(PTEX_CEIL(p - 2)) & ~1;
++      int upper = (int(PTEX_CEIL(p + 2)) + 1) & ~1;
++      k.u = lower;
++      k.uw = upper - lower;
++      for (int i = 0; i < k.uw; i++)
++        k.ku[i] = ptex_bspline(float(lower + i) - p);
++      return k;
++    }
++    if (width < 1) {
++      k.ru = 2;
++      float p = u * 2 - 0.5;
++      k.u = int(PTEX_FLOOR(u - 0.5)) * 2;
++      k.uw = 4;
++      float scale = 1 / (width * 1.5 + 0.5);
++      for (int i = 0; i < 4; i++)
++        k.ku[i] = ptex_blur((float(k.u + i) - p) * scale);
++      return k;
++    }
++    k.ru = 1;
++    float p = u - 0.5;
++    float lower = PTEX_FLOOR(p);
++    k.u = int(lower);
++    k.uw = 2;
++    k.ku[0] = ptex_blur(p - lower);
++    k.ku[1] = 1 - k.ku[0];
++    return k;
++  }
++  float p = u * float(k.ru) - 0.5;
++  float period = width * float(k.ru);
++  k.u = int(PTEX_CEIL(p - 2 * period));
++  k.uw = int(PTEX_CEIL(p + 2 * period)) - k.u;
++  for (int i = 0; i < k.uw; i++)
++    k.ku[i] = ptex_bspline((float(k.u + i) - p) / period);
++  return k;
++}
++PTEX_FN void ptex_strip(PTEX_REF(PtexKernel) k)
++{
++  while (k.uw > 0 && k.ku[0] == 0) {
++    for (int i = 1; i < k.uw; i++)
++      k.ku[i - 1] = k.ku[i];
++    k.uw--;
++    k.u++;
++  }
++  while (k.uw > 0 && k.ku[k.uw - 1] == 0)
++    k.uw--;
++  while (k.vw > 0 && k.kv[0] == 0) {
++    for (int i = 1; i < k.vw; i++)
++      k.kv[i - 1] = k.kv[i];
++    k.vw--;
++    k.v++;
++  }
++  while (k.vw > 0 && k.kv[k.vw - 1] == 0)
++    k.vw--;
++}
++PTEX_NOINLINE PtexRGBA ptex_quad_filter(PTEX_CTX ctx,
++                                        int arg_face,
++                                        float arg_u,
++                                        float arg_v,
++                                        float arg_dxu,
++                                        float arg_dxv,
++                                        float arg_dyu,
++                                        float arg_dyv,
++                                        int arg_filter)
++{
++  int face = arg_face;
++  float u = arg_u;
++  float v = arg_v;
++  float dxu = arg_dxu;
++  float dxv = arg_dxv;
++  float dyu = arg_dyu;
++  float dyv = arg_dyv;
++  int filter = arg_filter;
++  PtexInfo f = ptex_info(ctx, face);
++  if ((f.flags & 4) != 0)
++    return ptex_pixel(ctx, face, 0, 0, 0, 0);
++  if (filter == 0) {
++    int ru = 1 << f.ulog, rv = 1 << f.vlog;
++    int x = clamp(int(u * ru), 0, ru - 1), y = clamp(int(v * rv), 0, rv - 1);
++    return ptex_pixel(ctx, face, f.ulog, f.vlog, x, y);
++  }
++  PtexRGBA header = PTEX_READ_TABLE(ctx, 0);
++  int umode = int(header.z), vmode = int(header.w);
++  if (umode == 0)
++    u = clamp(u, 0.0, 1.0);
++  else if (umode == 2)
++    u -= PTEX_FLOOR(u);
++  else if (u <= -1 || u >= 2)
++    return ptex_rgba(0, 0, 0, 0);
++  if (vmode == 0)
++    v = clamp(v, 0.0, 1.0);
++  else if (vmode == 2)
++    v -= PTEX_FLOOR(v);
++  else if (v <= -1 || v >= 2)
++    return ptex_rgba(0, 0, 0, 0);
++  float uw = PTEX_ABS(dxu) + PTEX_ABS(dyu), vw = PTEX_ABS(dxv) + PTEX_ABS(dyv);
++  int sub = (f.flags & 8) != 0;
++  PtexKernel k = ptex_axis(
++      sub != 0 ? u * 0.5 : u, sub != 0 ? uw * 0.5 : uw, f.ulog + sub, filter != 1);
++  PtexKernel b = ptex_axis(
++      sub != 0 ? v * 0.5 : v, sub != 0 ? vw * 0.5 : vw, f.vlog + sub, filter != 1);
++  k.rv = b.ru;
++  k.v = b.u;
++  k.vw = b.uw;
++  for (int i = 0; i < 10; i++)
++    k.kv[i] = b.ku[i];
++  if (sub != 0) {
++    if (k.ru == 1)
++      ptex_up_u(k);
++    if (k.rv == 1)
++      ptex_up_v(k);
++    k.ru /= 2;
++    k.rv /= 2;
++  }
++  ptex_strip(k);
++  return ptex_quad_apply(ctx, k, face);
++}
++
++PTEX_FN void ptex_tri_set(PTEX_REF(PtexTriKernel) k,
++                          float arg_u,
++                          float arg_v,
++                          float arg_u1,
++                          float arg_v1,
++                          float arg_w1,
++                          float arg_u2,
++                          float arg_v2,
++                          float arg_w2)
++{
++  float u = arg_u;
++  float v = arg_v;
++  float u1 = arg_u1;
++  float v1 = arg_v1;
++  float w1 = arg_w1;
++  float u2 = arg_u2;
++  float v2 = arg_v2;
++  float w2 = arg_w2;
++  k.u = u;
++  k.v = v;
++  k.u1 = u1;
++  k.v1 = v1;
++  k.w1 = w1;
++  k.u2 = u2;
++  k.v2 = v2;
++  k.w2 = w2;
++}
++PTEX_FN void ptex_tri_rotate1(PTEX_REF(PtexTriKernel) k)
++{
++  float a = k.A, b = k.B, c = k.C;
++  k.A = c;
++  k.B = 2 * c - b;
++  k.C = a + c - b;
++}
++PTEX_FN void ptex_tri_rotate2(PTEX_REF(PtexTriKernel) k)
++{
++  float a = k.A, b = k.B, c = k.C;
++  k.A = a + c - b;
++  k.B = 2 * a - b;
++  k.C = a;
++}
++PTEX_FN void ptex_tri_orient(PTEX_REF(PtexTriKernel) k, int arg_edge, int arg_adjacent)
++{
++  int edge = arg_edge;
++  int adjacent = arg_adjacent;
++  float u = k.u, v = k.v, w = 1 - u - v;
++  float u1 = k.u1, v1 = k.v1, w1 = k.w1, u2 = k.u2, v2 = k.v2, w2 = k.w2;
++  int code = edge * 3 + adjacent;
++  if (code == 0)
++    ptex_tri_set(k, 1 - u, -v, 1 - u2, -v2, 1 - w2, 1 - u1, -v1, 1 - w1);
++  if (code == 1) {
++    ptex_tri_set(k, 1 - w, 1 - u, 1 - w2, 1 - u2, -v2, 1 - w1, 1 - u1, -v1);
++    ptex_tri_rotate1(k);
++  }
++  if (code == 2) {
++    ptex_tri_set(k, -v, 1 - w, -v2, 1 - w2, 1 - u2, -v1, 1 - w1, 1 - u1);
++    ptex_tri_rotate2(k);
++  }
++  if (code == 3) {
++    ptex_tri_set(k, 1 - v, -w, 1 - v2, -w2, 1 - u2, 1 - v1, -w1, 1 - u1);
++    ptex_tri_rotate2(k);
++  }
++  if (code == 4)
++    ptex_tri_set(k, 1 - u, 1 - v, 1 - u2, 1 - v2, -w2, 1 - u1, 1 - v1, -w1);
++  if (code == 5) {
++    ptex_tri_set(k, -w, 1 - u, -w2, 1 - u2, 1 - v2, -w1, 1 - u1, 1 - v1);
++    ptex_tri_rotate1(k);
++  }
++  if (code == 6) {
++    ptex_tri_set(k, 1 - w, -u, 1 - w2, -u2, 1 - v2, 1 - w1, -u1, 1 - v1);
++    ptex_tri_rotate1(k);
++  }
++  if (code == 7) {
++    ptex_tri_set(k, 1 - v, 1 - w, 1 - v2, 1 - w2, -u2, 1 - v1, 1 - w1, -u1);
++    ptex_tri_rotate2(k);
++  }
++  if (code == 8)
++    ptex_tri_set(k, -u, 1 - v, -u2, 1 - v2, 1 - w2, -u1, 1 - v1, 1 - w1);
++}
++PTEX_FN PtexTriKernel ptex_tri_build(float arg_u,
++                                     float arg_v,
++                                     float arg_du1,
++                                     float arg_dv1,
++                                     float arg_du2,
++                                     float arg_dv2,
++                                     int arg_face_log)
++{
++  float u = arg_u;
++  float v = arg_v;
++  float du1 = arg_du1;
++  float dv1 = arg_dv1;
++  float du2 = arg_du2;
++  float dv2 = arg_dv2;
++  int face_log = arg_face_log;
++  float sqrt3 = 1.7320508075688772;
++  float A = (dv1 * dv1 + dv2 * dv2) * 0.25;
++  float B = (du1 * dv1 + du2 * dv2) * -0.5;
++  float C = (du1 * du1 + du2 * du2) * 0.25;
++  float Ac = 0.75 * A, Bc = sqrt3 * 0.5 * (B - A), Cc = 0.25 * A - 0.5 * B + C;
++  float ecc = (15.0 * 15.0 + 1) / (15.0 * 15.0 - 1);
++  float X = PTEX_SQRT((Ac - Cc) * (Ac - Cc) + Bc * Bc);
++  float be = 0.5 * (ecc * X - (Ac + Cc));
++  float texel = 0.5 / float(1 << face_log);
++  float b = max(be, texel * texel);
++  Ac += b;
++  Cc += b;
++  float minor = PTEX_SQRT(2 * (Ac * Cc - 0.25 * Bc * Bc) / (Ac + Cc + X));
++  PtexTriKernel k;
++  k.log = max(0, ptex_resolution(2 * minor));
++  A = float(4.0 / 3.0) * Ac;
++  B = (2 / sqrt3) * Bc + A;
++  C = -0.25 * A + 0.5 * B + Cc;
++  A *= 12.25;
++  B *= 12.25;
++  C *= 12.25;
++  float uw = min(PTEX_SQRT(C), float(1)), vw = min(PTEX_SQRT(A), float(1)),
++        ww = min(PTEX_SQRT(A - B + C), float(1));
++  float w = 1 - u - v;
++  ptex_tri_set(k, u, v, u - uw, v - vw, w - ww, u + uw, v + vw, w + ww);
++  k.A = A;
++  k.B = B;
++  k.C = C;
++  return k;
++}
++PTEX_FN void ptex_tri_push(PTEX_REF(PtexTriJobs) jobs, PtexTriKernel arg_k, int arg_face)
++{
++  PtexTriKernel k = arg_k;
++  int face = arg_face;
++  int n = jobs.count;
++  jobs.count++;
++  jobs.face[n] = face;
++  int j = 12 * n;
++  jobs.shape[j] = float(k.log);
++  jobs.shape[j + 1] = k.u;
++  jobs.shape[j + 2] = k.v;
++  jobs.shape[j + 3] = k.u1;
++  jobs.shape[j + 4] = k.v1;
++  jobs.shape[j + 5] = k.w1;
++  jobs.shape[j + 6] = k.u2;
++  jobs.shape[j + 7] = k.v2;
++  jobs.shape[j + 8] = k.w2;
++  jobs.shape[j + 9] = k.A;
++  jobs.shape[j + 10] = k.B;
++  jobs.shape[j + 11] = k.C;
++}
++PTEX_FN PtexTriKernel ptex_tri_pop(PTEX_REF(PtexTriJobs) jobs, PTEX_REF(int) face)
++{
++  jobs.count--;
++  int n = jobs.count;
++  face = jobs.face[n];
++  int j = 12 * n;
++  PtexTriKernel k;
++  k.log = int(jobs.shape[j]);
++  k.u = jobs.shape[j + 1];
++  k.v = jobs.shape[j + 2];
++  k.u1 = jobs.shape[j + 3];
++  k.v1 = jobs.shape[j + 4];
++  k.w1 = jobs.shape[j + 5];
++  k.u2 = jobs.shape[j + 6];
++  k.v2 = jobs.shape[j + 7];
++  k.w2 = jobs.shape[j + 8];
++  k.A = jobs.shape[j + 9];
++  k.B = jobs.shape[j + 10];
++  k.C = jobs.shape[j + 11];
++  return k;
++}
++PTEX_NOINLINE void ptex_tri_apply(PTEX_CTX ctx,
++                                  PtexTriKernel arg_k,
++                                  int arg_face,
++                                  PTEX_REF(PtexRGBA) result,
++                                  PTEX_REF(float) weight)
++{
++  PtexTriKernel k = arg_k;
++  int face = arg_face;
++  PtexInfo f = ptex_info(ctx, face);
++  k.log = min(k.log, f.ulog);
++  int r = 1 << k.log;
++  k.u1 = max(k.u1, float(0));
++  k.v1 = max(k.v1, float(0));
++  k.w1 = max(k.w1, float(0));
++  k.u2 = min(k.u2, 1 - (k.v1 + k.w1));
++  k.v2 = min(k.v2, 1 - (k.w1 + k.u1));
++  k.w2 = min(k.w2, 1 - (k.u1 + k.v1));
++  float inverse = 1 / (float(r) * float(r) * (k.A * k.C - 0.25 * k.B * k.B));
++  float A = k.A * inverse, B = k.B * inverse, C = k.C * inverse;
++  float area = 1 / (float(r) * float(r));
++  for (int odd = 0; odd < 2; odd++) {
++    float u = k.u, v = k.v, u1 = k.u1, v1 = k.v1, w1 = k.w1, u2 = k.u2, v2 = k.v2, w2 = k.w2;
++    float a = A, c = C;
++    if (odd != 0) {
++      u = 1 - k.v;
++      v = 1 - k.u;
++      u1 = 1 - k.v2;
++      v1 = 1 - k.u2;
++      w1 = -k.w2;
++      u2 = 1 - k.v1;
++      v2 = 1 - k.u1;
++      w2 = -k.w1;
++      a = C;
++      c = A;
++    }
++    float center_u = u * r - float(1.0 / 3.0), center_v = v * r - float(1.0 / 3.0);
++    int lower_u = int(PTEX_CEIL(u1 * r - float(1.0 / 3.0))),
++        lower_v = int(PTEX_CEIL(v1 * r - float(1.0 / 3.0)));
++    int lower_w = int(PTEX_CEIL(w1 * r - float(1.0 / 3.0)));
++    int upper_u = int(PTEX_CEIL(u2 * r - float(1.0 / 3.0))),
++        upper_v = int(PTEX_CEIL(v2 * r - float(1.0 / 3.0)));
++    int upper_w = int(PTEX_CEIL(w2 * r - float(1.0 / 3.0)));
++    if (upper_u <= lower_u || upper_v <= lower_v || upper_w <= lower_w)
++      continue;
++    for (int y = lower_v; y < upper_v; y++) {
++      int x1 = max(lower_u, r - y - upper_w), x2 = min(upper_u, r - y - lower_w);
++      float U = float(x1) - center_u, V = float(y) - center_v;
++      float delta = a * (2 * U + 1) + B * V, Q = a * U * U + (B * U + c * V) * V;
++      for (int x = x1; x < x2; x++) {
++        if (Q < 1) {
++          float w = PTEX_EXP(-6.125 * Q) * area;
++          result = ptex_add(result, ptex_scale(ptex_pixel(ctx, face, k.log, k.log, x, y), w));
++          weight += w;
++        }
++        Q += delta;
++        delta += 2 * a;
++      }
++    }
++  }
++}
++PTEX_NOINLINE PtexRGBA ptex_triangle_filter(PTEX_CTX ctx,
++                                            int arg_face,
++                                            float arg_u,
++                                            float arg_v,
++                                            float arg_du1,
++                                            float arg_dv1,
++                                            float arg_du2,
++                                            float arg_dv2,
++                                            int arg_filter)
++{
++  int face = arg_face;
++  float u = arg_u;
++  float v = arg_v;
++  float du1 = arg_du1;
++  float dv1 = arg_dv1;
++  float du2 = arg_du2;
++  float dv2 = arg_dv2;
++  int filter = arg_filter;
++  PtexInfo f = ptex_info(ctx, face);
++  u = clamp(u, 0.0, 1.0);
++  v = clamp(v, 0.0, 1.0);
++  if ((f.flags & 4) != 0)
++    return ptex_pixel(ctx, face, 0, 0, 0, 0);
++  if (filter == 0) {
++    int r = 1 << f.ulog;
++    float pu = u * r, pv = v * r;
++    int x = min(int(pu), r - 1), y = min(int(pv), r - 1);
++    if (pu - x + pv - y > 1) {
++      int old = x;
++      x = r - 1 - y;
++      y = r - 1 - old;
++    }
++    return ptex_pixel(ctx, face, f.ulog, f.ulog, x, y);
++  }
++  PtexTriKernel initial = ptex_tri_build(u, v, du1, dv1, du2, dv2, f.ulog);
++  PtexTriJobs jobs;
++  jobs.count = 0;
++  ptex_tri_push(jobs, initial, face);
++  PtexRGBA result = ptex_rgba(0, 0, 0, 0);
++  float weight = 0;
++  while (jobs.count > 0) {
++    int current;
++    PtexTriKernel k = ptex_tri_pop(jobs, current);
++    PtexInfo info = ptex_info(ctx, current);
++    PtexTriKernel a;
++    if (k.u1 < 0 && info.adj[2] >= 0) {
++      a = k;
++      k.u1 = 0;
++      a.u2 = 0;
++      ptex_tri_orient(a, 2, info.edge[2]);
++      ptex_tri_push(jobs, a, info.adj[2]);
++    }
++    if (k.v1 < 0 && info.adj[0] >= 0) {
++      a = k;
++      k.v1 = 0;
++      a.v2 = 0;
++      ptex_tri_orient(a, 0, info.edge[0]);
++      ptex_tri_push(jobs, a, info.adj[0]);
++    }
++    if (k.w1 < 0 && info.adj[1] >= 0) {
++      a = k;
++      k.w1 = 0;
++      a.w2 = 0;
++      ptex_tri_orient(a, 1, info.edge[1]);
++      ptex_tri_push(jobs, a, info.adj[1]);
++    }
++    ptex_tri_apply(ctx, k, current, result, weight);
++  }
++  return ptex_scale(result, 1 / weight);
++}
++PTEX_NOINLINE PtexRGBA ptex_native_filter(PTEX_CTX ctx,
++                                          int arg_face,
++                                          float arg_u,
++                                          float arg_v,
++                                          float arg_dxu,
++                                          float arg_dxv,
++                                          float arg_dyu,
++                                          float arg_dyv,
++                                          int arg_filter)
++{
++  int face = arg_face;
++  float u = arg_u;
++  float v = arg_v;
++  float dxu = arg_dxu;
++  float dxv = arg_dxv;
++  float dyu = arg_dyu;
++  float dyv = arg_dyv;
++  int filter = arg_filter;
++  PtexRGBA header = PTEX_READ_TABLE(ctx, 0);
++  if (int(header.y) != 0)
++    return ptex_triangle_filter(ctx, face, u, v, dxu, dxv, dyu, dyv, filter);
++  return ptex_quad_filter(ctx, face, u, v, dxu, dxv, dyu, dyv, filter);
++}
+diff --git a/src/util/ptex_filter_types.h b/src/util/ptex_filter_types.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..76c60acdefc256a4c4899c1b519d91e4dee2f5fc
+--- /dev/null
++++ b/src/util/ptex_filter_types.h
+@@ -0,0 +1,86 @@
++/*
++PTEX SOFTWARE
++Copyright 2014 Disney Enterprises, Inc.  All rights reserved
++
++Redistribution and use in source and binary forms, with or without
++modification, are permitted provided that the following conditions are
++met:
++
++  * Redistributions of source code must retain the above copyright
++    notice, this list of conditions and the following disclaimer.
++
++  * Redistributions in binary form must reproduce the above copyright
++    notice, this list of conditions and the following disclaimer in
++    the documentation and/or other materials provided with the
++    distribution.
++
++  * The names "Disney", "Walt Disney Pictures", "Walt Disney Animation
++    Studios" or the names of its contributors may NOT be used to
++    endorse or promote products derived from this software without
++    specific prior written permission from Walt Disney Pictures.
++
++Disclaimer: THIS SOFTWARE IS PROVIDED BY WALT DISNEY PICTURES AND
++CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING,
++BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS
++FOR A PARTICULAR PURPOSE, NONINFRINGEMENT AND TITLE ARE DISCLAIMED.
++IN NO EVENT SHALL WALT DISNEY PICTURES, THE COPYRIGHT HOLDER OR
++CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND BASED ON ANY
++THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
++
++*/
++#pragma once
++
++struct PtexRGBA {
++  float x;
++  float y;
++  float z;
++  float w;
++};
++struct PtexInfo {
++  int ulog;
++  int vlog;
++  int flags;
++  int levels;
++  int adj[4];
++  int edge[4];
++};
++struct PtexKernel {
++  int ru;
++  int rv;
++  int u;
++  int v;
++  int uw;
++  int vw;
++  int rot;
++  float ku[10];
++  float kv[10];
++};
++struct PtexJobs {
++  int count;
++  int state[576];
++  float weights[1280];
++};
++struct PtexTriKernel {
++  int log;
++  float u;
++  float v;
++  float u1;
++  float v1;
++  float w1;
++  float u2;
++  float v2;
++  float w2;
++  float A;
++  float B;
++  float C;
++};
++struct PtexTriJobs {
++  int count;
++  int face[64];
++  float shape[768];
++};
