@@ -2052,7 +2052,7 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     }
   }
 
-  return VtValue();
+  return HdRenderDelegate::GetRenderSetting(key);
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE
