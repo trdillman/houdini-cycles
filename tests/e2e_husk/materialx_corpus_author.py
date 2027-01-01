@@ -87,6 +87,9 @@ def resolve_source(port, seen=None):
         parent = port.getParent()
         graph = parent if isinstance(parent, mx.NodeGraph) else parent.getParent()
         interface = graph.getInput(port.getInterfaceName()) if isinstance(graph, mx.NodeGraph) else None
+        if interface is None and isinstance(graph, mx.NodeGraph):
+            definition = graph.getNodeDef()
+            interface = definition.getActiveInput(port.getInterfaceName()) if definition is not None else None
         if interface is None:
             raise RuntimeError("Unresolved source interface: " + key)
         return resolve_source(interface, seen)
@@ -135,7 +138,9 @@ def portable_value(value):
 def verify_literal(source: dict, actual: dict) -> None:
     kind, raw = source["type"], source["value"]
     value = actual["value"]
-    if kind in ("string", "filename", "geomname"):
+    if kind in ("BSDF", "EDF", "VDF", "surfaceshader", "volumeshader", "displacementshader") and raw == "":
+        equal = value is None
+    elif kind in ("string", "filename", "geomname") or kind.endswith("_struct"):
         equal = isinstance(value, str) and value == raw
     elif kind == "boolean":
         equal = isinstance(value, bool) and value == (raw.lower() == "true")
@@ -357,7 +362,8 @@ def attach_material(doc, element) -> str:
     return material.getName()
 
 
-def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path) -> dict:
+def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path,
+                        literal_repairs: list | None = None) -> dict:
     layer = Sdf.Layer.FindOrOpen(str(mtlx))
     if not layer:
         raise RuntimeError("Native USD MaterialX file format rejected the document")
@@ -368,6 +374,19 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
     material_path = materials[0].GetPath()
     stage = Usd.Stage.CreateNew(str(output))
     stage.GetRootLayer().subLayerPaths.append(str(mtlx))
+    repaired = []
+    for repair in literal_repairs or []:
+        matches = [prim for prim in stage.Traverse() if prim.IsA(UsdShade.Shader) and
+                   prim.GetName() == repair["node"]]
+        if not matches:
+            raise RuntimeError("Native struct literal repair lost its original shader")
+        for prim in matches:
+            attribute = prim.GetAttribute("inputs:" + repair["input"])
+            if not attribute or attribute.GetTypeName() != Sdf.ValueTypeNames.Token or attribute.GetConnections():
+                raise RuntimeError("Native importer changed custom struct literal representation")
+            if not attribute.Set(repair["value"]):
+                raise RuntimeError("Unable to author original struct literal as native USD token")
+            repaired.append(dict(repair, usd_path=str(attribute.GetPath())))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y)
     UsdGeom.Xform.Define(stage, "/World")
     stage.SetDefaultPrim(stage.GetPrimAtPath("/World"))
@@ -462,7 +481,7 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
                         return None
                     return read_literal(reopened.GetAttributeAtPath(connections[0]), seen)
                 value = read_literal(attr)
-                if value is not None:
+                if value is not None or not shader_sources(attr):
                     expected_literals.append({"to": str(prim.GetPath()), "input": attr.GetBaseName(),
                                               "usd_type": str(attr.GetTypeName()), "value": portable_value(value)})
             for connection in attr.GetConnections():
@@ -478,6 +497,7 @@ def scene_from_material(mtlx: Path, material_name: str, output: Path, root: Path
     return {"scene": str(output), "scene_sha256": digest(output),
             "usd_material_path": str(material_path), "expected_nodes": expected, "expected_edges": expected_edges,
             "expected_literals": expected_literals,
+            "native_import_repairs": repaired,
             "geometry": "resources/Geometry/sphere.obj",
             "environment": "resources/Lights/san_giuseppe_bridge.hdr"}
 
@@ -507,7 +527,24 @@ def author_selected_document(content, element_path: str, source: Path, directory
     normalized, mapping = normalize_document(content, material_name, library)
     native = directory / "graph.mtlx"
     mx.writeToXmlFile(normalized, str(native))
-    result = scene_from_material(native, material_name, directory / "scene.usda", root)
+    # UsdMtlx 25.05 maps custom types to token but passes their encoded value as
+    # VtString, which its native stage rejects. Keep the exact source graph and
+    # author those same encoded values through the typed USD Python boundary.
+    # This repairs representation only; unsupported renderer semantics still fail.
+    custom_types = {definition.getName() for definition in normalized.getTypeDefs()
+                    if any(child.getCategory() == "member" for child in definition.getChildren())}
+    repairs = []
+    for node in normalized.getNodes():
+        for port in node.getInputs():
+            if port.getType() in custom_types and port.hasValueString():
+                repairs.append({"node": node.getName(), "input": port.getName(),
+                                "materialx_type": port.getType(), "value": port.getValueString()})
+                port.removeAttribute("value")
+    imported = native
+    if repairs:
+        imported = directory / "native_import.mtlx"
+        mx.writeToXmlFile(normalized, str(imported))
+    result = scene_from_material(imported, material_name, directory / "scene.usda", root, repairs)
     result["source_contract"] = verify_source_contract(contract, result, mapping)
     result["mtlx_sha256"] = digest(native)
     result["normalization"] = "resolved_single_document_graph"
