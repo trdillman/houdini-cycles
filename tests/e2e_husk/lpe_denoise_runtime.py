@@ -287,6 +287,12 @@ def main() -> int:
                 "requested": samples, "observed_maximum": max(actual_samples, default=0)})
             receipt["checks"].append({"name": "native_backend_active", "run": name,
                 "pass": "HDCYCLES_ACTIVE_RENDER backend=" + env["CYCLES_DEVICE"] in log})
+            resource_roots = re.findall(
+                r"HDCYCLES_GPU_DIAGNOSTICS plugin_before_path_init resource=.*? root=(.*?) user=", log)
+            record["active_plugin_resource_roots"] = resource_roots
+            receipt["checks"].append({"name": "active_plugin_resources_from_staged_package", "run": name,
+                "pass": bool(resource_roots) and all(Path(p).resolve().is_relative_to(
+                    args.package_dir.resolve()) for p in resource_roots)})
             receipt["checks"].extend(dict(check, run=name) for check in invocation_checks(log, enabled, args.denoiser))
             if name == "requested":
                 sources = dict(re.findall(r"HDCYCLES_AOV_SOURCE authored=(\S+) source=(\S+)", log))
