@@ -143,8 +143,9 @@ def main() -> int:
         print(f"{key}: {'rendered' if key in images else 'FAILED'} "
               f"({(time.perf_counter() - start):.1f}s)", flush=True)
     if not args.generate_only and not errors:
-        checks["finite_nonblack"] = all(value["finite"] and max(value["mean"][:3]) > .005
-                                            for value in stats.values())
+        checks["finite_nonblack"] = all(value["raw_rc"] == 0 and value["mean"] and
+                                        value["finite"] == 96 * 96 * len(value["mean"]) and
+                                        max(value["mean"][:3]) > .005 for value in stats.values())
         metrics["fan_control"] = oiio_diff_metrics(images["pentagon_uv"], images["pentagon_fan_control_uv"])
         checks["fan_control_changes_actual_pixels"] = (metrics["fan_control"]["rms_reported"] and
                                                         metrics["fan_control"]["rms_error"] > .015)
@@ -159,6 +160,9 @@ def main() -> int:
                 checks["same_usd_scenes"] = all(reference["scene_sha256"].get(key) == value
                                                  for key, value in scene_hashes.items())
                 checks["same_husk"] = reference["husk_sha256"] == sha256(Path(HUSK_EXE))
+                checks["reference_image_hashes"] = all(
+                    reference.get("image_sha256", {}).get(key) == sha256(args.reference_dir / (key + ".exr"))
+                    for key in images)
         for name, points in cases().items():
             if args.renderer == "cycles" and reference is None:
                 continue
@@ -184,6 +188,7 @@ def main() -> int:
     receipt = dict(source_sha=args.source_sha, renderer=args.renderer, device="CPU",
                    binary_sha256={str(path.relative_to(package)): sha256(path) for path in package.rglob("hdCycles.dll")},
                    fixture_sha256=sha256(Path(__file__)), husk_sha256=sha256(Path(HUSK_EXE)),
+                   image_sha256={key: sha256(path) for key, path in images.items()},
                    scene_sha256=scene_hashes, checks=checks, metrics=metrics, witnesses=witnesses,
                    errors=errors, stats=stats, generated_only=args.generate_only,
                    limits="Convex planar 5-9 corner polygons only; concave, holes, nonplanar and subdivision unqualified",
