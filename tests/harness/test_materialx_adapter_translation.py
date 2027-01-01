@@ -15,10 +15,11 @@ def function(path, name, namespace):
 
 
 def example():
-    source = {"verified": True, "edges_verified": True, "literals_verified": True, "selections_verified": True, "geometric_defaults_verified": True,
+    source = {"verified": True, "edges_verified": True, "literals_verified": True, "selections_verified": True, "geometric_defaults_verified": True, "units_verified": True, "colorspaces_verified": True,
         "nodes": [{"logical_path": "original", "identifier": "ND_original"}],
         "authored_paths": {"original": "/M/original"}}
     native = {"usd_material_path": "/M", "source_contract": source,
+        "asset_contract": {"verified": True}, "custom_library": {"asset_contract": {"verified": True}},
         "expected_nodes": [{"path": "/M/original", "identifier": "ND_original"}],
         "expected_edges": [], "expected_terminals": [{"terminal": "surface", "node": "/M/original", "output": "out"}]}
     run = {"nodes": [{"material": "/M", "node": "/M/original", "identifier": "ND_original",
@@ -90,3 +91,10 @@ def test_unverified_geometric_defaults_cannot_qualify_original_graph():
     run, native = example()
     native["source_contract"]["geometric_defaults_verified"] = False
     assert not checker()(run, native)
+
+
+def test_original_unit_and_colorspace_semantics_cannot_be_omitted():
+    for field in ("units_verified", "colorspaces_verified"):
+        run, native = example()
+        native["source_contract"][field] = False
+        assert not checker()(run, native)

@@ -38,23 +38,27 @@ def retain_definition_sources(case, corpus_dir, case_dir, corpus_assets):
     allowed = {item['path']: item for item in corpus_assets}
     retained = {}
     for variant in case['variants'].values():
+        identities = []
         for node in variant['native']['expected_nodes']:
-            for identity in [node['expected_definition']] + node.get('expected_implementations', []):
-                source = Path(identity['source_uri']).resolve()
-                relative = source.relative_to(corpus_dir.resolve()).as_posix()
-                content = source.read_bytes()
-                observed_sha = hashlib.sha256(content).hexdigest()
-                git_sha = hashlib.sha1(b'blob ' + str(len(content)).encode() + b'\0' + content).hexdigest()
-                pinned = allowed.get(relative, {})
-                if (pinned.get('git_blob_sha1') != git_sha or pinned.get('bytes') != len(content) or
-                        pinned.get('sha256') != observed_sha or identity['document_sha256'] != observed_sha):
-                    raise RuntimeError('Resolved standard definition differs from official source: ' + relative)
-                if relative not in retained:
-                    target = case_dir / 'definition_sources' / relative
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, target)
-                    retained[relative] = dict(source_asset=relative, path=str(target), sha256=observed_sha,
-                                              git_blob_sha1=git_sha, bytes=len(content))
+            identities += [node['expected_definition']] + node.get('expected_implementations', [])
+        for operand in variant['native']['source_contract'].get('literals', []):
+            identities += (operand.get('unit_conversion') or {}).get('definitions', [])
+        for identity in identities:
+            source = Path(identity['source_uri']).resolve()
+            relative = source.relative_to(corpus_dir.resolve()).as_posix()
+            content = source.read_bytes()
+            observed_sha = hashlib.sha256(content).hexdigest()
+            git_sha = hashlib.sha1(b'blob ' + str(len(content)).encode() + b'\0' + content).hexdigest()
+            pinned = allowed.get(relative, {})
+            if (pinned.get('git_blob_sha1') != git_sha or pinned.get('bytes') != len(content) or
+                    pinned.get('sha256') != observed_sha or identity['document_sha256'] != observed_sha):
+                raise RuntimeError('Resolved standard definition differs from official source: ' + relative)
+            if relative not in retained:
+                target = case_dir / 'definition_sources' / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+                retained[relative] = dict(source_asset=relative, path=str(target), sha256=observed_sha,
+                                          git_blob_sha1=git_sha, bytes=len(content))
     return [retained[key] for key in sorted(retained)]
 
 
