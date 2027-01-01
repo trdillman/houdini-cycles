@@ -1637,6 +1637,26 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
+  if (key == TfToken("cycles:use_guiding") || key == TfToken("cycles:guiding_training_samples")) {
+    SetRenderSetting(TfToken(key == TfToken("cycles:use_guiding") ?
+                                "cycles:integrator:use_guiding" :
+                                "cycles:integrator:guiding_training_samples"), value);
+    return;
+  }
+  if (key == TfToken("cycles:integrator:use_guiding")) {
+    const SessionLifecycleLock lock(_renderParam.get());
+    const bool enable = VtValue::Cast<bool>(value).GetWithDefault(false);
+    if (enable && !lock.session->device->info.has_guiding) {
+      lock.session->progress.set_error("Cycles path guiding requires a CPU device in a build with OpenPGL support");
+      TF_RUNTIME_ERROR("Cycles path guiding is unavailable on the active device/build");
+      return;
+    }
+    const thread_scoped_lock sceneLock(lock.session->scene->mutex);
+    lock.session->scene->integrator->set_use_guiding(enable);
+    lock.session->scene->integrator->tag_modified();
+    ++_settingsVersion;
+    return;
+  }
   if (key == TfToken("cycles:scene_frame") || key == TfToken("cycles:scene_fps") ||
       key == TfToken("houdini:frame") || key == TfToken("houdini:fps")) {
     const bool isFrame = key == TfToken("cycles:scene_frame") || key == TfToken("houdini:frame");
@@ -1936,6 +1956,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
 {
+  if (key == TfToken("cycles:use_guiding") || key == TfToken("cycles:guiding_training_samples")) {
+    return GetRenderSetting(TfToken(key == TfToken("cycles:use_guiding") ?
+                                      "cycles:integrator:use_guiding" :
+                                      "cycles:integrator:guiding_training_samples"));
+  }
   if (key == TfToken("cycles:scene_frame") || key == TfToken("cycles:scene_fps") ||
       key == TfToken("houdini:frame") || key == TfToken("houdini:fps")) {
     const bool isFrame = key == TfToken("cycles:scene_frame") || key == TfToken("houdini:frame");
