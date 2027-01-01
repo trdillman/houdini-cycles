@@ -39,6 +39,8 @@ set(SRC_HD_CYCLES_HEADERS
   gaussian_splat.h
   houdini_image.h
   geometry.inl
+  geometry_light.h
+  geometry_light_scene_index.h
   instancer.h
   instancer_transform.h
   light.h
@@ -50,6 +52,7 @@ set(SRC_HD_CYCLES_HEADERS
   light_link_registry.h
   light_materialx.h
   light_normal_map.h
+  light_triangulate.h
   material.h
   material_override.h
   mesh.h
@@ -83,6 +86,8 @@ set(SRC_HD_CYCLES
   geometry.cpp
   gaussian_splat.cpp
   houdini_image.cpp
+  geometry_light.cpp
+  geometry_light_scene_index.cpp
   instancer.cpp
   light.cpp
   light_filter.cpp

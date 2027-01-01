@@ -19,6 +19,7 @@
 #include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/basisCurves.h>
 #include <pxr/imaging/hd/mesh.h>
+#include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/points.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/timeSampleArray.h>
@@ -321,6 +322,11 @@ std::string HdCyclesGeometry<Base, CyclesBase>::ComputeSharedPrototypeKey(
 {
   if (instancerId.IsEmpty()) {
     return std::string();
+  }
+  // Light state changes independently of topology and bound materials. Keep
+  // geometry-light emission graphs private to each authored prototype.
+  if (HdLightSchema::GetFromParent(GetLightPrim(sceneDelegate, id).dataSource)) {
+    return {};
   }
 
   const std::string explicitKey = ReadExplicitPrototypeKey(sceneDelegate, id);
@@ -1097,6 +1103,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
   }
 
+  _geometryLight.Sync(static_cast<HdCyclesSession *>(renderParam), lock.scene,
+      sceneDelegate, id, GetLightPrim(sceneDelegate, id).dataSource, _geom, _instances);
+
   const auto objectCategories = sceneDelegate->GetCategories(id);
   const auto instanceCategories = ComputeLightInstanceCategories(
       sceneDelegate, Base::GetInstancerId(), id);
@@ -1124,6 +1133,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Finalize(HdRenderParam *renderParam)
 
   const SceneLock lock(renderParam);
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
+  _geometryLight.Finalize(static_cast<HdCyclesSession *>(renderParam), lock.scene, Base::GetId());
 
   if (_geom) {
     bool shouldDeleteGeom = !keep_nodes;

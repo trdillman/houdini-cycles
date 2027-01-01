@@ -47,3 +47,13 @@ Auxiliary light graphs and collection linking:
    Modifications: separate auxiliary translation module, Houdini 21/OpenUSD
    25.05 API compatibility, bounded packaged assets, scene-owned category
    registry and direct renderer synchronization. Original SPDX headers retained.
+
+Geometry-light emission and collection adaptation:
+   Copyright 2026 Devanshu Tak
+   License: Apache License, Version 2.0
+   Source: https://github.com/devanshutak25/hcycles-cycles
+   Pinned source: 8f2b049e38bd703d75c3b214f71c2d7c955f6026
+   src/hdCycles/geometry_light.* and geometry_light_scene_index.* adapt
+   hydra/mesh_light; light_triangulate.h retains its polygon triangulation.
+   Modifications: existing source-material restoration and AOV graphs, the
+   scene-owned link registry, and geometry-only synthetic-child API lifecycle.

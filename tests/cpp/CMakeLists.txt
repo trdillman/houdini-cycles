@@ -189,3 +189,22 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     set_tests_properties(${_native_test} PROPERTIES LABELS "native;files")
   endforeach()
 endif()
+
+if(HOUDINI_CYCLES_HAS_HDK AND TARGET cycles_hydra)
+  add_executable(geometry_light_scene_index_tests
+    geometry_light_scene_index_tests.cpp
+    ../../src/hdCycles/geometry_light_scene_index.cpp
+  )
+  target_include_directories(geometry_light_scene_index_tests PRIVATE ../../src/hdCycles)
+  target_compile_features(geometry_light_scene_index_tests PRIVATE cxx_std_20)
+  target_link_libraries(geometry_light_scene_index_tests PRIVATE
+    Houdini Houdini::Dep::pxr_hd Houdini::Dep::pxr_sdf Houdini::Dep::pxr_tf
+    Houdini::Dep::pxr_vt Houdini::Dep::pxr_gf Houdini::Dep::pxr_arch
+    Houdini::Dep::pxr_python Houdini::Dep::python3.11
+  )
+  add_test(NAME geometry_light_scene_index_tests COMMAND geometry_light_scene_index_tests)
+  if(WIN32)
+    set_tests_properties(geometry_light_scene_index_tests PROPERTIES
+      ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${HOUDINI_ROOT}/bin")
+  endif()
+endif()

@@ -50,6 +50,7 @@ bool HasSurface(Shader *shader)
 void UpdateClay(Scene *scene, Shader *source, Shader *clay)
 {
   auto graph = make_unique<ShaderGraph>();
+  graph->world_space_displacement_bump = source->graph->world_space_displacement_bump;
   std::unordered_map<ShaderNode *, ShaderNode *> nodes;
   for (const char *socket : {"Volume", "Displacement"}) {
     ShaderInput *input = source->graph->output()->input(socket);
@@ -145,12 +146,20 @@ void MaterialOverrideState::Apply(Scene *scene, const std::string &setting,
   const std::unordered_set<Geometry *> liveGeometry(scene->geometry.begin(), scene->geometry.end());
   const std::unordered_set<Object *> liveObjects(scene->objects.begin(), scene->objects.end());
   const std::unordered_set<Shader *> liveShaders(scene->shaders.begin(), scene->shaders.end());
+  std::unordered_set<Geometry *> lightGeometry;
+  for (const Object *object : scene->objects) {
+    if (object->get_is_geometry_light()) lightGeometry.insert(object->get_geometry());
+  }
   std::unordered_set<Shader *> refreshed;
 
   for (auto it = _state->sources.begin(); it != _state->sources.end();) {
     Geometry *geometry = it->first;
     if (!liveGeometry.count(geometry)) {
       it = _state->sources.erase(it);
+      continue;
+    }
+    if (lightGeometry.count(geometry)) {
+      ++it;
       continue;
     }
     array<Node *> shaders;

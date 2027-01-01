@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "scene_index_filters.h"
+#include "geometry_light_scene_index.h"
 
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
@@ -128,6 +129,10 @@ void HdCyclesSceneIndexFilter::_PrimsDirtied(
   std::set<SdfPath> users;
   for (const auto &entry : entries) {
     _RefreshFilterDependencies(entry.primPath);
+    if (entry.primPath.GetNameToken() == TfToken("__cyclesGeometryLight")) {
+      users.insert(entry.primPath.GetParentPath());
+    }
+
     for (const auto &[filter, lights] : _filterUsers) {
       if (entry.primPath.HasPrefix(filter) || filter.HasPrefix(entry.primPath)) {
         users.insert(lights.begin(), lights.end());
@@ -153,7 +158,8 @@ HdSceneIndexBaseRefPtr HdCyclesSceneIndexPlugin::_AppendSceneIndex(
       HdPrimTypeTokens->cube, mesh, HdPrimTypeTokens->cylinder, mesh,
       HdPrimTypeTokens->plane, mesh, HdPrimTypeTokens->sphere, mesh);
   return HdCyclesSceneIndexFilter::New(HdsiLightLinkingSceneIndex::New(
-      HdsiImplicitSurfaceSceneIndex::New(inputScene, modes), nullptr), inputArgs);
+      HdCyclesGeometryLightSceneIndex::New(
+          HdsiImplicitSurfaceSceneIndex::New(inputScene, modes)), nullptr), inputArgs);
 }
 
 TF_REGISTRY_FUNCTION(TfType) {
