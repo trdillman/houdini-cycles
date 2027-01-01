@@ -247,7 +247,9 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_link_libraries(hair_kernel_tests PRIVATE cycles_util)
     target_sources(principled_transmission_kernel_tests PRIVATE
       "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src/kernel/device/cpu/globals.cpp")
-    target_include_directories(principled_transmission_kernel_tests PRIVATE ${OSL_INCLUDE_DIR})
+    target_include_directories(principled_transmission_kernel_tests SYSTEM PRIVATE
+      "$<TARGET_PROPERTY:OSL::oslquery,INTERFACE_INCLUDE_DIRECTORIES>"
+      "$<TARGET_PROPERTY:Imath::Imath,INTERFACE_INCLUDE_DIRECTORIES>")
     target_link_libraries(principled_transmission_kernel_tests PRIVATE cycles_util)
 
     list(APPEND _native_image_tests dielectric_setting_tests deep_products_tests constant_primvar_tests mesh_face_values_tests
