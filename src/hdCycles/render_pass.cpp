@@ -15,6 +15,7 @@
 #include "render_delegate.h"
 #include "session.h"
 #include "temporal_denoise.h"
+#include "viewport_overlay.h"
 
 #include "scene/camera.h"
 #include "scene/integrator.h"
@@ -411,6 +412,15 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
       scene->camera->set_shuttertime(0.0f);
       scene->integrator->set_motion_blur(false);
     }
+
+    const std::string overlayAov = VtValue::Cast<std::string>(renderDelegate->GetRenderSetting(
+        HdCyclesRenderSettingsTokens->displayAov)).GetWithDefault(std::string("color"));
+    CaptureViewportWireframe(*GetRenderIndex(), renderPassState->GetWorldToViewMatrix(),
+        renderPassState->GetProjectionMatrix(), sceneContentVersion,
+        _renderParam->GetStageMetersPerUnit(), !session->params.background &&
+        (overlayAov == "color" || overlayAov == "beauty") && renderDelegate->GetRenderSetting(
+            TfToken("cycles:viewport:wireframe_overlay")).GetWithDefault(false),
+        *_renderParam->GetViewportWireframeStore());
 
     // Hydra can sync mesh Rprims before camera Sprims, and unused cameras
     // may also sync. The pass's camera is the authoritative shutter.
