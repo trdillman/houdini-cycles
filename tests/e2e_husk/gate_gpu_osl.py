@@ -89,6 +89,7 @@ def main() -> int:
             encoding="utf-8",
         )
         env = make_env(args.package_dir, out)
+        env["CYCLES_HOUDINI_ROOT"] = str(args.package_dir.resolve() / "cycles")
         env.update(CYCLES_DEVICE="OPTIX", CYCLES_USE_OSL="1", CYCLES_OPTIX_OSL="1",
                    CYCLES_OSL_CACHE_DIR=str(cache), HDCYCLES_GPU_DIAGNOSTICS="1")
         # The existing metric helpers accept an explicitly selected native tool.
