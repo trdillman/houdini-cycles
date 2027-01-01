@@ -103,6 +103,14 @@ def resolve_source(port, seen=None):
 def source_contract(element) -> dict:
     nodes, edges, literals = {}, [], []
     selections = []
+    def select(source, output, kind):
+        if source.getCategory() in ("surfacematerial", "volumematerial"):
+            for port in source.getInputs():
+                upstream, selected, _ = resolve_source(port)
+                if upstream is not None:
+                    select(upstream, selected, port.getType())
+        else:
+            selections.append({"logical_path": source.getNamePath(), "output": output, "type": kind})
     def visit(node):
         path = node.getNamePath()
         if path in nodes:
@@ -125,18 +133,16 @@ def source_contract(element) -> dict:
             for port in element.getInputs():
                 source, output, _ = resolve_source(port)
                 if source is not None:
-                    selections.append({"logical_path": source.getNamePath(), "output": output,
-                                       "type": port.getType()})
+                    select(source, output, port.getType())
         else:
             definition = element.getNodeDef()
             outputs = definition.getActiveOutputs() if definition is not None else []
-            selections.append({"logical_path": element.getNamePath(), "type": element.getType(),
-                               "output": outputs[0].getName() if len(outputs) == 1 else "out"})
+            select(element, outputs[0].getName() if len(outputs) == 1 else "out", element.getType())
     else:
         source, output, _ = resolve_source(element)
         if source is not None:
             visit(source)
-            selections.append({"logical_path": source.getNamePath(), "output": output, "type": element.getType()})
+            select(source, output, element.getType())
     return {"nodes": [value for value in nodes.values() if value["category"] not in ("surfacematerial", "volumematerial")],
             "edges": edges, "literals": literals, "selections": selections}
 
