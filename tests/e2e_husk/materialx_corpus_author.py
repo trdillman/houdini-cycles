@@ -575,6 +575,29 @@ def attach_material(doc, element) -> str:
             connect(selected.addInput("in2", "color3"), color)
             color = selected
         element = color
+    if element.getType() in ("color4", "vector4"):
+        # Show every component. A direct color3 conversion silently discards
+        # alpha/W, making a broken fourth component invisible to image checks.
+        def component_node(category, kind):
+            return doc.addNode(category, doc.createValidChildName("corpus_component_" + category), kind)
+        rgb = component_node("convert", "color3")
+        connect(rgb.addInput("in", element.getType()), element)
+        fourth = component_node("extract", "float")
+        connect(fourth.addInput("in", element.getType()), element)
+        fourth.addInput("index", "integer").setValue(3)
+        fourth_color = component_node("convert", "color3")
+        connect(fourth_color.addInput("in", "float"), fourth)
+        position = component_node("position", "vector3")
+        position.addInput("space", "string").setValue("object")
+        y = component_node("extract", "float")
+        connect(y.addInput("in", "vector3"), position)
+        y.addInput("index", "integer").setValue(1)
+        selected = component_node("ifgreater", "color3")
+        connect(selected.addInput("value1", "float"), y)
+        selected.addInput("value2", "float").setValue(0.0)
+        connect(selected.addInput("in1", "color3"), fourth_color)
+        connect(selected.addInput("in2", "color3"), rgb)
+        element = selected
     if element.getType() == "surfaceshader":
         surface = element
     elif element.getType() in ("color3", "color4", "float", "integer", "boolean", "vector2", "vector3", "vector4"):
@@ -961,6 +984,7 @@ def renderable_identity(relative: str, element) -> dict:
             "element_path": element.getNamePath(), "category": element.getCategory(), "type": kind,
             "node_def": definition.getName() if definition else "", "status": "fail", "error": "",
             "display_adapter": ("matrix_basis_panels" if kind in ("matrix33", "matrix44") else
+                                "four_component_panels" if kind in ("vector4", "color4") else
                                 "surface_plus_native_displacement" if kind == "displacementshader" else
                                 "native_surface" if kind in ("surfaceshader", "material") else "emission_color")}
 

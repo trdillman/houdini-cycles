@@ -106,10 +106,29 @@ def main() -> int:
         raise RuntimeError("Native upgraded channel implementation differs from original locked source")
     channels[0].update(native_identifier=converted.getNodeDef().getName(), native_input="F0",
                        native_consumer=consumer.getNamePath(), scope_locked=True)
+    component_checks = []
+    for kind, constructor in (("color4", mx.Color4), ("vector4", mx.Vector4)):
+        document = mx.createDocument(); document.setDataLibrary(library)
+        value = document.addNode("constant", "original_value", kind)
+        value.addInput("value", kind).setValue(constructor(.125, .25, .375, .75))
+        document.addOutput("out", kind).setConnectedNode(value)
+        source = out / (kind + ".mtlx"); mx.writeToXmlFile(document, str(source))
+        item = author.author_selected_document(document, "out", source, out / kind, root, library)
+        original_path = item["source_contract"]["authored_paths"]["original_value"]
+        extraction = [node for node in item["expected_nodes"] if node["identifier"] == "ND_extract_" + kind]
+        if len(extraction) != 1 or not any(edge["from"] == original_path and edge["to"] == extraction[0]["path"] and
+                edge["input"] == "in" for edge in item["expected_edges"]):
+            raise RuntimeError("Fourth component display is disconnected from the actual original output")
+        index = next(literal for literal in item["expected_literals"] if literal["to"] == extraction[0]["path"] and literal["input"] == "index")
+        if index["value"] != 3:
+            raise RuntimeError("Fourth component display extracts a different channel")
+        component_checks.append({"type": kind, "original_path": original_path, "fourth_component_node": extraction[0]["path"],
+                                 "fourth_component_index": 3, "scene_sha256": item["scene_sha256"], "status": "pass"})
     receipt = {"status": "pass", "scope": "native_semantic_authoring_contract", "rendered": False,
         "materialx_version": mx.getVersionString(), "source_sha256": author.digest(Path(__file__)),
         "author_source_sha256": author.digest(Path(author.__file__)), "checks": results,
         "authored_channel_attributes": channels, "channel_audit_documents": len(documents)}
+    receipt["four_component_displays"] = component_checks
     (out / "semantic_author_contract.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(json.dumps(receipt))
     return 0
