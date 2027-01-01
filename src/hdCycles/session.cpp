@@ -766,7 +766,7 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   Scene *const scene = session->scene.get();
 
   // Delete all existing passes
-  const auto &scene_passes = scene->passes;
+  auto &scene_passes = scene->passes;
   scene->delete_nodes(set<Pass *>(scene_passes.begin(), scene_passes.end()));
 
   // Update passes with requested AOV bindings
