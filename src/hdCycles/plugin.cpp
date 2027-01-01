@@ -9,6 +9,7 @@
 #include "util/path.h"
 
 #include <pxr/base/arch/fileSystem.h>
+#include <pxr/base/arch/symbols.h>
 #include <pxr/base/tf/diagnostic.h>
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/plug/plugin.h>
@@ -92,6 +93,18 @@ HdCyclesPlugin::HdCyclesPlugin()
   }
 
   const PlugPluginPtr plugin = PLUG_THIS_PLUGIN;
+  if (GpuDiagnosticsEnabled()) {
+    std::string loadedLibraryPath;
+    PXR_NS::ArchGetAddressInfo(reinterpret_cast<void *>(&GpuDiagnosticsWrite),
+                             &loadedLibraryPath,
+                             nullptr,
+                             nullptr,
+                             nullptr);
+    GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS plugin_library path=%s\n",
+                        loadedLibraryPath.c_str());
+    GpuDiagnosticsWrite("HDCYCLES_GPU_DIAGNOSTICS plugin_declared path=%s\n",
+                        plugin->GetPath().c_str());
+  }
   // Initialize Cycles paths relative to the plugin resource path
   std::string rootPath = PXR_NS::ArchAbsPath(plugin->GetResourcePath());
   if (LightDiagnosticsEnabled()) {
