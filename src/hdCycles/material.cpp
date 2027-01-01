@@ -6,6 +6,7 @@
 #include "material.h"
 #include "houdini_image.h"
 #include "outline.h"
+#include "dome_texture.h"
 #include "parallax_occlusion.h"
 #include "cycles_houdini/tx_cache.h"
 #include "material_catalog_util.h"
@@ -1614,7 +1615,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       }
       // In the case of only parameter updates, there is no need to waste time converting to a
       // HdMaterialNetwork2, as supporting HdMaterialNetworkMap for parameters only is trivial.
-      if (!_nodes.empty() && !dirtyResource) {
+      if (!_nodes.empty() && !dirtyResource && !dome_material_has_texture(_shader)) {
         for (const auto &networkEntry : networkOld.map) {
           UpdateParameters(networkEntry.second);
         }
@@ -1712,7 +1713,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
                   network->terminals.size(),
                   dirtyResource ? "true" : "false");
       }
-      if (!_nodes.empty() && !dirtyResource) {
+      if (!_nodes.empty() && !dirtyResource && !dome_material_has_texture(_shader)) {
         UpdateParameters(*network);
         _shader->tag_modified();
       }
@@ -1731,6 +1732,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   if (_shader->is_modified()) {
+    publish_dome_material_graph(_shader, *_shader->graph, lock.scene);
     _shader->tag_update(lock.scene);
     static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
   }
@@ -2254,6 +2256,7 @@ bool HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
 bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
 {
   // Cycles 5.3 initializes native registrations during find/type_names.
+  (void)DomeTextureNode::get_node_type();
   (void)OutlineNode::get_node_type();
   (void)ParallaxOcclusionNode::get_node_type();
   _nodes.clear();
@@ -2964,6 +2967,7 @@ void HdCyclesMaterial::Finalize(HdRenderParam *renderParam)
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
 
   _nodes.clear();
+  forget_dome_material_graph(_shader, lock.scene);
 
   if (!keep_nodes) {
     lock.scene->delete_node(_shader);

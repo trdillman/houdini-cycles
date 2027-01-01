@@ -40,6 +40,8 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   CCL_NS::Light *_light = nullptr;
   CCL_NS::Mesh *_tubeMesh = nullptr;
   CCL_NS::Shader *_defaultShader = nullptr;
+  CCL_NS::Shader *_domeMaterialSource = nullptr;
+  CCL_NS::Shader *_domeMaterialShader = nullptr;
   PXR_NS::TfToken _lightType;
   PXR_NS::GfMatrix4d _lightTransform{1.0};
   std::vector<CCL_NS::Object *> _instances;

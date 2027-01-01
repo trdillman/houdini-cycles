@@ -6,6 +6,7 @@
 #include "light.h"
 #include "instancer.h"
 #include "material.h"
+#include "dome_texture.h"
 #include "session.h"
 #include "lpe_tags.h"
 #include "kernel/types.h"
@@ -561,31 +562,44 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
 
-    if (externalShader != nullptr) {
-      if (_light->get_shader() != externalShader) {
-        array<Node *> used_shaders;
-        used_shaders.push_back_slow(externalShader);
-        _light->set_used_shaders(used_shaders);
-        externalShader->tag_used(lock.scene);
-      }
-      shaderGraphChanged = true;
-    }
-    else {
-      if (_defaultShader != nullptr && _light->get_shader() != _defaultShader) {
-        array<Node *> used_shaders;
-        used_shaders.push_back_slow(_defaultShader);
-        _light->set_used_shaders(used_shaders);
-      }
+    if (_lightType == HdPrimTypeTokens->domeLight) {
+      /* Preserve the dome's native image/color/intensity graph even with a bound world. */
       PopulateShaderGraph(sceneDelegate);
-      shaderGraphChanged = true;
     }
+    _domeMaterialSource = _lightType == HdPrimTypeTokens->domeLight ? externalShader : nullptr;
+    Shader *boundShader = externalShader;
+    if (_domeMaterialSource) {
+      if (!_domeMaterialShader) _domeMaterialShader = lock.scene->create_node<Shader>();
+      bind_dome_material_graph(_domeMaterialShader, _domeMaterialSource,
+                               *_defaultShader->graph, lock.scene);
+      boundShader = _domeMaterialShader;
+    }
+    else if (_domeMaterialShader) {
+      unbind_dome_material_graph(_domeMaterialShader);
+    }
+    if (!boundShader) {
+      boundShader = _defaultShader;
+      if (_lightType != HdPrimTypeTokens->domeLight) PopulateShaderGraph(sceneDelegate);
+    }
+    if (_light->get_shader() != boundShader) {
+      array<Node *> used_shaders;
+      used_shaders.push_back_slow(boundShader);
+      _light->set_used_shaders(used_shaders);
+      boundShader->tag_used(lock.scene);
+    }
+    shaderGraphChanged = true;
   }
-  // Need to update shader graph when transform changes in case transform was baked into it
-  else if (_light->get_shader() == _defaultShader && _object->tfm_is_modified() &&
+  // Transform-baked dome coordinates must refresh a bound world as well as defaults.
+  else if (_object->tfm_is_modified() &&
            (_lightType == HdPrimTypeTokens->domeLight ||
-            _light->get_shader()->has_surface_spatial_varying))
+            (_light->get_shader() == _defaultShader &&
+             _light->get_shader()->has_surface_spatial_varying)))
   {
     PopulateShaderGraph(sceneDelegate);
+    if (_domeMaterialSource) {
+      bind_dome_material_graph(_domeMaterialShader, _domeMaterialSource,
+                               *_defaultShader->graph, lock.scene);
+    }
     shaderGraphChanged = true;
   }
 
@@ -1027,7 +1041,7 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
     }
   }
 
-  Shader *const shader = _light->get_shader();
+  Shader *const shader = _defaultShader;
   shader->set_graph(std::move(graph));
   shader->tag_update((Scene *)_light->get_owner());
 
@@ -1042,15 +1056,19 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
 
   const SceneLock lock(renderParam);
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
+  if (_domeMaterialShader) unbind_dome_material_graph(_domeMaterialShader);
+  _domeMaterialSource = nullptr;
 
   if (!keep_nodes) {
     for (Object *instance : _instances) lock.scene->delete_node(instance);
     if (_light) lock.scene->delete_node(_light);
+    if (_domeMaterialShader) lock.scene->delete_node(_domeMaterialShader);
     if (_tubeMesh) lock.scene->delete_node(_tubeMesh);
   }
 
   _instances.clear();
   _light = nullptr;
+  _domeMaterialShader = nullptr;
   _tubeMesh = nullptr;
   _object = nullptr;
 }

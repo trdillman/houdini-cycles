@@ -137,7 +137,7 @@ def main() -> None:
     commit = subprocess.check_output(["git", "-C", str(engine), "rev-parse", "HEAD"], text=True).strip()
     engine_files = [p for p in (engine / "src").rglob("*") if p.is_file()]
     extensions = [root / "src/hdCycles" / name for name in (
-        "graph_util.h", "outline.h", "outline.cpp", "parallax_occlusion.h", "parallax_occlusion.cpp")]
+        "dome_texture.h", "dome_texture.cpp", "graph_util.h", "outline.h", "outline.cpp", "parallax_occlusion.h", "parallax_occlusion.cpp")]
     identity = {"cycles_commit": commit, "source_tree_sha256": source_digest(engine, engine_files),
                 "renderer_extensions_sha256": source_digest(root, extensions)}
     features = sorted(line.split(":", 1)[0] + "=" + line.split("=", 1)[1]

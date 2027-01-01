@@ -5,6 +5,7 @@
 #include "kernel/svm/math_util.h"
 #include "scene/shader_nodes.h"
 #include "outline.h"
+#include "dome_texture.h"
 #include "parallax_occlusion.h"
 
 #include <cmath>
@@ -40,6 +41,9 @@ class PlanarEvaluation {
     const auto input = [&](const char *name) { return Input(output->parent->input(name)); };
     if (node->special_type == SHADER_SPECIAL_TYPE_AUTOCONVERT) {
       result = Input(output->parent->inputs[0]);
+    }
+    else if (node->type == ColorNode::get_node_type()) {
+      result = static_cast<const ColorNode *>(node)->get_value();
     }
     else if (node->type == MathNode::get_node_type()) {
       result = make_float3(svm_math(static_cast<const MathNode *>(node)->get_math_type(),
@@ -142,6 +146,46 @@ void OutlineUsesNativeRays()
   Require(sink->input("Value1")->link == outline->output("Contour"),
           "unsupported expansion mutated the authored graph");
 }
+void DomeMaterialUsesItsOwnRadiance()
+{
+  ShaderGraph authored;
+  auto *dome_input = authored.create_node<DomeTextureNode>();
+  auto *world = authored.create_node<BackgroundNode>();
+  authored.connect(dome_input->output("Color"), world->input("Color"));
+  authored.connect(world->output("Background"), authored.output()->input("Surface"));
+  auto first = clone_shader_graph(authored);
+  auto second = clone_shader_graph(authored);
+  ShaderGraph dome;
+  auto *native = dome.create_node<BackgroundNode>();
+  native->set_color(make_float3(0.2f, 0.4f, 0.8f));
+  native->set_strength(3);
+  dome.connect(native->output("Background"), dome.output()->input("Surface"));
+  expand_dome_texture(first.get(), dome);
+  auto *first_world = first->output()->input("Surface")->link->parent;
+  PlanarEvaluation evaluation;
+  Require(len(evaluation.Input(first_world->input("Color")) - make_float3(0.6f, 1.2f, 2.4f)) < 1e-6f,
+          "Dome Texture does not read the native dome color times intensity");
+  Require(world->input("Color")->link == dome_input->output("Color"),
+          "per-dome expansion mutates a shared authored material");
+  Require(second->output()->input("Surface")->link->parent->input("Color")->link->parent->type ==
+              DomeTextureNode::get_node_type(), "expanding one dome modifies another dome's graph");
+
+  auto *environment = dome.create_node<EnvironmentTextureNode>();
+  environment->set_filename(ustring("authored_environment.exr"));
+  dome.connect(environment->output("Color"), native->input("Color"));
+  expand_dome_texture(second.get(), dome);
+  int environments = 0;
+  for (const auto *node : second->nodes) {
+    if (node->type == EnvironmentTextureNode::get_node_type()) {
+      ++environments;
+      Require(static_cast<const EnvironmentTextureNode *>(node)->get_filename() ==
+                  ustring("authored_environment.exr"), "Dome Texture loses the actual texture file");
+    }
+  }
+  Require(environments == 1, "Dome Texture does not clone its native environment lookup");
+  Require(environment->output("Color")->links.size() == 1,
+          "world expansion rewires the native dome source graph");
+}
 } // namespace
 
 int main()
@@ -149,7 +193,8 @@ int main()
   try {
     ParallaxDepthAndHeight();
     OutlineUsesNativeRays();
-    std::cout << "2 native shader expansion groups passed\n";
+    DomeMaterialUsesItsOwnRadiance();
+    std::cout << "3 native shader expansion groups passed\n";
     return 0;
   }
   catch (const std::exception &error) {

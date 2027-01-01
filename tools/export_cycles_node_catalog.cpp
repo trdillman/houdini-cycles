@@ -6,6 +6,7 @@
 #include "graph/node_type.h"
 #include "scene/shader_nodes.h"
 #include "outline.h"
+#include "dome_texture.h"
 #include "parallax_occlusion.h"
 #include "util/transform.h"
 
@@ -164,6 +165,7 @@ int main()
   try {
     /* Anchors also force the static shader-node object into a standalone executable. */
     (void)ccl::SceneTimeNode::get_node_type();
+    (void)ccl::DomeTextureNode::get_node_type();
     (void)ccl::OutlineNode::get_node_type();
     (void)ccl::ParallaxOcclusionNode::get_node_type();
     auto names = ccl::NodeType::type_names();
