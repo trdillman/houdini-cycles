@@ -144,6 +144,10 @@ for z in (0., -1.):
                      "mask_decimal_full": "4294967295"}[case]
             cast = node("raycast", "Pattern", {"direction": (0., 0., -1.), "length": 2.,
                                               "only_local": 0, "trace_set_mask": value})
+            # Cycles resolves an unlinked LINK_NORMAL socket to the surface normal.
+            # A real connection supplies the intended world-space tracing direction.
+            direction = node("combine_xyz", "Direction", {"x": 0., "y": 0., "z": -1.})
+            connect(direction, "vector", cast, "direction")
             coords = node("geometry", "Coordinates")
             connect(coords, "position", cast, "position")
             connect(cast, "is_hit", emission, "strength")

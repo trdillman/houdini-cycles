@@ -41,6 +41,10 @@ the UINT cases additionally require `HDCYCLES_CLASSIC_SOCKET` diagnostics emitte
 The gate requires both decimal `4294967295` and hexadecimal `FFFFFFFF` in that
 native diagnostic. It does not claim an additional physical trace set.
 
+Raycast direction uses a connected Combine XYZ HDA with world vector `(0,0,-1)`.
+Cycles resolves an unconnected normal socket to the shading normal, so an
+unlinked direction parameter alone cannot establish this hit/miss witness.
+
 Each render retains a HIP file, Houdini's material source, evaluated ramp/
 multiparm/matrix values, actual graph edges, native log, and unmodified EXR. HDA
 libraries are copied once per distinct hash. Both UDIM input images are retained

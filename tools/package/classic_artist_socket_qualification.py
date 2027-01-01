@@ -144,6 +144,10 @@ def _source_errors(record: dict, case: str) -> list[str]:
         expected = {"mask_zero": "0", "mask_hex_full": "0xFFFFFFFF", "mask_decimal_full": "4294967295"}[case]
         if pattern["type"] != "cycles::raycast::1.0" or value("trace_set_mask") != expected:
             errors.append("actual UINT artist string parameter differs")
+        direction = nodes.get("Direction", {})
+        if (direction.get("type") != "cycles::combine_xyz::1.0" or
+                direction.get("parameters") != {"x": [0.], "y": [0.], "z": [-1.]}):
+            errors.append("actual raycast direction must come from the connected world-space vector")
     else:
         identity = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.]
         translated = identity[:12] + [.5, -.25, .75, 1.]
@@ -165,7 +169,8 @@ def _source_errors(record: dict, case: str) -> list[str]:
     elif case.startswith("udim_"):
         required = {("emission", "color", "Pattern", "color"), ("Pattern", "vector", "Coordinates", "UV")}
     elif case.startswith("mask_"):
-        required = {("emission", "strength", "Pattern", "is_hit"), ("Pattern", "position", "Coordinates", "position")}
+        required = {("emission", "strength", "Pattern", "is_hit"), ("Pattern", "position", "Coordinates", "position"),
+                    ("Pattern", "direction", "Direction", "vector")}
     else:
         required = {("emission", "color", "Shift", "vector"), ("Shift", "vector1", "Scale", "vector"),
                     ("Scale", "vector1", "Pattern", "object")}

@@ -62,8 +62,9 @@ def authored_record(case):
         inputs = [("color", "Pattern", "color")]
     elif case.startswith("mask_"):
         mask = {"mask_zero": "0", "mask_hex_full": "0xFFFFFFFF", "mask_decimal_full": "4294967295"}[case]
-        pattern = node("Pattern", "raycast", dict(trace_set_mask=[mask]), [("position", "Coordinates", "position")])
-        others = [node("Coordinates", "geometry")]
+        pattern = node("Pattern", "raycast", dict(trace_set_mask=[mask]),
+                       [("position", "Coordinates", "position"), ("direction", "Direction", "vector")])
+        others = [node("Coordinates", "geometry"), node("Direction", "combine_xyz", dict(x=[0.], y=[0.], z=[-1.]))]
         inputs = [("strength", "Pattern", "is_hit")]
     else:
         matrix = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.]
@@ -150,7 +151,7 @@ def test_classic_consumer_recomputes_all_seventeen_images(tmp_path):
 
 
 @pytest.mark.parametrize("mutation", ["flat", "middle", "alpha", "udim", "matrix", "mask_bits", "source", "device", "module", "catalog", "hda", "crash",
-                                      "source_script", "source_syntax", "input_texture", "graph", "short_command", "duplicate", "nonfinite"])
+                                      "source_script", "source_syntax", "input_texture", "graph", "direction", "short_command", "duplicate", "nonfinite"])
 def test_classic_consumer_rejects_adversarial_retained_artifacts(tmp_path, mutation):
     data = packet(tmp_path)
     if mutation in ("flat", "middle", "alpha", "udim", "matrix"):
@@ -191,6 +192,10 @@ def test_classic_consumer_rejects_adversarial_retained_artifacts(tmp_path, mutat
         rewrite_record(data, tmp_path, "udim_two", lambda r: r["textures"].update({path.name: sha(path)}))
     elif mutation == "graph":
         rewrite_record(data, tmp_path, "rgb_middle", lambda r: r["nodes"][-1]["connections"][0].update(output="incorrect_socket"))
+    elif mutation == "direction":
+        # An unconnected normal socket is resolved from shading geometry by Cycles;
+        # matching the requested parameter alone cannot establish the trace direction.
+        rewrite_record(data, tmp_path, "mask_zero", lambda r: r["nodes"][0]["connections"].pop())
     elif mutation == "short_command": data["renders"][0]["job"]["command"] = []
     elif mutation == "duplicate": data["renders"][-1] = copy.deepcopy(data["renders"][0])
     else:
