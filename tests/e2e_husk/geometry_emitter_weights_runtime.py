@@ -7,15 +7,14 @@ import argparse
 import hashlib
 import json
 import re
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 from gate2_causal_ablations import HUSK_EXE, make_env, oiio_diff_metrics, oiio_stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
 from native_gate_artifacts import renderer_binary_hashes
+from runtime_command import run_logged_command
 
 
 def make_scene(path: Path, lobe: str, use_mis: bool, weight: float,
@@ -106,26 +105,18 @@ def render_attested(scene: Path, image: Path, log: Path, env: dict[str, str],
     if device != "CPU":
         command.append("--gpu")
     command.append(str(scene))
-    started = time.perf_counter()
-    try:
-        result = subprocess.run(command, env=env, capture_output=True, text=True,
-                                timeout=120, check=False)
-        diagnostics = result.stdout + "\n" + result.stderr
-        returncode, timed_out = result.returncode, False
-    except subprocess.TimeoutExpired as error:
-        def decoded(value: str | bytes | None) -> str:
-            return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value or ""
-        diagnostics = decoded(error.stdout) + "\n" + decoded(error.stderr)
-        returncode, timed_out = None, True
-    log.write_text(diagnostics, encoding="utf-8")
+    result = run_logged_command(command, log, env=env, timeout=120)
+    diagnostics = log.read_text(encoding="utf-8", errors="replace")
     active = re.findall(r"HDCYCLES_ACTIVE_RENDER backend=(\w+) shading=(\w+)", diagnostics)
     verified = bool(active) and all(pair == (device, "SVM") for pair in active)
-    run = dict(returncode=returncode, timed_out=timed_out, backend_verified=verified,
+    run = dict(result.receipt(), backend_verified=verified,
                active_backend=active[-1][0] if active else None, active_render=active,
                image_sha256=hashlib.sha256(image.read_bytes()).hexdigest() if image.is_file() else None)
-    ok = returncode == 0 and not timed_out and image.is_file() and verified
-    error = "" if ok else f"Renderer failed or backend was not attested: rc={returncode}, active={active}, timeout={timed_out}"
-    return ok, round((time.perf_counter() - started) * 1000, 1), error, run
+    ok = (result.returncode == 0 and not result.timed_out and not result.cleanup["errors"]
+          and image.is_file() and verified)
+    error = "" if ok else (f"Renderer failed or backend was not attested: rc={result.returncode}, "
+                           f"active={active}, timeout={result.timed_out}, cleanup={result.cleanup}")
+    return ok, round(result.elapsed_seconds * 1000, 1), error, run
 
 
 def main() -> int:
