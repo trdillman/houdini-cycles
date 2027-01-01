@@ -30,8 +30,7 @@ def main() -> int:
     }
     results = {}
     with tempfile.TemporaryDirectory(prefix='hc_bake_') as tmp:
-        env = make_env(args.package_dir, Path(tmp))
-        env['CYCLES_DEVICE'] = 'CPU'
+        env = make_env(args.package_dir, Path(tmp), device='CPU')
         for label, body in variants.items():
             usd = write_scene(out / f'{label}.usda', body)
             exr = out / f'{label}.exr'
