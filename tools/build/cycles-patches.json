@@ -12,5 +12,6 @@
   "cmake/patches/cycles-guiding-provider.patch",
   "cmake/patches/cycles-ptex-triangle-point.patch",
   "cmake/patches/cycles-dlss-sdk.patch",
-  "cmake/patches/cycles-glint.patch"
+  "cmake/patches/cycles-glint.patch",
+  "cmake/patches/cycles-memory-statistics.patch"
 ]
