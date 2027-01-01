@@ -647,7 +647,8 @@ def materialx_adapter_budget(head: str, backend: str) -> int:
     _, selected, _, _, _ = source_adapter_locks(head)
     # Three renders/stats and two image differences for each native delegate and Karma.
     delegate_count = 5 if backend == "OPTIX" else 4
-    return 1800 + 10 + len(selected) * delegate_count * (3 * (300 + 60 + 20) + 2 * (60 + 10)) + 600
+    return (1800 + 10 + len(selected) * delegate_count * (3 * (300 + 60 + 20) + 2 * (60 + 10)) +
+            len(selected) * (delegate_count - 1) * 2 * (60 + 10) + 600)
 
 
 def materialx_execution_budget(head: str, backend: str) -> dict:

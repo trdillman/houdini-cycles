@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
+from native_image_evidence import read_exr, rms
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_FLAGS = ("verified", "edges_verified", "literals_verified", "selections_verified", "geometric_defaults_verified")
@@ -27,6 +28,15 @@ def clean(command, codes=(0,)):
 
 def finite_number(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def normalized_path(value):
+    return str(value).replace("\\", "/").casefold()
+
+
+def comparison_inputs(command, first, second):
+    argv = command.get("command", [])
+    return len(argv) == 5 and argv[1] == "-v" and argv[-1] == "--diff" and [normalized_path(value) for value in argv[2:4]] == [normalized_path(first), normalized_path(second)]
 
 
 def delegates(backend):
@@ -77,6 +87,14 @@ def receipt_errors(data, backend):
                             clean(item.get("command", {}), (0, 1, 2)) for item in (noise, signal)) or
                     result.get("minimum_rms") != threshold or signal.get("rms", -1) <= threshold):
                 errors.append("adapter paired native image causality is incomplete: " + str(case.get("id")) + " " + name)
+            if name != "karma":
+                comparisons = result.get("karma_comparisons", {})
+                if set(comparisons) != {"baseline", "ablation"} or any(
+                        comparison.get("max_relative_rms") != .15 or not finite_number(comparison.get("relative_rms")) or
+                        not 0 <= comparison["relative_rms"] <= .15 or not finite_number(comparison.get("reference_scale")) or
+                        comparison["reference_scale"] < .05 or comparison.get("difference", {}).get("valid") is not True or
+                        not clean(comparison.get("difference", {}).get("command", {}), (0, 1, 2)) for comparison in comparisons.values()):
+                    errors.append("adapter perturbed and baseline operations lack independent Karma agreement: " + str(case.get("id")))
     return errors
 
 
@@ -203,14 +221,26 @@ def _artifact_errors(data, directory):
                 errors.append("adapter retained custom definition scope differs: " + case["id"])
         if normalized[0] != normalized[1]:
             errors.append("adapter ablation changes more than the one original source operand: " + case["id"])
+        decoded = {}
         for name, result in case["delegates"].items():
+            images = {}
             for variant, run in result["runs"].items():
                 native = source["variants"]["baseline" if variant == "repeat" else variant]["native"]
-                retained(run["image"], run["image_sha256"])
+                images[variant] = read_exr(retained(run["image"], run["image_sha256"]))
+                observed_means = images[variant].stats()["Avg"]
+                if len(observed_means) != len(run["stats"]["avg"]) or any(abs(first - second) > max(1e-6, abs(first) * 1e-5)
+                        for first, second in zip(observed_means, run["stats"]["avg"])):
+                    errors.append("adapter actual EXR pixels differ from native image statistics: " + case["id"])
                 text = retained(run["command"]["log_path"], run["log_sha256"]).read_text(encoding="utf-8", errors="replace")
+                argv = run["command"].get("command", [])
+                if (not argv or "-o" not in argv or argv[-1] != native["scene"] or
+                        normalized_path(argv[argv.index("-o") + 1]) != normalized_path(run["image"])):
+                    errors.append("adapter native command is not bound to the retained scene and image: " + case["id"])
                 if run["scene_sha256"] != native["scene_sha256"]:
                     errors.append("adapter native scene identity differs: " + case["id"])
                 stats = run["stats"]
+                if [normalized_path(value) for value in stats["command"].get("command", [])[1:]] != ["--stats", normalized_path(run["image"])]:
+                    errors.append("adapter statistics command inspected another image: " + case["id"])
                 stats_name = str(stats["command"]["log_path"]).replace("\\", "/").rsplit("/", 1)[-1]
                 stats_file = directory / prefix / stats_name
                 stats_text = stats_file.read_text(errors="replace")
@@ -230,8 +260,29 @@ def _artifact_errors(data, directory):
                     errors.append("adapter retained independent Karma renderer attestation is absent: " + case["id"])
             for kind in ("noise", "signal"):
                 difference = result[kind]
+                if not comparison_inputs(difference["command"], result["runs"]["baseline"]["image"], result["runs"]["repeat" if kind == "noise" else "ablation"]["image"]):
+                    errors.append("adapter causal comparison command inspected other images: " + case["id"])
+                observed_rms = rms(images["baseline"], images["repeat" if kind == "noise" else "ablation"])
+                if abs(observed_rms - difference["rms"]) > max(1e-6, observed_rms * 1e-4):
+                    errors.append("adapter actual EXR pixel difference differs from native comparison: " + case["id"])
                 text = (directory / prefix / (name + "_" + kind + ".log")).read_text(errors="replace")
                 match = re.search(r"RMS error\s*=\s*([-+\d.eE]+)", text)
                 if not match or float(match[1]) != difference["rms"]:
                     errors.append("adapter retained causal image difference differs: " + case["id"])
+            if rms(images["baseline"], images["ablation"]) <= max(.005, 3 * rms(images["baseline"], images["repeat"])):
+                errors.append("adapter actual EXR pixels have no original-operand signal above repeat noise: " + case["id"])
+            decoded[name] = images
+        karma = decoded["karma"]
+        for name, result in case["delegates"].items():
+            if name == "karma":
+                continue
+            for variant in ("baseline", "ablation"):
+                comparison = result["karma_comparisons"][variant]
+                difference = comparison["difference"]
+                actual_rms = rms(decoded[name][variant], karma[variant])
+                scale = max(.05, max(abs(value) for value in karma[variant].stats()["Avg"][:3]))
+                if (actual_rms / scale > .15 or abs(actual_rms - difference["rms"]) > max(1e-6, actual_rms * 1e-4) or
+                        abs(comparison["reference_scale"] - scale) > max(1e-6, scale * 1e-5) or
+                        not comparison_inputs(difference["command"], result["runs"][variant]["image"], case["delegates"]["karma"]["runs"][variant]["image"])):
+                    errors.append("adapter actual original-operand operation differs from independent Karma: " + case["id"] + " " + name + " " + variant)
     return errors

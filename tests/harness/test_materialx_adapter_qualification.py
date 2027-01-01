@@ -5,12 +5,23 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import sys
+import struct
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
 import materialx_adapter_qualification as adapter
+
+
+def synthetic_exr(values):
+    """An explicit 1x1 FLOAT RGBA scanline EXR for pure decoder controls."""
+    def attribute(name, kind, value):
+        return name.encode() + b"\0" + kind.encode() + b"\0" + struct.pack("<I", len(value)) + value
+    channel_list = b"".join(name.encode() + b"\0" + struct.pack("<iB3xii", 2, 0, 1, 1) for name in ("R", "G", "B", "A")) + b"\0"
+    header = struct.pack("<II", 20000630, 2) + attribute("channels", "chlist", channel_list)
+    header += attribute("compression", "compression", b"\0") + attribute("dataWindow", "box2i", struct.pack("<4i", 0, 0, 0, 0)) + b"\0"
+    return header + struct.pack("<Q", len(header) + 8) + struct.pack("<iI4f", 0, 16, *values)
 
 
 def example(backend="OPTIX"):
@@ -48,6 +59,9 @@ def example(backend="OPTIX"):
         results[name] = {"backend": device, "shading": shading, "pass": True, "runs": runs,
             "noise": {"valid": True, "rms": .001, "command": deepcopy(clean)},
             "signal": {"valid": True, "rms": .01, "command": deepcopy(clean)}, "minimum_rms": .005}
+        if name != "karma":
+            results[name]["karma_comparisons"] = {variant: {"difference": {"valid": True, "rms": 0., "command": deepcopy(clean)},
+                "reference_scale": .3, "relative_rms": 0., "max_relative_rms": .15} for variant in ("baseline", "ablation")}
     data = {"status": "pass", "device": backend, "errors": [], "authoring": deepcopy(clean),
         "renderer_sha256": {"synthetic/hdCycles.dll": "a" * 64}, "kernel_sha256": {"kernel": "b" * 64},
         "husk_sha256": "c" * 64, "gate_sha256": "d" * 64,
@@ -140,7 +154,11 @@ def retained_fixture(directory, backend="OPTIX"):
             run["command"]["log_path"] = str(log)
             run["log_sha256"] = write(log, "\n".join(lines).encode())
             run["image"] = str(log.with_suffix(".exr"))
-            run["image_sha256"] = write(Path(run["image"]), b"explicit synthetic host image")
+            run["command"]["command"] = ["husk", "-o", run["image"], native["scene"]]
+            value = .1 + {"baseline": 0., "repeat": .001, "ablation": .02}[variant]
+            run["image_sha256"] = write(Path(run["image"]), synthetic_exr([value, .2, .3, 1.]))
+            pixels = adapter.read_exr(Path(run["image"]))
+            run["stats"].update(avg=pixels.stats()["Avg"], min=pixels.values, max=pixels.values, nancount=[0] * 4, infcount=[0] * 4)
             run["scene_sha256"] = native["scene_sha256"]
             run.update(actual)
             run["translation_evidence"] = adapter.translation_checker()(native, actual)
@@ -148,10 +166,23 @@ def retained_fixture(directory, backend="OPTIX"):
             write(stats_log, "\n".join("Stats " + label + ": " + " ".join(str(value) for value in run["stats"][label.lower()])
                 for label in ("Avg", "Min", "Max", "NanCount", "InfCount")).encode())
             run["stats"]["command"]["log_path"] = str(stats_log)
+            run["stats"]["command"]["command"] = ["oiiotool", "--stats", run["image"]]
         for kind in ("noise", "signal"):
+            first = adapter.read_exr(Path(result["runs"]["baseline"]["image"]))
+            second = adapter.read_exr(Path(result["runs"]["repeat" if kind == "noise" else "ablation"]["image"]))
+            result[kind]["rms"] = adapter.rms(first, second)
             path = directory / prefix / (name + "_" + kind + ".log")
             write(path, ("RMS error = " + str(result[kind]["rms"])).encode())
             result[kind]["command"]["log_path"] = str(path)
+            result[kind]["command"]["command"] = ["oiiotool", "-v", result["runs"]["baseline"]["image"],
+                result["runs"]["repeat" if kind == "noise" else "ablation"]["image"], "--diff"]
+        result["minimum_rms"] = max(.005, 3 * result["noise"]["rms"])
+    for name, result in case["delegates"].items():
+        if name == "karma":
+            continue
+        for variant, comparison in result["karma_comparisons"].items():
+            comparison["difference"]["command"]["command"] = ["oiiotool", "-v", result["runs"][variant]["image"],
+                case["delegates"]["karma"]["runs"][variant]["image"], "--diff"]
     return data
 
 
@@ -181,3 +212,32 @@ def test_retained_native_evidence_cannot_be_replaced_by_pass_flags(tmp_path, art
         path.write_text(path.read_text().replace('.25', '1'))
         entry["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
     assert adapter.artifact_errors(data, tmp_path)
+
+
+@pytest.mark.parametrize("replacement", [b"unreadable EXR substitution", synthetic_exr([.1, .2, .3, 1.])])
+def test_identical_or_unreadable_rehashed_images_cannot_keep_old_causal_statistics(tmp_path, replacement):
+    data = retained_fixture(tmp_path)
+    for delegate in data["cases"][0]["delegates"].values():
+        for run in delegate["runs"].values():
+            image = Path(run["image"])
+            image.write_bytes(replacement)
+            run["image_sha256"] = hashlib.sha256(replacement).hexdigest()
+    assert adapter.artifact_errors(data, tmp_path)
+
+
+def test_wrong_perturbed_operation_cannot_qualify_with_only_its_own_causal_signal(tmp_path):
+    data = retained_fixture(tmp_path)
+    result = data["cases"][0]["delegates"]["cycles_CPU_SVM"]
+    run = result["runs"]["ablation"]
+    path = Path(run["image"])
+    path.write_bytes(synthetic_exr([.9, .2, .3, 1.]))
+    run["image_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    pixels = adapter.read_exr(path)
+    run["stats"].update(avg=pixels.stats()["Avg"], min=pixels.values, max=pixels.values)
+    Path(run["stats"]["command"]["log_path"]).write_text("\n".join("Stats " + label + ": " + " ".join(
+        str(value) for value in run["stats"][label.lower()]) for label in ("Avg", "Min", "Max", "NanCount", "InfCount")))
+    signal = adapter.rms(adapter.read_exr(Path(result["runs"]["baseline"]["image"])), pixels)
+    result["signal"]["rms"] = signal
+    Path(result["signal"]["command"]["log_path"]).write_text("RMS error = " + str(signal))
+    assert not adapter.receipt_errors(data, "OPTIX")
+    assert any("independent Karma" in error for error in adapter.artifact_errors(data, tmp_path))
