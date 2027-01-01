@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Public Hydra/USD integration: no hdCycles headers, helpers or static engine linkage.
+#include <pxr/base/gf/camera.h>
+#include <pxr/base/gf/frustum.h>
 #include <pxr/base/js/json.h>
 #include <pxr/base/js/value.h>
 #include <pxr/base/plug/registry.h>
@@ -13,6 +15,7 @@
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hdx/taskController.h>
 #include <pxr/usd/usd/stage.h>
+#include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdShade/shader.h>
 #include <pxr/usdImaging/usdImaging/delegate.h>
 #include <chrono>
@@ -113,7 +116,16 @@ int main(int argc, char **argv)
     controller.SetRenderOutputs({HdAovTokens->color});
     controller.SetRenderBufferSize(GfVec2i(Width, Height));
     controller.SetRenderViewport(GfVec4d(0, 0, Width, Height));
-    controller.SetCameraPath(imaging.ConvertCachePathToIndexPath(SdfPath("/World/Camera")));
+    const SdfPath camIndexPath = imaging.ConvertCachePathToIndexPath(SdfPath("/World/Camera"));
+    if (index->GetSprim(HdPrimTypeTokens->camera, camIndexPath)) {
+      controller.SetCameraPath(camIndexPath);
+    }
+    else {
+      const GfCamera gfCam = UsdGeomCamera(stage->GetPrimAtPath(SdfPath("/World/Camera")))
+                                 .GetCamera(UsdTimeCode(1));
+      controller.SetFreeCameraMatrices(gfCam.GetTransform().GetInverse(),
+                                       gfCam.GetFrustum().ComputeProjectionMatrix());
+    }
     HdEngine engine;
     const auto tasks = controller.GetRenderingTaskPaths();
     uint64_t generation = 0;

@@ -270,7 +270,21 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
       LightGraphWarning("Light filter " + path.GetString() + ": " + message,
                       path.GetString() + "\n" + message);
     };
-    const HdSceneIndexPrim prim = GetLightPrim(sceneDelegate, path);
+    SdfPath resolvedPath = path;
+    HdSceneIndexPrim prim = GetLightPrim(sceneDelegate, resolvedPath);
+    if (prim.primType != HdPrimTypeTokens->lightFilter && sceneDelegate) {
+      const SdfPath delegateId = sceneDelegate->GetDelegateID();
+      if (!delegateId.IsAbsoluteRootPath() && path.IsAbsolutePath() &&
+          !path.HasPrefix(delegateId)) {
+        const SdfPath prefixed =
+            delegateId.AppendPath(path.MakeRelativePath(SdfPath::AbsoluteRootPath()));
+        const HdSceneIndexPrim candidate = GetLightPrim(sceneDelegate, prefixed);
+        if (candidate.primType == HdPrimTypeTokens->lightFilter) {
+          prim = candidate;
+          resolvedPath = prefixed;
+        }
+      }
+    }
     if (prim.primType != HdPrimTypeTokens->lightFilter) {
       warn("not found, ignored (a filter of " + id.GetString() + ")");
       continue;
@@ -278,7 +292,7 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
     const HdMaterialNetworkSchema network = SceneLinearColors(
         HdMaterialSchema::GetFromParent(prim.dataSource)
             .GetMaterialNetwork(TfTokenVector{_tokens->kma}),
-        path);
+        resolvedPath);
     const HdTokenDataSourceHandle nodePath =
         network.GetTerminals().Get(HdMaterialTerminalTokens->lightFilter).GetUpstreamNodePath();
     const HdMaterialNodeSchema node = network.GetNodes().Get(

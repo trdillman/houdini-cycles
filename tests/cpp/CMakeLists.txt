@@ -472,7 +472,7 @@ if(HOUDINI_CYCLES_HAS_HDK AND TARGET cycles_hydra)
   target_compile_features(graph_error_recovery_runner PRIVATE cxx_std_20)
   target_link_libraries(graph_error_recovery_runner PRIVATE Houdini
     Houdini::Dep::pxr_hd "${_graph_recovery_hdx}" Houdini::Dep::pxr_usdImaging
-    Houdini::Dep::pxr_usd Houdini::Dep::pxr_usdShade Houdini::Dep::pxr_sdf
+    Houdini::Dep::pxr_usd Houdini::Dep::pxr_usdGeom Houdini::Dep::pxr_usdShade Houdini::Dep::pxr_sdf
     Houdini::Dep::pxr_tf Houdini::Dep::pxr_vt Houdini::Dep::pxr_gf
     Houdini::Dep::pxr_plug Houdini::Dep::pxr_js Houdini::Dep::pxr_python
     ${HOUDINI_CYCLES_PYTHON_TARGET})
