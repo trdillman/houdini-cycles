@@ -179,6 +179,15 @@ void GeometryLight::SyncImpl(HdCyclesSession *session, Scene *scene, HdSceneDele
   }
   HdCyclesLightFilters filters;
   filters.Sync(session, delegate, id, HdPrimTypeTokens->meshLight, light);
+  const float diffuse = isLight ? max(0.0f, GetLightTypedValue<float>(
+      light, TfToken("diffuse"), 1) * filters.ApplyMultiplier(TfToken("diffuse"), 1)) : 1.0f;
+  const float specular = isLight ? max(0.0f, GetLightTypedValue<float>(
+      light, TfToken("specular"), 1) * filters.ApplyMultiplier(TfToken("specular"), 1)) : 1.0f;
+  for (Object *object : instances) {
+    object->set_light_diffuse_factor(diffuse);
+    object->set_light_specular_factor(specular);
+    object->tag_update(scene);
+  }
   if (isLight) {
     session->lightLinks.SetLightLinks(scene, id.GetString(), instances,
         GetLightTypedValue<TfToken>(light, HdTokens->lightLink),

@@ -55,12 +55,14 @@ inline uint32_t ApplyUsdLightControls(HdSceneDelegate *delegate, const SdfPath &
     const float distance = number(input("shadow:distance"), -1);
     light->set_shadow_distance(distance < 0 ? -1 : distance * metersPerUnit);
   }
+  object->set_light_diffuse_factor(!light && !dome ? diffuse : 1.0f);
+  object->set_light_specular_factor(!light && !dome ? specular : 1.0f);
   GfVec3f color = input("shadow:color").GetWithDefault(GfVec3f(0));
   if (!input("shadow:enable").GetWithDefault(true)) color = GfVec3f(1);
   object->set_shadow_color(make_float3(std::max(0.0f, color[0]), std::max(0.0f, color[1]),
                                       std::max(0.0f, color[2])));
-  if ((!light || dome) && ((diffuse != 0 && diffuse != 1) || (specular != 0 && specular != 1))) {
-    TF_WARN("Light %s: dome and emissive mesh diffuse/specular multipliers support 0 or 1",
+  if (dome && ((diffuse != 0 && diffuse != 1) || (specular != 0 && specular != 1))) {
+    TF_WARN("Light %s: dome diffuse/specular multipliers support 0 or 1",
             id.GetText());
   }
   return mask;

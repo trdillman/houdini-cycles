@@ -781,7 +781,8 @@ void HdCyclesLight::SyncCylinder(HdSceneDelegate *sceneDelegate, Scene *scene,
                                  group.GetWithDefault(std::string())));
   _object->set_is_geometry_light(true);
   _instanceVisibility = ApplyUsdLightControls(sceneDelegate, id, _lightType, nullptr, _object,
-                                             metersPerUnit);
+      metersPerUnit, _filters.ApplyMultiplier(TfToken("diffuse"), 1),
+      _filters.ApplyMultiplier(TfToken("specular"), 1));
   SyncInstances(sceneDelegate, scene, metersPerUnit);
   float3 strength = ReadLightFloat3(sceneDelegate->GetLightParamValue(id, HdLightTokens->color), one_float3());
   strength *= scalar(HdLightTokens->intensity, 1.0f) * exp2f(scalar(HdLightTokens->exposure, 0.0f));
