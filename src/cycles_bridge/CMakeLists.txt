@@ -30,8 +30,8 @@ if(TARGET cycles_scene)
   )
   target_include_directories(cycles_bridge
     PUBLIC
-      "${PROJECT_SOURCE_DIR}/third_party/cycles/src"
-      "${PROJECT_SOURCE_DIR}/third_party/cycles/third_party/atomic"
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src"
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/third_party/atomic"
   )
   target_link_libraries(cycles_bridge PUBLIC cycles_scene cycles_session cycles_device cycles_graph cycles_util)
   if(WIN32)

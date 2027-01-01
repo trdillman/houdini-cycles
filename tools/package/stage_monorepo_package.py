@@ -76,6 +76,7 @@ def stage_runtime(
     precompiled_root: Path | None,
     osl_root: Path,
     platform: str = "windows",
+    engine_source_dir: Path | None = None,
 ) -> None:
     bin_dir = out_dir / STAGE / "bin"
     platform = normalize_platform(platform)
@@ -126,7 +127,7 @@ def stage_runtime(
             if source.is_file():
                 copy_file(source, bin_dir / name)
 
-    engine_shaders = repo_root / "third_party" / "cycles" / "src" / "kernel" / "osl" / "shaders"
+    engine_shaders = (engine_source_dir or repo_root / "third_party/cycles") / "src/kernel/osl/shaders"
     for headers in (osl_root / "share" / "OSL" / "shaders", engine_shaders):
         for header in sorted(headers.glob("*.h")):
             for target in (f"{STAGE}/osl", f"{STAGE}/shader", f"{HYDRA_RESOURCES}/shader"):
@@ -215,7 +216,7 @@ def stage(
 
         stage_plugin_descriptors(payload, platform, build.get("usd_version", 2505))
         stage_houdini_assets(repo_root, payload / STAGE / "houdini", python_version)
-        stage_runtime(repo_root, payload, deps_provider, runtime_bin_source, precompiled_root, osl_root, platform)
+        stage_runtime(repo_root, payload, deps_provider, runtime_bin_source, precompiled_root, osl_root, platform, Path(build["engine_source_dir"]) if "engine_source_dir" in build else None)
         stage_package_descriptor(repo_root, payload, build)
         notices = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt")
         for name in notices:

@@ -7,7 +7,7 @@
 #####################################################################
 
 set(INC
-  "${PROJECT_SOURCE_DIR}/third_party/cycles/src"
+  "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 set(INC_SYS
@@ -88,14 +88,14 @@ if(EXISTS "${HOUDINI_USD_INCLUDE_DIR}/pxr/imaging/hgiGL" OR EXISTS "${USD_INCLUD
     NAMES epoxy/gl.h
     PATHS
       "${CYCLES_PRECOMPILED_LIBRARIES_DIR}/epoxy/include"
-      "${PROJECT_SOURCE_DIR}/third_party/cycles/lib/legacy/windows_x64/epoxy/include"
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/lib/legacy/windows_x64/epoxy/include"
     NO_DEFAULT_PATH
   )
   find_library(HDCYCLES_EPOXY_LIBRARY
     NAMES epoxy libepoxy
     PATHS
       "${CYCLES_PRECOMPILED_LIBRARIES_DIR}/epoxy/lib"
-      "${PROJECT_SOURCE_DIR}/third_party/cycles/lib/legacy/windows_x64/epoxy/lib"
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/lib/legacy/windows_x64/epoxy/lib"
     NO_DEFAULT_PATH
   )
   if(HDCYCLES_EPOXY_INCLUDE_DIR)

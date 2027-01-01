@@ -81,8 +81,8 @@ class PackageProvenanceTests(unittest.TestCase):
     def commit(cls, path: Path, message: str) -> None:
         cls.git(path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", message, "--allow-empty")
 
-    def record(self) -> None:
-        stamp = marker(source_identity(self.repo)) + b"\0"
+    def record(self, engine_source_dir: Path | None = None) -> None:
+        stamp = marker(source_identity(self.repo, engine_source_dir)) + b"\0"
         plugins = []
         for name in PLUGINS:
             path = self.build / f"{name}.dll"
@@ -95,6 +95,7 @@ class PackageProvenanceTests(unittest.TestCase):
             path.write_text(name, encoding="utf-8")
         record_build(argparse.Namespace(
             repo_root=self.repo,
+            engine_source_dir=engine_source_dir,
             build_dir=self.build,
             plugin=plugins,
             discovery_dir=discovery,
@@ -155,6 +156,20 @@ class PackageProvenanceTests(unittest.TestCase):
             self.stage()
         with self.assertRaisesRegex(ProvenanceError, "Build engine Git identity differs"):
             self.bundle()
+
+    def test_external_engine_build_ignores_original_engine_and_detects_selected_changes(self) -> None:
+        external = self.repo.parent / "external-cycles"
+        external.mkdir()
+        (external / "kernel.cpp").write_bytes(b"selected engine")
+        self.init_git(external)
+        self.record(external)
+        staged = self.stage()
+        self.assertEqual(staged["build"]["engine_source_dir"], str(external.resolve()))
+        (self.engine / "kernel.cpp").write_bytes(b"unrelated original dirty engine")
+        self.stage()
+        (external / "kernel.cpp").write_bytes(b"changed selected engine")
+        with self.assertRaisesRegex(ProvenanceError, "Build engine Git identity differs"):
+            self.stage()
 
     def test_modified_build_artifact_cannot_replace_staged_package(self) -> None:
         self.stage()

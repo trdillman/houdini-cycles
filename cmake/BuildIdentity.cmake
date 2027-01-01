@@ -19,6 +19,7 @@ function(houdini_cycles_add_build_identity)
     BYPRODUCTS "${cpp_stamp}"
     COMMAND "${Python3_EXECUTABLE}" "${provenance_script}" stamp
       --repo-root "${PROJECT_SOURCE_DIR}" --cpp "${cpp_stamp}"
+      --engine-source-dir "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}"
     VERBATIM
   )
   foreach(plugin IN LISTS plugins)
@@ -63,6 +64,7 @@ function(houdini_cycles_add_build_identity)
     BYPRODUCTS "${provenance_receipt}"
     COMMAND "${Python3_EXECUTABLE}" "${provenance_script}" record
       --repo-root "${PROJECT_SOURCE_DIR}" --build-dir "${PROJECT_BINARY_DIR}"
+      --engine-source-dir "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}"
       --config "$<CONFIG>" --project-version "${PROJECT_VERSION}"
       --houdini-version "${Houdini_VERSION}"
       --platform "${HOUDINI_CYCLES_PACKAGE_PLATFORM}"
