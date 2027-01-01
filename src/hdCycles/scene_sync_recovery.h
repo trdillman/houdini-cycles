@@ -12,6 +12,15 @@ inline bool PublishSceneSyncFailure(ccl::Progress &progress, const std::string &
   return progress.set_error_if_clear(message);
 }
 
+// Shared rejection seam for materials, analytic lights and geometry lights.
+// Keep ownership recorded even when a prior terminal failure prevents publication.
+inline bool RecordSceneSyncFailure(SceneSyncErrors &errors, const std::string &owner,
+                                  ccl::Progress &progress, const std::string &message)
+{
+  errors.Set(owner, message);
+  return PublishSceneSyncFailure(progress, message);
+}
+
 // Call only after Session::wait, with the lifecycle lock held and no scene lock.
 // Progress::set_error owns a matching automatic cancel. Its atomic API clears
 // that pair while preserving a later independent cancel or replacement error.

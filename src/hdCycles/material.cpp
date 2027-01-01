@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "material.h"
+#include "scene_sync_recovery.h"
 #include "light_materialx.h"
 #include "houdini_shader_builder.h"
 #include "light_color_space.h"
@@ -1616,8 +1617,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
             " material " + id.GetString() + ": " + exception.what();
         _shader->set_graph(make_unique<ShaderGraph>());
         _shader->tag_update(lock.scene);
-        static_cast<HdCyclesSession *>(renderParam)->session->progress.set_error(message);
-        static_cast<HdCyclesSession *>(renderParam)->sceneSyncErrors.Set(id.GetString(), message);
+        auto *session = static_cast<HdCyclesSession *>(renderParam);
+        hdcycles::RecordSceneSyncFailure(session->sceneSyncErrors, id.GetString(),
+                                        session->session->progress, message);
         TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
       }
       *dirtyBits = DirtyBits::Clean;
@@ -1632,8 +1634,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       _shader->set_graph(make_unique<ShaderGraph>());
       _shader->set_displacement_method(DISPLACE_BUMP);
       _shader->tag_modified();
-      static_cast<HdCyclesSession *>(renderParam)->session->progress.set_error(message);
-      static_cast<HdCyclesSession *>(renderParam)->sceneSyncErrors.Set(id.GetString(), message);
+      auto *session = static_cast<HdCyclesSession *>(renderParam);
+      hdcycles::RecordSceneSyncFailure(session->sceneSyncErrors, id.GetString(),
+                                      session->session->progress, message);
       TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
     };
     try {

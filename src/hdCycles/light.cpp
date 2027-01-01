@@ -11,6 +11,7 @@
 #include "material.h"
 #include "dome_texture.h"
 #include "session.h"
+#include "scene_sync_recovery.h"
 #include "lpe_tags.h"
 #include "session/session.h"
 #include "kernel/types.h"
@@ -350,8 +351,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       _light->set_is_enabled(false);
       _light->tag_update(lock.scene);
     }
-    session->sceneSyncErrors.Set(GetId().GetString(), message);
-    session->session->progress.set_error(message);
+    hdcycles::RecordSceneSyncFailure(session->sceneSyncErrors, GetId().GetString(),
+                                    session->session->progress, message);
     TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
     *dirtyBits = DirtyBits::Clean;
   }

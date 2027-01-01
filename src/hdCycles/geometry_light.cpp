@@ -11,6 +11,7 @@
 #include "lpe_tags.h"
 #include "material.h"
 #include "session.h"
+#include "scene_sync_recovery.h"
 #include "session/session.h"
 #include "kernel/svm/math_util.h"
 #include "scene/scene.h"
@@ -149,8 +150,8 @@ void GeometryLight::Sync(HdCyclesSession *session, Scene *scene, HdSceneDelegate
       _shader->tag_update(scene);
     }
     const std::string message = "Geometry light " + id.GetString() + ": " + exception.what();
-    session->sceneSyncErrors.Set(id.GetString(), message);
-    session->session->progress.set_error(message);
+    hdcycles::RecordSceneSyncFailure(session->sceneSyncErrors, id.GetString(),
+                                    session->session->progress, message);
     TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
   }
 }

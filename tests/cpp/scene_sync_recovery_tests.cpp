@@ -47,6 +47,36 @@ int main()
     }
     progress.set_error("bad material");
     Require(hdcycles::ClearResolvedSceneSyncFailure(errors, progress, false), "Resolved retry could not recover");
+    for (const char *owner : {"/material/translated", "/material/native", "/light", "/geometry-light"}) {
+      for (const char *failure : {"checkpoint identity mismatch", "device allocation failed", "output write failed"}) {
+        ccl::Progress existing;
+        hdcycles::SceneSyncErrors rejected;
+        existing.set_error(failure);
+        Require(!hdcycles::RecordSceneSyncFailure(rejected, owner, existing, "rejected graph"),
+                "Producer replaced an earlier terminal failure");
+        Require(rejected.FirstError() == "rejected graph", "Producer failed to record rejected graph ownership");
+        rejected.Clear(owner);
+        Require(!hdcycles::ClearResolvedSceneSyncFailure(rejected, existing, false),
+                "Correcting rejected producer erased earlier terminal failure");
+        Require(existing.get_error_message() == failure && existing.get_cancel_message() == failure,
+                "Producer modified an earlier terminal failure");
+      }
+      ccl::Progress cancelled;
+      hdcycles::SceneSyncErrors rejected;
+      cancelled.set_cancel("User cancellation");
+      Require(!hdcycles::RecordSceneSyncFailure(rejected, owner, cancelled, "rejected graph"),
+              "Producer replaced an independent user cancellation");
+      rejected.Clear(owner);
+      Require(!hdcycles::ClearResolvedSceneSyncFailure(rejected, cancelled, false) &&
+              !cancelled.get_error() && cancelled.get_cancel_message() == "User cancellation",
+              "Correcting rejected producer erased independent cancellation");
+      ccl::Progress clean;
+      Require(hdcycles::RecordSceneSyncFailure(rejected, owner, clean, "rejected graph"),
+              "Producer did not publish initial graph rejection");
+      rejected.Clear(owner);
+      Require(hdcycles::ClearResolvedSceneSyncFailure(rejected, clean, false),
+              "Producer could not recover its initial graph rejection");
+    }
     std::cout << "Native Progress scene recovery and terminal-failure ownership passed\n";
     return 0;
   }
