@@ -16,7 +16,7 @@ index fb313873..c924b9f5 100644
  
  bool PathTraceWorkGPU::kernel_creates_ao_paths(DeviceKernel kernel)
 diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
-index d4178aea..f144e016 100644
+index d4178aea..13a2df60 100644
 --- a/src/kernel/CMakeLists.txt
 +++ b/src/kernel/CMakeLists.txt
 @@ -136,6 +136,7 @@ set(SRC_KERNEL_GEOM_HEADERS
@@ -27,7 +27,15 @@ index d4178aea..f144e016 100644
    geom/motion_curve.h
    geom/motion_gsplat.h
    geom/motion_point.h
-@@ -193,6 +194,7 @@ set(SRC_KERNEL_INTEGRATOR_HEADERS
+@@ -158,6 +159,7 @@ set(SRC_KERNEL_BAKE_HEADERS
+ 
+ set(SRC_KERNEL_BVH_HEADERS
+   bvh/bvh.h
++  bvh/gsplat_peel.h
+   bvh/intersect_filter.h
+   bvh/nodes.h
+   bvh/shadow_all.h
+@@ -193,6 +195,7 @@ set(SRC_KERNEL_INTEGRATOR_HEADERS
    integrator/init_from_camera.h
    integrator/intersect_dedicated_light.h
    integrator/intersect_closest.h
@@ -36,7 +44,7 @@ index d4178aea..f144e016 100644
    integrator/intersect_shadow.h
    integrator/intersect_subsurface.h
 diff --git a/src/kernel/bvh/bvh.h b/src/kernel/bvh/bvh.h
-index b2410f7b..b6d2266e 100644
+index b2410f7b..3074e7ec 100644
 --- a/src/kernel/bvh/bvh.h
 +++ b/src/kernel/bvh/bvh.h
 @@ -11,6 +11,7 @@
@@ -47,25 +55,76 @@ index b2410f7b..b6d2266e 100644
  #include "kernel/geom/motion_triangle_intersect.h"
  #include "kernel/geom/object.h"
  #include "kernel/geom/point_intersect.h"
-@@ -438,4 +439,28 @@ ccl_device_intersect uint scene_intersect_volume(KernelGlobals kg,
+@@ -222,6 +223,27 @@ ccl_device_intersect void scene_intersect_shadow_all(KernelGlobals kg,
+ #    include "kernel/bvh/traversal.h"
+ #  endif
+ 
++#  if defined(__POINTCLOUD__) && defined(__GSPLATS__)
++#    define BVH_FUNCTION_NAME bvh_intersect_gsplat_peel
++#    define BVH_FUNCTION_FEATURES BVH_POINTCLOUD
++#    include "kernel/bvh/gsplat_peel.h"
++#    if defined(__HAIR__)
++#      define BVH_FUNCTION_NAME bvh_intersect_gsplat_peel_hair
++#      define BVH_FUNCTION_FEATURES BVH_HAIR | BVH_POINTCLOUD
++#      include "kernel/bvh/gsplat_peel.h"
++#    endif
++#    if defined(__OBJECT_MOTION__)
++#      define BVH_FUNCTION_NAME bvh_intersect_gsplat_peel_motion
++#      define BVH_FUNCTION_FEATURES BVH_MOTION | BVH_POINTCLOUD
++#      include "kernel/bvh/gsplat_peel.h"
++#    endif
++#    if defined(__HAIR__) && defined(__OBJECT_MOTION__)
++#      define BVH_FUNCTION_NAME bvh_intersect_gsplat_peel_hair_motion
++#      define BVH_FUNCTION_FEATURES BVH_HAIR | BVH_MOTION | BVH_POINTCLOUD
++#      include "kernel/bvh/gsplat_peel.h"
++#    endif
++#  endif
++
+ ccl_device_intersect bool scene_intersect(KernelGlobals kg,
+                                           const ccl_private Ray *ray,
+                                           const uint visibility,
+@@ -438,4 +460,51 @@ ccl_device_intersect uint scene_intersect_volume(KernelGlobals kg,
  
  #endif /* __BVH2__ */
  
 +#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
 +/* Collect the depth-peeled Gaussian splats along the ray (see gsplat_peel.h). Only Embree on the
-+ * CPU and OptiX have a peel query; elsewhere the splats are hit stochastically and nothing is
-+ * collected. */
++ * CPU, OptiX and software BVH2 have peel queries. Hardware traversals require their
++ * own implementations and must reject this mode until supported. */
 +ccl_device_intersect void scene_intersect_gsplat_peel(KernelGlobals kg,
 +                                                      const ccl_private Ray *ray,
 +                                                      const uint visibility,
 +                                                      ccl_private GSplatPeelBuffer *buffer)
 +{
++  if (!intersection_ray_valid(ray)) return;
 +#  if defined(__EMBREE__) && !defined(__KERNEL_ONEAPI__)
 +  if (kernel_data.device_bvh) {
 +    kernel_embree_intersect_gsplat_peel(kg, ray, visibility, buffer);
++    return;
 +  }
-+#  elif defined(__KERNEL_OPTIX__)
++#  endif
++#  if defined(__KERNEL_OPTIX__)
 +  scene_intersect_gsplat_peel_optix(ray, visibility, buffer);
++#  elif defined(__BVH2__)
++#    ifdef __OBJECT_MOTION__
++  if (kernel_data.bvh.have_motion) {
++#      ifdef __HAIR__
++    if (kernel_data.bvh.have_curves) {
++      bvh_intersect_gsplat_peel_hair_motion(kg, ray, visibility, buffer);
++      return;
++    }
++#      endif
++    bvh_intersect_gsplat_peel_motion(kg, ray, visibility, buffer);
++    return;
++  }
++#    endif
++#    ifdef __HAIR__
++  if (kernel_data.bvh.have_curves) {
++    bvh_intersect_gsplat_peel_hair(kg, ray, visibility, buffer);
++    return;
++  }
++#    endif
++  bvh_intersect_gsplat_peel(kg, ray, visibility, buffer);
 +#  else
 +  (void)kg;
 +  (void)ray;
@@ -76,6 +135,225 @@ index b2410f7b..b6d2266e 100644
 +#endif
 +
  CCL_NAMESPACE_END
+diff --git a/src/kernel/bvh/gsplat_peel.h b/src/kernel/bvh/gsplat_peel.h
+new file mode 100644
+index 00000000..d7e4784c
+--- /dev/null
++++ b/src/kernel/bvh/gsplat_peel.h
+@@ -0,0 +1,198 @@
++/* SPDX-FileCopyrightText: 2009-2010 NVIDIA Corporation
++ * SPDX-FileCopyrightText: 2009-2012 Intel Corporation
++ * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Adapted code from NVIDIA Corporation. */
++
++#if BVH_FEATURE(BVH_HAIR)
++#  define NODE_INTERSECT bvh_node_intersect
++#else
++#  define NODE_INTERSECT bvh_aligned_node_intersect
++#endif
++
++/* This is a template BVH traversal function, where various features can be
++ * enabled/disabled. This way we can compile optimized versions for each case
++ * without new features slowing things down.
++ *
++ * BVH_HAIR: hair curve rendering
++ * BVH_POINTCLOUD: point cloud rendering
++ * BVH_MOTION: motion blur rendering
++ */
++
++ccl_device_noinline bool BVH_FUNCTION_FULL_NAME(BVH)(KernelGlobals kg,
++                                                     const ccl_private Ray *ray,
++                                                     ccl_private Intersection *isect,
++                                                     const uint visibility,
++                                                     ccl_private GSplatPeelBuffer *buffer)
++{
++  /* todo:
++   * - test if pushing distance on the stack helps (for non shadow rays)
++   * - separate version for shadow rays
++   * - likely and unlikely for if() statements
++   * - test restrict attribute for pointers
++   */
++
++  /* traversal stack in CUDA thread-local memory */
++  int traversal_stack[BVH_STACK_SIZE];
++  traversal_stack[0] = ENTRYPOINT_SENTINEL;
++
++  /* traversal variables in registers */
++  int stack_ptr = 0;
++  int node_addr = kernel_data.bvh.root;
++
++  /* ray parameters in registers */
++  float3 P = ray->P;
++  float3 dir = bvh_clamp_direction(ray->D);
++  float3 idir = bvh_inverse_direction(dir);
++  const float tmin = ray->tmin;
++  int object = OBJECT_NONE;
++
++  isect->t = ray->tmax;
++  isect->u = 0.0f;
++  isect->v = 0.0f;
++  isect->prim = PRIM_NONE;
++  isect->object = OBJECT_NONE;
++
++  /* traversal loop */
++  do {
++    do {
++      /* traverse internal nodes */
++      while (node_addr >= 0 && node_addr != ENTRYPOINT_SENTINEL) {
++        int node_addr_child1, traverse_mask;
++        float dist[2];
++        float4 cnodes = kernel_data_fetch(bvh_nodes, node_addr + 0);
++
++        {
++          traverse_mask = NODE_INTERSECT(kg,
++                                         P,
++#if BVH_FEATURE(BVH_HAIR)
++                                         dir,
++#endif
++                                         idir,
++                                         tmin,
++                                         isect->t,
++                                         node_addr,
++                                         visibility,
++                                         dist);
++        }
++
++        node_addr = __float_as_int(cnodes.z);
++        node_addr_child1 = __float_as_int(cnodes.w);
++
++        if (traverse_mask == 3) {
++          /* Both children were intersected, push the farther one. */
++          bool is_closest_child1 = (dist[1] < dist[0]);
++          if (is_closest_child1) {
++            int tmp = node_addr;
++            node_addr = node_addr_child1;
++            node_addr_child1 = tmp;
++          }
++
++          ++stack_ptr;
++          kernel_assert(stack_ptr < BVH_STACK_SIZE);
++          traversal_stack[stack_ptr] = node_addr_child1;
++        }
++        else {
++          /* One child was intersected. */
++          if (traverse_mask == 2) {
++            node_addr = node_addr_child1;
++          }
++          else if (traverse_mask == 0) {
++            /* Neither child was intersected. */
++            node_addr = traversal_stack[stack_ptr];
++            --stack_ptr;
++          }
++        }
++      }
++
++      /* if node is leaf, fetch triangle list */
++      if (node_addr < 0) {
++        float4 leaf = kernel_data_fetch(bvh_leaf_nodes, (-node_addr - 1));
++        int prim_addr = __float_as_int(leaf.x);
++
++        if (prim_addr >= 0) {
++          const int prim_addr2 = __float_as_int(leaf.y);
++          const uint type = __float_as_int(leaf.w);
++
++          /* pop */
++          node_addr = traversal_stack[stack_ptr];
++          --stack_ptr;
++
++          /* primitive intersection */
++          for (; prim_addr < prim_addr2; prim_addr++) {
++
++            const int prim_object = (object == OBJECT_NONE) ?
++                                        kernel_data_fetch(prim_object, prim_addr) :
++                                        object;
++            const int prim = kernel_data_fetch(prim_index, prim_addr);
++            if (intersection_skip_self_shadow(ray->self, prim_object, prim)) {
++              continue;
++            }
++
++#ifdef __SHADOW_LINKING__
++            if (intersection_skip_shadow_link(kg, ray->self, prim_object)) {
++              continue;
++            }
++#endif
++
++            if (((type & PRIMITIVE_ALL) == PRIMITIVE_GSPLAT ||
++                 (type & PRIMITIVE_ALL) == PRIMITIVE_MOTION_GSPLAT) &&
++                (kernel_data_fetch(prim_visibility, prim_addr) & visibility)) {
++              if ((type & PRIMITIVE_MOTION) && kernel_data.bvh.use_bvh_steps) {
++                const float2 prim_time = kernel_data_fetch(prim_time, prim_addr);
++                if (ray->time < prim_time.x || ray->time > prim_time.y) continue;
++              }
++              gsplat_peel_record(kg, *buffer, P, dir, tmin, ray->tmax, visibility,
++                                 prim_object, prim, ray->time,
++                                 kernel_data_fetch(prim_type, prim_addr));
++            }
++          }
++        }
++        else {
++          /* instance push */
++          object = kernel_data_fetch(prim_object, -prim_addr - 1);
++
++#if BVH_FEATURE(BVH_MOTION)
++          bvh_instance_motion_push(kg, object, ray, &P, &dir, &idir);
++#else
++          bvh_instance_push(kg, object, ray, &P, &dir, &idir);
++#endif
++
++          ++stack_ptr;
++          kernel_assert(stack_ptr < BVH_STACK_SIZE);
++          traversal_stack[stack_ptr] = ENTRYPOINT_SENTINEL;
++
++          node_addr = kernel_data_fetch(object_node, object);
++        }
++      }
++    } while (node_addr != ENTRYPOINT_SENTINEL);
++
++    if (stack_ptr >= 0) {
++      kernel_assert(object != OBJECT_NONE);
++
++      /* instance pop */
++      bvh_instance_pop(ray, &P, &dir, &idir);
++
++      object = OBJECT_NONE;
++      node_addr = traversal_stack[stack_ptr];
++      --stack_ptr;
++    }
++  } while (node_addr != ENTRYPOINT_SENTINEL);
++
++  return (isect->prim != PRIM_NONE);
++}
++
++ccl_device_inline void BVH_FUNCTION_NAME(KernelGlobals kg,
++                                         const ccl_private Ray *ray,
++                                         const uint visibility,
++                                         ccl_private GSplatPeelBuffer *buffer)
++{
++  Intersection unused;
++  BVH_FUNCTION_FULL_NAME(BVH)(kg, ray, &unused, visibility, buffer);
++}
++
++#undef BVH_FUNCTION_NAME
++#undef BVH_FUNCTION_FEATURES
++#undef NODE_INTERSECT
+diff --git a/src/kernel/bvh/traversal.h b/src/kernel/bvh/traversal.h
+index 640bab1a..9de5c7a6 100644
+--- a/src/kernel/bvh/traversal.h
++++ b/src/kernel/bvh/traversal.h
+@@ -235,6 +235,10 @@ ccl_device_noinline bool BVH_FUNCTION_FULL_NAME(BVH)(KernelGlobals kg,
+                 }
+ 
+                 const int point_type = kernel_data_fetch(prim_type, prim_addr);
++                if (!(kernel_data_fetch(prim_visibility, prim_addr) & visibility) ||
++                    gsplat_peel_object(kg, prim_object, visibility)) {
++                  break;
++                }
+                 const bool hit = gsplat_intersect(
+                     kg, isect, P, dir, tmin, isect->t, prim_object, prim, ray->time, point_type);
+                 if (hit) {
 diff --git a/src/kernel/data_template.h b/src/kernel/data_template.h
 index 6e5c1180..285e2979 100644
 --- a/src/kernel/data_template.h
@@ -1397,10 +1675,20 @@ index 3bb4be10..cbaefac7 100644
    kintegrator->caustics_reflective = caustics_reflective;
    kintegrator->caustics_refractive = caustics_refractive;
 diff --git a/src/scene/integrator.h b/src/scene/integrator.h
-index 5fcd8952..6464c0e8 100644
+index 5fcd8952..34b9523a 100644
 --- a/src/scene/integrator.h
 +++ b/src/scene/integrator.h
-@@ -69,6 +69,8 @@ class Integrator : public Node {
+@@ -8,6 +8,9 @@
+ 
+ #pragma once
+ 
++/* The software BVH2 backend can collect and sort Gaussian splat peel hits. */
++#define CCL_GSPLAT_PEEL_BVH2_VERSION 1
++
+ #include "kernel/types.h"
+ 
+ #include "device/denoise.h" /* For the parameters and type enum. */
+@@ -69,6 +72,8 @@ class Integrator : public Node {
  
    /* Nested dielectric priority of dielectrics without one on their object or shader. */
    NODE_SOCKET_API(int, dielectric_default_priority)
