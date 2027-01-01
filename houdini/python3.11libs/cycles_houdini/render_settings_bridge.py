@@ -68,6 +68,8 @@ SUPPORTED_PAYLOAD_CONTROLS = {
     "denoising_temporal",
     "guiding_training_samples",
     "use_guiding",
+    "use_gsplat_peeling",
+    "gsplat_peel_transmittance_min",
     "device",
     "device_id",
     "render_settings_prim_path",
@@ -88,7 +90,7 @@ SUPPORTED_PAYLOAD_CONTROLS = {
 }
 
 CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI")
-CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "11"
+CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "12"
 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER = "cycles_render_settings_controls_version"
 CYCLES_RENDER_SETTINGS_CONTROLS_FOLDER = "cycles_render_settings_controls"
 CYCLES_RENDER_SETTINGS_RAY_DEPTH_FOLDER = "cycles_render_settings_ray_depth"
@@ -99,6 +101,7 @@ CYCLES_RENDER_SETTINGS_DISPLAY_FOLDER = "cycles_render_settings_display"
 CYCLES_RENDER_SETTINGS_DETERMINISTIC_FOLDER = "cycles_render_settings_deterministic"
 CYCLES_RENDER_SETTINGS_GUIDING_FOLDER = "cycles_render_settings_guiding"
 CYCLES_RENDER_SETTINGS_TEMPORAL_FOLDER = "cycles_render_settings_temporal"
+CYCLES_RENDER_SETTINGS_GSPLAT_FOLDER = "cycles_render_settings_gsplat"
 
 
 @dataclass(frozen=True)
@@ -247,6 +250,20 @@ CYCLES_GUIDING_CONTROL_SPECS = (
     ),
 )
 
+CYCLES_GSPLAT_CONTROL_SPECS = (
+    CyclesRenderSettingControlSpec(
+        "cycles_use_gsplat_peeling", "Gaussian Splat Depth Peeling",
+        "cycles:integrator:use_gsplat_peeling", "bool", False, "toggle",
+        help="Composite Gaussian splats in depth order.",
+    ),
+    CyclesRenderSettingControlSpec(
+        "cycles_gsplat_peel_transmittance_min", "Splat Transmittance Cutoff",
+        "cycles:integrator:gsplat_peel_transmittance_min", "float", 0.0001, "float", 0.0,
+        help="Stop collecting splats when remaining transmittance falls below this value (0 to 1).",
+    ),
+)
+
+
 CYCLES_TEMPORAL_CONTROL_SPECS = (
     CyclesRenderSettingControlSpec(
         "cycles_denoise_aovs", "Denoise AOVs", "cycles:denoise_aovs", "string[]", "", "string",
@@ -359,6 +376,7 @@ CYCLES_RENDER_SETTINGS_CONTROL_SPECS = (
     + CYCLES_DETERMINISTIC_CONTROL_SPECS
     + CYCLES_GUIDING_CONTROL_SPECS
     + CYCLES_TEMPORAL_CONTROL_SPECS
+    + CYCLES_GSPLAT_CONTROL_SPECS
 )
 
 
@@ -398,6 +416,8 @@ def validate_kernel_quality_values(
     denoising_temporal: Any = None,
     guiding_training_samples: Any = None,
     use_guiding: Any = None,
+    use_gsplat_peeling: Any = None,
+    gsplat_peel_transmittance_min: Any = None,
     device: Any = None,
     device_id: Any = None,
 ) -> None:
@@ -455,6 +475,17 @@ def validate_kernel_quality_values(
         raise ValueError("Denoise AOVs must be a whitespace-separated string")
     if use_guiding is not None and not isinstance(use_guiding, bool):
         raise ValueError("Use guiding must be a boolean")
+    if use_gsplat_peeling is not None and not isinstance(use_gsplat_peeling, bool):
+        raise ValueError("Gaussian splat depth peeling must be a boolean")
+    if gsplat_peel_transmittance_min is not None:
+        if isinstance(gsplat_peel_transmittance_min, bool):
+            raise ValueError("Splat cutoff must be a finite number between 0 and 1")
+        try:
+            cutoff = float(gsplat_peel_transmittance_min)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Splat cutoff must be a finite number between 0 and 1") from exc
+        if not math.isfinite(cutoff) or not 0 <= cutoff <= 1:
+            raise ValueError("Splat cutoff must be a finite number between 0 and 1")
     if denoising_temporal is not None and not isinstance(denoising_temporal, bool):
         raise ValueError("Temporal denoising must be a boolean")
     if adaptive_threshold is not None:
@@ -596,7 +627,11 @@ def install_cycles_render_settings_controls(
     temporal_names = []
     for spec in CYCLES_TEMPORAL_CONTROL_SPECS:
         temporal_names.extend((f"{spec.parm_name}_control", spec.parm_name))
-    expected_names = legacy_names + display_names + deterministic_names + guiding_names + temporal_names
+    gsplat_names = []
+    for spec in CYCLES_GSPLAT_CONTROL_SPECS:
+        gsplat_names.extend((f"{spec.parm_name}_control", spec.parm_name))
+    previous_names = legacy_names + display_names + deterministic_names + guiding_names + temporal_names
+    expected_names = previous_names + gsplat_names
     present = {name: parm_group.find(name) is not None for name in expected_names}
     marker_current = node.userData(CYCLES_RENDER_SETTINGS_CONTROLS_MARKER)
     if marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION and present.get("cycles_device"):
@@ -639,6 +674,10 @@ def install_cycles_render_settings_controls(
                 temporal_names, CYCLES_RENDER_SETTINGS_TEMPORAL_FOLDER,
                 "Cycles Advanced Denoising", CYCLES_TEMPORAL_CONTROL_SPECS,
             ),
+            (
+                gsplat_names, CYCLES_RENDER_SETTINGS_GSPLAT_FOLDER,
+                "Cycles Gaussian Splats", CYCLES_GSPLAT_CONTROL_SPECS,
+            ),
         ):
             states = [present[name] for name in names]
             if all(states):
@@ -671,6 +710,14 @@ def install_cycles_render_settings_controls(
             version=CYCLES_RENDER_SETTINGS_CONTROLS_VERSION,
             changed=changed,
             property_names=tuple(spec.usd_name for spec in CYCLES_RENDER_SETTINGS_CONTROL_SPECS),
+        )
+    if all(present[name] for name in previous_names) and not any(present[name] for name in gsplat_names):
+        append_missing_current_folders()
+        node.setParmTemplateGroup(parm_group)
+        node.setUserData(CYCLES_RENDER_SETTINGS_CONTROLS_MARKER, CYCLES_RENDER_SETTINGS_CONTROLS_VERSION)
+        return CyclesRenderSettingsControlsInstallResult(
+            node_path=_node_path(node), version=CYCLES_RENDER_SETTINGS_CONTROLS_VERSION,
+            changed=True, property_names=tuple(spec.usd_name for spec in CYCLES_RENDER_SETTINGS_CONTROL_SPECS),
         )
     if all(present[name] for name in legacy_names + display_names) and not any(
         present[name] for name in deterministic_names
@@ -1028,6 +1075,10 @@ def install_cycles_render_settings_controls(
         parm_group, hou, CYCLES_RENDER_SETTINGS_TEMPORAL_FOLDER,
         "Cycles Advanced Denoising", CYCLES_TEMPORAL_CONTROL_SPECS,
     )
+    _append_cycles_render_settings_folder(
+        parm_group, hou, CYCLES_RENDER_SETTINGS_GSPLAT_FOLDER,
+        "Cycles Gaussian Splats", CYCLES_GSPLAT_CONTROL_SPECS,
+    )
     node.setParmTemplateGroup(parm_group)
     node.setUserData(
         CYCLES_RENDER_SETTINGS_CONTROLS_MARKER,
@@ -1122,6 +1173,8 @@ class RenderSettings:
     denoising_temporal: bool | None = None
     guiding_training_samples: int | None = None
     use_guiding: bool | None = None
+    use_gsplat_peeling: bool | None = None
+    gsplat_peel_transmittance_min: float | None = None
     device: str | None = None
     device_id: str | None = None
     render_settings_prim_path: str = FALLBACK_SETTINGS_PRIM_PATH
@@ -1191,6 +1244,8 @@ class RenderSettings:
             denoising_temporal=raw.get("denoising_temporal"),
             guiding_training_samples=raw.get("guiding_training_samples"),
             use_guiding=raw.get("use_guiding"),
+            use_gsplat_peeling=raw.get("use_gsplat_peeling"),
+            gsplat_peel_transmittance_min=raw.get("gsplat_peel_transmittance_min"),
             device=None if device is None else str(device).strip().upper(),
             device_id=raw.get("device_id"),
             render_settings_prim_path=raw.get(
@@ -1239,6 +1294,8 @@ class RenderSettings:
             denoising_temporal=self.denoising_temporal,
             guiding_training_samples=self.guiding_training_samples,
             use_guiding=self.use_guiding,
+            use_gsplat_peeling=self.use_gsplat_peeling,
+            gsplat_peel_transmittance_min=self.gsplat_peel_transmittance_min,
             device=self.device,
             device_id=self.device_id,
         )
@@ -1273,6 +1330,8 @@ class RenderSettings:
             "denoising_temporal": self.denoising_temporal,
             "guiding_training_samples": self.guiding_training_samples,
             "use_guiding": self.use_guiding,
+            "use_gsplat_peeling": self.use_gsplat_peeling,
+            "gsplat_peel_transmittance_min": self.gsplat_peel_transmittance_min,
             "device": self.device,
             "device_id": self.device_id,
             "render_settings_prim_path": self.render_settings_prim_path,
@@ -1563,6 +1622,8 @@ def read_render_settings(
             render_settings_node, ("cycles_adaptive_min_samples",)
         ),
         use_guiding=_eval_toggle(render_settings_node, ("cycles_use_guiding",)),
+        use_gsplat_peeling=_eval_toggle(render_settings_node, ("cycles_use_gsplat_peeling",)),
+        gsplat_peel_transmittance_min=_eval_first(render_settings_node, ("cycles_gsplat_peel_transmittance_min",)),
         guiding_training_samples=_eval_first(render_settings_node, ("cycles_guiding_training_samples",)),
         denoising_temporal=_eval_toggle(render_settings_node, ("cycles_denoising_temporal",)),
         denoising_history_id=_eval_first(render_settings_node, ("cycles_denoising_history_id",)),
@@ -1654,6 +1715,8 @@ def apply_artist_render_settings(
         settings.denoising_temporal,
         settings.guiding_training_samples,
         settings.use_guiding,
+        settings.use_gsplat_peeling,
+        settings.gsplat_peel_transmittance_min,
         settings.device,
         settings.device_id,
     )
@@ -1681,6 +1744,8 @@ def apply_artist_render_settings(
                 ("denoising_temporal", settings.denoising_temporal),
                 ("guiding_training_samples", settings.guiding_training_samples),
                 ("use_guiding", settings.use_guiding),
+                ("use_gsplat_peeling", settings.use_gsplat_peeling),
+                ("gsplat_peel_transmittance_min", settings.gsplat_peel_transmittance_min),
                 ("device", settings.device),
                 ("device_id", settings.device_id),
             ):
@@ -1789,6 +1854,8 @@ def apply_artist_render_settings(
                     int,
                 ),
                 (settings.use_guiding, "cycles_use_guiding", "use_guiding", bool),
+                (settings.use_gsplat_peeling, "cycles_use_gsplat_peeling", "use_gsplat_peeling", bool),
+                (settings.gsplat_peel_transmittance_min, "cycles_gsplat_peel_transmittance_min", "gsplat_peel_transmittance_min", float),
                 (settings.guiding_training_samples, "cycles_guiding_training_samples", "guiding_training_samples", int),
                 (settings.denoising_temporal, "cycles_denoising_temporal", "denoising_temporal", bool),
                 (settings.denoising_history_id, "cycles_denoising_history_id", "denoising_history_id", int),

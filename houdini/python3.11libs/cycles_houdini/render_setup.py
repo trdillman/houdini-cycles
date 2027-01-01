@@ -440,7 +440,8 @@ def _render_setup_parm_group(hou: Any) -> Any:
                         *tuple(
                             _setting_template(hou, spec)
                             for spec in (render_settings_bridge.CYCLES_ADAPTIVE_CONTROL_SPECS[1:]
-                                         + render_settings_bridge.CYCLES_GUIDING_CONTROL_SPECS)
+                                         + render_settings_bridge.CYCLES_GUIDING_CONTROL_SPECS
+                                         + render_settings_bridge.CYCLES_GSPLAT_CONTROL_SPECS)
                         ),
                     ),
                     folder_type=hou.folderType.Simple,

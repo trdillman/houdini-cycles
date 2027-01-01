@@ -35,6 +35,8 @@ _set("cycles:use_adaptive_sampling", Sdf.ValueTypeNames.Bool, bool(node.evalParm
 _set("cycles:adaptive_threshold", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_adaptive_threshold")))
 _set("cycles:min_samples", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_min_samples")))
 _set("cycles:seed", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_seed")))
+_set("cycles:integrator:use_gsplat_peeling", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles_use_gsplat_peeling")))
+_set("cycles:integrator:gsplat_peel_transmittance_min", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_gsplat_peel_transmittance_min")))
 _set("cycles:use_guiding", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles_use_guiding")))
 _set("cycles:guiding_training_samples", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_guiding_training_samples")))
 
@@ -216,6 +218,13 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
                                    default_value=(128,), min=1, max=65536, min_is_strict=True)
     guiding.setConditional(hou.parmCondType.DisableWhen, "{ cycles_use_guiding == 0 }")
     f_samp.addParmTemplate(guiding)
+    f_samp.addParmTemplate(hou.ToggleParmTemplate("cycles_use_gsplat_peeling", "Gaussian Splat Depth Peeling", default_value=False,
+        help="Composite unlit Gaussian splats in depth order."))
+    cutoff = hou.FloatParmTemplate("cycles_gsplat_peel_transmittance_min", "Splat Transmittance Cutoff", 1,
+        default_value=(0.0001,), min=0.0, max=1.0, min_is_strict=True, max_is_strict=True,
+        help="Stop collecting splats when remaining transmittance falls below this value.")
+    cutoff.setConditional(hou.parmCondType.DisableWhen, "{ cycles_use_gsplat_peeling == 0 }")
+    f_samp.addParmTemplate(cutoff)
     ptg.append(f_samp)
 
     # Light Paths folder

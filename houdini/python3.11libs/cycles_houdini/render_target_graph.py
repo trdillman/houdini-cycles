@@ -127,6 +127,8 @@ _KERNEL_FIELDS = {
     "cycles_denoising_temporal": "denoising_temporal",
     "cycles_guiding_training_samples": "guiding_training_samples",
     "cycles_use_guiding": "use_guiding",
+    "cycles_use_gsplat_peeling": "use_gsplat_peeling",
+    "cycles_gsplat_peel_transmittance_min": "gsplat_peel_transmittance_min",
     "cycles_device": "device",
     "cycles_device_id": "device_id",
 }
@@ -137,6 +139,7 @@ _TOGGLE_FIELDS = {
     "deterministic_gpu",
     "denoising_temporal",
     "use_guiding",
+    "use_gsplat_peeling",
 }
 
 
