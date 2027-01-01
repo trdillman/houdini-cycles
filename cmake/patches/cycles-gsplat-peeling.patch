@@ -744,7 +744,7 @@ index 00000000..a6e259ca
 +
 +CCL_NAMESPACE_END
 diff --git a/src/kernel/integrator/intersect_closest.h b/src/kernel/integrator/intersect_closest.h
-index 01b989bb..ca20cded 100644
+index 01b989bb..fffedca5 100644
 --- a/src/kernel/integrator/intersect_closest.h
 +++ b/src/kernel/integrator/intersect_closest.h
 @@ -10,6 +10,7 @@
@@ -755,7 +755,7 @@ index 01b989bb..ca20cded 100644
  #include "kernel/integrator/path_state.h"
  #include "kernel/integrator/shadow_catcher.h"
  
-@@ -423,13 +424,36 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
+@@ -423,13 +424,25 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
    ray.self.prim = last_isect_prim;
    ray.self.light_object = OBJECT_NONE;
    ray.self.light_prim = PRIM_NONE;
@@ -778,6 +778,14 @@ index 01b989bb..ca20cded 100644
      isect.prim = PRIM_NONE;
    }
  
++
+   /* Setup mnee flag to signal last intersection with a caster */
+   const PathRayVisibility path_visibility = INTEGRATOR_STATE(state, path, visibility);
+   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
+@@ -477,6 +490,18 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
+           hit;
+   }
+ 
 +#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
 +  if (gsplat_peel) {
 +    if (integrator_intersect_gsplat_peel(
@@ -790,15 +798,15 @@ index 01b989bb..ca20cded 100644
 +  }
 +#endif
 +
-   /* Setup mnee flag to signal last intersection with a caster */
-   const PathRayVisibility path_visibility = INTEGRATOR_STATE(state, path, visibility);
-   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
+   /* Write intersection result into global integrator state memory. */
+   integrator_state_write_isect(state, &isect);
+ 
 diff --git a/src/kernel/integrator/intersect_gsplat_peel.h b/src/kernel/integrator/intersect_gsplat_peel.h
 new file mode 100644
-index 00000000..d16bd968
+index 00000000..480cf646
 --- /dev/null
 +++ b/src/kernel/integrator/intersect_gsplat_peel.h
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,519 @@
 +/* SPDX-FileCopyrightText: 2026 Blender Foundation
 + *
 + * SPDX-License-Identifier: Apache-2.0 */
@@ -831,8 +839,6 @@ index 00000000..d16bd968
 +
 +#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
 +
-+/* Peel queries per ray segment: up to 1024 splats on GPU and 4096 on CPU. */
-+#  define GSPLAT_PEEL_MAX_ROUNDS 64
 +#  define GSPLAT_PEEL_ROUND_SPAN 1.5f
 +/* Transmittance at which the composite stops, as in [3dgs2023]. */
 +#  define GSPLAT_PEEL_TRANSMITTANCE_MIN (kernel_data.integrator.gsplat_peel_transmittance_min)
@@ -987,8 +993,9 @@ index 00000000..d16bd968
 +                            kg, color_before, 1.0f - transmittance_before));
 +    Spectrum L_after = throughput * rgb_to_spectrum(gsplat_peel_decode(
 +                                        kg, color_after, 1.0f - transmittance_after));
-+    film_clamp_light(kg, &L_before, 0);
-+    film_clamp_light(kg, &L_after, 0);
++    const int clamp_bounce = bounce - 1;
++    film_clamp_light(kg, &L_before, clamp_bounce);
++    film_clamp_light(kg, &L_after, clamp_bounce);
 +    film_write_deep_light(kg, slot, path_flag, L_after - L_before, buffer);
 +  }
 +
@@ -1196,12 +1203,14 @@ index 00000000..d16bd968
 +  /* Depth span of the last full round. A round after a full one only traces to a multiple of it:
 +   * the query then meets fewer splats behind the ones it keeps. */
 +  float span = 0.0f;
-+  for (int round = 0; round < GSPLAT_PEEL_MAX_ROUNDS; round++) {
++  while (true) {
 +    buffer.num = 0;
 +    const float round_start = buffer.last_t;
-+    const float round_end = (span > 0.0f) ?
-+                                fminf(t_end, round_start + GSPLAT_PEEL_ROUND_SPAN * span) :
-+                                t_end;
++    float round_end = (span > 0.0f) ?
++                          fminf(t_end, round_start + GSPLAT_PEEL_ROUND_SPAN * span) :
++                          t_end;
++    /* An interval smaller than one representable float must not stall traversal. */
++    if (!(round_end > round_start)) round_end = t_end;
 +    peel_ray.tmin = round_start;
 +    peel_ray.tmax = round_end;
 +    scene_intersect_gsplat_peel(kg, &peel_ray, visibility, &buffer);
@@ -1230,6 +1239,32 @@ index 00000000..d16bd968
 +      const float transmittance_before = transmittance;
 +      color += (transmittance * alpha) * c;
 +      transmittance *= 1.0f - alpha;
++      /* Decode and clamp cumulative composites before differencing. These telescoping
++       * contributions preserve the beauty while routing each splat to its own light group. */
++      const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
++      Spectrum before = throughput * rgb_to_spectrum(gsplat_peel_decode(
++          kg, color_before, 1.0f - transmittance_before));
++      Spectrum after = throughput * rgb_to_spectrum(gsplat_peel_decode(
++          kg, color, 1.0f - transmittance));
++      const int bounce = INTEGRATOR_STATE(state, path, bounce) - 1;
++      film_clamp_light(kg, &before, bounce);
++      film_clamp_light(kg, &after, bounce);
++      const Spectrum contribution = after - before;
++      ccl_global float *pixel = film_pass_pixel_render_buffer(kg, state, render_buffer);
++      film_write_combined_pass(kg, INTEGRATOR_STATE(state, path, visibility), path_flag,
++                               INTEGRATOR_STATE(state, path, sample), contribution, pixel);
++      /* Primary camera splats get distinct deep slots in peel_passes. Other paths
++       * contribute to their ancestor camera hit, as ordinary surface emission does. */
++      const bool primary_splat_deep = (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND) &&
++          INTEGRATOR_STATE(state, path, bounce) == 0 && !(path_flag & PATH_RAY_LPE_HOLDOUT);
++      if ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) && !primary_splat_deep) {
++        film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag,
++                              contribution, pixel);
++      }
++      const int lightgroup = object_lightgroup(kg, object);
++      film_write_lpe_hit(kg, state, LPE_EVENT_O, lightgroup, contribution, pixel);
++      film_write_emission_or_background_pass(
++          kg, state, contribution, pixel, kernel_data.film.pass_emission, lightgroup);
 +      if (write_passes) {
 +        integrator_intersect_gsplat_peel_passes(kg,
 +                                                state,
@@ -1270,14 +1305,6 @@ index 00000000..d16bd968
 +
 +  if (first_object == OBJECT_NONE) {
 +    return false;
-+  }
-+
-+  const float coverage = 1.0f - transmittance;
-+  if (coverage > 0.0f) {
-+    const float3 L = gsplat_peel_decode(kg, color, coverage);
-+    /* shortcut: the light group of the nearest splat object for all splats of the ray. */
-+    film_write_surface_emission(
-+        kg, state, L, 1.0f, render_buffer, object_lightgroup(kg, first_object));
 +  }
 +
 +  if (transmittance < GSPLAT_PEEL_TRANSMITTANCE_MIN) {
