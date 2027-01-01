@@ -217,6 +217,7 @@ std::shared_ptr<const BakeSources> SnapshotBakeSources(
     return nullptr;
   }
   const std::set<std::string> names(prims.begin(), prims.end());
+  std::set<std::string> matched;
   /* All meshes ("/", Karma Texture Baker's): not those hidden from all rays (the baker hides the
    * meshes it does not bake from). Named sources are baked from also when hidden. */
   const bool allMeshes = settings.sources == "/";
@@ -234,6 +235,8 @@ std::shared_ptr<const BakeSources> SnapshotBakeSources(
     if (corners.empty()) {
       continue;
     }
+    if (object->get_device_index() < 0) return nullptr;
+    matched.insert(object->name.string());
     /* Corners, not shared vertices: as many as the target snapshot keeps. */
     RTCGeometry geometry = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE);
     float *const vertices = static_cast<float *>(rtcSetNewGeometryBuffer(
@@ -257,7 +260,7 @@ std::shared_ptr<const BakeSources> SnapshotBakeSources(
     sources->objects.push_back(object->get_device_index());
   }
   rtcCommitScene(sources->scene);
-  if (sources->objects.empty()) return nullptr;
+  if (sources->objects.empty() || (!allMeshes && matched != names)) return nullptr;
 #else
   (void)prims;
   return nullptr;
