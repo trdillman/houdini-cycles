@@ -21,6 +21,9 @@ import struct
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "package"))
+import sdk_abi_contract
+
 
 DEFAULT_HFS = Path(os.environ.get("HFS", os.environ.get("HOUDINI_ROOT", r"C:\Program Files\Side Effects Software\Houdini 21.0.440")))
 
@@ -372,6 +375,61 @@ def parse_pe_imports_and_exports(path: Path) -> tuple[list[str], list[str]]:
     return imports, exports
 
 
+def parse_pe_import_symbols(path: Path) -> dict[str, list[str]]:
+    """Read actual PE import thunks, without loading an untrusted plugin."""
+    blob = path.read_bytes()
+    if len(blob) < 64 or blob[:2] != b"MZ":
+        raise ValueError("SDK ABI attestation requires a valid PE binary")
+    pe = struct.unpack_from("<I", blob, 60)[0]
+    if blob[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("Invalid PE signature")
+    count = struct.unpack_from("<H", blob, pe + 6)[0]
+    opt = pe + 24
+    opt_size = struct.unpack_from("<H", blob, pe + 20)[0]
+    magic = struct.unpack_from("<H", blob, opt)[0]
+    if magic not in (0x20B, 0x10B):
+        raise ValueError("Unknown PE optional header")
+    width, dd = (8, opt + 112) if magic == 0x20B else (4, opt + 96)
+    sections = [struct.unpack_from("<IIII", blob, opt + opt_size + i * 40 + 8) for i in range(count)]
+    sections = [(vaddr, vsize, raw, size) for vsize, vaddr, size, raw in sections]
+    def offset(rva, length=1):
+        pos = _rva_to_offset(rva, sections)
+        if pos is None or pos < 0 or pos + length > len(blob):
+            raise ValueError("PE import table points outside file")
+        return pos
+    def string(rva):
+        pos = offset(rva)
+        end = blob.find(b"\0", pos, min(len(blob), pos + 65536))
+        if end < 0:
+            raise ValueError("Unterminated PE import name")
+        return blob[pos:end].decode("ascii")
+    rva, size = struct.unpack_from("<II", blob, dd + 8)
+    result = {}
+    if not rva:
+        return result
+    descriptor = offset(rva, 20)
+    end = min(len(blob), descriptor + size)
+    while descriptor + 20 <= end:
+        ilt, _, _, name, iat = struct.unpack_from("<IIIII", blob, descriptor)
+        if not any((ilt, name, iat)):
+            return result
+        dll = string(name).lower()
+        if dll in result:
+            raise ValueError("Duplicate PE import descriptor")
+        symbols = []
+        thunk = offset(ilt or iat, width)
+        for index in range(len(blob) // width):
+            value = struct.unpack_from("<Q" if width == 8 else "<I", blob, thunk + index * width)[0]
+            if not value:
+                break
+            symbols.append("#" + str(value & 65535) if value & (1 << (width * 8 - 1)) else string(value + 2))
+        else:
+            raise ValueError("Unterminated PE import thunk")
+        result[dll] = symbols
+        descriptor += 20
+    raise ValueError("Unterminated PE import directory")
+
+
 def get_git_head(repo_root: Path) -> str:
     proc = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
@@ -448,6 +506,12 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
     leaked_exports: list[dict] = []
 
     inspection_errors = []
+    sdk_attestations = []
+    contract = None
+    try:
+        contract = sdk_abi_contract.package_contract(package_dir, hfs_dir)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        inspection_errors.append({"binary": sdk_abi_contract.PACKAGE_PATH, "error": str(exc)})
     for dll in dlls:
         rel = str(dll.relative_to(package_dir)).replace("\\", "/")
         try:
@@ -463,6 +527,16 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
                 bad_rt_imps.append(imp)
                 forbidden_imports.append({"binary": rel, "import": imp})
             if _basename(imp).lower() in hfs_dlls and not is_allowed_hfs_import(imp):
+                if is_first_party and contract is not None:
+                    try:
+                        symbols = parse_pe_import_symbols(dll).get(_basename(imp).lower(), [])
+                        runtime = hfs_dir / "bin" / _basename(imp)
+                        evidence = sdk_abi_contract.attest(contract, dll, imp, symbols, package_dir,
+                            set(parse_pe_imports_and_exports(runtime)[1]))
+                        sdk_attestations.append({"binary": rel, "import": imp, **evidence})
+                        continue
+                    except (OSError, ValueError, KeyError, TypeError, struct.error) as exc:
+                        inspection_errors.append({"binary": rel, "import": imp, "error": str(exc)})
                 bad_imps.append(imp)
                 forbidden_collisions.append({"binary": rel, "import": imp})
 
@@ -510,6 +584,8 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
         "leaked_exports": leaked_exports,
         "scanned_binaries": scanned,
         "inspection_errors": inspection_errors,
+        "sdk_abi_contract_sha256": sdk_abi_contract.sha(package_dir / sdk_abi_contract.PACKAGE_PATH) if contract else None,
+        "sdk_abi_attestations": sdk_attestations,
     }
 
 

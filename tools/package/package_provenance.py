@@ -144,6 +144,9 @@ def artifact_paths(args: argparse.Namespace) -> list[tuple[Path, list[str]]]:
         raise ProvenanceError("Build provenance requires all four plugin targets")
     paths = [(Path(plugins[target]), [dest]) for target, dest in plugin_paths(getattr(args, "platform", "windows")).items()]
     paths.extend((args.discovery_dir / name, [f"{DISCOVERY_RESOURCES}/{name}"]) for name in DISCOVERY_FILES)
+    if getattr(args, "sdk_abi_contract", None):
+        from sdk_abi_contract import PACKAGE_PATH
+        paths.append((args.sdk_abi_contract, [PACKAGE_PATH]))
 
     kernel_dir = args.build_dir / "third_party" / "cycles" / "src" / "kernel"
     kernels = []
@@ -221,7 +224,10 @@ def record_build(args: argparse.Namespace) -> None:
         "artifacts": artifacts,
     }
     dependency_receipts = []
-    for path in getattr(args, "dependency_receipt", []) or []:
+    dependency_paths = list(getattr(args, "dependency_receipt", []) or [])
+    if getattr(args, "sdk_abi_contract", None):
+        dependency_paths.append(args.sdk_abi_contract)
+    for path in dependency_paths:
         dependency = {"path": str(Path(path).resolve()), "sha256": sha256_file(Path(path)),
                       "data": json.loads(Path(path).read_bytes())}
         verify_dependency_receipts([dependency])
@@ -233,6 +239,13 @@ def record_build(args: argparse.Namespace) -> None:
 
 def verify_dependency_receipts(receipts: list[dict]) -> None:
     for receipt in receipts:
+        from sdk_abi_contract import SCHEMA, verify
+        if receipt["data"].get("schema") == SCHEMA:
+            data = receipt["data"]
+            try:
+                verify(data, data["sdk_root"], data["houdini_version"])
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise ProvenanceError(f"SDK ABI boundary changed after configure: {exc}") from exc
         entries = [{"path": receipt["path"], "sha256": receipt["sha256"]}]
         entries.extend(receipt["data"]["files"])
         for entry in entries:
@@ -365,6 +378,7 @@ def main() -> int:
     record.add_argument("--build-dir", type=Path, required=True)
     record.add_argument("--engine-source-dir", type=Path)
     record.add_argument("--dependency-receipt", type=Path, action="append", default=[])
+    record.add_argument("--sdk-abi-contract", type=Path)
     record.add_argument("--config", required=True)
     record.add_argument("--project-version", required=True)
     record.add_argument("--houdini-version", required=True)

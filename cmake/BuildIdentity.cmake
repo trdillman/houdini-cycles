@@ -13,6 +13,27 @@ function(houdini_cycles_add_build_identity)
   set(cpp_stamp "${PROJECT_BINARY_DIR}/generated/houdini_cycles_build_identity.cpp")
   set(provenance_receipt "${PROJECT_BINARY_DIR}/package_build_provenance.json")
 
+  # Snapshot the SDK object boundary before compiling. The final recorder
+  # rehashes these exact inputs; staging cannot create evidence retrospectively.
+  if(WIN32)
+    set(_sdk_abi_script "${PROJECT_SOURCE_DIR}/tools/package/sdk_abi_contract.py")
+    set(_sdk_abi_contract "${PROJECT_BINARY_DIR}/generated/houdini_sdk_abi.json")
+    set(_sdk_abi_args --hfs "${HOUDINI_ROOT}" --houdini-version "${Houdini_VERSION}"
+      --materialx-core "${HDCYCLES_LIGHT_MaterialXCore_LIBRARY}"
+      --materialx-format "${HDCYCLES_LIGHT_MaterialXFormat_LIBRARY}"
+      --hdmtlx "${HDCYCLES_LIGHT_pxr_hdMtlx_LIBRARY}" --output "${_sdk_abi_contract}")
+    if(WITH_CYCLES_PTEX)
+      list(APPEND _sdk_abi_args --ptex-library "${PTEX_LIBRARY}" --ptex-include "${PTEX_INCLUDE_DIR}")
+    endif()
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${_sdk_abi_script}" ${_sdk_abi_args}
+      RESULT_VARIABLE _sdk_abi_result OUTPUT_VARIABLE _sdk_abi_stdout ERROR_VARIABLE _sdk_abi_stderr)
+    if(NOT _sdk_abi_result EQUAL 0)
+      message(FATAL_ERROR "Selected Houdini SDK ABI contract failed: ${_sdk_abi_stdout}${_sdk_abi_stderr}")
+    endif()
+    list(APPEND artifact_args --sdk-abi-contract "${_sdk_abi_contract}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_sdk_abi_script}")
+  endif()
+
   # The Git input check runs even when Ninja would otherwise have no work.
   # The script preserves the source file timestamp when the identity is unchanged.
   add_custom_target(houdini_cycles_source_identity
