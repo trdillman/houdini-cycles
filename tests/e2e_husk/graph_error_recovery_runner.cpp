@@ -17,7 +17,8 @@
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdShade/shader.h>
-#include <pxr/usdImaging/usdImaging/delegate.h>
+#include <pxr/usdImaging/usdImaging/sceneIndices.h>
+#include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -106,9 +107,11 @@ int main(int argc, char **argv)
     auto stage = UsdStage::Open(argv[2]);
     if (!stage) throw std::runtime_error("Fixture USD could not be opened");
     std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(delegate.Get(), {}));
-    UsdImagingDelegate imaging(index.get(), SdfPath("/scene"));
-    imaging.Populate(stage->GetPseudoRoot());
-    imaging.SetTime(UsdTimeCode(1));
+    UsdImagingCreateSceneIndicesInfo createInfo;
+    createInfo.stage = stage;
+    UsdImagingSceneIndices sceneIndices = UsdImagingCreateSceneIndices(createInfo);
+    sceneIndices.stageSceneIndex->SetTime(UsdTimeCode(1));
+    index->InsertSceneIndex(sceneIndices.finalSceneIndex, SdfPath("/scene"));
     HdxTaskController controller(index.get(), SdfPath("/tasks"), false); // GPU disabled.
     controller.SetEnablePresentation(false);
     controller.SetEnableSelection(false);
@@ -116,7 +119,7 @@ int main(int argc, char **argv)
     controller.SetRenderOutputs({HdAovTokens->color});
     controller.SetRenderBufferSize(GfVec2i(Width, Height));
     controller.SetRenderViewport(GfVec4d(0, 0, Width, Height));
-    const SdfPath camIndexPath = imaging.ConvertCachePathToIndexPath(SdfPath("/World/Camera"));
+    const SdfPath camIndexPath("/scene/World/Camera");
     if (index->GetSprim(HdPrimTypeTokens->camera, camIndexPath)) {
       controller.SetCameraPath(camIndexPath);
     }
@@ -131,7 +134,7 @@ int main(int argc, char **argv)
     uint64_t generation = 0;
     auto phase = [&](const char *name, bool blocked, const char *expectedOwner = "") {
       std::cout << "HDCYCLES_RECOVERY_PHASE_BEGIN " << name << std::endl;
-      imaging.ApplyPendingUpdates();
+      sceneIndices.stageSceneIndex->ApplyPendingUpdates();
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
       int iterations = 0, blockedObservations = 0;
       VtDictionary stats;

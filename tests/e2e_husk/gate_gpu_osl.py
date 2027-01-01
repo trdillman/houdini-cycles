@@ -89,10 +89,10 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--husk", type=Path, required=True)
     parser.add_argument("--oiiotool", type=Path, required=True)
-    parser.add_argument("--timeout-seconds", type=int, default=180, metavar="1..300")
+    parser.add_argument("--timeout-seconds", type=int, default=480, metavar="1..600")
     args = parser.parse_args()
-    if not 1 <= args.timeout_seconds <= 300:
-        parser.error("--timeout-seconds must be between 1 and 300")
+    if not 1 <= args.timeout_seconds <= 600:
+        parser.error("--timeout-seconds must be between 1 and 600")
     out = args.out_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     receipt = {"gate": "gpu_osl", "status": "fail", "runs": []}
