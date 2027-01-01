@@ -5,11 +5,12 @@
 #include "mesh_face_values.h"
 #include "attribute.h"
 #include "scene/mesh.h"
+#include <GEO/GEO_Convex.h>
 
-#include <limits>
 #include <cmath>
-#include <pxr/base/gf/vec3d.h>
+#include <limits>
 #include <pxr/base/gf/vec2f.h>
+#include <pxr/base/gf/vec3d.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/gf/vec4f.h>
 #include <pxr/imaging/hd/tokens.h>
@@ -24,37 +25,61 @@ struct PolygonCorner {
   GfVec2f uv;
 };
 
-bool ConvexPolygon(const HdMeshTopology &topology, size_t offset, int count,
-                   const VtVec3fArray *points)
+class NativePolygon {
+ public:
+  const HdMeshTopology &topology;
+  size_t offset;
+  int count;
+  const VtVec3fArray &points;
+
+  GA_Size getFastVertexCount() const
+  {
+    return count;
+  }
+  UT_Vector3 getPos3(GA_Size corner) const
+  {
+    const auto &p = points[topology.GetFaceVertexIndices()[offset + corner]];
+    return UT_Vector3(p[0], p[1], p[2]);
+  }
+  UT_Vector3 computeNormal() const
+  {
+    UT_Vector3 normal(0.0f);
+    for (int i = 0; i < count; ++i)
+      normal += cross(getPos3(i), getPos3((i + 1) % count));
+    // Houdini's GEO polygon normal follows its native winding convention,
+    // opposite the right-handed Newell sum (verified through hou.Prim.normal).
+    normal = -normal;
+    normal.normalize();
+    return normal;
+  }
+};
+
+bool ValidPolygonPoints(const HdMeshTopology &topology,
+                        size_t offset,
+                        int count,
+                        const VtVec3fArray *points)
 {
-  if (!points || points->empty()) return false;
+  if (!points || points->empty())
+    return false;
   const auto &indices = topology.GetFaceVertexIndices();
-  if (offset + count > indices.size()) return false;
-  GfVec3d normal(0);
+  if (offset + count > indices.size())
+    return false;
   for (int i = 0; i < count; ++i) {
-    const int a = indices[offset + i], b = indices[offset + (i + 1) % count];
-    if (a < 0 || b < 0 || size_t(a) >= points->size() || size_t(b) >= points->size()) return false;
-    normal += GfCross(GfVec3d((*points)[a]), GfVec3d((*points)[b]));
+    const int a = indices[offset + i];
+    if (a < 0 || size_t(a) >= points->size())
+      return false;
+    for (int axis = 0; axis < 3; ++axis)
+      if (!std::isfinite((*points)[a][axis]))
+        return false;
   }
-  const double length = normal.GetLength();
-  if (!std::isfinite(length) || length < 1.e-20) return false;
-  normal /= length;
-  bool positive = false;
-  for (int i = 0; i < count; ++i) {
-    const GfVec3d a((*points)[indices[offset + i]]),
-                  b((*points)[indices[offset + (i + 1) % count]]),
-                  c((*points)[indices[offset + (i + 2) % count]]);
-    const double turn = GfDot(GfCross(b - a, c - b), normal);
-    const double epsilon = 1.e-8 * (b - a).GetLength() * (c - b).GetLength();
-    if (!std::isfinite(turn) || turn < -epsilon) return false;
-    positive |= turn > epsilon;
-  }
-  return positive;
+  return true;
 }
 
-std::vector<PolygonCorner> PolygonCorners(int count, bool reversed,
-                                        const HdMeshTopology &topology, size_t offset,
-                                        const VtVec3fArray *points)
+std::vector<PolygonCorner> PolygonCorners(int count,
+                                          bool reversed,
+                                          const HdMeshTopology &topology,
+                                          size_t offset,
+                                          const VtVec3fArray *points)
 {
   std::vector<PolygonCorner> result;
   auto triangle = [&](PolygonCorner a, PolygonCorner b, PolygonCorner c) {
@@ -68,19 +93,29 @@ std::vector<PolygonCorner> PolygonCorners(int count, bool reversed,
     triangle(corners[0], corners[1], corners[3]);
     triangle(corners[2], corners[3], corners[1]);
   };
-  if (count > 4 && !ConvexPolygon(topology, offset, count, points)) return result;
-  if (count >= 4) {
-    // Native Karma's index strip starts at corner zero and alternates its
-    // two sides inward. Every quad uses diagonal 1-3 and its own UV domain.
-    quad(0, 1, 2, count - 1);
-    int low = 2, high = count - 1;
-    while (high - low + 1 >= 4) {
-      quad(low, low + 1, high - 1, high);
-      ++low;
-      --high;
+  if (count > 4) {
+    if (!ValidPolygonPoints(topology, offset, count, points))
+      return result;
+    // Use the owning SDK's shape-aware convexing, also used by Houdini's
+    // Divide SOP. Native Karma hitP/UV renders verify this route for convex
+    // and concave polygons. Preserve its authored-corner IDs, not point IDs.
+    const NativePolygon polygon{topology, offset, count, *points};
+    UT_Array<GEO_TriOrQuad> patches;
+    if (!GEOconvexPoly(polygon, patches, true, false))
+      return result;
+    for (const auto &patch : patches) {
+      const auto *v = patch.vertices;
+      if (patch.isTri())
+        triangle(
+            {int(v[0]), GfVec2f(0, 0)}, {int(v[1]), GfVec2f(1, 0)}, {int(v[2]), GfVec2f(0, 1)});
+      else
+        quad(int(v[0]), int(v[1]), int(v[2]), int(v[3]));
     }
-    if (high - low + 1 == 3)
-      triangle({low, GfVec2f(0, 0)}, {low + 1, GfVec2f(1, 0)}, {high, GfVec2f(0, 1)});
+    if (result.size() != size_t(count - 2) * 3)
+      result.clear();
+  }
+  else if (count == 4) {
+    quad(0, 1, 2, 3);
   }
   else if (count == 3) {
     triangle({0, GfVec2f(0, 0)}, {1, GfVec2f(1, 0)}, {2, GfVec2f(0, 1)});
@@ -89,8 +124,10 @@ std::vector<PolygonCorner> PolygonCorners(int count, bool reversed,
 }
 
 template<typename Function>
-void ForEachPolygon(const HdMeshTopology &topology, const VtIntArray &params,
-                    const VtVec3fArray *points, Function function)
+void ForEachPolygon(const HdMeshTopology &topology,
+                    const VtIntArray &params,
+                    const VtVec3fArray *points,
+                    Function function)
 {
   const auto &counts = topology.GetFaceVertexCounts();
   std::vector<size_t> offsets(counts.size());
@@ -110,16 +147,21 @@ void ForEachPolygon(const HdMeshTopology &topology, const VtIntArray &params,
     {
       function(i,
                offsets[face],
-               PolygonCorners(counts[face], topology.GetOrientation() == HdTokens->leftHanded,
-                              topology, offsets[face], points));
+               PolygonCorners(counts[face],
+                              topology.GetOrientation() == HdTokens->leftHanded,
+                              topology,
+                              offsets[face],
+                              points));
     }
     i = end;
   }
 }
 
 template<typename Array>
-VtValue RemapCorners(const HdMeshTopology &topology, const VtIntArray &params, const Array &source,
-                    const VtVec3fArray *points)
+VtValue RemapCorners(const HdMeshTopology &topology,
+                     const VtIntArray &params,
+                     const Array &source,
+                     const VtVec3fArray *points)
 {
   if (source.size() != params.size() * 3)
     return VtValue();
@@ -146,13 +188,14 @@ VtValue RemapCorners(const HdMeshTopology &topology, const VtIntArray &params, c
     if (id < lookup.size())
       lookup[id] = i;
   }
-  ForEachPolygon(topology, params, points, [&](size_t triangle, size_t offset, const auto &corners) {
-    for (size_t j = 0; j < corners.size(); ++j) {
-      const size_t index = lookup[offset + corners[j].index];
-      if (index < source.size())
-        output[triangle * 3 + j] = source[index];
-    }
-  });
+  ForEachPolygon(
+      topology, params, points, [&](size_t triangle, size_t offset, const auto &corners) {
+        for (size_t j = 0; j < corners.size(); ++j) {
+          const size_t index = lookup[offset + corners[j].index];
+          if (index < source.size())
+            output[triangle * 3 + j] = source[index];
+        }
+      });
   return VtValue(output);
 }
 
@@ -231,8 +274,7 @@ void PopulateMeshFaceValues(Mesh *mesh,
   }
   else {
     uv.resize(params.size() * 3);
-    // Unsupported/non-convex faces retain their existing emitted triangle
-    // domains until native shape-aware decomposition is installed.
+    // Invalid or unavailable point data retains the existing emitted domains.
     for (size_t i = 0; i < params.size(); ++i) {
       uv[3 * i] = GfVec2f(0, 0);
       uv[3 * i + 1] = GfVec2f(1, 0);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mesh_face_values.h"
 #include "scene/mesh.h"
+#include <cmath>
 #include <iostream>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
@@ -10,7 +11,6 @@
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
-#include <cmath>
 
 using namespace ccl;
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -149,7 +149,7 @@ void CheckNgon(int count, bool reversed, bool hole)
                           authored,
                           hole ? VtIntArray{0} : VtIntArray{});
   HdMeshUtil util(&topology, SdfPath("/Ngon"));
-  VtVec3fArray points{GfVec3f(-3,0,0), GfVec3f(-2,0,0), GfVec3f(-3,1,0)};
+  VtVec3fArray points{GfVec3f(-3, 0, 0), GfVec3f(-2, 0, 0), GfVec3f(-3, 1, 0)};
   for (int i = 0; i < count; ++i) {
     const float angle = 6.28318530718f * i / count;
     points.push_back(GfVec3f(std::cos(angle), std::sin(angle), 0));
@@ -182,7 +182,8 @@ void CheckNgon(int count, bool reversed, bool hole)
       // A final unpaired triangle has canonical 00,10,01 as every patch's
       // first triangle; each subsequent quad resets its canonical domain.
       const int corner = reversed && j ? 3 - j : j;
-      const GfVec2f expectedUv = canonical[(i % 2) * 3 + corner];
+      const size_t parity = i % 2;
+      const GfVec2f expectedUv = canonical[parity * 3 + corner];
       const auto actual = uv->data<float2>()[3 * (first + i) + j];
       Require(actual.x == expectedUv[0] && actual.y == expectedUv[1],
               "n-gon quad-strip patches reset canonical UVs without smoothing across seams");
@@ -214,19 +215,71 @@ void CheckRepeatedPointCorners(bool reversed)
               "point-index reuse preserves independent indexed face-varying seams");
 }
 
-void CheckConcaveGuard()
+void CheckConcave(int count, bool reversed)
 {
-  HdMeshTopology topology(PxOsdOpenSubdivTokens->none, HdTokens->rightHanded,
-                          VtIntArray{5}, VtIntArray{0,1,2,3,4});
-  const VtVec3fArray points{GfVec3f(0,0,0), GfVec3f(2,0,0), GfVec3f(1,.5,0),
-                           GfVec3f(2,2,0), GfVec3f(0,2,0)};
+  const VtVec3fArray points = count == 5 ? VtVec3fArray{GfVec3f(-1, -1, 0),
+                                                        GfVec3f(1, -1, 0),
+                                                        GfVec3f(-.3, 0, 0),
+                                                        GfVec3f(1, 1, 0),
+                                                        GfVec3f(-1, 1, 0)} :
+                                           VtVec3fArray{GfVec3f(-1, -1, 0),
+                                                        GfVec3f(1, -1, 0),
+                                                        GfVec3f(.3, -.25, 0),
+                                                        GfVec3f(1, 1, 0),
+                                                        GfVec3f(.1, .6, 0),
+                                                        GfVec3f(-1, 1, 0),
+                                                        GfVec3f(-.7, 0, 0)};
+  VtIntArray indices;
+  for (int i = 0; i < count; ++i)
+    indices.push_back(i);
+  HdMeshTopology topology(PxOsdOpenSubdivTokens->none,
+                          reversed ? HdTokens->leftHanded : HdTokens->rightHanded,
+                          VtIntArray{count},
+                          indices);
   HdMeshUtil util(&topology, SdfPath("/Concave"));
   VtVec3iArray triangles;
   VtIntArray params;
   util.ComputeTriangleIndices(&triangles, &params);
   const auto original = triangles;
   HdCycles::RemapMeshQuadTriangles(topology, params, triangles, &points);
-  Require(triangles == original, "convex strip is never applied to an actual concave face");
+  // Native Karma hitP/UV probes independently verify these corner domains,
+  // including the thin final patch of the seven-corner case at 384 pixels.
+  VtVec3iArray expected = count == 5 ?
+                              VtVec3iArray{GfVec3i(2, 3, 4), GfVec3i(0, 2, 4), GfVec3i(0, 1, 2)} :
+                              VtVec3iArray{GfVec3i(4, 5, 6),
+                                           GfVec3i(0, 1, 6),
+                                           GfVec3i(2, 6, 1),
+                                           GfVec3i(2, 3, 6),
+                                           GfVec3i(4, 6, 3)};
+  if (reversed)
+    for (auto &triangle : expected)
+      std::swap(triangle[1], triangle[2]);
+  Require(triangles.size() == expected.size(),
+          "concave decomposition emits exactly the native patch coverage");
+  Mesh mesh;
+  mesh.resize_mesh(count, triangles.size());
+  HdCycles::PopulateMeshFaceValues(&mesh, topology, util, params, {}, {}, true, true, &points);
+  const auto *uv = mesh.attributes.find(ustring("hdcycles:hituv"));
+  for (size_t i = 0; i < triangles.size(); ++i) {
+    const auto match = std::find(expected.begin(), expected.end(), triangles[i]);
+    Require(match != expected.end(),
+            "native shape-aware concave decomposition preserves the polygon boundary");
+    const size_t patch = match - expected.begin();
+    const bool secondQuadTriangle = count == 7 && (patch == 2 || patch == 4);
+    const GfVec2f canonical[] = {
+        GfVec2f(0, 0), GfVec2f(1, 0), GfVec2f(0, 1), GfVec2f(1, 1), GfVec2f(0, 1), GfVec2f(1, 0)};
+    for (int j = 0; j < 3; ++j) {
+      const auto value = uv->data<float2>()[3 * i + j];
+      const auto want = canonical[(secondQuadTriangle ? 3 : 0) + (reversed && j ? 3 - j : j)];
+      Require(value.x == want[0] && value.y == want[1],
+              "concave patches retain independently verified canonical UV domains");
+    }
+  }
+  VtVec3fArray cornerValues;
+  for (int i = 0; i < count; ++i)
+    cornerValues.push_back(GfVec3f(i, -i, .25f + i));
+  CheckCorners(topology, util, params, triangles, cornerValues, HdTypeFloatVec3, &points);
+  triangles = original;
   HdCycles::RemapMeshQuadTriangles(topology, params, triangles);
   Require(triangles == original, "missing actual points cannot silently authorize a convex strip");
 }
@@ -242,7 +295,10 @@ int main()
       }
     for (bool reversed : {false, true})
       CheckRepeatedPointCorners(reversed);
-    CheckConcaveGuard();
+    for (bool reversed : {false, true}) {
+      CheckConcave(5, reversed);
+      CheckConcave(7, reversed);
+    }
     std::cout << "mesh_face_values_tests: actual quad/n-gon strip, typed corner streams, indexed "
                  "seams, native face IDs/UV, holes and winding passed\n";
     return 0;
