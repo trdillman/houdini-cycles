@@ -144,8 +144,7 @@ def main():
     if args.generate_only:
         print(json.dumps({"scenes": {k: str(v) for k,v in scenes.items()}, "hda_sha256": hashes}, indent=2))
         return 0
-    env = make_env(args.package_dir, out / "prefs")
-    env["CYCLES_DEVICE"] = args.device
+    env = make_env(args.package_dir, out / "prefs", device=args.device)
     images, errors, stats = {}, {}, {}
     for name, scene in scenes.items():
         image, log = out / f"{name}.exr", out / f"{name}.log"

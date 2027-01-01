@@ -88,8 +88,8 @@ def main() -> int:
         receipt.update(build=manifest["build"],
                        package_manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest())
         metrics.OIIO_EXE = str(args.oiiotool)
-        env = metrics.make_env(args.package_dir, out)
-        env.update(CYCLES_DEVICE="CPU", CYCLES_USE_OSL="0", HOUDINI_NO_ENV_FILE="1")
+        env = metrics.make_env(args.package_dir, out, device="CPU")
+        env.update(CYCLES_USE_OSL="0", HOUDINI_NO_ENV_FILE="1")
         launcher = ROOT / "tools" / "render" / "checkpoint_husk.py"
 
         def run(source: Path, checkpoint: Path, name: str, *, resume=False, limit=0, expect=True):

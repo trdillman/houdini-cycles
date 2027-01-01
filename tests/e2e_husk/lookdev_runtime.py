@@ -124,8 +124,7 @@ def main() -> int:
     if args.generate_only:
         print(json.dumps({"scenes": {name: str(path) for name, path in scenes.items()}}))
         return 0
-    env = make_env(args.package_dir, out / "prefs")
-    env["CYCLES_DEVICE"] = args.device
+    env = make_env(args.package_dir, out / "prefs", device=args.device)
     images, stats, errors = {}, {}, {}
     for name, scene in scenes.items():
         image = out / f"{name}.exr"

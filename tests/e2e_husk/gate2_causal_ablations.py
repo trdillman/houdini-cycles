@@ -36,7 +36,7 @@ HUSK_EXE = houdini_executable("husk")
 OIIO_EXE = houdini_executable("hoiiotool")
 
 
-def make_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
+def make_env(package_dir: Path, tmp_root: Path, *, device: str | None = None) -> dict[str, str]:
     (tmp_root / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     # Do not let an installed package or user environment shadow the candidate.
@@ -47,7 +47,13 @@ def make_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
     env["HOUDINI_NO_ENV_FILE"] = "1"
     env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
     env["HOUDINI_PACKAGE_DIR"] = str(package_dir.resolve())
-    env["CYCLES_DEVICE"] = gpu_backend()
+    if device is None:
+        selected_device = gpu_backend()
+    else:
+        selected_device = device.upper()
+        if selected_device not in {"CPU", "OPTIX", "CUDA", "HIP", "METAL"}:
+            raise ValueError(f"Unsupported runtime gate device {device!r}")
+    env["CYCLES_DEVICE"] = selected_device
     env["HDCYCLES_GPU_DIAGNOSTICS"] = "0"
     env.pop("PXR_PLUGINPATH_NAME", None)
     return env

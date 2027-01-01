@@ -64,8 +64,7 @@ def main() -> int:
     identity = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in dlls}
     results = []
     with tempfile.TemporaryDirectory(prefix='hc_implicit_') as tmp:
-        env = make_env(args.package_dir, Path(tmp))
-        env['CYCLES_DEVICE'] = 'CPU'
+        env = make_env(args.package_dir, Path(tmp), device='CPU')
         for kind in ('Sphere', 'Cube', 'Cone', 'Cylinder', 'Capsule', 'Plane'):
             images, errors = [], []
             for visible in (True, False):

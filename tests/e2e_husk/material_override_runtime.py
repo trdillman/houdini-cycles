@@ -139,8 +139,7 @@ def main():
     scenes, hashes, checks = generate(out)
     errors, stats, metrics, images = {}, {}, {}, {}
     if not args.generate_only:
-        env = make_env(args.package_dir, out / "prefs")
-        env["CYCLES_DEVICE"] = "CPU"
+        env = make_env(args.package_dir, out / "prefs", device="CPU")
         for name, scene in scenes.items():
             image, log = out / f"{name}.exr", out / f"{name}.log"
             ok, elapsed, error = render(scene, image, env, res=(96,72), use_gpu=False, log_path=log)

@@ -98,8 +98,7 @@ def main():
         "cylinder_single": ("cylinder",True,1,False,False),
     }
     errors, checks, metrics, stats, images = {}, {}, {}, {}, {}
-    env = make_env(args.package_dir, out / "prefs")
-    env["CYCLES_DEVICE"] = "CPU"
+    env = make_env(args.package_dir, out / "prefs", device="CPU")
     for name, values in cases.items():
         scene, image, log = (out / f"{name}{suffix}" for suffix in (".usda", ".exr", ".log"))
         make_scene(scene, *values)
