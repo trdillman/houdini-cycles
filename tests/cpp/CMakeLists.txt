@@ -515,7 +515,7 @@ if(TARGET cycles_session AND TARGET cycles_scene)
   target_include_directories(aov_engine_contract_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
   target_compile_features(aov_engine_contract_tests PRIVATE cxx_std_20)
   target_compile_definitions(aov_engine_contract_tests PRIVATE "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
-  target_link_libraries(aov_engine_contract_tests PRIVATE cycles_session cycles_scene)
+  target_link_libraries(aov_engine_contract_tests PRIVATE cycles_session cycles_scene cycles_graph)
   add_test(NAME aov_engine_contract_tests COMMAND aov_engine_contract_tests)
 endif()
 
