@@ -39,6 +39,43 @@ def read_log(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
 
 
+def translation_records(text: str, marker: str) -> list[dict]:
+    return [dict(re.findall(r"(\w+)=(\S+)", line)) for line in text.splitlines()
+            if line.startswith(marker + " ")]
+
+
+def verify_translation(element: dict, actual: dict) -> dict:
+    material = element["usd_material_path"]
+    nodes = [node for node in actual.get("nodes", []) if node.get("material") == material]
+    expected = {(node["path"], node["identifier"]) for node in element["expected_nodes"]}
+    observed = {(node.get("node"), node.get("identifier")) for node in nodes}
+    evaluated = bool(nodes) and all(node.get("phase") == "translation" and
+        node.get("evaluation") in ("eval", "closure_composition") and
+        ((node.get("representation") == "constant" and node.get("native_reachable") == "0") or
+         (node.get("representation") in ("native", "geometric_default") and node.get("native_reachable") == "1"))
+        for node in nodes)
+    expected_edges = {tuple(edge[name] for name in ("from", "output", "to", "input"))
+                      for edge in element.get("expected_edges", [])}
+    observed_edges = {tuple(edge.get(name) for name in ("from", "output", "to", "input"))
+                      for edge in actual.get("edges", []) if edge.get("material") == material and
+                      edge.get("phase") == "translation"}
+    expected_terminals = {tuple(terminal[name] for name in ("terminal", "node", "output"))
+                          for terminal in element.get("expected_terminals", [])}
+    observed_terminals = {tuple(terminal.get(name) for name in ("terminal", "node", "output"))
+                          for terminal in actual.get("terminals", []) if terminal.get("material") == material and
+                          terminal.get("phase") == "translation"}
+    source = element.get("source_contract", {})
+    source_verified = all(source.get(field) is True for field in ("verified", "edges_verified", "literals_verified"))
+    result = {"source_verified": source_verified, "identities_match": bool(expected) and expected == observed,
+              "actual_evaluation_verified": evaluated, "edges_match": expected_edges == observed_edges,
+              "terminals_match": bool(expected_terminals) and expected_terminals == observed_terminals,
+              "expected_edges": element.get("expected_edges", []),
+              "expected_terminals": element.get("expected_terminals", [])}
+    result["pass"] = all(result[field] for field in ("source_verified", "identities_match",
+        "actual_evaluation_verified", "edges_match", "terminals_match"))
+    return result
+
+
 def image_stats(args, image: Path, stem: Path) -> dict:
     run = command([args.oiiotool, "--stats", image], stem.with_suffix(".stats.log"), 60)
     text = read_log(Path(run["log_path"]))
@@ -49,6 +86,7 @@ def image_stats(args, image: Path, stem: Path) -> dict:
             values[name.lower()] = [float(x) for x in re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", match[1])]
     values["command"] = run
     values["finite"] = (run["returncode"] == 0 and not run["timed_out"] and
+                         not run["cleanup"]["errors"] and
                          all(len(values.get(k, [])) >= 3 for k in ("avg", "min", "max")) and
                          all(math.isfinite(v) for k in ("avg", "min", "max") for v in values.get(k, [])) and
                          "nancount" in values and "infcount" in values and
@@ -90,11 +128,12 @@ def render(args, scene: Path, output: Path, env: dict, backend: str, shading: st
                 "could not be translated", "MaterialX libraries not found", "Unknown MaterialX",
                 "Failed to load image", "Unable to open image", "Invalid shader") if marker in text]
     translated = bool(re.search(r"HDCYCLES_MATERIAL_GRAPH .*translator=MaterialX\b", text))
-    nodes = [{"material": m, "path": p, "identifier": i} for m, p, i in re.findall(
-             r"HDCYCLES_MATERIAL_NODE material=(\S+) node=(\S+) identifier=(\S+)", text)]
+    nodes = translation_records(text, "HDCYCLES_MATERIAL_NODE")
     data = {"command": run, "image": str(output), "log_sha256": sha(log),
             "scene_sha256": sha(scene), "attested": attested, "active_render": active,
-            "translated": translated, "failures": failures, "nodes": nodes}
+            "translated": translated, "failures": failures, "nodes": nodes,
+            "edges": translation_records(text, "HDCYCLES_MATERIAL_EDGE"),
+            "terminals": translation_records(text, "HDCYCLES_MATERIAL_TERMINAL")}
     if output.is_file():
         data["image_sha256"] = sha(output)
         data["stats"] = image_stats(args, output, output)
@@ -271,9 +310,8 @@ def main() -> int:
                                                   not actual["command"]["timed_out"] and not actual["command"]["cleanup"]["errors"])
                     values["finite_image"] = actual.get("stats", {}).get("finite", False)
                     values["materialx_translation"] = actual["translated"] and not actual["failures"]
-                    expected_nodes = {(n["path"], n["identifier"]) for n in element["expected_nodes"]}
-                    observed = {(n["path"], n["identifier"]) for n in actual["nodes"] if n["material"] == element["usd_material_path"]}
-                    values["node_identity"] = bool(expected_nodes) and expected_nodes == observed
+                    run["translation_evidence"] = verify_translation(element, actual)
+                    values["node_identity"] = run["translation_evidence"]["pass"]
                     run["expected_nodes"] = element["expected_nodes"]
                     if actual["pass"] and karma and karma["pass"]:
                         difference = image_diff(args, Path(actual["image"]), Path(karma["image"]), case_dir / (backend + "_" + shading + ".diff.log"))
