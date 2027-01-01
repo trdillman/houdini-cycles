@@ -10,6 +10,8 @@
 #include "config.h"
 
 #include "util/unique_ptr.h"
+#include <string>
+#include <vector>
 namespace CCL_NS { class ShaderInput; }
 
 #include <pxr/imaging/hd/materialNetworkSchema.h>
@@ -27,6 +29,21 @@ bool IsMaterialXNodeId(const std::string &id);
 /* Whether all terminals of a network connect to MaterialX nodes (IsMaterialXNodeId). */
 bool IsMaterialXNetwork(const PXR_NS::HdMaterialNetworkSchema &network);
 
+// Evidence is produced by successful translator evaluation and actual input reads,
+// then checked against native terminal links. It describes translation, before
+// Cycles optimization/code generation; a constant is not a native execution claim.
+struct MaterialXNodeEvidence {
+  std::string node, identifier, output, evaluation, representation, native_type, resolved_identifier;
+  bool native_reachable = false;
+};
+struct MaterialXEdgeEvidence { std::string from, output, to, input; };
+struct MaterialXTerminalEvidence { std::string terminal, node, output; };
+struct MaterialXTranslationEvidence {
+  std::vector<MaterialXNodeEvidence> nodes;
+  std::vector<MaterialXEdgeEvidence> edges;
+  std::vector<MaterialXTerminalEvidence> terminals;
+};
+
 /* Translate a MaterialX material network (shader nodes with MaterialX node definition ids, like
  * "ND_standard_surface_surfaceshader") to a Cycles shader graph. Surface shaders are translated
  * to the Principled BSDF, other nodes to their Cycles equivalents, and nodes that are defined as
@@ -35,7 +52,8 @@ bool IsMaterialXNetwork(const PXR_NS::HdMaterialNetworkSchema &network);
 CCL_NS::unique_ptr<CCL_NS::ShaderGraph> BuildMaterialXShaderGraph(
     const PXR_NS::SdfPath &materialId,
     const PXR_NS::HdMaterialNetworkSchema &network,
-    const PXR_NS::HdContainerDataSourceHandle &primContainer);
+    const PXR_NS::HdContainerDataSourceHandle &primContainer,
+    MaterialXTranslationEvidence *evidence = nullptr);
 
 /* The MaterialX nodes LinkMaterialXNode translated into one Cycles graph. */
 struct MaterialXLinkCache;

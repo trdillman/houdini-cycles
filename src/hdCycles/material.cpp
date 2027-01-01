@@ -1600,15 +1600,6 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         if (std::getenv("HDCYCLES_MATERIAL_DIAGNOSTICS")) {
           std::fprintf(stderr, "HDCYCLES_MATERIAL_GRAPH material=%s translator=%s nodes=%zu\n",
                        id.GetText(), houdiniShader ? "Houdini" : "MaterialX", _shader->graph->nodes.size());
-          if (!houdiniShader) {
-            for (const TfToken &name : materialXNetwork.GetNodes().GetNames()) {
-              const auto node = materialXNetwork.GetNodes().Get(name);
-              const auto identifier = node.GetNodeIdentifier();
-              std::fprintf(stderr, "HDCYCLES_MATERIAL_NODE material=%s node=%s identifier=%s\n",
-                           id.GetText(), name.GetText(), identifier ?
-                               identifier->GetTypedValue(0.0f).GetText() : "<sourceAsset>");
-            }
-          }
           std::fflush(stderr);
         }
       }

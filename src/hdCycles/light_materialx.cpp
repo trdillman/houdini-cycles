@@ -222,13 +222,118 @@ struct PeakIES : IESFile {
   }
 };
 
+
+// Identity attributes are attached to actual HdMtlx document nodes, after name
+// normalization. Library implementation nodes never receive authored identity.
+static constexpr const char *kSourcePath = "hdcycles_source_path";
+static constexpr const char *kSourceIdentifier = "hdcycles_source_identifier";
+
+class TranslationTrace {
+ public:
+  struct InputRead { mx::NodePtr node; std::string input; };
+  struct Value { mx::NodePtr node; mx::DocumentPtr document; std::string output, evaluation; Val value; };
+  std::vector<InputRead> inputs;
+  std::vector<Value> values;
+  std::vector<std::tuple<std::string, std::string, std::string, std::string>> edges;
+  std::vector<MaterialXTerminalEvidence> terminals;
+  std::set<std::tuple<std::string, std::string, std::string>> expansions;
+
+  void value(const mx::NodePtr &node, const std::string &output, const Val &v,
+             const std::string &evaluation, const mx::NodePtr &instance = nullptr)
+  {
+    if (v.kind == Kind::None) return;
+    const std::string source = node->getAttribute(kSourcePath);
+    if (source.empty()) {
+      if (instance) expansions.emplace(instance->getAttribute(kSourcePath), node->getNamePath(),
+                                      NodeDef(node) ? NodeDef(node)->getName() : "");
+      return;
+    }
+    values.push_back({node, node->getDocument(), output, evaluation, v});
+    if (!inputs.empty()) {
+      const auto &read = inputs.back();
+      const std::string target = read.node->getAttribute(kSourcePath);
+      if (!target.empty() && target != source) edges.emplace_back(source, output, target, read.input);
+    }
+  }
+
+  void composition(const mx::NodePtr &layer, const mx::NodePtr &child,
+                   const char *input, const Val &v)
+  {
+    if (!child) return;
+    const auto port = layer->getInput(input);
+    const std::string output = port && port->hasOutputString() ? port->getOutputString() : "out";
+    inputs.push_back({layer, input});
+    value(child, output, v, "closure_composition");
+    inputs.pop_back();
+  }
+
+  void commit(ShaderGraph *graph, const SdfPath &material, MaterialXTranslationEvidence *result,
+              const bool diagnostics)
+  {
+    MaterialXTranslationEvidence evidence;
+    std::set<ShaderOutput *> reachable;
+    std::vector<ShaderOutput *> pending;
+    for (const auto *input : graph->output()->inputs) if (input->link) pending.push_back(input->link);
+    while (!pending.empty()) {
+      ShaderOutput *out = pending.back(); pending.pop_back();
+      if (!reachable.insert(out).second) continue;
+      for (const auto *input : out->parent->inputs) if (input->link) pending.push_back(input->link);
+    }
+    std::set<std::tuple<std::string, std::string, std::string>> emitted;
+    for (const auto &value : values) {
+      const auto node = value.node;
+      const std::string source = node->getAttribute(kSourcePath);
+      const std::string identifier = node->getAttribute(kSourceIdentifier);
+      if (!emitted.emplace(source, value.output, value.evaluation).second) continue;
+      const Val &v = value.value;
+      bool live = (v.out && reachable.count(v.out)) || (v.alpha && reachable.count(v.alpha));
+      for (const auto &row : v.rows) live |= (row.out && reachable.count(row.out)) ||
+                                                    (row.alpha && reachable.count(row.alpha));
+      const bool constantRows = std::all_of(v.rows.begin(), v.rows.end(),
+          [](const Val &row) { return row.isConstant() && !row.geomDefault; });
+      const std::string representation = v.geomDefault ? "geometric_default" :
+          v.isConstant() && constantRows ? "constant" : "native";
+      const std::string nativeType = v.out ? v.out->parent->type->name.string() : "none";
+      const auto resolvedDef = NodeDef(node);
+      const std::string resolved = resolvedDef ? resolvedDef->getName() : "none";
+      evidence.nodes.push_back({source, identifier, value.output, value.evaluation,
+                                representation, nativeType, resolved, live});
+      if (diagnostics) std::fprintf(stderr,
+          "HDCYCLES_MATERIAL_NODE material=%s node=%s identifier=%s output=%s evaluation=%s representation=%s native_type=%s native_reachable=%d resolved_identifier=%s phase=translation\n",
+          material.GetText(), source.c_str(), identifier.c_str(), value.output.c_str(),
+          value.evaluation.c_str(), representation.c_str(), nativeType.c_str(), int(live), resolved.c_str());
+    }
+    std::set<std::tuple<std::string, std::string, std::string, std::string>> uniqueEdges;
+    for (const auto &edge : edges) {
+      if (!uniqueEdges.insert(edge).second) continue;
+      const auto &[from, output, to, input] = edge;
+      evidence.edges.push_back({from, output, to, input});
+      if (diagnostics) std::fprintf(stderr,
+          "HDCYCLES_MATERIAL_EDGE material=%s from=%s output=%s to=%s input=%s phase=translation\n",
+          material.GetText(), from.c_str(), output.c_str(), to.c_str(), input.c_str());
+    }
+    evidence.terminals = terminals;
+    if (diagnostics) {
+      for (const auto &terminal : terminals) std::fprintf(stderr,
+          "HDCYCLES_MATERIAL_TERMINAL material=%s terminal=%s node=%s output=%s phase=translation\n",
+          material.GetText(), terminal.terminal.c_str(), terminal.node.c_str(), terminal.output.c_str());
+      for (const auto &[instance, node, identifier] : expansions) std::fprintf(stderr,
+          "HDCYCLES_MATERIAL_EXPANSION material=%s instance=%s node=%s identifier=%s phase=translation\n",
+          material.GetText(), instance.c_str(), node.c_str(), identifier.c_str());
+      std::fflush(stderr);
+    }
+    if (result) *result = std::move(evidence);
+  }
+};
+
 class Translator {
  public:
   Translator(ShaderGraph *graph,
              mx::DocumentPtr doc,
              const SdfPath &materialId,
-             const float lightCone = 90.0f)
-      : _graph(graph), _doc(std::move(doc)), _materialId(materialId), _lightCone(lightCone)
+             const float lightCone = 90.0f,
+             TranslationTrace *trace = nullptr)
+      : _graph(graph), _doc(std::move(doc)), _materialId(materialId), _lightCone(lightCone), _trace(trace)
   {
   }
 
@@ -281,6 +386,7 @@ class Translator {
   ShaderGraph *_graph;
   mx::DocumentPtr _doc;
   SdfPath _materialId;
+  TranslationTrace *_trace;
   /* Cone angle of the light of a light filter network, 90 for none. */
   float _lightCone;
   std::deque<Scope> _scopes;
@@ -443,7 +549,8 @@ class Translator {
   ShaderNode *Create(const char *type)
   {
     const NodeType *nodeType = NodeType::find(ustring(type));
-    assert(nodeType);
+    if (!nodeType || nodeType->type != NodeType::SHADER)
+      Reject("required native Cycles shader node is unavailable: " + std::string(type));
     return _graph->create_node(nodeType);
   }
 
@@ -1302,6 +1409,11 @@ class Translator {
   /* Value of a node input: its connection or value, or the default of the node definition. */
   Val Input(const mx::NodePtr &node, const std::string &name, const Scope *scope)
   {
+    if (_trace) _trace->inputs.push_back({node, name});
+    struct ReadGuard {
+      TranslationTrace *trace;
+      ~ReadGuard() { if (trace) trace->inputs.pop_back(); }
+    } readGuard{_trace};
     const mx::NodeDefPtr nodeDef = NodeDef(node);
     const mx::InputPtr input = node->getInput(name);
     const mx::InputPtr def = nodeDef ? nodeDef->getActiveInput(name) : nullptr;
@@ -1409,6 +1521,7 @@ class Translator {
     const auto key = std::make_tuple(scope, node.get(), output, _thin);
     const auto it = _evaluated.find(key);
     if (it != _evaluated.end()) {
+      if (_trace) _trace->value(node, output, it->second, "eval", TraceInstance(scope));
       return it->second;
     }
     /* Every level recurses through the translation of a node: stop at a cycle, and at a depth
@@ -1423,7 +1536,15 @@ class Translator {
     const Val v = EvalNode(node, output, scope);
     _evaluating.erase(key);
     _evaluated[key] = v;
+    if (_trace) _trace->value(node, output, v, "eval", TraceInstance(scope));
     return v;
+  }
+
+  mx::NodePtr TraceInstance(const Scope *scope) const
+  {
+    for (; scope; scope = scope->parent)
+      if (!scope->instance->getAttribute(kSourcePath).empty()) return scope->instance;
+    return nullptr;
   }
 
   Val EvalNode(const mx::NodePtr &node, const std::string &output, const Scope *scope)
@@ -1501,6 +1622,10 @@ class Translator {
       };
       const mx::NodePtr top = named("top");
       if (std::optional<Val> exact = LayerExact(top, named("base"), scope, input)) {
+        if (_trace) {
+          _trace->composition(node, top, "top", *exact);
+          _trace->composition(node, named("base"), "base", *exact);
+        }
         return std::move(*exact);
       }
       const bool film = top && top->getCategory() == "thin_film_bsdf";
@@ -1521,7 +1646,12 @@ class Translator {
                                                Input(base, n, scope);
           };
           bool supported = true;
-          return Closure(baseCategory, outType, baseInput, supported);
+          const Val result = Closure(baseCategory, outType, baseInput, supported);
+          if (_trace && supported) {
+            _trace->composition(node, top, "top", result);
+            _trace->composition(node, base, "base", result);
+          }
+          return result;
         }
         Warn("thin_film_bsdf over " + baseCategory + " is not supported: ignored");
         return input("base");
@@ -5661,7 +5791,8 @@ std::string MtlxArrayString(const VtValue &value)
 HdContainerDataSourceHandle UniqueNodeNames(const SdfPath &materialId,
                                             const HdContainerDataSourceHandle &network,
                                             const HdContainerDataSourceHandle &primContainer,
-                                            const TfToken &keep)
+                                            const TfToken &keep,
+                                            std::map<TfToken, TfToken> *sourceNames = nullptr)
 {
   HdDataSourceMaterialNetworkInterface networkInterface(materialId, network, primContainer);
   const TfTokenVector names = networkInterface.GetNodeNames();
@@ -5684,6 +5815,12 @@ HdContainerDataSourceHandle UniqueNodeNames(const SdfPath &materialId,
       }
       count[leaf] = 1;
       renamed[name] = TfToken(path.GetParentPath().AppendChild(TfToken(leaf)).GetString());
+    }
+  }
+  if (sourceNames) {
+    for (const auto &name : names) {
+      const auto it = renamed.find(name);
+      (*sourceNames)[it == renamed.end() ? name : it->second] = name;
     }
   }
   if (renamed.empty()) {
@@ -5741,7 +5878,8 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
                            const SdfPath &materialId,
                            const TfToken &terminalNode,
                            const TfToken &terminalName,
-                           mx::DocumentPtr &doc)
+                           mx::DocumentPtr &doc,
+                           const std::map<TfToken, TfToken> *sourceNames = nullptr)
 {
   static const bool debug = TfGetenvBool("HD_CYCLES_MTLX_DEBUG", false);
   /* Karma Material Properties (karma:<property>, read from the network, see
@@ -5799,6 +5937,24 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
     return nullptr;
   }
   doc->setDataLibrary(libraries);
+  if (sourceNames) {
+    // HdMtlx puts upstream nodes inside a generated NodeGraph, and renames
+    // the selected surface terminal to Surface. Match normalized unique leaves
+    // inside the actual document, then bind the known terminal explicitly below.
+    for (const auto &[normalized, original] : *sourceNames) {
+      const SdfPath normalizedPath(normalized.GetString());
+      for (const auto &element : doc->traverseTree()) {
+        const auto source = element->asA<mx::Node>();
+        if (!source || source->getName() != normalizedPath.GetName()) continue;
+        const auto actualDef = NodeDef(source);
+        if (!actualDef || actualDef->getName() != networkInterface.GetNodeType(normalized).GetString()) continue;
+        const SdfPath path(original.GetString());
+        source->setAttribute(kSourcePath, path.IsAbsolutePath() ? path.GetString() :
+                             materialId.AppendPath(path).GetString());
+        source->setAttribute(kSourceIdentifier, networkInterface.GetNodeType(normalized).GetString());
+      }
+    }
+  }
   if (debug) {
     mx::XmlWriteOptions options;
     options.writeXIncludeEnable = false;
@@ -5815,6 +5971,13 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
   const mx::NodePtr node = FindTerminalNode(doc, HdMtlxCreateNameFromPath(SdfPath(terminalNode)));
   if (!node) {
     TF_WARN("No MaterialX terminal node for %s %s", materialId.GetText(), terminalName.GetText());
+  }
+  else if (sourceNames) {
+    const auto found = sourceNames->find(terminalNode);
+    const SdfPath path((found == sourceNames->end() ? terminalNode : found->second).GetString());
+    node->setAttribute(kSourcePath, path.IsAbsolutePath() ? path.GetString() :
+                       materialId.AppendPath(path).GetString());
+    node->setAttribute(kSourceIdentifier, networkInterface.GetNodeType(terminalNode).GetString());
   }
   return node;
 }
@@ -5859,17 +6022,24 @@ bool IsMaterialXNetwork(const HdMaterialNetworkSchema &network)
 
 unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
                                                   const HdMaterialNetworkSchema &network,
-                                                  const HdContainerDataSourceHandle &primContainer)
+                                                  const HdContainerDataSourceHandle &primContainer,
+                                                  MaterialXTranslationEvidence *evidence)
 {
+  if (evidence) *evidence = {};
+  const bool diagnostics = std::getenv("HDCYCLES_MATERIAL_DIAGNOSTICS") != nullptr;
+  TranslationTrace trace;
+  TranslationTrace *activeTrace = diagnostics || evidence ? &trace : nullptr;
   const mx::DocumentPtr &libraries = Libraries();
   if (!libraries) {
     TF_WARN("MaterialX libraries not found, can not translate %s", materialId.GetText());
     return nullptr;
   }
 
+  std::map<TfToken, TfToken> sourceNames;
   HdDataSourceMaterialNetworkInterface networkInterface(
       materialId,
-      UniqueNodeNames(materialId, network.GetContainer(), primContainer, TfToken()),
+      UniqueNodeNames(materialId, network.GetContainer(), primContainer, TfToken(),
+                      activeTrace ? &sourceNames : nullptr),
       primContainer);
 
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
@@ -5897,12 +6067,12 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
                                             materialId,
                                             connection.second.upstreamNodeName,
                                             terminalName,
-                                            doc);
+                                            doc, activeTrace ? &sourceNames : nullptr);
     if (!node) {
       continue;
     }
 
-    Translator translator(graph.get(), doc, materialId);
+    Translator translator(graph.get(), doc, materialId, 90.0f, activeTrace);
     translator.interiorVolume = terminalName == MaterialXTokens->surface;
     const Val result = translator.Eval(node, connection.second.upstreamOutputName.IsEmpty() ?
         "out" : connection.second.upstreamOutputName.GetString());
@@ -5912,6 +6082,9 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
     }
     if (result.out) {
       graph->connect(result.out, graph->output()->input(graphInput));
+      if (activeTrace) trace.terminals.push_back({terminalName.GetString(),
+          node->getAttribute(kSourcePath), connection.second.upstreamOutputName.IsEmpty() ? "out" :
+          connection.second.upstreamOutputName.GetString()});
       if (terminalName == MaterialXTokens->displacement) {
         graph->world_space_displacement_bump = true;
       }
@@ -5935,6 +6108,7 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
   if (!anyLinked) {
     return nullptr;
   }
+  if (activeTrace) trace.commit(graph.get(), materialId, evidence, diagnostics);
   return graph;
 }
 
