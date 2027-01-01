@@ -2,9 +2,6 @@
 
 function(houdini_cycles_add_build_identity)
   set(plugins hdCycles hdCyclesDiscovery sdrCycles cycles_houdini_rop)
-  if(NOT WIN32)
-    return()
-  endif()
   foreach(plugin IN LISTS plugins)
     if(NOT TARGET "${plugin}")
       return()
@@ -43,6 +40,15 @@ function(houdini_cycles_add_build_identity)
     list(APPEND artifact_targets cycles_kernel_optix)
     list(APPEND artifact_args --optix)
   endif()
+  if(TARGET cycles_kernel_hip)
+    list(APPEND artifact_targets cycles_kernel_hip)
+    foreach(arch IN LISTS CYCLES_HIP_BINARIES_ARCH)
+      list(APPEND artifact_args --hip-arch "${arch}")
+    endforeach()
+  endif()
+  if(WITH_CYCLES_DEVICE_METAL)
+    list(APPEND artifact_args --runtime-kernel-source)
+  endif()
   if(TARGET cycles_osl_shaders)
     list(APPEND artifact_targets cycles_osl_shaders)
     get_target_property(osl_sources cycles_osl_shaders SOURCES)
@@ -58,7 +64,10 @@ function(houdini_cycles_add_build_identity)
     COMMAND "${Python3_EXECUTABLE}" "${provenance_script}" record
       --repo-root "${PROJECT_SOURCE_DIR}" --build-dir "${PROJECT_BINARY_DIR}"
       --config "$<CONFIG>" --project-version "${PROJECT_VERSION}"
-      --houdini-version "${Houdini_VERSION}" ${artifact_args}
+      --houdini-version "${Houdini_VERSION}"
+      --platform "${HOUDINI_CYCLES_PACKAGE_PLATFORM}"
+      --python-version "${HOUDINI_CYCLES_PYTHON_VERSION}"
+      --usd-version "${HOUDINI_CYCLES_USD_VERSION}" ${artifact_args}
     DEPENDS ${artifact_targets}
     VERBATIM
   )

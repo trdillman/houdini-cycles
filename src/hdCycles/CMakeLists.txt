@@ -29,9 +29,13 @@ set(SRC_HD_CYCLES_HEADERS
   camera.h
   config.h
   curves.h
+  deep.h
+  deep_output.h
+  deep_samples.h
   field.h
   file_reader.h
   geometry.h
+  houdini_image.h
   geometry.inl
   instancer.h
   instancer_transform.h
@@ -54,10 +58,12 @@ set(SRC_HD_CYCLES_HEADERS
 set(SRC_HD_CYCLES
   attribute.cpp
   curves.cpp
+  deep_output.cpp
   camera.cpp
   field.cpp
   file_reader.cpp
   geometry.cpp
+  houdini_image.cpp
   instancer.cpp
   light.cpp
   material.cpp
@@ -110,7 +116,7 @@ find_library(HDCYCLES_USD_AR_LIBRARY
   NAMES pxr_ar ar
   HINTS
     ${USD_LIBRARY_DIR}
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -136,7 +142,7 @@ find_library(HDCYCLES_USD_JS_LIBRARY
   NAMES pxr_js js
   HINTS
     ${USD_LIBRARY_DIR}
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -148,7 +154,7 @@ endif()
 find_library(HDCYCLES_HOUDINI_FS_LIBRARY
   NAMES libFS FS
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -164,7 +170,7 @@ endif()
 find_library(HDCYCLES_HOUDINI_UT_LIBRARY
   NAMES libUT UT
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -184,7 +190,7 @@ endif()
 find_library(HDCYCLES_HOUDINI_IMG_LIBRARY
   NAMES libIMG IMG
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -193,7 +199,7 @@ find_library(HDCYCLES_HOUDINI_IMG_LIBRARY
 find_library(HDCYCLES_HOUDINI_PXL_LIBRARY
   NAMES libPXL PXL
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -202,7 +208,7 @@ find_library(HDCYCLES_HOUDINI_PXL_LIBRARY
 find_library(HDCYCLES_HOUDINI_TIL_LIBRARY
   NAMES libTIL TIL
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -236,6 +242,7 @@ target_compile_definitions(cycles_hydra
   PRIVATE
   GLOG_NO_ABBREVIATED_SEVERITIES=1
   $<$<BOOL:${WITH_CYCLES_OSL}>:WITH_OSL>
+  $<$<BOOL:${WITH_CYCLES_OPENCOLORIO}>:WITH_OCIO>
   $<$<BOOL:${WITH_CYCLES_OPENIMAGEDENOISE}>:WITH_OPENIMAGEDENOISE>
   $<$<BOOL:${WITH_CYCLES_EMBREE}>:WITH_EMBREE>
   OSL_DEBUG=$<CONFIG:DEBUG>
@@ -250,17 +257,17 @@ target_compile_options(cycles_hydra
 
 find_library(HOUDINI_PXR_HGI_LIBRARY
   NAMES libpxr_hgi pxr_hgi hgi
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
 )
 find_library(HOUDINI_PXR_HGIGL_LIBRARY
   NAMES libpxr_hgiGL pxr_hgiGL hgiGL
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
 )
 find_library(HOUDINI_PXR_HGIINTEROP_LIBRARY
   NAMES libpxr_hgiInterop pxr_hgiInterop hgiInterop
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
 )
 
@@ -295,7 +302,7 @@ target_link_libraries(cycles_hydra
   Houdini::Dep::pxr_usdVol
   Houdini::Dep::pxr_usdMtlx
   Houdini::Dep::pxr_python
-  Houdini::Dep::python3.11
+  ${HOUDINI_CYCLES_PYTHON_TARGET}
   ${HOUDINI_CYCLES_TBB_TARGET}
   ${HDCYCLES_USD_AR_LINK_LIBRARIES}
   ${HDCYCLES_HOUDINI_FS_LINK_LIBRARIES}
@@ -428,13 +435,13 @@ if(HOUDINI_CYCLES_BUILD_HYDRA)
     Houdini::Dep::pxr_arch
     Houdini::Dep::pxr_gf
     Houdini::Dep::pxr_js
-    Houdini::Dep::pxr_ndr
+    $<$<TARGET_EXISTS:Houdini::Dep::pxr_ndr>:Houdini::Dep::pxr_ndr>
     Houdini::Dep::pxr_plug
     Houdini::Dep::pxr_sdr
     Houdini::Dep::pxr_tf
     Houdini::Dep::pxr_vt
     Houdini::Dep::pxr_python
-    Houdini::Dep::python3.11
+    ${HOUDINI_CYCLES_PYTHON_TARGET}
   )
 
   set_target_properties(${HdCyclesDiscoveryPluginName}

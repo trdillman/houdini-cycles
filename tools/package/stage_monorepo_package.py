@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Stage the self-contained Windows Houdini 21.0.440 package."""
+"""Stage a self-contained, build-identified native Houdini package."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from pathlib import Path
 import shutil
 import sys
 from tempfile import TemporaryDirectory
+
+from platform_layout import normalize_platform, plugin_paths, python_layout
 
 from package_provenance import (
     HYDRA_RESOURCES,
@@ -48,7 +50,7 @@ def cmake_paths(build_dir: Path) -> dict[str, Path]:
     return paths
 
 
-def stage_houdini_assets(repo_root: Path, houdini_dir: Path) -> None:
+def stage_houdini_assets(repo_root: Path, houdini_dir: Path, python_version: str = "3.11") -> None:
     dirs = {"otls", "python3.11libs", "toolbar", "python_panels", "config", "desktop",
             "help", "scenes", "viewer_states"}
     descriptors = {"UsdRenderers.json", "MainMenuCommon.xml", "OPmenu.xml", "NetworkViewMenu.xml"}
@@ -62,7 +64,8 @@ def stage_houdini_assets(repo_root: Path, houdini_dir: Path) -> None:
             if relative.parts[0] in dirs or relative.as_posix() in descriptors:
                 source = repo_root / path
                 if source.is_file():
-                    copy_file(source, houdini_dir / relative)
+                    target = Path(python_layout(python_version), *relative.parts[1:]) if relative.parts[0] == "python3.11libs" else relative
+                    copy_file(source, houdini_dir / target)
 
 
 def stage_runtime(
@@ -72,38 +75,56 @@ def stage_runtime(
     runtime_bin_source: Path,
     precompiled_root: Path | None,
     osl_root: Path,
+    platform: str = "windows",
 ) -> None:
     bin_dir = out_dir / STAGE / "bin"
-    runtime_dlls = sorted(runtime_bin_source.glob("*.dll"))
-    if not runtime_dlls:
-        raise ProvenanceError(f"Runtime dependency directory contains no DLLs: {runtime_bin_source}")
-    for dll in runtime_dlls:
-        copy_file(dll, bin_dir / dll.name)
+    platform = normalize_platform(platform)
+    patterns = {"windows": ("*.dll",), "linux": ("*.so", "*.so.*"),
+                "macos": ("*.dylib",)}[platform]
+    runtime_libraries = sorted({path for pattern in patterns for path in runtime_bin_source.glob(pattern)})
+    if not runtime_libraries:
+        raise ProvenanceError(f"Runtime dependency directory contains no {platform} shared libraries: {runtime_bin_source}")
+    for library in runtime_libraries:
+        copy_file(library, bin_dir / library.name)
 
-    # Prefer the DLLs from the configured shader provider over copies in the
-    # supporting transitive runtime bundle.
-    shader_dependencies = {
-        "OpenImageIO": ("OpenImageIO.dll", "OpenImageIO_Util.dll"),
-        "openexr": ("OpenEXR.dll", "OpenEXRCore.dll", "OpenEXRUtil.dll", "Iex.dll", "IlmThread.dll"),
-        "imath": ("imath.dll",),
-        "openjph": ("openjph.0.25.dll",),
-        "aom": ("aom.dll",),
-    }
-    for library, names in shader_dependencies.items():
-        for name in names:
-            dll = deps_provider / library / "bin" / name
-            if dll.is_file():
-                copy_file(dll, bin_dir / name)
+    if platform != "windows":
+        # Copy each native dependency provider's runtime names, including versioned
+        # SONAME files. Resolve symlinks into payload bytes for the ZIP manifest.
+        for root in (deps_provider, osl_root):
+            for directory in (root / "lib", root / "lib64", *root.glob("*/lib"), *root.glob("*/lib64")):
+                for pattern in patterns:
+                    for library in sorted(directory.glob(pattern)):
+                        copy_file(library, bin_dir / library.name)
+        for name in ("oslc", "oslinfo"):
+            source = osl_root / "bin" / name
+            if source.is_file():
+                copy_file(source, bin_dir / name)
 
-    if precompiled_root is not None:
-        epoxy = precompiled_root / "epoxy" / "bin" / "epoxy-0.dll"
-        if epoxy.is_file():
-            copy_file(epoxy, bin_dir / epoxy.name)
+    if platform == "windows":
+        # Prefer the DLLs from the configured shader provider over copies in the
+        # supporting transitive runtime bundle.
+        shader_dependencies = {
+            "OpenImageIO": ("OpenImageIO.dll", "OpenImageIO_Util.dll"),
+            "openexr": ("OpenEXR.dll", "OpenEXRCore.dll", "OpenEXRUtil.dll", "Iex.dll", "IlmThread.dll"),
+            "imath": ("imath.dll",),
+            "openjph": ("openjph.0.25.dll",),
+            "aom": ("aom.dll",),
+        }
+        for library, names in shader_dependencies.items():
+            for name in names:
+                dll = deps_provider / library / "bin" / name
+                if dll.is_file():
+                    copy_file(dll, bin_dir / name)
 
-    for name in ("oslexec.dll", "oslquery.dll", "oslnoise.dll", "oslcomp.dll", "oslc.exe", "oslinfo.exe"):
-        source = osl_root / "bin" / name
-        if source.is_file():
-            copy_file(source, bin_dir / name)
+        if precompiled_root is not None:
+            epoxy = precompiled_root / "epoxy" / "bin" / "epoxy-0.dll"
+            if epoxy.is_file():
+                copy_file(epoxy, bin_dir / epoxy.name)
+
+        for name in ("oslexec.dll", "oslquery.dll", "oslnoise.dll", "oslcomp.dll", "oslc.exe", "oslinfo.exe"):
+            source = osl_root / "bin" / name
+            if source.is_file():
+                copy_file(source, bin_dir / name)
 
     engine_shaders = repo_root / "third_party" / "cycles" / "src" / "kernel" / "osl" / "shaders"
     for headers in (osl_root / "share" / "OSL" / "shaders", engine_shaders):
@@ -112,7 +133,8 @@ def stage_runtime(
                 copy_file(header, out_dir / target / header.name)
 
 
-def stage_plugin_descriptors(out_dir: Path) -> None:
+def stage_plugin_descriptors(out_dir: Path, platform: str = "windows", usd_version: int = 2505) -> None:
+    suffix = Path(plugin_paths(platform)["hdCycles"]).suffix
     for relative in (f"{STAGE}/hdCycles", f"{STAGE}/sdrCycles"):
         write_json(out_dir / relative / "plugInfo.json", {"Includes": ["*/resources/"]})
 
@@ -122,17 +144,38 @@ def stage_plugin_descriptors(out_dir: Path) -> None:
             "HdCyclesSceneIndexPlugin": {"bases": ["HdSceneIndexPlugin"], "loadWithRenderer": "Cycles", "priority": 0},
         }, HYDRA_RESOURCES),
         ("sdrCycles", {
-            "SdrCyclesDiscoveryPlugin": {"bases": ["NdrDiscoveryPlugin"]},
+            "SdrCyclesDiscoveryPlugin": {"bases": ["SdrDiscoveryPlugin" if usd_version >= 2605 else "NdrDiscoveryPlugin"]},
         }, f"{STAGE}/sdrCycles/sdrCycles/resources"),
     ):
         write_json(out_dir / relative / "plugInfo.json", {"Plugins": [{
             "Info": {"Types": types},
-            "LibraryPath": f"../{name}.dll",
+            "LibraryPath": f"../{name}{suffix}",
             "Name": name,
             "ResourcePath": "resources",
             "Root": "..",
             "Type": "library",
         }]})
+
+
+def stage_package_descriptor(repo_root: Path, out_dir: Path, build: dict) -> None:
+    descriptor = json.loads((repo_root / "houdini/packages/cycles.json").read_text(encoding="utf-8"))
+    version = build["houdini_version"]
+    if not version or any(char not in "0123456789." for char in version):
+        raise ProvenanceError("Build receipt lacks an exact Houdini SDK version")
+    descriptor["enable"] = f"$HOUDINI_VERSION == '{version}'"
+    platform = normalize_platform(build.get("platform", "windows"))
+    python_dir = python_layout(build.get("python_version", "3.11"))
+    for entry in descriptor.get("env", []):
+        if "PYTHONPATH" in entry:
+            entry["PYTHONPATH"]["value"] = f"$HOUDINI_PACKAGE_PATH/{STAGE}/houdini/{python_dir}"
+        if "CYCLES_OSL_PATH" in entry and platform != "windows":
+            entry["CYCLES_OSL_PATH"]["value"] = entry["CYCLES_OSL_PATH"]["value"].replace(";", ":")
+        if "HOUDINI_MENU_PATH" in entry and platform != "windows":
+            entry["HOUDINI_MENU_PATH"] = entry["HOUDINI_MENU_PATH"].replace(";", ":")
+    if platform != "windows":
+        variable = "DYLD_LIBRARY_PATH" if platform == "macos" else "LD_LIBRARY_PATH"
+        descriptor.setdefault("env", []).append({variable: {"method": "prepend", "value": f"$HOUDINI_PACKAGE_PATH/{STAGE}/bin"}})
+    write_json(out_dir / "cycles.json", descriptor)
 
 
 def stage(
@@ -145,6 +188,9 @@ def stage(
     repo_root, build_dir, out_dir = repo_root.resolve(), build_dir.resolve(), out_dir.resolve()
     build, compiled_entries = verify_build(repo_root, build_dir)
     paths = cmake_paths(build_dir)
+    platform = normalize_platform(build.get("platform", "windows"))
+    python_version = build.get("python_version", "3.11")
+    python_layout(python_version)
     deps_provider = deps_provider or paths.get("HOUDINI_CYCLES_SHADER_DEPS_DIR")
     if deps_provider is None and (oiio_root := paths.get("OPENIMAGEIO_ROOT_DIR")) is not None:
         deps_provider = oiio_root.parent
@@ -167,10 +213,10 @@ def stage(
             copy_file(relative_file(build_dir, artifact["build_path"]), target)
             require_matching_file(target, artifact)
 
-        stage_plugin_descriptors(payload)
-        stage_houdini_assets(repo_root, payload / STAGE / "houdini")
-        stage_runtime(repo_root, payload, deps_provider, runtime_bin_source, precompiled_root, osl_root)
-        copy_file(repo_root / "houdini" / "packages" / "cycles.json", payload / "cycles.json")
+        stage_plugin_descriptors(payload, platform, build.get("usd_version", 2505))
+        stage_houdini_assets(repo_root, payload / STAGE / "houdini", python_version)
+        stage_runtime(repo_root, payload, deps_provider, runtime_bin_source, precompiled_root, osl_root, platform)
+        stage_package_descriptor(repo_root, payload, build)
         notices = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt")
         for name in notices:
             copy_file(repo_root / name, payload / "cycles" / name)
@@ -184,7 +230,9 @@ def stage(
             "license_sha256": files["cycles/LICENSE"]["sha256"],
             "notice_sha256": files["cycles/NOTICE"]["sha256"],
             "third_party_notices_sha256": files["cycles/THIRD_PARTY_NOTICES.txt"]["sha256"],
-            **{f"{name}_dll_sha256": files[path]["sha256"] for name, path in PLUGINS.items()},
+            **{f"{name}_binary_sha256": files[path]["sha256"] for name, path in plugin_paths(platform).items()},
+            **({f"{name}_dll_sha256": files[path]["sha256"] for name, path in PLUGINS.items()} if platform == "windows" else {}),
+            "staged_runtime_libraries": sorted(path.name for path in (payload / STAGE / "bin").glob("*")),
             "staged_kernels": [Path(path).name for path in compiled_entries if path.startswith(f"{STAGE}/lib/")],
             "staged_dep_dlls": sorted(path.name for path in (payload / STAGE / "bin").glob("*.dll")),
         }

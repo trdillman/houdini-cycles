@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Per-process Windows WDDM GPU VRAM tracker using PDH (primary) and NVML (cross-check)."""
+"""GPU memory telemetry: WDDM, per-PID NVML/DRM, and cooperative Metal."""
 
 from __future__ import annotations
 
 import ctypes
+import os
+import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -54,6 +57,22 @@ def get_pid_tree(root_pid: int) -> list[int]:
     """Return [root_pid, ...recursive child PIDs] via CreateToolhelp32Snapshot."""
     if root_pid <= 0:
         return []
+    if sys.platform != "win32":
+        try:
+            output = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
+            children = {}
+            for line in output.splitlines():
+                pid, parent = (int(value) for value in line.split())
+                children.setdefault(parent, []).append(pid)
+            found, pending = set(), [root_pid]
+            while pending:
+                pid = pending.pop()
+                if pid not in found:
+                    found.add(pid)
+                    pending.extend(children.get(pid, []))
+            return sorted(found)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return [root_pid]
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snap in (-1, 0, wintypes.HANDLE(-1).value):
@@ -254,13 +273,14 @@ def parse_proc_fdinfo_drm_memory(text: str) -> dict[str, int]:
 def query_linux_drm_fdinfo_mb(
     pids: set[int],
     proc_root: Path = Path("/proc"),
-) -> tuple[float, float]:
+) -> tuple[float | None, float | None]:
     """Aggregate Linux DRM/ROCm VRAM & GTT usage (MB) from /proc/<pid>/fdinfo/*.
 
     Deduplicates entries sharing the same (pid, drm-client-id) so duplicated
     file descriptors are not double-counted.
     """
-    seen_clients: set[tuple[int, int]] = set()
+    seen_clients: set[tuple[int, str, int]] = set()
+    observed = False
     vram_bytes = 0
     gtt_bytes = 0
     for pid in pids:
@@ -279,9 +299,12 @@ def query_linux_drm_fdinfo_mb(
             parsed = parse_proc_fdinfo_drm_memory(text)
             if not parsed:
                 continue
+            if any(key.startswith(("drm-memory-", "drm-resident-")) for key in parsed):
+                observed = True
             client_id = parsed.get("drm-client-id")
             if client_id is not None:
-                key = (pid, client_id)
+                device = re.search(r"^drm-pdev:\s*(.+)$", text, re.MULTILINE)
+                key = (pid, device.group(1).strip() if device else "", client_id)
                 if key in seen_clients:
                     continue
                 seen_clients.add(key)
@@ -289,7 +312,7 @@ def query_linux_drm_fdinfo_mb(
             gtt_val = parsed.get("drm-memory-gtt", 0)
             vram_bytes += int(vram_val)
             gtt_bytes += int(gtt_val)
-    return _bytes_to_mb(vram_bytes), _bytes_to_mb(gtt_bytes)
+    return (_bytes_to_mb(vram_bytes), _bytes_to_mb(gtt_bytes)) if observed else (None, None)
 
 
 def query_linux_nvml_pid_mb(pids: set[int]) -> float | None:
@@ -311,25 +334,37 @@ def query_linux_nvml_pid_mb(pids: set[int]) -> float | None:
         ]
 
     try:
-        dev = ctypes.c_void_p()
-        if nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(dev)) != 0:
+        device_count = ctypes.c_uint()
+        if nvml.nvmlDeviceGetCount_v2(ctypes.byref(device_count)) != 0:
             return None
-        total = 0
-        found = False
-        for fn_name in ("nvmlDeviceGetComputeRunningProcesses_v3", "nvmlDeviceGetGraphicsRunningProcesses_v3"):
-            fn = getattr(nvml, fn_name, None)
-            if fn is None:
+        allocations = {}
+        inspected = False
+        for device_index in range(device_count.value):
+            dev = ctypes.c_void_p()
+            if nvml.nvmlDeviceGetHandleByIndex_v2(device_index, ctypes.byref(dev)) != 0:
                 continue
-            count = ctypes.c_uint(64)
-            infos = (NvmlProcessInfo * 64)()
-            rc = fn(dev, ctypes.byref(count), infos)
-            if rc != 0:
-                continue
-            for i in range(min(count.value, 64)):
-                if int(infos[i].pid) in pids and infos[i].usedGpuMemory != NVML_VALUE_NOT_AVAILABLE:
-                    total += int(infos[i].usedGpuMemory)
-                    found = True
-        return _bytes_to_mb(total) if found else None
+            for fn_name in ("nvmlDeviceGetComputeRunningProcesses_v3", "nvmlDeviceGetGraphicsRunningProcesses_v3"):
+                fn = getattr(nvml, fn_name, None)
+                if fn is None:
+                    continue
+                capacity = 64
+                for attempt in range(3):
+                    count = ctypes.c_uint(capacity)
+                    infos = (NvmlProcessInfo * capacity)()
+                    rc = fn(dev, ctypes.byref(count), infos)
+                    if rc == 7:  # NVML_ERROR_INSUFFICIENT_SIZE
+                        capacity = max(capacity * 2, count.value)
+                        continue
+                    break
+                if rc != 0:
+                    continue
+                inspected = True
+                for info in infos[:min(count.value, capacity)]:
+                    if int(info.pid) in pids and info.usedGpuMemory != NVML_VALUE_NOT_AVAILABLE:
+                        key = (device_index, int(info.pid), info.gpuInstanceId, info.computeInstanceId)
+                        # Compute and graphics APIs can report the same allocation.
+                        allocations[key] = max(allocations.get(key, 0), int(info.usedGpuMemory))
+        return _bytes_to_mb(sum(allocations.values())) if inspected else None
     except Exception:
         return None
     finally:
@@ -340,7 +375,7 @@ def query_linux_nvml_pid_mb(pids: set[int]) -> float | None:
 
 
 def parse_macos_metal_memory_mb(text: str) -> float | None:
-    """Parse Metal/GPU memory usage (MB) from macOS ioreg or footprint output."""
+    """Parse legacy diagnostic text; never use this as per-PID qualification."""
     if not text:
         return None
     # ioreg -r -d 1 -w 0 -c IOAccelerator
@@ -364,29 +399,75 @@ def parse_macos_metal_memory_mb(text: str) -> float | None:
     return None
 
 
-def query_macos_metal_mb(pids: set[int]) -> float | None:
-    """Best-effort macOS Metal memory query via ioreg.
+_metal_device_pointer: int | None = None
 
-    Note: ``ioreg -c IOAccelerator`` reports accelerator-wide memory rather
-    than per-PID memory; ``pids`` is retained for API symmetry with Windows/Linux.
+
+def register_metal_device(device_pointer: int) -> None:
+    """Register the renderer's existing MTLDevice in this process.
+
+    A freshly created MTLDevice or accelerator-wide ioreg statistics cannot
+    measure the renderer's allocations. Only the owning process can provide
+    its actual device pointer. No pointer is dereferenced by an external PID.
     """
-    try:
-        proc = subprocess.run(
-            ["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError:
+    global _metal_device_pointer
+    if device_pointer <= 0:
+        raise ValueError("Expected a live renderer MTLDevice pointer")
+    _metal_device_pointer = device_pointer
+
+
+def query_macos_metal_mb(pids: set[int]) -> float | None:
+    """Read currentAllocatedSize on a registered in-process MTLDevice.
+
+    External sampling requires the renderer to publish a recent sample using
+    publish_metal_memory_sample(). Never substitute total accelerator memory.
+    """
+    if os.getpid() in pids and _metal_device_pointer is not None:
+        try:
+            objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+            objc.sel_registerName.restype = ctypes.c_void_p
+            objc.objc_msgSend.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            objc.objc_msgSend.restype = ctypes.c_ulonglong
+            return _bytes_to_mb(objc.objc_msgSend(_metal_device_pointer, objc.sel_registerName(b"currentAllocatedSize")))
+        except (OSError, AttributeError):
+            return None
+    sample_dir = os.environ.get("HC_METAL_TELEMETRY_DIR")
+    if not sample_dir:
         return None
-    if proc.returncode != 0:
-        return None
-    return parse_macos_metal_memory_mb(proc.stdout)
+    total = 0.0
+    for pid in pids:
+        try:
+            data = json.loads((Path(sample_dir) / f"{pid}.json").read_text(encoding="utf-8"))
+            age = time.time() - data["timestamp"]
+            if data["pid"] != pid or data["source"] != "MTLDevice.currentAllocatedSize" or not 0 <= age <= 2:
+                return None
+            value = float(data["allocated_bytes"])
+            if not math.isfinite(value) or value < 0:
+                return None
+            total += value
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    return _bytes_to_mb(total) if pids else None
+
+
+def publish_metal_memory_sample() -> None:
+    """Publish the registered renderer device's sample for external gate polling."""
+    directory = os.environ.get("HC_METAL_TELEMETRY_DIR")
+    value = query_macos_metal_mb({os.getpid()}) if _metal_device_pointer else None
+    if directory is None or value is None:
+        raise RuntimeError("Metal telemetry requires the renderer's registered MTLDevice and HC_METAL_TELEMETRY_DIR")
+    target = Path(directory) / f"{os.getpid()}.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"pid": os.getpid(), "timestamp": time.time(),
+                                   "source": "MTLDevice.currentAllocatedSize",
+                                   "allocated_bytes": int(value * 1024 * 1024)}), encoding="utf-8")
+    temporary.replace(target)
 
 
 def sample_linux_pid_tree(root_pid: int, checkpoint: str = "sample") -> dict:
     """Sample per-process GPU VRAM usage on Linux (NVML + ROCm/DRM fdinfo)."""
-    pids = [int(root_pid)] if root_pid > 0 else []
+    pids = get_pid_tree(root_pid)
     pid_set = set(pids)
     fdinfo_vram_mb, fdinfo_gtt_mb = query_linux_drm_fdinfo_mb(pid_set)
     nvml_pid_mb = query_linux_nvml_pid_mb(pid_set)
@@ -396,8 +477,9 @@ def sample_linux_pid_tree(root_pid: int, checkpoint: str = "sample") -> dict:
         "checkpoint": checkpoint,
         "pids": pids,
         "source": source,
-        "dedicated_mb": dedicated_mb,
-        "shared_mb": fdinfo_gtt_mb,
+        "dedicated_mb": dedicated_mb if dedicated_mb is not None else 0.0,
+        "available": dedicated_mb is not None,
+        "shared_mb": fdinfo_gtt_mb if fdinfo_gtt_mb is not None else 0.0,
         "nvml_pid_mb": nvml_pid_mb,
         "timestamp_ms": int(time.time() * 1000),
     }
@@ -405,13 +487,15 @@ def sample_linux_pid_tree(root_pid: int, checkpoint: str = "sample") -> dict:
 
 def sample_macos_pid_tree(root_pid: int, checkpoint: str = "sample") -> dict:
     """Sample Metal GPU memory usage on macOS."""
-    pids = [int(root_pid)] if root_pid > 0 else []
+    pids = get_pid_tree(root_pid)
     metal_mb = query_macos_metal_mb(set(pids))
     return {
         "checkpoint": checkpoint,
         "pids": pids,
         "source": "macos_metal",
         "dedicated_mb": metal_mb if metal_mb is not None else 0.0,
+        "available": metal_mb is not None,
+        "unavailable_reason": None if metal_mb is not None else "Owning renderer must register its MTLDevice and publish currentAllocatedSize",
         "shared_mb": 0.0,
         "nvml_pid_mb": None,
         "timestamp_ms": int(time.time() * 1000),
@@ -434,7 +518,8 @@ def sample_pid_tree(root_pid: int, checkpoint: str = "sample") -> dict:
         "checkpoint": checkpoint,
         "pids": pids,
         "source": "pdh_wddm",
-        "dedicated_mb": dedicated_mb,
+        "dedicated_mb": dedicated_mb if dedicated_mb is not None else 0.0,
+        "available": dedicated_mb is not None,
         "shared_mb": shared_mb,
         "nvml_pid_mb": nvml_pid_mb,
         "timestamp_ms": int(time.time() * 1000),
@@ -442,5 +527,4 @@ def sample_pid_tree(root_pid: int, checkpoint: str = "sample") -> dict:
 
 
 if __name__ == "__main__":
-    import json, os
     print(json.dumps(sample_pid_tree(os.getpid(), "self_test"), indent=2))

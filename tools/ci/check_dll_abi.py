@@ -12,6 +12,8 @@ Emits a machine-readable JSON receipt (default: receipts/gate_abi_audit.json).
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import json
 from pathlib import Path
 import re
@@ -20,7 +22,7 @@ import subprocess
 import sys
 
 
-DEFAULT_HFS = Path(r"C:\Program Files\Side Effects Software\Houdini 21.0.440")
+DEFAULT_HFS = Path(os.environ.get("HFS", os.environ.get("HOUDINI_ROOT", r"C:\Program Files\Side Effects Software\Houdini 21.0.440")))
 
 # DLLs intentionally shared with Houdini's $HFS/bin (exact lowercase names or prefixes).
 ALLOWED_HFS_EXACT = {
@@ -72,7 +74,6 @@ ALLOWED_HFS_PREFIXES = (
     "libimg",
     "libvm",
     "libhom",
-    "libpy",
     "libui",
     "libdsm",
     "hboost_",
@@ -138,10 +139,16 @@ def _is_first_party_binary(path: Path) -> bool:
 
 def is_allowed_hfs_import(name: str) -> bool:
     low = _basename(name).lower()
+    # Broad Houdini OP-library prefixes must not accidentally allow OIIO.
+    if low.startswith(("libopenimageio", "openimageio", "libopenexr", "openexr", "libimath", "imath")):
+        return False
     return (
         low in ALLOWED_HFS_EXACT
         or low in SYSTEM_DLLS
         or low.startswith(ALLOWED_HFS_PREFIXES)
+        or re.fullmatch(r"(?:lib)?(?:python3\.\d+|tbb|tbbmalloc|openvdb_sesi|opencolorio_sidefx)(?:\.so(?:\.\d+)*|(?:\.\d+)*\.dylib)", low) is not None
+        or re.fullmatch(r"python3\d+\.dll", low) is not None
+        or re.fullmatch(r"libpyb?(?:\.dll|\.so(?:\.\d+)*|(?:\.\d+)*\.dylib)", low) is not None
     )
 
 
@@ -373,33 +380,27 @@ def get_git_head(repo_root: Path) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else "unknown"
 
 
+def _inspect(command: list[str]) -> str:
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise ValueError(f"Inspection tool unavailable: {command[0]}: {exc}") from exc
+    if result.returncode:
+        raise ValueError(f"Inspection failed ({result.returncode}): {' '.join(command)}: {result.stderr.strip()}")
+    return result.stdout
+
+
 def parse_elf_imports_and_exports(path: Path) -> tuple[list[str], list[str]]:
-    """Inspect a Linux ELF .so via readelf/ldd and nm."""
-    imports: list[str] = []
-    exports: list[str] = []
-    readelf = subprocess.run(["readelf", "-d", str(path)], capture_output=True, text=True, check=False)
-    if readelf.returncode == 0:
-        imports = parse_readelf_needed(readelf.stdout)
-    else:
-        ldd = subprocess.run(["ldd", str(path)], capture_output=True, text=True, check=False)
-        if ldd.returncode == 0:
-            imports = parse_ldd_output(ldd.stdout)
-    nm = subprocess.run(["nm", "-D", "--defined-only", str(path)], capture_output=True, text=True, check=False)
-    if nm.returncode == 0:
-        exports = parse_nm_exports(nm.stdout, strip_leading_underscore=False)
+    # readelf inspects bytes without loading the artifact (unlike some ldd
+    # implementations). Missing tools or malformed binaries must fail the gate.
+    imports = parse_readelf_needed(_inspect(["readelf", "-d", str(path)]))
+    exports = parse_nm_exports(_inspect(["nm", "-D", "--defined-only", "--demangle", str(path)]))
     return imports, exports
 
 
 def parse_macho_imports_and_exports(path: Path) -> tuple[list[str], list[str]]:
-    """Inspect a macOS Mach-O .dylib via otool and nm."""
-    imports: list[str] = []
-    exports: list[str] = []
-    otool = subprocess.run(["otool", "-L", str(path)], capture_output=True, text=True, check=False)
-    if otool.returncode == 0:
-        imports = parse_otool_imports(otool.stdout)
-    nm = subprocess.run(["nm", "-gU", str(path)], capture_output=True, text=True, check=False)
-    if nm.returncode == 0:
-        exports = parse_macos_nm_exports(nm.stdout)
+    imports = parse_otool_imports(_inspect(["otool", "-L", str(path)]))
+    exports = parse_macos_nm_exports(_inspect(["nm", "-gU", "-C", str(path)]))
     return imports, exports
 
 
@@ -416,22 +417,16 @@ def parse_binary_imports_and_exports(path: Path) -> tuple[list[str], list[str]]:
 
 
 def _collect_stage_binaries(stage_root: Path) -> list[Path]:
-    dlls = sorted(stage_root.rglob("*.dll"))
-    if dlls:
-        return dlls
-    if sys.platform.startswith("linux"):
-        return sorted(
-            p for p in stage_root.rglob("*")
-            if p.is_file() and re.search(r"\.so(\.|$)", p.name.lower())
-        )
-    if sys.platform == "darwin":
-        return sorted(stage_root.rglob("*.dylib"))
-    return dlls
+    # Select by artifact format, never by the auditing host. Mixed/foreign
+    # binaries must be inspected (or fail explicitly), not silently omitted.
+    return sorted(path for path in stage_root.rglob("*") if path.is_file() and
+                  (path.suffix.lower() in {".dll", ".dylib"} or
+                   re.search(r"\.so(\.|$)", path.name.lower())))
 
 
 def _collect_hfs_binaries(hfs_dir: Path) -> set[str]:
     names: set[str] = set()
-    for subdir, pattern in (("bin", "*.dll"), ("dsolib", "*.so*"), ("Libraries", "*.dylib")):
+    for subdir, pattern in (("bin", "*.dll"), ("dsolib", "*.so*"), ("Libraries", "*.dylib"), ("dsolib", "*.dylib"), ("custom/houdini/dsolib", "*.dll")):
         d = hfs_dir / subdir
         if d.is_dir():
             for p in d.glob(pattern):
@@ -440,10 +435,7 @@ def _collect_hfs_binaries(hfs_dir: Path) -> set[str]:
 
 
 def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
-    hfs_bin = hfs_dir / "bin"
-    hfs_dlls = {p.name.lower() for p in hfs_bin.glob("*.dll")} if hfs_bin.is_dir() else set()
-    if not hfs_dlls:
-        hfs_dlls = _collect_hfs_binaries(hfs_dir)
+    hfs_dlls = _collect_hfs_binaries(hfs_dir)
 
     stage_root = package_dir / "cycles" / "runtime_stage"
     if not stage_root.is_dir():
@@ -455,9 +447,14 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
     forbidden_imports: list[dict] = []
     leaked_exports: list[dict] = []
 
+    inspection_errors = []
     for dll in dlls:
         rel = str(dll.relative_to(package_dir)).replace("\\", "/")
-        imports, exports = parse_binary_imports_and_exports(dll)
+        try:
+            imports, exports = parse_binary_imports_and_exports(dll)
+        except (OSError, ValueError, struct.error) as exc:
+            inspection_errors.append({"binary": dll.relative_to(package_dir).as_posix(), "error": str(exc)})
+            continue
         is_first_party = _is_first_party_binary(dll)
         bad_imps = []
         bad_rt_imps = []
@@ -465,7 +462,7 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
             if is_forbidden_runtime_import(imp):
                 bad_rt_imps.append(imp)
                 forbidden_imports.append({"binary": rel, "import": imp})
-            if imp.lower() in hfs_dlls and not is_allowed_hfs_import(imp):
+            if _basename(imp).lower() in hfs_dlls and not is_allowed_hfs_import(imp):
                 bad_imps.append(imp)
                 forbidden_collisions.append({"binary": rel, "import": imp})
 
@@ -486,6 +483,7 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
         scanned.append({
             "binary": rel,
             "first_party": is_first_party,
+            "sha256": hashlib.sha256(dll.read_bytes()).hexdigest(),
             "import_count": len(imports),
             "export_count": len(exports),
             "forbidden_collision_count": len(bad_imps),
@@ -498,6 +496,7 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
         and len(forbidden_collisions) == 0
         and len(forbidden_imports) == 0
         and len(leaked_exports) == 0
+        and not inspection_errors
     )
     return {
         "gate": "gate_abi_audit",
@@ -510,6 +509,7 @@ def audit_package(package_dir: Path, hfs_dir: Path, repo_root: Path) -> dict:
         "forbidden_imports": forbidden_imports,
         "leaked_exports": leaked_exports,
         "scanned_binaries": scanned,
+        "inspection_errors": inspection_errors,
     }
 
 

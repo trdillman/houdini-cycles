@@ -123,3 +123,41 @@ def test_sample_pid_tree_dispatch_windows_pdh(monkeypatch):
     assert sample["shared_mb"] == 128.0
     assert sample["nvml_pid_mb"] == 1000.0
     assert len(calls) == 2
+
+
+def test_missing_drm_counters_are_unavailable(tmp_path):
+    assert vt.query_linux_drm_fdinfo_mb({123}, proc_root=tmp_path) == (None, None)
+
+
+def test_drm_client_ids_are_scoped_to_device(tmp_path):
+    root = tmp_path / "123/fdinfo"
+    root.mkdir(parents=True)
+    for index in range(2):
+        (root / str(index)).write_text(f"drm-pdev: 0000:{index}:00.0\ndrm-client-id: 7\ndrm-memory-vram: 128 MiB\n")
+    assert vt.query_linux_drm_fdinfo_mb({123}, proc_root=tmp_path) == (256.0, 0.0)
+
+
+def test_macos_without_renderer_telemetry_is_explicitly_unavailable(monkeypatch):
+    monkeypatch.delenv("HC_METAL_TELEMETRY_DIR", raising=False)
+    monkeypatch.setattr(vt, "_metal_device_pointer", None)
+    monkeypatch.setattr(vt, "get_pid_tree", lambda _pid: [987654])
+    sample = vt.sample_macos_pid_tree(987654)
+    assert sample["available"] is False
+    assert sample["dedicated_mb"] == 0
+    assert "MTLDevice" in sample["unavailable_reason"]
+
+
+def test_metal_cooperative_samples_reject_wrong_pid_and_stale_data(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setenv("HC_METAL_TELEMETRY_DIR", str(tmp_path))
+    monkeypatch.setattr(vt, "_metal_device_pointer", None)
+    path = tmp_path / "123.json"
+    data = {"pid": 123, "timestamp": vt.time.time(), "source": "MTLDevice.currentAllocatedSize", "allocated_bytes": 1048576}
+    path.write_text(json.dumps(data))
+    assert vt.query_macos_metal_mb({123}) == 1.0
+    data["pid"] = 124
+    path.write_text(json.dumps(data))
+    assert vt.query_macos_metal_mb({123}) is None
+    data["pid"], data["timestamp"] = 123, vt.time.time() - 10
+    path.write_text(json.dumps(data))
+    assert vt.query_macos_metal_mb({123}) is None

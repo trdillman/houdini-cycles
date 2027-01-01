@@ -72,7 +72,7 @@ target_include_directories(cycles_houdini_direct
   PUBLIC "${PROJECT_SOURCE_DIR}/third_party/cycles/src"
   PRIVATE "${HOUDINI_ROOT}/toolkit/include"
 )
-set_property(TARGET cycles_houdini_direct PROPERTY CXX_STANDARD 17)
+set_property(TARGET cycles_houdini_direct PROPERTY CXX_STANDARD 20)
 if(NOT TARGET Houdini::Dep::openvdb_sesi)
   message(FATAL_ERROR
     "WITH_CYCLES_HOUDINI_DIRECT volume support requires Houdini::Dep::openvdb_sesi; "
@@ -126,23 +126,23 @@ target_link_libraries(cycles_houdini_runtime
   PUBLIC cycles_houdini_direct
   PUBLIC ${_cycles_houdini_runtime_libraries}
 )
-set_property(TARGET cycles_houdini_runtime PROPERTY CXX_STANDARD 17)
+set_property(TARGET cycles_houdini_runtime PROPERTY CXX_STANDARD 20)
 
 find_library(CYCLES_HOUDINI_DM_LIBRARY
   NAMES DM libDM
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
   REQUIRED
 )
 find_library(CYCLES_HOUDINI_RE_LIBRARY
   NAMES RE libRE
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
   REQUIRED
 )
 find_library(CYCLES_HOUDINI_GUI_LIBRARY
   NAMES GUI libGUI
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
   REQUIRED
 )
@@ -174,7 +174,7 @@ target_link_libraries(cycles_houdini_rop
 if(WITH_CYCLES_HOUDINI_TESTS)
   target_compile_definitions(cycles_houdini_rop PRIVATE CYCLES_HOUDINI_TESTING)
 endif()
-set_property(TARGET cycles_houdini_rop PROPERTY CXX_STANDARD 17)
+set_property(TARGET cycles_houdini_rop PROPERTY CXX_STANDARD 20)
 houdini_configure_target(cycles_houdini_rop INSTDIR "${CYCLES_HOUDINI_DSO_OUTPUT_DIR}")
 install(TARGETS cycles_houdini_rop
   RUNTIME DESTINATION houdini/dso
