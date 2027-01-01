@@ -108,3 +108,19 @@ def test_full_metadata_still_cannot_pass_without_actual_artifacts(tmp_path):
 def test_strict_consumer_rejects_missing_or_false_runtime_evidence(edit):
     data=copy.deepcopy(valid_metadata());edit(data)
     assert policy.receipt_errors(data,'c'*64,'OPTIX')
+
+
+def test_replay_rebases_only_known_retained_files_and_keeps_mcp_result_unchanged(tmp_path):
+    original=tmp_path/'old-package';retained=tmp_path/'retained-package';packet=tmp_path/'packet'
+    observed={'cases':{name:{'image':str(tmp_path/'old-output'/(name+'.png')),
+                  'display_trace':str(tmp_path/'old-output'/(name+'.display.log'))} for name in policy.CASES},
+              'mixer_widget':{'image':str(tmp_path/'old-output/mixer_panel.png')},
+              'identity':{'renderer_binary':{'path':str(original/'render/hdCycles.dll')},
+                          'mixer_implementation':str(original/'python/cycles_houdini/light_mixer.py')}}
+    before=copy.deepcopy(observed)
+    replay=policy._replay_observations(observed,packet,original,retained)
+    assert observed==before
+    assert replay['cases']['focus_after']['image']==str(packet/'focus_after.png')
+    assert replay['identity']['renderer_binary']['path']==str(retained/'render/hdCycles.dll')
+    observed['identity']['renderer_binary']['path']=str(tmp_path/'unrelated/hdCycles.dll')
+    with pytest.raises(ValueError):policy._replay_observations(observed,packet,original,retained)

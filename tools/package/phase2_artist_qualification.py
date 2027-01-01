@@ -6,6 +6,7 @@ transcript. Claimed check booleans and hashes alone never qualify a candidate.
 """
 from __future__ import annotations
 import importlib.util
+import copy
 import json
 from pathlib import Path
 import re
@@ -66,7 +67,30 @@ def receipt_errors(data,renderer_sha256,backend):
     return errors
 
 
-def artifact_errors(data,directory):
+def _replay_observations(observed,directory,original_package,retained_package):
+    """Rebase only known retained files after validating original MCP evidence."""
+    replay=copy.deepcopy(observed)
+    for name in CASES:
+        case=replay['cases'][name]
+        for field,suffix in (('image','.png'),('display_trace','.display.log')):
+            if Path(case[field]).name!=name+suffix:
+                raise ValueError('Wrong recorded case filename: '+name)
+            case[field]=str(directory/(name+suffix))
+    panel=replay['mixer_widget']
+    if Path(panel['image']).name!='mixer_panel.png':
+        raise ValueError('Wrong recorded mixer panel filename')
+    panel['image']=str(directory/'mixer_panel.png')
+    identity=replay['identity']
+    for record,field in ((identity['renderer_binary'],'path'),(identity,'mixer_implementation')):
+        relative=Path(record[field]).relative_to(original_package)
+        retained=(retained_package/relative).resolve()
+        if not retained.is_relative_to(retained_package):
+            raise ValueError('Retained implementation path escaped candidate')
+        record[field]=str(retained)
+    return replay
+
+
+def artifact_errors(data,directory,package_dir=None):
     directory=Path(directory).resolve();errors=[]
     def load_json(path):return json.loads(path.read_text(encoding='utf-8'))
     for field,name in (('observations_sha256','artist_observations.json'),('native_log_sha256','native_render.log'),
@@ -81,14 +105,14 @@ def artifact_errors(data,directory):
         if observed.get('status')!='complete' or observed.get('restore_error'):errors.append('GUI driver did not complete/restore')
         if set(observed.get('cases',{}))!=set(CASES):errors.append('Actual observation case denominator is incomplete')
         panel=observed.get('mixer_widget',{})
-        panel_path=Path(panel.get('image','')).resolve()
-        if panel_path!=directory/'mixer_panel.png' or not panel_path.is_file() or _checks.sha256(panel_path)!=panel.get('image_sha256'):
+        panel_path=directory/'mixer_panel.png'
+        if Path(panel.get('image','')).name!='mixer_panel.png' or not panel_path.is_file() or _checks.sha256(panel_path)!=panel.get('image_sha256'):
             errors.append('Missing/mutated actual mixer panel capture')
         for name in CASES:
             case=observed.get('cases',{}).get(name,{})
             for field,suffix,hashfield in (('image','.png','image_sha256'),('display_trace','.display.log','trace_sha256')):
-                path=Path(case.get(field,'')).resolve();expected=directory/(name+suffix)
-                if path!=expected or not path.is_file() or _checks.sha256(path)!=case.get(hashfield):
+                path=directory/(name+suffix)
+                if Path(case.get(field,'')).name!=name+suffix or not path.is_file() or _checks.sha256(path)!=case.get(hashfield):
                     errors.append('Missing/mutated exact case artifact: '+name+suffix)
             if case.get('image_sha256')!=data.get('runs',{}).get(name,{}).get('image_sha256'):
                 errors.append('Capture/run image digest mismatch: '+name)
@@ -129,7 +153,10 @@ def artifact_errors(data,directory):
         if not initialized or not inventory or len(statuses)<2 or statuses[0]!=data.get('session_before') or statuses[-1]!=data.get('session_after'):
             raise ValueError('Claimed GUI/server identity differs from dedicated MCP transcript')
         if not attached or not completed or completed[-1]!=observed:raise ValueError('Observations differ from actual attached MCP GUI result')
-        checks,metrics=_checks.score(observed,data['session_before'],data['renderer_binaries'],Path(data['package_dir']),
+        original_package=Path(data['package_dir'])
+        retained_package=Path(package_dir if package_dir is not None else data['package_dir']).resolve()
+        replay=_replay_observations(observed,directory,original_package,retained_package)
+        checks,metrics=_checks.score(replay,data['session_before'],data['renderer_binaries'],retained_package,
                                      data['device'],(directory/'native_render.log').read_text(encoding='utf-8'))
         errors.extend('Recomputed Phase2 behavior failed: '+name for name in CHECKS if checks.get(name) is not True)
     except Exception as error:
