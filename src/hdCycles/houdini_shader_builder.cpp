@@ -22,6 +22,7 @@
 #include <pxr/usd/sdf/assetPath.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
@@ -161,14 +162,22 @@ class UsdToCyclesKarmaHair : public HoudiniShaderMapping {
       auto *identity = graph->create_node<CombineXYZNode>();
       if (customId) {
         if (auto *source = hair->input("Random")->link) graph->connect(source, identity->input("X"));
-        else identity->set_x(GetParameter(params, TfToken("hairID"), 0.0f));
+        else {
+          // Each half is exactly representable in a float, preserving every signed
+          // 32-bit artist ID before the native noise hash (including adjacent large IDs).
+          const auto id = static_cast<std::uint32_t>(GetParameter(params, TfToken("hairID"), 0));
+          identity->set_x(float(id & 0xffffu));
+          identity->set_y(float(id >> 16u));
+        }
       }
       else {
         graph->connect(graph->create_node<HairInfoNode>()->output("Random"), identity->input("X"));
       }
       auto *random = graph->create_node<WhiteNoiseTextureNode>();
       random->set_dimensions(4);
-      random->set_w(float(seed));
+      const auto seedBits = static_cast<std::uint32_t>(seed);
+      identity->set_z(float(seedBits & 0xffffu));
+      random->set_w(float(seedBits >> 16u));
       graph->connect(identity->output("Vector"), random->input("Vector"));
       graph->disconnect(hair->input("Random"));
       graph->connect(random->output("Value"), hair->input("Random"));

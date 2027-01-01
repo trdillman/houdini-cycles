@@ -9,6 +9,7 @@
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/usd/sdf/assetPath.h>
 #include <cmath>
+#include "util/hash.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -76,8 +77,26 @@ int main()
     Require(advancedNode->get_closure_weight().z == 1.4f &&
             advancedNode->get_closure_weight().x == 0.2f, "Colored Hair tint became a clamped gray weight");
     Require(advancedNode->input("Random")->link != nullptr &&
-            Find<WhiteNoiseTextureNode>(advancedHair.get())->get_w() == 7.0f,
+            Find<CombineXYZNode>(advancedHair.get())->get_z() == 7.0f,
             "Hair identity and seed do not feed native randomization");
+    const auto identityHash = [](int id, int seed) {
+      auto graph = HdCycles::BuildHoudiniShaderGraph(SdfPath("/identity"), Network("kma_hair", {
+          {TfToken("customHairID"), VtValue(1)}, {TfToken("hairID"), VtValue(id)},
+          {TfToken("randSeed"), VtValue(seed)}}), nullptr);
+      auto *coordinates = Find<CombineXYZNode>(graph.get());
+      auto *noise = Find<WhiteNoiseTextureNode>(graph.get());
+      // This is the production WhiteNoise4D hash used by SVM.
+      return hash_float4_to_float(make_float4(coordinates->get_x(), coordinates->get_y(),
+                                             coordinates->get_z(), noise->get_w()));
+    };
+    Require(identityHash(16777216, 0) != identityHash(16777217, 0),
+            "Adjacent large Hair IDs collapsed to the same native random value");
+    Require(identityHash(-2147483647 - 1, 0) != identityHash(-2147483647, 0),
+            "Adjacent negative Hair IDs collapsed to the same native random value");
+    Require(identityHash(42, 16777216) != identityHash(42, 16777217),
+            "Adjacent large Hair seeds collapsed to the same native random value");
+    Require(identityHash(42, -2147483647 - 1) != identityHash(42, -2147483647),
+            "Adjacent negative Hair seeds collapsed to the same native random value");
     auto principled = HdCycles::BuildHoudiniShaderGraph(SdfPath("/principled"), Network("", {
         {TfToken("metallic"), VtValue(0.6f)}, {TfToken("rough"), VtValue(0.2f)},
         {TfToken("transparency"), VtValue(0.35f)}, {TfToken("emitint"), VtValue(3.0f)}},
