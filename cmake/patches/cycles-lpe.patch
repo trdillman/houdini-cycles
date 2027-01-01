@@ -1,5 +1,5 @@
 diff --git a/src/kernel/closure/alloc.h b/src/kernel/closure/alloc.h
-index 1f7f3269..63dabb3e 100644
+index 1f7f32698467a14d04da42e0bb01fc66e844638e..63dabb3ee9758e6d51888bf7d7bf8861b5d8abd3 100644
 --- a/src/kernel/closure/alloc.h
 +++ b/src/kernel/closure/alloc.h
 @@ -1,6 +1,8 @@
@@ -34,7 +34,7 @@ index 1f7f3269..63dabb3e 100644
  {
    /* Allocate extra space for closure that need more parameters. We allocate
 diff --git a/src/kernel/closure/bsdf_microfacet.h b/src/kernel/closure/bsdf_microfacet.h
-index b9261e4d..8cb82f69 100644
+index b9261e4d0d3b4578e0f6f2ffe5647cb3e48e9873..8cb82f69766a9b9c156ed0c5de4ea44eb0761108 100644
 --- a/src/kernel/closure/bsdf_microfacet.h
 +++ b/src/kernel/closure/bsdf_microfacet.h
 @@ -4,6 +4,8 @@
@@ -58,7 +58,7 @@ index b9261e4d..8cb82f69 100644
          /* Add flag only if the closure is actually allocated in `sd->closure`. */
          sd->runtime_flag |= runtime_flag;
 diff --git a/src/kernel/data_arrays.h b/src/kernel/data_arrays.h
-index 82587f15..3b869442 100644
+index 82587f153078aac99ef38c15f94f8222e684e984..3b8694420585e6a6c50c24aed44184b033bf0bbb 100644
 --- a/src/kernel/data_arrays.h
 +++ b/src/kernel/data_arrays.h
 @@ -1,6 +1,8 @@
@@ -84,80 +84,85 @@ index 82587f15..3b869442 100644
  KERNEL_DATA_ARRAY(uint, svm_nodes)
  KERNEL_DATA_ARRAY(KernelShader, shaders)
 diff --git a/src/kernel/data_template.h b/src/kernel/data_template.h
-index 6088415a..a5499235 100644
+index 19e5d4632e9dd3481d6652803a2289ed145f0764..4a7ccf5034e5b3ca5293f430a82a22b33737b7c0 100644
 --- a/src/kernel/data_template.h
 +++ b/src/kernel/data_template.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #ifndef KERNEL_STRUCT_BEGIN
  #  define KERNEL_STRUCT_BEGIN(name, parent)
-@@ -153,8 +155,16 @@ KERNEL_STRUCT_MEMBER(film, int, use_approximate_shadow_catcher)
- KERNEL_STRUCT_MEMBER(film, int, pass_guiding_color)
- KERNEL_STRUCT_MEMBER(film, int, pass_guiding_probability)
+@@ -164,6 +165,14 @@ KERNEL_STRUCT_MEMBER(film, int, pass_guiding_probability)
  KERNEL_STRUCT_MEMBER(film, int, pass_guiding_avg_roughness)
--/* Padding. */
--KERNEL_STRUCT_MEMBER(film, int, pad1)
-+/* Lights seen directly by the camera (Karma's CL). */
+ /* Padding. */
+ KERNEL_STRUCT_MEMBER(film, float, deep_world_depth)
++/* LPE pass layout and DFA dimensions. */
 +KERNEL_STRUCT_MEMBER(film, int, pass_visible_lights)
-+/* Light groups with output passes precede expression-only tags. */
 +KERNEL_STRUCT_MEMBER(film, int, num_lightgroup_passes)
 +KERNEL_STRUCT_MEMBER(film, int, lpe_start)
 +KERNEL_STRUCT_MEMBER(film, int, lpe_num_tags)
 +KERNEL_STRUCT_MEMBER(film, int, lpe_num_labels)
 +KERNEL_STRUCT_MEMBER(film, int, lpe_num_classes)
-+/* Preserve 16-byte KernelFilm alignment on the official 5.3 base. */
 +KERNEL_STRUCT_MEMBER(film, int, pad_lpe1)
  KERNEL_STRUCT_END(KernelFilm)
  
  /* Integrator. */
 diff --git a/src/kernel/features.h b/src/kernel/features.h
-index 8d4cf08d..ff4d5956 100644
+index ec3c0474f68883dba1fb5b87ceb8ac0c08f29983..3e4a68cc38f38717947b479f544f3734ac21f994 100644
 --- a/src/kernel/features.h
 +++ b/src/kernel/features.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
-@@ -85,6 +87,11 @@ CCL_NAMESPACE_BEGIN
- /* Gaussian splats. */
+@@ -88,6 +89,9 @@ CCL_NAMESPACE_BEGIN
  #define KERNEL_FEATURE_GSPLATS (1ULL << 32ULL)
  
-+/* hdCycles LPE port from 8f2b049e38bd (Apache-2.0). Keep donor feature bits. */
+ #define KERNEL_FEATURE_DEEP (1ULL << 44ULL)
 +#define KERNEL_FEATURE_LPE (1ULL << 37)
 +#define KERNEL_FEATURE_LPE_UNOCCLUDED (1ULL << 38)
 +#define KERNEL_FEATURE_LPE_HOLDOUT (1ULL << 40)
-+
+ 
  /* Shader node feature mask, to specialize shader evaluation for kernels. */
  
- #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \
+diff --git a/src/kernel/film/deep_passes.h b/src/kernel/film/deep_passes.h
+index 04130895291bfc9ce391d1e0844ce0ef5517bd17..a77b944b5f53648494d3072711a1efd629f90dfe 100644
+--- a/src/kernel/film/deep_passes.h
++++ b/src/kernel/film/deep_passes.h
+@@ -172,7 +172,7 @@ ccl_device_inline void film_write_deep_light(KernelGlobals kg,
+                                              ccl_global float *ccl_restrict buffer)
+ {
+   /* Paths shaded only for `holdout;` light path expressions write no combined pass either. */
+-  if (slot == DEEP_SLOT_NONE) {
++  if (slot == DEEP_SLOT_NONE || (path_flag & PATH_RAY_LPE_HOLDOUT)) {
+     return;
+   }
+ #ifdef __SHADOW_CATCHER__
 diff --git a/src/kernel/film/light_passes.h b/src/kernel/film/light_passes.h
-index 7e76c4e6..d0fb182b 100644
+index 2d6d086a49809905ac9eb9a381aaa942131fb128..897ad45f705fb813bad38e6cb3709082ced71b20 100644
 --- a/src/kernel/film/light_passes.h
 +++ b/src/kernel/film/light_passes.h
-@@ -1,9 +1,12 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,10 +3,12 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
+ #include "kernel/film/deep_passes.h"
 +#include "kernel/film/lpe.h"
  #include "kernel/film/write.h"
  
  #include "kernel/integrator/shadow_catcher.h"
-@@ -23,18 +26,23 @@ CCL_NAMESPACE_BEGIN
+@@ -26,18 +28,23 @@ CCL_NAMESPACE_BEGIN
   * them separately. */
  
  ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval,
@@ -181,7 +186,7 @@ index 7e76c4e6..d0fb182b 100644
    }
    else if (CLOSURE_IS_GLASS(sc->type)) {
      /* Glass can count as glossy or transmission, depending on which side we end up on. */
-@@ -50,10 +58,12 @@ ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval, Spectrum value
+@@ -53,10 +60,12 @@ ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval, Spectrum value
  {
    eval->diffuse = zero_spectrum();
    eval->glossy = zero_spectrum();
@@ -194,7 +199,7 @@ index 7e76c4e6..d0fb182b 100644
                                         const ccl_private ShaderClosure *sc,
                                         const float3 wo,
                                         Spectrum value)
-@@ -63,6 +73,9 @@ ccl_device_inline void bsdf_eval_accum(ccl_private BsdfEval *eval,
+@@ -66,6 +75,9 @@ ccl_device_inline void bsdf_eval_accum(ccl_private BsdfEval *eval,
    }
    else if (CLOSURE_IS_BSDF_GLOSSY(sc->type)) {
      eval->glossy += value;
@@ -204,7 +209,7 @@ index 7e76c4e6..d0fb182b 100644
    }
    else if (CLOSURE_IS_GLASS(sc->type)) {
      if (dot(sc->N, wo) > 0.0f) {
-@@ -87,6 +100,7 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, const float val
+@@ -90,6 +102,7 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, const float val
  {
    eval->diffuse *= value;
    eval->glossy *= value;
@@ -212,7 +217,7 @@ index 7e76c4e6..d0fb182b 100644
    eval->sum *= value;
  }
  
-@@ -94,6 +108,7 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, Spectrum value)
+@@ -97,6 +110,7 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, Spectrum value)
  {
    eval->diffuse *= value;
    eval->glossy *= value;
@@ -220,7 +225,7 @@ index 7e76c4e6..d0fb182b 100644
    eval->sum *= value;
  }
  
-@@ -332,6 +347,11 @@ ccl_device_forceinline void film_write_shadow_catcher_bounce_data(
+@@ -335,6 +349,11 @@ ccl_device_forceinline void film_write_shadow_catcher_bounce_data(
    const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
    film_write_pass_float(buffer + kernel_data.film.pass_shadow_catcher_matte + 3,
                          average(throughput));
@@ -232,7 +237,7 @@ index 7e76c4e6..d0fb182b 100644
  }
  
  #endif /* __SHADOW_CATCHER__ */
-@@ -348,6 +368,9 @@ ccl_device_inline void film_write_combined_pass(KernelGlobals kg,
+@@ -351,6 +370,9 @@ ccl_device_inline void film_write_combined_pass(KernelGlobals kg,
                                                  const Spectrum contribution,
                                                  ccl_global float *ccl_restrict buffer)
  {
@@ -242,7 +247,7 @@ index 7e76c4e6..d0fb182b 100644
  #ifdef __SHADOW_CATCHER__
    if (film_write_shadow_catcher(kg, path_flag, contribution, buffer)) {
      return;
-@@ -372,6 +395,9 @@ ccl_device_inline void film_write_combined_transparent_pass(
+@@ -375,6 +397,9 @@ ccl_device_inline void film_write_combined_transparent_pass(
      const float transparent,
      ccl_global float *ccl_restrict buffer)
  {
@@ -252,7 +257,7 @@ index 7e76c4e6..d0fb182b 100644
  #ifdef __SHADOW_CATCHER__
    if (film_write_shadow_catcher_transparent(kg, path_flag, contribution, transparent, buffer)) {
      return;
-@@ -389,6 +415,15 @@ ccl_device_inline void film_write_combined_transparent_pass(
+@@ -392,6 +417,15 @@ ccl_device_inline void film_write_combined_transparent_pass(
    film_write_volume_scattering_guiding_pass(kg, buffer, path_visibility, path_flag, contribution);
  }
  
@@ -268,7 +273,7 @@ index 7e76c4e6..d0fb182b 100644
  /* Write background or emission to appropriate pass. */
  ccl_device_inline void film_write_emission_or_background_pass(
      KernelGlobals kg,
-@@ -396,7 +431,8 @@ ccl_device_inline void film_write_emission_or_background_pass(
+@@ -399,7 +433,8 @@ ccl_device_inline void film_write_emission_or_background_pass(
      Spectrum contribution,
      ccl_global float *ccl_restrict buffer,
      const int pass,
@@ -278,7 +283,7 @@ index 7e76c4e6..d0fb182b 100644
  {
    if (!(kernel_data.film.light_pass_flag & PASS_ANY)) {
      return;
-@@ -405,6 +441,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
+@@ -408,6 +443,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
  #ifdef __PASSES__
    const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
    int pass_offset = PASS_UNUSED;
@@ -288,7 +293,7 @@ index 7e76c4e6..d0fb182b 100644
  
    /* Denoising albedo. */
  #  ifdef __DENOISING_FEATURES__
-@@ -419,7 +458,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
+@@ -422,7 +460,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
  #  endif /* __DENOISING_FEATURES__ */
  
    const bool is_shadowcatcher = (path_flag & PATH_RAY_SHADOW_CATCHER_HIT) != 0;
@@ -298,7 +303,7 @@ index 7e76c4e6..d0fb182b 100644
        kernel_data.film.pass_lightgroup != PASS_UNUSED)
    {
      film_write_pass_spectrum(buffer + kernel_data.film.pass_lightgroup + 3 * lightgroup,
-@@ -429,6 +470,17 @@ ccl_device_inline void film_write_emission_or_background_pass(
+@@ -432,6 +472,17 @@ ccl_device_inline void film_write_emission_or_background_pass(
    if (!(path_flag & PATH_RAY_ANY_PASS)) {
      /* Directly visible, write to emission or background pass. */
      pass_offset = pass;
@@ -316,7 +321,7 @@ index 7e76c4e6..d0fb182b 100644
    }
    else if (is_shadowcatcher) {
      /* Don't write any light passes for shadow catcher, for easier
-@@ -500,6 +552,14 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
+@@ -503,6 +554,14 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
    const uint32_t path_flag = INTEGRATOR_STATE(state, shadow_path, flag);
    const int sample = INTEGRATOR_STATE(state, shadow_path, sample);
  
@@ -331,7 +336,7 @@ index 7e76c4e6..d0fb182b 100644
    /* Ambient occlusion. */
    if (path_flag & PATH_RAY_SHADOW_FOR_AO) {
      if ((kernel_data.kernel_features & KERNEL_FEATURE_AO_PASS) &&
-@@ -525,16 +585,28 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
+@@ -539,16 +598,28 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
      /* Don't write any light passes for shadow catcher, for easier
       * compositing back together of the combined pass. */
      if (path_flag & PATH_RAY_SHADOW_CATCHER_HIT) {
@@ -361,7 +366,7 @@ index 7e76c4e6..d0fb182b 100644
      if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_PASSES) {
        int pass_offset = PASS_UNUSED;
  
-@@ -588,6 +660,35 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
+@@ -602,6 +673,35 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
  #endif
  }
  
@@ -397,41 +402,36 @@ index 7e76c4e6..d0fb182b 100644
  /* Write transparency to render buffer.
   *
   * Note that we accumulate transparency = 1 - alpha in the render buffer.
-@@ -649,12 +750,24 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
-     film_write_combined_transparent_pass(
-         kg, path_visibility, path_flag, sample, contribution, transparent, buffer);
+@@ -666,12 +766,14 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
+       film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+     }
    }
-+  /* A transparent background is not in the combined pass, so not a visible light either. */
-+  if (!is_transparent_background_ray) {
-+    film_write_lpe_hit(
-+        kg, state, LPE_EVENT_L, kernel_data.background.lightgroup, contribution, buffer);
-+  }
-+  /* The path left the scene: Karma's B event, its coverage (alpha expressions such as
-+   * `!C<TG>*B`), also where the film is transparent. */
-+  film_write_lpe_hit(
-+      kg, state, LPE_EVENT_B, LIGHTGROUP_NONE, INTEGRATOR_STATE(state, path, throughput), buffer);
-   film_write_emission_or_background_pass(kg,
-                                          state,
-                                          contribution,
-                                          buffer,
-                                          kernel_data.film.pass_background,
+-  film_write_emission_or_background_pass(kg,
+-                                         state,
+-                                         contribution,
+-                                         buffer,
+-                                         kernel_data.film.pass_background,
 -                                         kernel_data.background.lightgroup);
-+                                         kernel_data.background.lightgroup,
-+                                         is_transparent_background_ray ?
-+                                             FILM_VISIBLE_LIGHT_NONE :
-+                                             FILM_VISIBLE_LIGHT_ALSO);
++  if (!is_transparent_background_ray) {
++    film_write_lpe_hit(kg, state, LPE_EVENT_L, kernel_data.background.lightgroup, contribution, buffer);
++  }
++  film_write_lpe_hit(kg, state, LPE_EVENT_B, LIGHTGROUP_NONE,
++                     INTEGRATOR_STATE(state, path, throughput), buffer);
++  film_write_emission_or_background_pass(kg, state, contribution, buffer,
++      kernel_data.film.pass_background, kernel_data.background.lightgroup,
++      is_transparent_background_ray ? FILM_VISIBLE_LIGHT_NONE : FILM_VISIBLE_LIGHT_ALSO);
  }
  
  /* Write emission to render buffer. */
-@@ -673,6 +786,7 @@ ccl_device_inline void film_write_volume_emission(KernelGlobals kg,
-   const int sample = INTEGRATOR_STATE(state, path, sample);
- 
-   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
+@@ -693,6 +795,7 @@ ccl_device_inline void film_write_volume_emission(KernelGlobals kg,
+   if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+     film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+   }
 +  film_write_lpe_hit(kg, state, LPE_EVENT_O, lightgroup, contribution, buffer);
    film_write_emission_or_background_pass(
        kg, state, contribution, buffer, kernel_data.film.pass_emission, lightgroup);
  }
-@@ -682,7 +796,9 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
+@@ -702,7 +805,9 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
                                                     const Spectrum L,
                                                     const float mis_weight,
                                                     ccl_global float *ccl_restrict render_buffer,
@@ -442,28 +442,23 @@ index 7e76c4e6..d0fb182b 100644
  {
    Spectrum contribution = INTEGRATOR_STATE(state, path, throughput) * L * mis_weight;
    film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, path, bounce) - 1);
-@@ -693,8 +809,16 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
-   const int sample = INTEGRATOR_STATE(state, path, sample);
- 
-   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
+@@ -716,8 +821,11 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
+   if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+     film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+   }
 -  film_write_emission_or_background_pass(
 -      kg, state, contribution, buffer, kernel_data.film.pass_emission, lightgroup);
-+  film_write_lpe_hit(
-+      kg, state, is_light ? LPE_EVENT_L : LPE_EVENT_O, lightgroup, contribution, buffer, klight);
-+  film_write_emission_or_background_pass(kg,
-+                                         state,
-+                                         contribution,
-+                                         buffer,
-+                                         kernel_data.film.pass_emission,
-+                                         lightgroup,
-+                                         is_light ? FILM_VISIBLE_LIGHT_INSTEAD :
-+                                                    FILM_VISIBLE_LIGHT_NONE);
++  film_write_lpe_hit(kg, state, is_light ? LPE_EVENT_L : LPE_EVENT_O,
++                     lightgroup, contribution, buffer, klight);
++  film_write_emission_or_background_pass(kg, state, contribution, buffer,
++      kernel_data.film.pass_emission, lightgroup,
++      is_light ? FILM_VISIBLE_LIGHT_INSTEAD : FILM_VISIBLE_LIGHT_NONE);
  }
  
  CCL_NAMESPACE_END
 diff --git a/src/kernel/film/lpe.h b/src/kernel/film/lpe.h
 new file mode 100644
-index 00000000..dac60078
+index 0000000000000000000000000000000000000000..dac600780e6d41313781e1df93634bbad0faab18
 --- /dev/null
 +++ b/src/kernel/film/lpe.h
 @@ -0,0 +1,585 @@
@@ -1053,7 +1048,7 @@ index 00000000..dac60078
 +
 +CCL_NAMESPACE_END
 diff --git a/src/kernel/integrator/intersect_shadow.h b/src/kernel/integrator/intersect_shadow.h
-index 42be035b..7d833917 100644
+index 42be035b343b2d6409b6bcd989ec1da1465bb2aa..7d8339172ac4bd55af9a7e42ce9d68a94214493e 100644
 --- a/src/kernel/integrator/intersect_shadow.h
 +++ b/src/kernel/integrator/intersect_shadow.h
 @@ -1,6 +1,8 @@
@@ -1097,22 +1092,21 @@ index 42be035b..7d833917 100644
    }
  
 diff --git a/src/kernel/integrator/path_state.h b/src/kernel/integrator/path_state.h
-index 2585b237..aee14a88 100644
+index 13a9c8fc0dee92f69e800452600618000ad9a0a1..0ba9bc70ba44d870ea4e9e84c82ea2299faf4168 100644
 --- a/src/kernel/integrator/path_state.h
 +++ b/src/kernel/integrator/path_state.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
-@@ -64,6 +66,11 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
-   INTEGRATOR_STATE_WRITE(state, path, min_ray_pdf) = FLT_MAX;
-   INTEGRATOR_STATE_WRITE(state, path, continuation_probability) = 1.0f;
-   INTEGRATOR_STATE_WRITE(state, path, throughput) = throughput;
+@@ -70,6 +71,11 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
+   if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+   }
 +  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
 +    INTEGRATOR_STATE_WRITE(state, path, lpe_state) = kernel_data.film.lpe_start;
 +    INTEGRATOR_STATE_WRITE(state, path, lpe_weight) = one_spectrum();
@@ -1122,19 +1116,18 @@ index 2585b237..aee14a88 100644
  #if defined(__PATH_GUIDING__)
    if ((kernel_data.kernel_features & KERNEL_FEATURE_PATH_GUIDING)) {
 diff --git a/src/kernel/integrator/shade_background.h b/src/kernel/integrator/shade_background.h
-index 66df2982..fd60d988 100644
+index 5be4c4bbafc13d8338743de63a44049f9bae375e..b972e2a1cbf2b99d499487b4579ffe5d39869d5e 100644
 --- a/src/kernel/integrator/shade_background.h
 +++ b/src/kernel/integrator/shade_background.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
-@@ -239,8 +241,13 @@ ccl_device_inline ShaderEvalResult integrate_sun_lights(
+@@ -241,8 +242,13 @@ ccl_device_inline ShaderEvalResult integrate_sun_lights(
  
      /* Write to render buffer. */
      guiding_record_background(kg, state, eval, mis_weight);
@@ -1151,7 +1144,7 @@ index 66df2982..fd60d988 100644
  
    return SHADER_EVAL_OK;
 diff --git a/src/kernel/integrator/shade_dedicated_light.h b/src/kernel/integrator/shade_dedicated_light.h
-index 695cb2bd..9516e4d1 100644
+index 695cb2bd097a0ccf3c60776aa925efc712bc8e22..9516e4d10f801f76a75950e32fed3c0a29041e65 100644
 --- a/src/kernel/integrator/shade_dedicated_light.h
 +++ b/src/kernel/integrator/shade_dedicated_light.h
 @@ -1,6 +1,8 @@
@@ -1180,37 +1173,28 @@ index 695cb2bd..9516e4d1 100644
        state, path, visibility);
    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = shadow_flag |
 diff --git a/src/kernel/integrator/shade_light.h b/src/kernel/integrator/shade_light.h
-index ed54cf2b..22a8fc1b 100644
+index a877c1208b8d3c5e5cfadddd14464e985e332c78..5231a8c8fe60a22428b1940f563ccae0405e61c0 100644
 --- a/src/kernel/integrator/shade_light.h
 +++ b/src/kernel/integrator/shade_light.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
-@@ -70,8 +72,14 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
+@@ -86,7 +87,7 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
    /* Write to render buffer. */
    guiding_record_surface_emission(kg, state, eval, mis_weight);
-   const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
--  film_write_surface_emission(
+   film_write_surface_emission(
 -      kg, state, eval, mis_weight, render_buffer, object_lightgroup(kg, klight->object_id));
-+  film_write_surface_emission(kg,
-+                              state,
-+                              eval,
-+                              mis_weight,
-+                              render_buffer,
-+                              object_lightgroup(kg, klight->object_id),
-+                              true,
-+                              klight);
-   return SHADER_EVAL_OK;
- }
- 
++      kg, state, eval, mis_weight, render_buffer, object_lightgroup(kg, klight->object_id), true, klight);
+   if (deep) {
+     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+   }
 diff --git a/src/kernel/integrator/shade_shadow.h b/src/kernel/integrator/shade_shadow.h
-index 28d16e57..0d47ea52 100644
+index 28d16e570ecaea8a1a7352754f19b59b82987093..0d47ea52bb2b96a3a38feea25ccb444b6e71146d 100644
 --- a/src/kernel/integrator/shade_shadow.h
 +++ b/src/kernel/integrator/shade_shadow.h
 @@ -1,6 +1,8 @@
@@ -1252,19 +1236,18 @@ index 28d16e57..0d47ea52 100644
    film_write_direct_light(kg, state, render_buffer);
    integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
 diff --git a/src/kernel/integrator/shade_surface.h b/src/kernel/integrator/shade_surface.h
-index f2607902..ee933067 100644
+index efbdded0c06badb20b11c2f84a626c3a4fefc0b9..94411c87c5d9bba273ae4dcdec7b2a4c593e8888 100644
 --- a/src/kernel/integrator/shade_surface.h
 +++ b/src/kernel/integrator/shade_surface.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
-@@ -97,7 +99,7 @@ ccl_device_forceinline float3 integrate_surface_ray_offset(KernelGlobals kg,
+@@ -99,7 +100,7 @@ ccl_device_forceinline float3 integrate_surface_ray_offset(KernelGlobals kg,
  }
  
  ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
@@ -1273,7 +1256,7 @@ index f2607902..ee933067 100644
                                                        ccl_private ShaderData *sd,
                                                        ccl_global float *ccl_restrict render_buffer)
  {
-@@ -112,6 +114,18 @@ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
+@@ -114,6 +115,18 @@ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
      const float transparent = average(holdout_weight * throughput);
      film_write_holdout(kg, state, path_flag, transparent, render_buffer);
      if (isequal(holdout_weight, one_spectrum())) {
@@ -1292,7 +1275,17 @@ index f2607902..ee933067 100644
        return false;
      }
    }
-@@ -155,8 +169,13 @@ ccl_device_forceinline void integrate_surface_emission(KernelGlobals kg,
+@@ -131,7 +144,8 @@ ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
+                                                    const ccl_private ShaderData *sd,
+                                                    ccl_global float *ccl_restrict render_buffer)
+ {
+-  if (INTEGRATOR_STATE(state, path, bounce) != 0)
++  if (INTEGRATOR_STATE(state, path, bounce) != 0 ||
++      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_LPE_HOLDOUT))
+   {
+     return;
+   }
+@@ -230,8 +244,13 @@ ccl_device_forceinline void integrate_surface_emission(KernelGlobals kg,
        kg, state, path_visibility, path_flag, sd);
  
    guiding_record_surface_emission(kg, state, L, mis_weight);
@@ -1308,7 +1301,7 @@ index f2607902..ee933067 100644
  }
  
  ccl_device int integrate_surface_ray_portal(KernelGlobals kg,
-@@ -326,7 +345,8 @@ ccl_device
+@@ -406,7 +425,8 @@ ccl_device
      ShaderEvalResult integrate_surface_direct_light(KernelGlobals kg,
                                                      IntegratorState state,
                                                      ccl_private ShaderData *sd,
@@ -1318,7 +1311,7 @@ index f2607902..ee933067 100644
  {
    /* Test if there is a light or BSDF that needs direct light. */
    if (!(kernel_data.integrator.use_direct_light && (sd->runtime_flag & SR_BSDF_HAS_EVAL))) {
-@@ -458,6 +478,9 @@ ccl_device
+@@ -538,6 +558,9 @@ ccl_device
        mnee_vertex_count,
        is_constant_light_shader);
  
@@ -1328,7 +1321,7 @@ index f2607902..ee933067 100644
    if (is_transmission) {
  #ifdef __VOLUME__
      volume_stack_enter_exit<true>(kg, shadow_state, sd);
-@@ -486,6 +509,21 @@ ccl_device
+@@ -566,6 +589,21 @@ ccl_device
      INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, pass_glossy_weight) = pass_glossy_weight;
    }
  
@@ -1350,7 +1343,7 @@ index f2607902..ee933067 100644
    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
        state, path, visibility);
    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = shadow_flag;
-@@ -498,7 +536,8 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
+@@ -578,7 +616,8 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
      KernelGlobals kg,
      IntegratorState state,
      ccl_private ShaderData *sd,
@@ -1360,7 +1353,7 @@ index f2607902..ee933067 100644
  {
    /* Sample BSDF or BSSRDF. */
    if (!(sd->runtime_flag & (SR_BSDF | SR_BSSRDF))) {
-@@ -612,6 +651,12 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
+@@ -692,6 +731,12 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
      }
    }
  
@@ -1373,7 +1366,7 @@ index f2607902..ee933067 100644
    /* Update path state */
    if (!(label & LABEL_TRANSPARENT)) {
      const float min_ray_pdf = INTEGRATOR_STATE(state, path, min_ray_pdf);
-@@ -841,15 +886,21 @@ ccl_device int integrate_surface(KernelGlobals kg,
+@@ -929,15 +974,21 @@ ccl_device int integrate_surface(KernelGlobals kg,
          return LABEL_NONE;
        }
  
@@ -1398,7 +1391,7 @@ index f2607902..ee933067 100644
      }
  
      /* Load random number state. */
-@@ -864,8 +915,9 @@ ccl_device int integrate_surface(KernelGlobals kg,
+@@ -952,8 +1003,9 @@ ccl_device int integrate_surface(KernelGlobals kg,
  #endif
      /* Direct light. */
      PROFILING_EVENT(PROFILING_SHADE_SURFACE_DIRECT_LIGHT);
@@ -1409,7 +1402,7 @@ index f2607902..ee933067 100644
      if (result == SHADER_EVAL_CACHE_MISS) {
        return LABEL_CACHE_MISS;
      }
-@@ -879,7 +931,8 @@ ccl_device int integrate_surface(KernelGlobals kg,
+@@ -967,7 +1019,8 @@ ccl_device int integrate_surface(KernelGlobals kg,
  #endif
  
      PROFILING_EVENT(PROFILING_SHADE_SURFACE_INDIRECT_LIGHT);
@@ -1420,19 +1413,18 @@ index f2607902..ee933067 100644
    }
    else {
 diff --git a/src/kernel/integrator/shade_volume.h b/src/kernel/integrator/shade_volume.h
-index 6e999bfd..5b106f6a 100644
+index 62641f9b60aca3ad5501f1bfe12594a7df4df9ab..60878dc88b55cfe7064131c38a6c50bdef30e299 100644
 --- a/src/kernel/integrator/shade_volume.h
 +++ b/src/kernel/integrator/shade_volume.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
-@@ -2589,10 +2591,21 @@ ccl_device_forceinline void integrate_volume_direct_light(
+@@ -2789,10 +2790,21 @@ ccl_device_forceinline void integrate_volume_direct_light(
    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, volume_bounds_bounce) = INTEGRATOR_STATE(
        state, path, volume_bounds_bounce);
    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, throughput) = throughput_phase;
@@ -1454,7 +1446,7 @@ index 6e999bfd..5b106f6a 100644
  #  if defined(__PATH_GUIDING__)
    if ((kernel_data.kernel_features & KERNEL_FEATURE_PATH_GUIDING)) {
      INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unlit_throughput) = unlit_throughput;
-@@ -2700,6 +2713,11 @@ ccl_device_forceinline bool integrate_volume_phase_scatter(
+@@ -2900,6 +2912,11 @@ ccl_device_forceinline bool integrate_volume_phase_scatter(
      }
    }
  
@@ -1466,64 +1458,30 @@ index 6e999bfd..5b106f6a 100644
    /* Update path state */
    INTEGRATOR_STATE_WRITE(state, path, mis_ray_pdf) = phase_pdf;
    const float3 previous_P = ray->P + ray->D * ray->tmin;
-@@ -2724,7 +2742,8 @@ volume_integrate_event(KernelGlobals kg,
-                        ccl_private ShaderData *sd,
-                        const ccl_private RNGState *rng_state,
-                        ccl_private LightSample &ls,
--                       ccl_private VolumeIntegrateResult &result)
-+                       ccl_private VolumeIntegrateResult &result,
-+                       ccl_global float *ccl_restrict render_buffer)
- {
- #  if defined(__PATH_GUIDING__) && PATH_GUIDING_LEVEL >= 1
-   /* The current path throughput which is used later to calculate per-segment throughput. */
-@@ -2846,6 +2865,15 @@ volume_integrate_event(KernelGlobals kg,
+@@ -3054,6 +3071,10 @@ volume_integrate_event(KernelGlobals kg,
+     if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+       volume_deep_select_bin(kg, state, ray, volume_deep_tmax(ray, result), result.indirect_t, render_buffer);
      }
- #  endif
- 
-+    /* Light path expression albedo event of the scatter vertex. */
 +    if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
-+      film_write_lpe_volume_albedo(kg,
-+                                   state,
-+                                   object_lightgroup(kg, sd->object),
-+                                   result.indirect_throughput,
-+                                   render_buffer);
++      film_write_lpe_volume_albedo(kg, state, object_lightgroup(kg, sd->object),
++                                   result.indirect_throughput, render_buffer);
 +    }
-+
      if (integrate_volume_phase_scatter(kg, state, sd, ray, rng_state, &result.indirect_phases)) {
        return VOLUME_PATH_SCATTERED;
      }
-@@ -2898,7 +2926,7 @@ ccl_device VolumeIntegrateEvent volume_integrate(KernelGlobals kg,
-     return VOLUME_PATH_CACHE_MISS;
-   }
- 
--  return volume_integrate_event(kg, state, ray, &sd, &rng_state, ls, result);
-+  return volume_integrate_event(kg, state, ray, &sd, &rng_state, ls, result, render_buffer);
- }
- 
- ccl_device VolumeIntegrateEvent
-@@ -2939,7 +2967,7 @@ volume_integrate_ray_marching(KernelGlobals kg,
-     return VOLUME_PATH_CACHE_MISS;
-   }
- 
--  return volume_integrate_event(kg, state, ray, &sd, &rng_state, ls, result);
-+  return volume_integrate_event(kg, state, ray, &sd, &rng_state, ls, result, render_buffer);
- }
- 
- #endif
 diff --git a/src/kernel/integrator/shadow_state_template.h b/src/kernel/integrator/shadow_state_template.h
-index 3f071aee..19756955 100644
+index 55bcb474b5f7e5838adaf0a6106286a99102ba48..a74a198ffc885593ac93b912c8fc740ef39069b8 100644
 --- a/src/kernel/integrator/shadow_state_template.h
 +++ b/src/kernel/integrator/shadow_state_template.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  /********************************* Shadow Path State **************************/
  
-@@ -39,7 +41,7 @@ KERNEL_STRUCT_MEMBER(shadow_path, PackedSpectrum, throughput, KERNEL_FEATURE_PAT
+@@ -43,7 +44,7 @@ KERNEL_STRUCT_MEMBER(shadow_path, PackedSpectrum, throughput, KERNEL_FEATURE_PAT
  KERNEL_STRUCT_MEMBER(shadow_path,
                       PackedSpectrum,
                       unshadowed_throughput,
@@ -1532,7 +1490,7 @@ index 3f071aee..19756955 100644
  /* Ratio of throughput to distinguish diffuse / glossy / transmission render passes. */
  KERNEL_STRUCT_MEMBER(shadow_path,
                       SpectrumCompressedOnGPU,
-@@ -49,6 +51,12 @@ KERNEL_STRUCT_MEMBER(shadow_path,
+@@ -53,6 +54,12 @@ KERNEL_STRUCT_MEMBER(shadow_path,
                       SpectrumCompressedOnGPU,
                       pass_glossy_weight,
                       KERNEL_FEATURE_LIGHT_PASSES)
@@ -1546,7 +1504,7 @@ index 3f071aee..19756955 100644
   * and skip_volume flag for cache miss handling.
   * Note that this is the total number of intersections for the shadow ray.
 diff --git a/src/kernel/integrator/state_flow.h b/src/kernel/integrator/state_flow.h
-index c8939b2a..23678d59 100644
+index c8939b2a9292bce41f8d9b3b8a170ad4f6b2db67..23678d59289231275e5b747908b9d088ca02c066 100644
 --- a/src/kernel/integrator/state_flow.h
 +++ b/src/kernel/integrator/state_flow.h
 @@ -1,6 +1,8 @@
@@ -1581,19 +1539,18 @@ index c8939b2a..23678d59 100644
  }
  
 diff --git a/src/kernel/integrator/state_template.h b/src/kernel/integrator/state_template.h
-index eeeca4d8..3d3dd63a 100644
+index 81d1a7603c250a049ea225e5efb7443377e7addb..807d6bb6d24fa1ecfb6a5739b35a18ac15f1eac8 100644
 --- a/src/kernel/integrator/state_template.h
 +++ b/src/kernel/integrator/state_template.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  /************************************ Path State *****************************/
  
-@@ -75,6 +77,10 @@ KERNEL_STRUCT_MEMBER(path,
+@@ -80,6 +81,10 @@ KERNEL_STRUCT_MEMBER(path,
                       SpectrumCompressedOnGPU,
                       pass_glossy_weight,
                       KERNEL_FEATURE_LIGHT_PASSES)
@@ -1605,7 +1562,7 @@ index eeeca4d8..3d3dd63a 100644
  KERNEL_STRUCT_MEMBER(path,
                       SpectrumCompressedOnGPU,
 diff --git a/src/kernel/integrator/surface_shader.h b/src/kernel/integrator/surface_shader.h
-index 43b8662d..6c384dc8 100644
+index 43b8662d0669e011cb7da01694099b5d728b45c8..6c384dc8dce303c38658b04f40bb26e99435a00d 100644
 --- a/src/kernel/integrator/surface_shader.h
 +++ b/src/kernel/integrator/surface_shader.h
 @@ -1,6 +1,8 @@
@@ -1672,19 +1629,18 @@ index 43b8662d..6c384dc8 100644
      const float sweight = sc->sample_weight;
      const float roughness_squared = bsdf_get_specular_roughness_squared(sc);
 diff --git a/src/kernel/types.h b/src/kernel/types.h
-index d7b5f3cd..a02028be 100644
+index 8924e9506215adb4a5c87455d18dc3363f593868..9d3978ead78e4d08888a163604ac09b804e96103 100644
 --- a/src/kernel/types.h
 +++ b/src/kernel/types.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
-@@ -92,6 +94,9 @@ enum PathTraceDimension {
+@@ -94,6 +95,9 @@ enum PathTraceDimension {
    PRNG_SURFACE_AO = 4,
    PRNG_SURFACE_BEVEL = 5,
    PRNG_SURFACE_BSDF_GUIDING = 6,
@@ -1694,7 +1650,7 @@ index d7b5f3cd..a02028be 100644
  
    /* Guiding RIS */
    PRNG_SURFACE_RIS_GUIDING_0 = 10,
-@@ -301,6 +306,8 @@ enum PathRayFlag : uint32_t {
+@@ -303,6 +307,8 @@ enum PathRayFlag : uint32_t {
  
    /* Path has associated wavelength. */
    PATH_RAY_SPECTRAL = (1U << 27U),
@@ -1703,7 +1659,7 @@ index d7b5f3cd..a02028be 100644
  };
  
  // 8bit enum, just in case we need to move more variables in it
-@@ -393,6 +400,11 @@ enum PassType {
+@@ -395,6 +401,11 @@ enum PassType {
    PASS_VOLUME_INDIRECT,
    PASS_VOLUME_SCATTER,
    PASS_VOLUME_TRANSMIT,
@@ -1715,7 +1671,7 @@ index d7b5f3cd..a02028be 100644
    PASS_CATEGORY_LIGHT_END = 31,
  
    /* Data passes */
-@@ -467,6 +479,65 @@ enum PassType {
+@@ -471,6 +482,65 @@ enum PassType {
  
  #define PASS_ANY (~0)  // NOLINT
  
@@ -1781,7 +1737,7 @@ index d7b5f3cd..a02028be 100644
  enum CryptomatteType {
    CRYPT_NONE = 0,
    CRYPT_OBJECT = (1 << 0),
-@@ -479,6 +550,8 @@ struct BsdfEval {
+@@ -483,6 +553,8 @@ struct BsdfEval {
    Spectrum diffuse;
    Spectrum glossy;
    Spectrum sum;
@@ -1790,7 +1746,7 @@ index d7b5f3cd..a02028be 100644
  };
  
  enum DenoisingPassFlag {
-@@ -1045,6 +1118,8 @@ enum ShaderDataObjectFlag : uint {
+@@ -1049,6 +1121,8 @@ enum ShaderDataObjectFlag : uint {
    SD_OBJECT_HAS_VOLUME_MOTION = (1u << 11),
    /* Geometry has per-corner normals instead of per-vertex. */
    SD_OBJECT_HAS_CORNER_NORMALS = (1u << 12),
@@ -1799,7 +1755,7 @@ index d7b5f3cd..a02028be 100644
  
    /* object is using caustics */
    SD_OBJECT_CAUSTICS = (SD_OBJECT_CAUSTICS_CASTER | SD_OBJECT_CAUSTICS_RECEIVER),
-@@ -1053,7 +1128,8 @@ enum ShaderDataObjectFlag : uint {
+@@ -1057,7 +1131,8 @@ enum ShaderDataObjectFlag : uint {
                       SD_OBJECT_NEGATIVE_SCALE | SD_OBJECT_HAS_VOLUME |
                       SD_OBJECT_INTERSECTS_VOLUME | SD_OBJECT_SHADOW_CATCHER |
                       SD_OBJECT_HAS_VOLUME_ATTRIBUTES | SD_OBJECT_CAUSTICS |
@@ -1809,7 +1765,7 @@ index d7b5f3cd..a02028be 100644
  };
  
  struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
-@@ -1081,6 +1157,9 @@ struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
+@@ -1085,6 +1160,9 @@ struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
    /* Closure data, we store a fixed array of closures */
    int num_closure;
    int num_closure_left;
@@ -1820,7 +1776,7 @@ index d7b5f3cd..a02028be 100644
    /* primitive id if there is one, ~0 otherwise */
    int prim;
 diff --git a/src/scene/CMakeLists.txt b/src/scene/CMakeLists.txt
-index a4377db5..5b118630 100644
+index 5e251908726afbcb80bb00d9a0dc6ea59ff6b333..06d583c0dfa36ec5cc9193b12eb1cb8844cb4268 100644
 --- a/src/scene/CMakeLists.txt
 +++ b/src/scene/CMakeLists.txt
 @@ -1,6 +1,8 @@
@@ -1842,7 +1798,7 @@ index a4377db5..5b118630 100644
    geometry_attributes.cpp
    geometry_bvh.cpp
 diff --git a/src/scene/devicescene.cpp b/src/scene/devicescene.cpp
-index 56a0956b..d2b7c1f2 100644
+index 56a0956b7ba8e8b0907aa73436f9050a8b2ed7a1..d2b7c1f286980eaa764fab2ad7cbe8171a361e6c 100644
 --- a/src/scene/devicescene.cpp
 +++ b/src/scene/devicescene.cpp
 @@ -1,6 +1,8 @@
@@ -1866,7 +1822,7 @@ index 56a0956b..d2b7c1f2 100644
        shaders(device, "shaders", MEM_GLOBAL),
        lookup_table(device, "lookup_table", MEM_GLOBAL),
 diff --git a/src/scene/devicescene.h b/src/scene/devicescene.h
-index 0979d028..a1e2386b 100644
+index 0979d0280b9d70281a862574aeef166e2e8c8fe6..a1e2386b69d443c536e20ba625c9aaba00ea455c 100644
 --- a/src/scene/devicescene.h
 +++ b/src/scene/devicescene.h
 @@ -1,6 +1,8 @@
@@ -1892,19 +1848,18 @@ index 0979d028..a1e2386b 100644
    device_vector<int> svm_nodes;
    device_vector<KernelShader> shaders;
 diff --git a/src/scene/film.cpp b/src/scene/film.cpp
-index 0cac88b6..a2176e6d 100644
+index 02a3282a363d3e1420fa5abf0906d95b2a531cff..4c367e267b0255d836222405b2b4f9a556ed4bea 100644
 --- a/src/scene/film.cpp
 +++ b/src/scene/film.cpp
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #include "scene/film.h"
  #include "device/device.h"
-@@ -17,6 +19,7 @@
+@@ -19,6 +20,7 @@
  #include "util/log.h"
  #include "util/math.h"
  #include "util/math_cdf.h"
@@ -1912,7 +1867,7 @@ index 0cac88b6..a2176e6d 100644
  #include "util/time.h"
  
  CCL_NAMESPACE_BEGIN
-@@ -184,6 +187,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+@@ -191,6 +193,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
    kfilm->pass_transmission_color = PASS_UNUSED;
    kfilm->pass_background = PASS_UNUSED;
    kfilm->pass_emission = PASS_UNUSED;
@@ -1920,7 +1875,7 @@ index 0cac88b6..a2176e6d 100644
    kfilm->pass_ao = PASS_UNUSED;
    kfilm->pass_diffuse_direct = PASS_UNUSED;
    kfilm->pass_diffuse_indirect = PASS_UNUSED;
-@@ -223,6 +227,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+@@ -232,6 +235,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
    bool have_aov_color = false;
    bool have_aov_value = false;
    bool have_lightgroup = false;
@@ -1928,7 +1883,7 @@ index 0cac88b6..a2176e6d 100644
  
    for (size_t i = 0; i < scene->passes.size(); i++) {
      const Pass *pass = scene->passes[i];
-@@ -320,6 +325,12 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+@@ -329,6 +333,12 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
        case PASS_BACKGROUND:
          kfilm->pass_background = kfilm->pass_stride;
          break;
@@ -1941,7 +1896,7 @@ index 0cac88b6..a2176e6d 100644
        case PASS_AO:
          kfilm->pass_ao = kfilm->pass_stride;
          break;
-@@ -458,6 +469,8 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+@@ -474,6 +484,8 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
      kfilm->pass_stride += pass->get_info().num_components;
    }
  
@@ -1950,7 +1905,7 @@ index 0cac88b6..a2176e6d 100644
    /* update filter table */
    vector<float> table = filter_table(filter_type, filter_width);
    scene->lookup_tables->remove_table(&filter_table_offset_);
-@@ -484,9 +497,13 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+@@ -507,9 +519,13 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
    clear_modified();
  }
  
@@ -1965,7 +1920,7 @@ index 0cac88b6..a2176e6d 100644
  }
  
  int Film::get_aov_offset(Scene *scene, string name, bool &is_color)
-@@ -528,6 +545,21 @@ bool Film::update_lightgroups(Scene *scene)
+@@ -551,6 +567,21 @@ bool Film::update_lightgroups(Scene *scene)
        }
      }
    }
@@ -1987,7 +1942,7 @@ index 0cac88b6..a2176e6d 100644
    if (scene->lightgroups != lightgroups) {
      scene->lightgroups = lightgroups;
      return true;
-@@ -748,6 +780,15 @@ static bool compare_pass_order(const Pass *a, const Pass *b)
+@@ -772,6 +803,15 @@ static bool compare_pass_order(const Pass *a, const Pass *b)
      const int is_lightgroup_a = !a->get_lightgroup().empty();
      const int is_lightgroup_b = !b->get_lightgroup().empty();
      if (is_lightgroup_a == is_lightgroup_b) {
@@ -2003,7 +1958,7 @@ index 0cac88b6..a2176e6d 100644
        return (a->get_type() < b->get_type());
      }
      return is_lightgroup_b;
-@@ -774,7 +815,9 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
+@@ -798,7 +838,9 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
      bool duplicate_found = false;
      for (Pass *new_pass : new_passes) {
        /* If different type or denoising, don't merge. */
@@ -2014,7 +1969,7 @@ index 0cac88b6..a2176e6d 100644
          continue;
        }
  
-@@ -836,6 +879,17 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
+@@ -864,6 +906,17 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
      if (pass_type == PASS_AO) {
        kernel_features |= KERNEL_FEATURE_AO_PASS;
      }
@@ -2033,19 +1988,18 @@ index 0cac88b6..a2176e6d 100644
  
    return kernel_features;
 diff --git a/src/scene/film.h b/src/scene/film.h
-index 44fa1a99..c528a18d 100644
+index 86b0396a1c6913d3b19f8cc80eae9671e4f57dab..5297bc5ed6c5a5044a8ae2bc59289a9505baa53d 100644
 --- a/src/scene/film.h
 +++ b/src/scene/film.h
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #pragma once
  
-@@ -11,6 +13,7 @@
+@@ -13,6 +14,7 @@
  #include "graph/node.h"
  
  #include "util/string.h"
@@ -2053,7 +2007,7 @@ index 44fa1a99..c528a18d 100644
  
  CCL_NAMESPACE_BEGIN
  
-@@ -26,6 +29,69 @@ enum FilterType {
+@@ -28,6 +30,69 @@ enum FilterType {
    FILTER_NUM_TYPES,
  };
  
@@ -2123,7 +2077,7 @@ index 44fa1a99..c528a18d 100644
  class Film : public Node {
   public:
    NODE_DECLARE
-@@ -60,6 +126,8 @@ class Film : public Node {
+@@ -71,6 +136,8 @@ class Film : public Node {
    bool prev_have_uv_pass = false;
    bool prev_have_motion_pass = false;
    bool prev_have_ao_pass = false;
@@ -2132,7 +2086,7 @@ index 44fa1a99..c528a18d 100644
  
   public:
    Film();
-@@ -85,6 +153,10 @@ class Film : public Node {
+@@ -96,6 +163,10 @@ class Film : public Node {
    void add_auto_pass(Scene *scene, PassType type, PassMode mode, const char *name = nullptr);
    void remove_auto_passes(Scene *scene);
    void finalize_passes(Scene *scene, const bool use_denoise);
@@ -2145,7 +2099,7 @@ index 44fa1a99..c528a18d 100644
  CCL_NAMESPACE_END
 diff --git a/src/scene/film_lpe.cpp b/src/scene/film_lpe.cpp
 new file mode 100644
-index 00000000..f9c07531
+index 0000000000000000000000000000000000000000..f9c07531a53e8a74949fe024c3b6070d6645fe20
 --- /dev/null
 +++ b/src/scene/film_lpe.cpp
 @@ -0,0 +1,59 @@
@@ -2209,7 +2163,7 @@ index 00000000..f9c07531
 +
 +CCL_NAMESPACE_END
 diff --git a/src/scene/light.cpp b/src/scene/light.cpp
-index 8ebfb7af..bee14076 100644
+index 8ebfb7afeddd9a9998c159aef058795823651415..bee140760b471b0ce3e5557379692b6ae36d507a 100644
 --- a/src/scene/light.cpp
 +++ b/src/scene/light.cpp
 @@ -1,6 +1,8 @@
@@ -2233,7 +2187,7 @@ index 8ebfb7af..bee14076 100644
          background_resolution = light->get_map_resolution();
 diff --git a/src/scene/lpe.cpp b/src/scene/lpe.cpp
 new file mode 100644
-index 00000000..85f0d674
+index 0000000000000000000000000000000000000000..85f0d6743d48e8e2ec0819d9322be321867c659c
 --- /dev/null
 +++ b/src/scene/lpe.cpp
 @@ -0,0 +1,534 @@
@@ -2772,7 +2726,7 @@ index 00000000..85f0d674
 +
 +CCL_NAMESPACE_END
 diff --git a/src/scene/object.cpp b/src/scene/object.cpp
-index 399000d2..7931fbc2 100644
+index 399000d22791a2e262f8a241ab546f09011e0e47..7931fbc20dbfefada652426a0a16874d5779a67a 100644
 --- a/src/scene/object.cpp
 +++ b/src/scene/object.cpp
 @@ -1,6 +1,8 @@
@@ -2804,7 +2758,7 @@ index 399000d2..7931fbc2 100644
  
    /* Have curves. */
 diff --git a/src/scene/object.h b/src/scene/object.h
-index 62e4776d..89cf5a15 100644
+index 62e4776d9a0ad272fe73baa955bf0005b98b44e0..89cf5a15563610c095b46cd39bbb0622a754e940 100644
 --- a/src/scene/object.h
 +++ b/src/scene/object.h
 @@ -1,6 +1,8 @@
@@ -2827,19 +2781,18 @@ index 62e4776d..89cf5a15 100644
    NODE_SOCKET_API(float2, dupli_uv)
  
 diff --git a/src/scene/pass.cpp b/src/scene/pass.cpp
-index 924f139a..172d18b1 100644
+index 528fe329409056661c195beefa78ab13c5f81ad2..9c31785cb6a37370ea766d21f83d7acc4219dc15 100644
 --- a/src/scene/pass.cpp
 +++ b/src/scene/pass.cpp
-@@ -1,6 +1,8 @@
- /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
   *
   * SPDX-License-Identifier: Apache-2.0 */
 +/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
-+
  
  #include "scene/pass.h"
  
-@@ -67,6 +69,8 @@ const NodeEnum *Pass::get_type_enum()
+@@ -69,6 +70,8 @@ const NodeEnum *Pass::get_type_enum()
      pass_type_enum.insert("volume_indirect", PASS_VOLUME_INDIRECT);
      pass_type_enum.insert("volume_scatter", PASS_VOLUME_SCATTER);
      pass_type_enum.insert("volume_transmit", PASS_VOLUME_TRANSMIT);
@@ -2848,7 +2801,7 @@ index 924f139a..172d18b1 100644
  
      /* Data passes. */
      pass_type_enum.insert("depth", PASS_DEPTH);
-@@ -141,6 +145,7 @@ NODE_DEFINE(Pass)
+@@ -144,6 +147,7 @@ NODE_DEFINE(Pass)
    SOCKET_STRING(name, "Name", ustring());
    SOCKET_BOOLEAN(include_albedo, "Include Albedo", false);
    SOCKET_STRING(lightgroup, "Light Group", ustring());
@@ -2856,7 +2809,7 @@ index 924f139a..172d18b1 100644
  
    return type;
  }
-@@ -214,6 +219,8 @@ PassInfo Pass::get_info(const PassType type,
+@@ -217,6 +221,8 @@ PassInfo Pass::get_info(const PassType type,
  
      case PASS_EMISSION:
      case PASS_BACKGROUND:
@@ -2865,7 +2818,7 @@ index 924f139a..172d18b1 100644
        pass_info.num_components = 3;
        pass_info.use_exposure = true;
        break;
-@@ -428,11 +435,12 @@ const Pass *Pass::find(const unique_ptr_vector<Pass> &passes, const string &name
+@@ -432,11 +438,12 @@ const Pass *Pass::find(const unique_ptr_vector<Pass> &passes, const string &name
  const Pass *Pass::find(const unique_ptr_vector<Pass> &passes,
                         PassType type,
                         PassMode mode,
@@ -2881,7 +2834,7 @@ index 924f139a..172d18b1 100644
        continue;
      }
 diff --git a/src/scene/pass.h b/src/scene/pass.h
-index 46f0a116..b40462e0 100644
+index 46f0a1169d0e44d6c3267d40558b18ce2e653dda..b40462e065c5b78f2927b0971f8cfb916073e3b8 100644
 --- a/src/scene/pass.h
 +++ b/src/scene/pass.h
 @@ -1,6 +1,8 @@
@@ -2922,7 +2875,7 @@ index 46f0a116..b40462e0 100644
    /* Returns PASS_UNUSED if there is no corresponding pass. */
    static int get_offset(const unique_ptr_vector<Pass> &passes, const Pass *pass);
 diff --git a/src/scene/scene.cpp b/src/scene/scene.cpp
-index fe56ce4f..8c6ed494 100644
+index fe56ce4fec4e91089fd9ff403733cb3fd56bac38..8c6ed49426f9d868a07fbd7f41dc8c40e5e8bf9e 100644
 --- a/src/scene/scene.cpp
 +++ b/src/scene/scene.cpp
 @@ -1,6 +1,8 @@
@@ -2948,7 +2901,7 @@ index fe56ce4f..8c6ed494 100644
  
    /* Currently viewport render is faster with higher max_closures, needs
 diff --git a/src/session/buffers.cpp b/src/session/buffers.cpp
-index f0e26584..95c47c65 100644
+index f0e26584e4062cedeb5efa01a6f7ea0ca7c53a76..95c47c65f78ab7c1f3415c342020de2d14ec1851 100644
 --- a/src/session/buffers.cpp
 +++ b/src/session/buffers.cpp
 @@ -1,6 +1,8 @@
@@ -3011,7 +2964,7 @@ index f0e26584..95c47c65 100644
      }
    }
 diff --git a/src/session/buffers.h b/src/session/buffers.h
-index 39b71d1e..72082ad9 100644
+index 39b71d1e754275a81d2284be4567be0763d1053a..72082ad923da7de41574d7b02290846e44ae7d70 100644
 --- a/src/session/buffers.h
 +++ b/src/session/buffers.h
 @@ -1,6 +1,8 @@
@@ -3050,7 +3003,7 @@ index 39b71d1e..72082ad9 100644
    /* Get display pass from its name.
     * Will do special logic to replace combined pass with shadow catcher matte. */
 diff --git a/src/test/CMakeLists.txt b/src/test/CMakeLists.txt
-index f49f9fbe..c3c9cfb7 100644
+index def93abc82a86eb3db99ad95fcbd2b405e6c8b1f..2458ebfb37dbaafc1ccee37a75313ad66e638b27 100644
 --- a/src/test/CMakeLists.txt
 +++ b/src/test/CMakeLists.txt
 @@ -1,6 +1,8 @@
@@ -3062,15 +3015,12 @@ index f49f9fbe..c3c9cfb7 100644
  
  if(WITH_GTESTS)
    # Otherwise we get warnings here that we can't fix in external projects
-@@ -56,6 +58,13 @@ set(SRC
-   util_types_spherical_harmonics_test.cpp
- )
+@@ -63,6 +65,10 @@ if(WITH_CYCLES_PTEX)
+   list(APPEND LIB ${PTEX_LIBRARY})
+ endif()
  
-+# hdCycles: light path expressions are compiled by OSL.
 +if(WITH_CYCLES_OSL)
-+  list(APPEND SRC
-+    scene_lpe_test.cpp
-+  )
++  list(APPEND SRC scene_lpe_test.cpp)
 +endif()
 +
  # Disable AVX tests on macOS. Rosetta has problems running them, and other
@@ -3078,7 +3028,7 @@ index f49f9fbe..c3c9cfb7 100644
  if(NOT APPLE)
 diff --git a/src/test/scene_lpe_test.cpp b/src/test/scene_lpe_test.cpp
 new file mode 100644
-index 00000000..c7fe0cea
+index 0000000000000000000000000000000000000000..c7fe0cea6d3471902227ea221aa8907bd1778fd5
 --- /dev/null
 +++ b/src/test/scene_lpe_test.cpp
 @@ -0,0 +1,365 @@

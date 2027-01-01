@@ -2,5 +2,8 @@
   "tools/build/cycles-h21.patch",
   "cmake/patches/cycles-deep.patch",
   "cmake/patches/cycles-metal-telemetry.patch",
-  "cmake/patches/cycles-ptex.patch"
+  "cmake/patches/cycles-ptex.patch",
+  "cmake/patches/cycles-lpe.patch",
+  "cmake/patches/cycles-checkpoint-finalize.patch",
+  "cmake/patches/cycles-ptex-seams.patch"
 ]
