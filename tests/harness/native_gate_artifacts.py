@@ -23,7 +23,7 @@ def renderer_binary_hashes(package: Path) -> dict[str, str]:
 def image_statistics(info: str, returncode: int | None) -> dict:
     size = re.search(r"(\d+)\s*x\s*(\d+),?\s*(\d+)\s+channel", info)
     width, height, channels = map(int, size.groups()) if size else (0, 0, 0)
-    finite = re.search(r"Stats Finite Count:\s*([^\r\n]+)", info)
+    finite = re.search(r"Stats Finite\s*Count:\s*([^\r\n]+)", info)
     counts = [int(value) for value in re.findall(r"\d+", finite[1].split("(")[0])] if finite else []
     ranges = [re.search(r"Stats " + label + r":\s*([^\r\n]+)", info) for label in ("Min", "Max")]
     numeric = []
