@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "attribute.h"
+#include "scene/mesh.h"
 
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
@@ -61,6 +62,23 @@ int main()
     const auto &arrayColor = Write(attributes, "array", array);
     const packed_float3 p = arrayColor.data<packed_float3>()[0];
     Require(p.x == 0.25f && p.y == 0.5f && p.z == 0.75f, "array vectors also use packed storage");
+    Mesh mesh;
+    mesh.resize_mesh(3, 1);
+    const VtVec3fArray vertices{GfVec3f(1, 2, 3), GfVec3f(4, 5, 6), GfVec3f(7, 8, 9)};
+    HdCycles::ApplyPrimvars(mesh.attributes,
+                            ustring("vertices"),
+                            VtValue(vertices),
+                            ATTR_ELEMENT_VERTEX,
+                            ATTR_STD_NONE);
+    const Attribute *vertexAttribute = mesh.attributes.find(ustring("vertices"));
+    Require(vertexAttribute && vertexAttribute->size == 3 && vertexAttribute->data_sizeof() == 12,
+            "multiple vertex vectors allocate exactly three packed triples");
+    const packed_float3 *packed = vertexAttribute->data<packed_float3>();
+    for (int i = 0; i < 3; ++i) {
+      Require(packed[i].x == vertices[i][0] && packed[i].y == vertices[i][1] &&
+                  packed[i].z == vertices[i][2],
+              "vector array stride preserves every native value");
+    }
     Require(HdCycles::NormalizeConstantPrimvar(VtValue()).IsEmpty(),
             "missing primvars remain missing");
     std::cout << "constant_primvar_tests: scalar foam ON/OFF and Float/Float2/Float3/Float4/int "
