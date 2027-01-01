@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/package"))
 import qualification as q
 import graph_error_qualification as graph_q
+import native_catalog_qualification as catalog_q
 from platform_layout import plugin_paths
 spec = importlib.util.spec_from_file_location("parity_runner", ROOT / "tests/harness/run_parity_gates.py")
 runner = importlib.util.module_from_spec(spec)
@@ -23,10 +24,28 @@ spec.loader.exec_module(runner)
 HEAD = "1" * 40
 
 
+def catalog_fixture():
+    raw = {"schema": "cycles_houdini.native_node_reflection.v1", "nodes": [{"runtime_type": "surface", "inputs": [], "outputs": []}]}
+    identity = {"cycles_commit": "a" * 40, "source_tree_sha256": "b" * 64, "renderer_extensions_sha256": "c" * 64}
+    features = ["WITH_CYCLES_OSL=ON"]
+    tool = catalog_q.generator()
+    catalog = tool.make_catalog(raw, identity, features, {"exporter_sha256": "d" * 64})
+    annotations = {"sockets": {}}
+    report = {"schema": 1, "gate": "native_node_catalog", "status": "pass", "identity_schema": "cycles_houdini.node_catalog_identity.v2",
+        "checks": {name: True for name in catalog_q.CHECKS}, "catalog_sha256": catalog["catalog_sha256"],
+        "raw_reflection_sha256": catalog["provenance"]["raw_catalog_sha256"], "stored_raw_reflection_sha256": catalog["provenance"]["raw_catalog_sha256"],
+        "generation_exporter_sha256": "d" * 64, "final_exporter_sha256": "e" * 64,
+        "generation_exporter_role": "generation_executable_not_final_binary", "build_identity": identity, "build_features": features,
+        "registered_nodes": 1, "exposed_nodes": 1, "runtime_search_paths": ["/synthetic/sdk"],
+        "build": {"synthetic": True}, "package_manifest_sha256": "f" * 64,
+        "exporter_process": {"returncode": 0, "timed_out": False, "cleanup": {"errors": []}}}
+    return raw, catalog, annotations, tool.header(catalog, annotations), report
+
+
 @pytest.mark.parametrize("platform,backend", [("windows", "CUDA"), ("windows", "OPTIX"), ("linux", "HIP"), ("macos", "METAL")])
 def test_command_plan_covers_every_applicable_gate_and_real_device_argument(tmp_path, monkeypatch, platform, backend):
     monkeypatch.setattr(runner, "houdini_executable", lambda name: "/native/hfs/bin/" + name)
-    args = SimpleNamespace(package_dir=tmp_path / "package", out_dir=tmp_path / "out", gallery_assets=tmp_path / "assets",
+    args = SimpleNamespace(package_dir=tmp_path / "package", native_build_dir=tmp_path / "build", out_dir=tmp_path / "out", gallery_assets=tmp_path / "assets",
         catalog=tmp_path / "catalog.json", materialx_corpus_dir=tmp_path / "materialx", aces_config=tmp_path / "aces.ocio",
         hfs=tmp_path / "hfs", backend=backend)
     entries = runner.command_plan(args, platform, tmp_path / "renderer", tmp_path / "verifier", tmp_path / "generator", HEAD)
@@ -78,6 +97,7 @@ def payloads(platform, backend, plugins):
         "splats": {"checks": [{"channel": name, "pass": True, "errors": []}
                               for name in ("position", "scale", "rotation", "opacity", "radiance", "displayColor")]},
     }
+    values["native_catalog"] = catalog_fixture()[-1]
     values["native_material_errors"] = {"passed": True, "generated_only": False, "device": "CPU", "binary_sha256": plugins,
         "checks": {name: True for name in graph_q.MATERIAL_CASES}, "results": {name: {
             "returncode": 0 if name == "valid" else 1, "process": {"returncode": 0 if name == "valid" else 1,
@@ -375,6 +395,19 @@ def test_public_graph_errors_require_same_session_owner_blocking_and_real_images
         assert q.result_errors("native_material_errors", data, "windows", plugins, "OPTIX")
 
 
+def test_native_catalog_requires_final_reflection_and_all_identity_checks():
+    data = catalog_fixture()[-1]
+    assert data["generation_exporter_sha256"] != data["final_exporter_sha256"]
+    assert catalog_q.receipt_valid(data)
+    for change in (lambda value: value["checks"].pop("native_reflection"),
+                   lambda value: value.update(identity_schema="legacy"),
+                   lambda value: value["exporter_process"].update(timed_out=True),
+                   lambda value: value.update(stored_raw_reflection_sha256="0" * 64)):
+        modified = deepcopy(data)
+        change(modified)
+        assert not catalog_q.receipt_valid(modified)
+
+
 def test_emitter_and_dome_weights_require_complete_native_cpu_and_gpu_runs():
     plugins = {key: "a" * 64 for key in plugin_paths().values()}
     values = payloads("windows", "OPTIX", plugins)
@@ -513,9 +546,15 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
     directory.mkdir(parents=True)
     plugins_bytes = {key: b"synthetic unit-test payload " + key.encode() for key in plugin_paths(platform).values()}
     plugins = {key: hashlib.sha256(data).hexdigest() for key, data in plugins_bytes.items()}
-    contents = {**plugins_bytes, "cycles/package_manifest.json": json.dumps({"build": {
+    contents = dict(plugins_bytes)
+    raw_catalog, stored_catalog, annotations, header, _ = catalog_fixture()
+    for name, value in (("cycles_node_catalog.json", stored_catalog), ("cycles_node_ui_annotations.json", annotations)):
+        encoded = json.dumps(value).encode()
+        contents["cycles/runtime_stage/config/" + name] = encoded
+        contents["cycles/runtime_stage/hdCycles/hdCyclesDiscovery/resources/" + name] = encoded
+    contents["cycles/package_manifest.json"] = json.dumps({"build": {
         "source": {"git_head": HEAD, "git_dirty": False}, "platform": platform, "houdini_version": version + ".440", "python_version": "3.11"},
-        "files": {key: {"sha256": value} for key, value in plugins.items()}}).encode()}
+        "files": {key: {"sha256": hashlib.sha256(value).hexdigest()} for key, value in contents.items()}}).encode()
     package_sha = hashlib.sha256(contents["cycles/package_manifest.json"]).hexdigest()
     checks, evidence = [], {}
 
@@ -528,6 +567,12 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
 
     retain("native_version.log", ("HDCYCLES_NATIVE_HOUDINI=" + version + ".440\nHDCYCLES_NATIVE_PYTHON=3.11\n").encode())
     for name, data in payloads(platform, backend, plugins).items():
+        if name == "native_catalog":
+            data.update(build=json.loads(contents["cycles/package_manifest.json"])["build"], package_manifest_sha256=package_sha)
+            retain(name + "/native_reflection.json", raw_catalog)
+            retain(name + "/catalog.json", stored_catalog)
+            retain(name + "/annotations.json", annotations)
+            retain(name + "/catalog_generated.h", header.encode())
         if name.startswith("splats"):
             for command in q.splat_commands(data):
                 filename = command["log_path"].rsplit("/", 1)[-1]
@@ -631,6 +676,17 @@ def test_recovery_artifact_reader_recomputes_native_pixels_and_phase_logs(tmp_pa
     data["images"]["color_restored"]["sha256"] = q.digest(image)
     data["images"]["color_restored"]["mean"] = .25
     assert graph_q.artifact_errors("graph_error_recovery", data, directory)
+
+
+def test_native_catalog_rebuilds_semantics_from_retained_final_reflection(tmp_path):
+    packet = synthetic_packet(tmp_path / "packet")
+    data = json.loads((packet.parent / "evidence/native_catalog.json").read_bytes())
+    directory = packet.parent / "evidence/native_catalog"
+    assert not catalog_q.artifact_errors(data, directory, packet.parent / "release.zip")
+    reflection = json.loads((directory / "native_reflection.json").read_bytes())
+    reflection["nodes"].append({"runtime_type": "new_native_node", "inputs": [], "outputs": []})
+    (directory / "native_reflection.json").write_text(json.dumps(reflection))
+    assert catalog_q.artifact_errors(data, directory, packet.parent / "release.zip")
 
 
 @pytest.mark.parametrize("field,value", [("houdini_version", "22.0.440"), ("houdini_version", "21.0.999"),

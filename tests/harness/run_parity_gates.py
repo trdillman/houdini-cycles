@@ -23,6 +23,7 @@ from package_provenance import verify_build, verify_staged_package
 from platform_layout import normalize_platform, plugin_paths
 from qualification import SCHEMA, digest, junit_results, materialx_execution_budget, materialx_lock_errors, required_gates, required_native_tests, result_errors, splat_artifact_errors
 from graph_error_qualification import artifact_errors as graph_artifact_errors
+from native_catalog_qualification import artifact_errors as catalog_artifact_errors
 from houdini_runtime import executable_name, houdini_executable
 from native_runtime_environment import configure_native_runtime
 
@@ -49,6 +50,8 @@ def command_plan(args, host: str, renderer: Path, verifier: Path, generator: Pat
                         "receipt": receipt, "timeout": timeout})
 
     base = ["--package-dir", package]
+    add("native_catalog", python, ROOT / "tools/verify_hdcycles_node_catalog.py", base +
+        ["--native-build-dir", str(args.native_build_dir), "--out-dir", str(out / "native_catalog")], "native_catalog/native_catalog.json")
     add("native_material_errors", hython, scripts / "native_material_errors_runtime.py", base +
         ["--output-dir", str(out / "native_material_errors"), "--source-sha", head],
         "native_material_errors/native_material_errors_receipt.json")
@@ -262,6 +265,8 @@ def run(args) -> dict:
                     errors += graph_artifact_errors(entry["name"], payload, out / entry["name"])
                 if entry["name"].startswith("splats"):
                     errors += splat_artifact_errors(payload, out / entry["name"])
+                if entry["name"] == "native_catalog":
+                    errors += catalog_artifact_errors(payload, out / entry["name"])
                 if errors:
                     raise ValueError("; ".join(errors))
                 check.update(status="pass", receipt_sha256=digest(receipt))
