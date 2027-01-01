@@ -22,6 +22,13 @@ function(houdini_cycles_add_build_identity)
       --engine-source-dir "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}"
     VERBATIM
   )
+  # Session's checkpoint identity is also used by native executables linking
+  # the static renderer. Keep its real generated definition with the owner so
+  # every current and future cycles_hydra consumer gets the same source stamp.
+  if(TARGET cycles_hydra)
+    target_sources(cycles_hydra PRIVATE "${cpp_stamp}")
+    add_dependencies(cycles_hydra houdini_cycles_source_identity)
+  endif()
   foreach(plugin IN LISTS plugins)
     target_sources("${plugin}" PRIVATE "${cpp_stamp}")
     add_dependencies("${plugin}" houdini_cycles_source_identity)
