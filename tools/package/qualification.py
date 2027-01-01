@@ -141,7 +141,8 @@ def required_native_tests(platform: str, backend: str) -> set[str]:
               "viewport_wireframe_tests", "geometry_light_scene_index_tests", "aov_engine_contract_tests",
               "direct_device_policy_tests"}
     tests |= {"gsplat_peeling_policy_tests", "denoiser_setting_tests", "lightgroup_aov_tests", "principled_transmission_kernel_tests",
-              "hair_kernel_tests", "houdini_shader_builder_tests", "subd_face_value_tests"}
+              "hair_kernel_tests", "houdini_shader_builder_tests", "subd_face_value_tests", "subd_mesh_domain_tests",
+              "mx_pattern_kernel_tests", "mx_pattern_shader_compile", "mx_pattern_osl_tests"}
     if backend in {"CUDA", "OPTIX"}:
         tests |= {"ptex_cuda_filter_tests", "ptex_cuda_ablate_footprint", "ptex_cuda_ablate_topology", "ptex_cuda_ablate_triangle"}
     if normalize_platform(platform) == "windows":
@@ -614,10 +615,14 @@ def materialx_execution_budget(head: str, backend: str) -> dict:
     shading_count = 4 if backend == "OPTIX" else 3
     render_count = count * (shading_count + 1) + 3  # One Karma per identity and three controls.
     difference_count = count * shading_count + 1
-    cleanup_seconds, render_seconds, image_tool_seconds, author_seconds = 10, 300, 60, 1800
+    cleanup_seconds, render_seconds, image_tool_seconds = 10, 300, 60
+    # Match the bounded source author contract: inventory plus one fresh SDK
+    # child per source document, with no shared custom-definition cache.
+    document_count = len(native["documents"])
+    author_seconds = 300 + document_count * (300 + cleanup_seconds)
     timeout = (author_seconds + cleanup_seconds + render_count * (render_seconds + image_tool_seconds + 2 * cleanup_seconds)
                + difference_count * (image_tool_seconds + cleanup_seconds) + 600)
-    return {"renderables": count, "native_shadings": shading_count, "render_invocations": render_count,
+    return {"renderables": count, "documents": document_count, "native_shadings": shading_count, "render_invocations": render_count,
             "image_stat_invocations": render_count, "image_diff_invocations": difference_count,
             "per_render_seconds": render_seconds, "per_image_tool_seconds": image_tool_seconds,
             "authoring_seconds": author_seconds, "per_process_cleanup_seconds": cleanup_seconds,

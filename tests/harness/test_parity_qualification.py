@@ -505,7 +505,9 @@ def test_corpus_execution_budget_counts_every_native_and_karma_process():
     assert budget["renderables"] == 1
     assert budget["render_invocations"] == 8  # Four native + Karma + three controls.
     assert budget["image_diff_invocations"] == 5
-    assert budget["timeout_seconds"] == 1800 + 10 + 8 * (300 + 60 + 20) + 5 * (60 + 10) + 600
+    assert budget["documents"] == 2  # Utility-only documents still get isolated SDK processes.
+    assert budget["authoring_seconds"] == 300 + 2 * (300 + 10)
+    assert budget["timeout_seconds"] == 920 + 10 + 8 * (300 + 60 + 20) + 5 * (60 + 10) + 600
 
 
 def test_newly_registered_native_tests_cannot_disappear_from_execution():
