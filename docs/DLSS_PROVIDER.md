@@ -32,3 +32,18 @@ The pinned SDK compiles the actual Cycles `denoiser_dlss.cpp` object and the nat
 The [official RTX SDK license](https://github.com/NVIDIA/DLSS/blob/9981c6350dc58c0ce21f024fd65e31e851c31689/LICENSE.txt) governs this proprietary provider. Distribution requirements cover application integration, protective downstream terms, notices and NVIDIA attribution/marks; internal developer tools have different distribution treatment. This project has not established permission to ship development feature DLLs and does not stage them. Public redistribution and required attribution remain release-review items; source build success does not satisfy them.
 
 The public NGX API provides an opaque feature handle and a reset input. It exposes no history export/import operation. A faithful checkpoint therefore needs complete deterministic input replay with exact provider/model/driver/device identity. Resetting NGX at resume is not equivalent. DLSS checkpoint replay remains unimplemented, and the checkpoint path rejects it visibly.
+
+## Windows developer and administrator setup
+
+1. Use the repository's x64 VS 2022 developer shell with MSVC 14.39, CMake/Ninja and CUDA 12.9. The default Houdini 21 profile also requires the already documented Houdini and shader providers.
+2. Fetch headers into a user-owned directory with the bootstrap above. This step needs no administrator elevation. Keep `provider.json` and the unmodified NVIDIA license with the local provider.
+3. Use an official [NVIDIA display driver](https://www.nvidia.com/en-us/drivers/) appropriate for the installed GPU and Windows release. Driver installation is a separate administrator action. Do not copy SDK development binaries into System32 or replace driver-store files. The native probe reports actual NGX support and minimum requirements; a successful CUDA build alone does not prove RR availability.
+4. For a renderer build, obtain the application's NGX application ID through NVIDIA's [DLSS developer channel](https://developer.nvidia.com/rtx/dlss). The tool does not contact NVIDIA on the user's behalf. A self-issued ProjectID is valid for the independent discovery probe but is not substituted for the required context/stream renderer initialization.
+5. Configure explicitly, replacing the ID placeholder with that assigned value:
+
+```powershell
+cmake --preset win-h21-optix -DWITH_CYCLES_DLSS=ON -DCYCLES_DLSS_ROOT_DIR=H:/Codex/hc-parity-builds/nvidia-dlss-sdk -DCYCLES_DLSS_APPLICATION_ID=ASSIGNED_POSITIVE_INTEGER
+cmake --build --preset win-h21-optix --parallel 2
+```
+
+The standard release configuration keeps `WITH_CYCLES_DLSS=OFF`. A developer must separately qualify any enabled build with actual device discovery, rendered inputs and image results, and complete the SDK's release requirements. The public package must not acquire SDK feature DLLs merely because a developer ran the header bootstrap.

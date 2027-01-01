@@ -468,13 +468,13 @@ std::vector<int> DiscoverUdimTiles(const std::string &filename)
       if (digits.empty() || digits[0] != 'u' || split == std::string::npos) continue;
       const int u = number(digits.substr(1, split - 1));
       const int v = number(digits.substr(split + 2));
-      if (u < 1 || u > 10 || v < 1 || v > 100) continue;
+      if (u < 1 || u > 10 || v < 1 || v > 900) continue;
       tile = 1001 + (v - 1) * 10 + (u - 1);
     }
     else if (digits.size() == 4) {
       tile = number(digits);
     }
-    if (tile >= 1001 && tile <= 1999) {
+    if (tile >= 1001 && tile <= 9999) {
       tiles.push_back(tile);
     }
   }
