@@ -170,6 +170,19 @@ def resolve_source(port, seen=None):
     # optional empty value attribute is not a disconnected graph interface.
     if isinstance(port, mx.Output) and isinstance(port.getParent(), mx.Node):
         return port.getParent(), port.getName(), None
+    # getConnectedNode can traverse an interface implicitly while leaving the
+    # consumer's output string empty. Resolve its actual interface port first,
+    # retaining named multi-output selections and interface-owned values.
+    if port.getInterfaceName():
+        parent = port.getParent()
+        graph = parent if isinstance(parent, mx.NodeGraph) else parent.getParent()
+        interface = graph.getInput(port.getInterfaceName()) if isinstance(graph, mx.NodeGraph) else None
+        if interface is None and isinstance(graph, mx.NodeGraph):
+            definition = graph.getNodeDef()
+            interface = definition.getActiveInput(port.getInterfaceName()) if definition is not None else None
+        if interface is None:
+            raise RuntimeError("Unresolved source interface: " + key)
+        return resolve_source(interface, seen)
     output = port.getConnectedOutput()
     if output is not None:
         return resolve_source(output, seen)
@@ -181,16 +194,6 @@ def resolve_source(port, seen=None):
             outputs = definition.getActiveOutputs() if definition is not None else []
             selected = outputs[0].getName() if len(outputs) == 1 else "out"
         return node, selected, None
-    if port.getInterfaceName():
-        parent = port.getParent()
-        graph = parent if isinstance(parent, mx.NodeGraph) else parent.getParent()
-        interface = graph.getInput(port.getInterfaceName()) if isinstance(graph, mx.NodeGraph) else None
-        if interface is None and isinstance(graph, mx.NodeGraph):
-            definition = graph.getNodeDef()
-            interface = definition.getActiveInput(port.getInterfaceName()) if definition is not None else None
-        if interface is None:
-            raise RuntimeError("Unresolved source interface: " + key)
-        return resolve_source(interface, seen)
     return None, "", port
 
 
