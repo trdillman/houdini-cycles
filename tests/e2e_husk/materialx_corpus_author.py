@@ -64,6 +64,70 @@ def connect(input_port, element) -> None:
         input_port.setConnectedNode(element)
 
 
+def resolve_source(port, seen=None):
+    """Resolve a content graph edge through outputs and graph interfaces."""
+    seen = set() if seen is None else seen
+    key = port.getNamePath()
+    if key in seen:
+        raise RuntimeError("Cyclic source port resolution: " + key)
+    seen.add(key)
+    output = port.getConnectedOutput()
+    if output is not None:
+        return resolve_source(output, seen)
+    node = port.getConnectedNode()
+    if node is not None:
+        return node, port.getOutputString() or "out", None
+    if port.getInterfaceName():
+        parent = port.getParent()
+        graph = parent if isinstance(parent, mx.NodeGraph) else parent.getParent()
+        interface = graph.getInput(port.getInterfaceName()) if isinstance(graph, mx.NodeGraph) else None
+        if interface is None:
+            raise RuntimeError("Unresolved source interface: " + key)
+        return resolve_source(interface, seen)
+    return None, "", port
+
+
+def source_contract(element) -> dict:
+    nodes, edges = {}, []
+    def visit(node):
+        path = node.getNamePath()
+        if path in nodes:
+            return
+        definition = node.getNodeDef()
+        nodes[path] = {"logical_path": path, "identifier": definition.getName() if definition else "",
+                       "category": node.getCategory(), "type": node.getType()}
+        for port in node.getInputs():
+            source, output, literal = resolve_source(port)
+            if source is not None:
+                edges.append({"from": source.getNamePath(), "output": output,
+                              "to": path, "input": port.getName()})
+                visit(source)
+    if isinstance(element, mx.Node):
+        visit(element)
+    else:
+        source, _, _ = resolve_source(element)
+        if source is not None:
+            visit(source)
+    return {"nodes": [value for value in nodes.values() if value["category"] not in ("surfacematerial", "volumematerial")],
+            "edges": edges}
+
+
+def verify_source_contract(contract: dict, actual: dict, mapping: dict | None = None) -> dict:
+    mapping = mapping or {}
+    matched = {}
+    for source in contract["nodes"]:
+        name = mapping.get(source["logical_path"], source["logical_path"])
+        candidates = [node for node in actual["expected_nodes"] if node["identifier"] == source["identifier"] and
+                      node["path"].endswith("/" + name)]
+        if len(candidates) != 1:
+            raise RuntimeError("Original source computation was lost or aliased by USD import: " +
+                               source["logical_path"] + " (" + source["identifier"] + ")")
+        matched[source["logical_path"]] = candidates[0]["path"]
+    if not matched:
+        raise RuntimeError("The selected original renderable has no verified source computation")
+    return dict(contract, authored_paths=matched, verified=True)
+
+
 def attach_material(doc, element) -> str:
     if element.getType() == "material":
         if isinstance(element, mx.Node) and isinstance(element.getParent(), mx.Document):
@@ -338,6 +402,7 @@ def main() -> int:
                     item["error"] = "Not attempted after first authoring failure: " + halted_reason
                     continue
                 try:
+                    contract = source_contract(element)
                     directory = out / hashlib.sha256(identifier.encode()).hexdigest()[:20]
                     directory.mkdir(exist_ok=True)
                     copy = mx.createDocument()
@@ -361,6 +426,7 @@ def main() -> int:
                     native = directory / "graph.mtlx"
                     mx.writeToXmlFile(copy, str(native))
                     item.update(scene_from_material(native, material_name, directory / "scene.usda", root))
+                    item["source_contract"] = verify_source_contract(contract, item)
                     item["mtlx_sha256"] = digest(native)
                     item["status"] = "pass"
                 except Exception as error:
