@@ -108,7 +108,7 @@ def _button(
 def _setting_template(hou: Any, spec: Any) -> Any:
     common = {
         "default_value": (spec.default,),
-        "help": f"Authors {spec.usd_name} on the internal standard Render Settings LOP.",
+        "help": spec.help or f"Authors {spec.usd_name} on the internal standard Render Settings LOP.",
     }
     if spec.kind == "int":
         return hou.IntParmTemplate(
@@ -439,7 +439,8 @@ def _render_setup_parm_group(hou: Any) -> Any:
                         ),
                         *tuple(
                             _setting_template(hou, spec)
-                            for spec in render_settings_bridge.CYCLES_ADAPTIVE_CONTROL_SPECS[1:]
+                            for spec in (render_settings_bridge.CYCLES_ADAPTIVE_CONTROL_SPECS[1:]
+                                         + render_settings_bridge.CYCLES_GUIDING_CONTROL_SPECS)
                         ),
                     ),
                     folder_type=hou.folderType.Simple,
@@ -458,7 +459,8 @@ def _render_setup_parm_group(hou: Any) -> Any:
                     "Denoising",
                     tuple(
                         _setting_template(hou, spec)
-                        for spec in render_settings_bridge.CYCLES_NOISE_CONTROL_SPECS
+                        for spec in (render_settings_bridge.CYCLES_NOISE_CONTROL_SPECS
+                                     + render_settings_bridge.CYCLES_TEMPORAL_CONTROL_SPECS)
                     ),
                     folder_type=hou.folderType.Simple,
                 ),

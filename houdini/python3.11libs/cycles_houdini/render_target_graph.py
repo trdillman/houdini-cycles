@@ -122,6 +122,11 @@ _KERNEL_FIELDS = {
     "cycles_use_deterministic_gpu": "deterministic_gpu",
     "cycles_adaptive_threshold": "adaptive_threshold",
     "cycles_adaptive_min_samples": "adaptive_min_samples",
+    "cycles_denoising_history_id": "denoising_history_id",
+    "cycles_denoise_aovs": "denoise_aovs",
+    "cycles_denoising_temporal": "denoising_temporal",
+    "cycles_guiding_training_samples": "guiding_training_samples",
+    "cycles_use_guiding": "use_guiding",
     "cycles_device": "device",
     "cycles_device_id": "device_id",
 }
@@ -130,6 +135,8 @@ _TOGGLE_FIELDS = {
     "denoise",
     "adaptive_sampling",
     "deterministic_gpu",
+    "denoising_temporal",
+    "use_guiding",
 }
 
 
@@ -184,6 +191,7 @@ def read_render_target_settings(
         for field, node, parm in (
             ("device", kernel, "cycles_device"),
             ("device_id", kernel, "cycles_device_id"),
+            ("denoise_aovs", kernel, "cycles_denoise_aovs"),
             ("camera_prim_path", camera, "camera_prim_path"),
             ("environment_prim_path", environment, "environment_prim_path"),
             ("environment_texture", environment, "environment_texture"),

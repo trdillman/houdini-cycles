@@ -35,6 +35,8 @@ _set("cycles:use_adaptive_sampling", Sdf.ValueTypeNames.Bool, bool(node.evalParm
 _set("cycles:adaptive_threshold", Sdf.ValueTypeNames.Float, float(node.evalParm("cycles_adaptive_threshold")))
 _set("cycles:min_samples", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_min_samples")))
 _set("cycles:seed", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_seed")))
+_set("cycles:use_guiding", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles_use_guiding")))
+_set("cycles:guiding_training_samples", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_guiding_training_samples")))
 
 # Light Paths
 _set("cycles:material_override", Sdf.ValueTypeNames.String, node.evalParm("cycles_material_override").strip())
@@ -59,6 +61,9 @@ _set("cycles:use_denoising", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles
 _set("cycles:denoiser", Sdf.ValueTypeNames.Token, str(node.parm("cycles_denoiser").evalAsString()))
 _set("cycles:denoising_input_passes", Sdf.ValueTypeNames.Token, str(node.parm("cycles_denoising_input_passes").evalAsString()))
 _set("cycles:denoising_start_sample", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_denoising_start_sample")))
+_set("cycles:denoising_temporal", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles_denoising_temporal")))
+_set("cycles:denoising_history_id", Sdf.ValueTypeNames.Int, int(node.evalParm("cycles_denoising_history_id")))
+_set("cycles:denoise_aovs", Sdf.ValueTypeNames.StringArray, str(node.evalParm("cycles_denoise_aovs")).split())
 
 # HUD
 _set("cycles:hud:enabled", Sdf.ValueTypeNames.Bool, bool(node.evalParm("cycles_hud_enabled")))
@@ -206,6 +211,11 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
     t_min.setConditional(hou.parmCondType.DisableWhen, "{ cycles_use_adaptive_sampling == 0 }")
     f_samp.addParmTemplate(t_min)
     f_samp.addParmTemplate(hou.IntParmTemplate("cycles_seed", "Seed", 1, default_value=(0,), min=0, max=999999))
+    f_samp.addParmTemplate(hou.ToggleParmTemplate("cycles_use_guiding", "Path Guiding (CPU)", default_value=False))
+    guiding = hou.IntParmTemplate("cycles_guiding_training_samples", "Guiding Training Samples", 1,
+                                   default_value=(128,), min=1, max=65536, min_is_strict=True)
+    guiding.setConditional(hou.parmCondType.DisableWhen, "{ cycles_use_guiding == 0 }")
+    f_samp.addParmTemplate(guiding)
     ptg.append(f_samp)
 
     # Light Paths folder
@@ -252,6 +262,18 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
     # Denoising folder
     f_dn = hou.FolderParmTemplate("denoising_tab", "Denoising", folder_type=hou.folderType.Tabs)
     f_dn.addParmTemplate(hou.ToggleParmTemplate("cycles_use_denoising", "Use Denoising", default_value=True))
+    temporal = hou.ToggleParmTemplate("cycles_denoising_temporal", "Temporal Denoising (OptiX)", default_value=False,
+        help="Reuse denoising history for final renders with active OptiX denoising. Requires denoising enabled and no motion blur; does not enable temporal IPR.")
+    temporal.setConditional(hou.parmCondType.DisableWhen, "{ cycles_use_denoising == 0 } { cycles_denoiser != OPTIX }")
+    f_dn.addParmTemplate(temporal)
+    history = hou.IntParmTemplate("cycles_denoising_history_id", "Denoising History ID", 1,
+        default_value=(0,), min=0, min_is_strict=True,
+        help="Change this ID at camera cuts or other discontinuities to discard temporal denoising history.")
+    history.setConditional(hou.parmCondType.DisableWhen, "{ cycles_denoising_temporal == 0 }")
+    f_dn.addParmTemplate(history)
+    f_dn.addParmTemplate(hou.StringParmTemplate("cycles_denoise_aovs", "Denoise AOVs", 1, default_value=("",),
+        help="Space-separated RenderVar or husk AOV names to denoise when Use Denoising is on. Beauty is denoised by default; light passes, light groups and arbitrary LPEs denoise only when requested. Explicit per-RenderVar driver:parameters:aov:cycles:denoise overrides this list."))
+
     t_dn = hou.MenuParmTemplate(
         "cycles_denoiser",
         "Denoiser",
@@ -288,6 +310,8 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
         "adaptive_threshold": "Lower values require cleaner pixels before sampling stops.",
         "min_samples": "Samples per pixel before testing for convergence. Zero lets Cycles choose.",
         "seed": "Change the random sampling pattern. Keep this fixed for comparisons.",
+        "use_guiding": "Train directional light sampling on the CPU using OpenPGL. Requires an active CPU device with guiding support; unsupported devices report an error.",
+        "guiding_training_samples": "Samples used to train the guiding field before the trained distribution is reused. Guiding state is not restored by render checkpoints.",
         "max_bounces": "Maximum light path depth across all types of bounce.",
         "sample_clamp_direct": "Limit bright direct samples to reduce fireflies. Zero disables clamping.",
         "sample_clamp_indirect": "Limit bright bounced samples. Zero disables clamping.",
