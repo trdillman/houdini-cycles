@@ -86,7 +86,7 @@ void Check(bool reversed, bool hole)
   VtIntArray params;
   util.ComputeTriangleIndices(&triangles, &params);
   const VtIntArray originalParams = params;
-  HdCycles::RemapMeshQuadTriangles(topology, params, triangles);
+  HdCycles::RemapMeshQuadTriangles(topology, params, triangles, &points);
   Require(params == originalParams, "authored coarse face identifiers remain unchanged");
   const size_t firstQuad = hole ? 0 : 1;
   Require(triangles[firstQuad] == (reversed ? GfVec3i(3, 6, 4) : GfVec3i(3, 4, 6)) &&
@@ -107,14 +107,14 @@ void Check(bool reversed, bool hole)
     normalValues.push_back(GfVec3f(i, i + 1, i + 2));
     rgbaValues.push_back(GfVec4f(i, -i, i + 2, 0.5));
   }
-  CheckCorners(topology, util, params, triangles, scalar, HdTypeFloat);
-  CheckCorners(topology, util, params, triangles, integer, HdTypeInt32);
-  CheckCorners(topology, util, params, triangles, uvValues, HdTypeFloatVec2);
-  CheckCorners(topology, util, params, triangles, normalValues, HdTypeFloatVec3);
-  CheckCorners(topology, util, params, triangles, rgbaValues, HdTypeFloatVec4);
+  CheckCorners(topology, util, params, triangles, scalar, HdTypeFloat, &points);
+  CheckCorners(topology, util, params, triangles, integer, HdTypeInt32, &points);
+  CheckCorners(topology, util, params, triangles, uvValues, HdTypeFloatVec2, &points);
+  CheckCorners(topology, util, params, triangles, normalValues, HdTypeFloatVec3, &points);
+  CheckCorners(topology, util, params, triangles, rgbaValues, HdTypeFloatVec4, &points);
   Mesh mesh;
   mesh.resize_mesh(points.size(), triangles.size());
-  HdCycles::PopulateMeshFaceValues(&mesh, topology, util, params, {}, {}, true, true);
+  HdCycles::PopulateMeshFaceValues(&mesh, topology, util, params, {}, {}, true, true, &points);
   const auto *face = mesh.attributes.find(ustring("hdcycles:face_index"));
   const auto *uv = mesh.attributes.find(ustring("hdcycles:hituv"));
   Require(face && uv && uv->size == int(3 * triangles.size()) && uv->data_sizeof() == 8,
