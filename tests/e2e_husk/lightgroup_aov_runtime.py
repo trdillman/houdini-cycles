@@ -40,8 +40,7 @@ def author_scene(path: Path, kind: str, moved: bool, device: str, invalid=False)
         stage = Usd.Stage.Open(str(path))
         for index, label in enumerate(("front", "moved" if moved else "rear")):
             prim = stage.GetPrimAtPath(f"/World/Light{index}")
-            attr(prim, "karma:light:lpetag", Sdf.ValueTypeNames.String, label)
-            attr(prim, "cycles:light:lightgroup", Sdf.ValueTypeNames.Token, label)
+            attr(prim, "inputs:karma:light:lpetag", Sdf.ValueTypeNames.String, label)
             prim.GetAttribute("inputs:color").Set(Gf.Vec3f(1, .05, .05) if index == 0 else Gf.Vec3f(.05, .05, 1))
     else:
         stage = Usd.Stage.CreateNew(str(path))
@@ -67,7 +66,6 @@ def author_scene(path: Path, kind: str, moved: bool, device: str, invalid=False)
                 ("opacities", Sdf.ValueTypeNames.FloatArray, [.5]),
                 ("radiance:sphericalHarmonicsDegree", Sdf.ValueTypeNames.Int, 0),
                 ("radiance:sphericalHarmonicsCoefficients", Sdf.ValueTypeNames.Vector3fArray, [Gf.Vec3f(*dc)]),
-                ("karma:object:lpetag", Sdf.ValueTypeNames.String, label),
             ):
                 attribute = prim.CreateAttribute("primvars:" + property_name, value_type)
                 attribute.Set(value)
@@ -104,7 +102,8 @@ def author_scene(path: Path, kind: str, moved: bool, device: str, invalid=False)
     stage.SetMetadata("renderSettingsPrimPath", "/Render/Settings")
     stage.GetRootLayer().Save()
     return {"scene_sha256": sha256(path), "kind": kind, "rear_group": "moved" if moved else "rear",
-            "samples": 64, "device": device, "empty_group": invalid}
+            "samples": 64, "device": device, "empty_group": invalid,
+            "group_attribute": "cycles:object:lightgroup" if kind == "splats" else "inputs:karma:light:lpetag"}
 
 
 def read_aovs(path: Path) -> dict:
