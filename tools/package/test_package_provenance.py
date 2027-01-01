@@ -5,6 +5,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 import zipfile
@@ -23,6 +24,10 @@ from package_provenance import (
     source_identity,
 )
 from stage_monorepo_package import stage
+from test_hda_provenance import fixture as hda_fixture
+from hda_provenance import LOCK as HDA_LOCK
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/harness"))
+from run_all_gates import final_package_identity
 
 
 class PackageProvenanceTests(unittest.TestCase):
@@ -51,6 +56,7 @@ class PackageProvenanceTests(unittest.TestCase):
         (python / "__pycache__").mkdir(parents=True)
         (python / "__pycache__" / "module.pyc").write_bytes(b"cache")
         (python / "module.py").write_bytes(b"test Python module")
+        hda_fixture(self.repo)
         for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
             (self.repo / name).write_text(name, encoding="utf-8")
         self.init_git(self.repo)
@@ -227,6 +233,44 @@ class PackageProvenanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ProvenanceError, "Staged artifact does not match its build receipt"):
             self.bundle()
         self.assertFalse(self.release.exists())
+
+    def test_stager_rejects_stale_hda_even_after_rebuilding_current_binaries(self) -> None:
+        self.stage()
+        hda = self.repo / "houdini/otls/cycles_shader_nodes.hda"
+        hda.write_bytes(b"old shader HDA with missing new sockets")
+        self.git(self.repo, "add", ".")
+        self.commit(self.repo, "stale HDA committed alongside new code")
+        self.record()
+        with self.assertRaisesRegex(ValueError, "Generated HDA library differs"):
+            self.stage()
+
+    def test_stager_rejects_generator_change_even_with_current_binary_stamp(self) -> None:
+        source = self.repo / "houdini/python3.11libs/cycles_houdini/synthetic.py"
+        source.write_text("# controls changed but HDA was not rebuilt\n")
+        self.git(self.repo, "add", ".")
+        self.commit(self.repo, "new authoring generator with old HDA")
+        self.record()
+        with self.assertRaisesRegex(ValueError, "generation inputs differ"):
+            self.stage()
+
+    def test_final_gate_rechecks_external_engine_and_complete_payload(self) -> None:
+        external = self.repo.parent / "external-engine"
+        external.mkdir()
+        (external / "kernel.cpp").write_bytes(b"external native source")
+        self.init_git(external)
+        self.record(external)
+        self.stage()
+        manifest_sha = sha256_file(self.package / PACKAGE_MANIFEST)
+        plugins = {name: sha256_file(self.package / name).lower() for name in PLUGINS.values()}
+        result = final_package_identity(self.repo, self.package, manifest_sha, plugins)
+        self.assertEqual(result["build"]["engine_source_dir"], str(external.resolve()))
+        (external / "kernel.cpp").write_bytes(b"source changed during clean-install gate")
+        with self.assertRaisesRegex(ProvenanceError, "Build engine Git identity differs"):
+            final_package_identity(self.repo, self.package, manifest_sha, plugins)
+        (external / "kernel.cpp").write_bytes(b"external native source")
+        (self.package / "cycles/runtime_stage/houdini/otls/cycles_render_setup.hda").write_bytes(b"payload changed")
+        with self.assertRaisesRegex(ProvenanceError, "Artifact hash or size mismatch"):
+            final_package_identity(self.repo, self.package, manifest_sha, plugins)
 
 
 if __name__ == "__main__":

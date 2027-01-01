@@ -20,6 +20,8 @@ from cycles_houdini import node_catalog
 from package_provenance import DISCOVERY_RESOURCES, verify_build, verify_staged_package
 from runtime_command import run_logged_command
 from native_runtime_environment import configure_native_runtime
+from hda_provenance import LOCK as HDA_LOCK, SHADER_MANIFEST
+from hda_catalog_binding import verify_catalog_hdas
 
 
 def verify_reflection(raw: dict, stored: dict, identity: dict, features: list[str],
@@ -90,6 +92,13 @@ def main() -> int:
         discovery = args.package_dir / DISCOVERY_RESOURCES
         checks["discovery_catalog"] = (discovery / "cycles_node_catalog.json").read_bytes() == staged_catalog.read_bytes()
         checks["discovery_annotations"] = (discovery / "cycles_node_ui_annotations.json").read_bytes() == annotations_path.read_bytes()
+        source_hdas = verify_catalog_hdas(ROOT, ROOT / "houdini", build["houdini_version"])
+        hpath = args.package_dir / "cycles/runtime_stage/houdini"
+        staged_hdas = verify_catalog_hdas(ROOT, hpath, build["houdini_version"])
+        checks["hda_generation"] = source_hdas == staged_hdas
+        report["hda_generation_lock_sha256"] = generator.digest((hpath / HDA_LOCK).read_bytes())
+        (out / "hda_generation.json").write_bytes((hpath / HDA_LOCK).read_bytes())
+        (out / "shader_hda_manifest.json").write_bytes((hpath / SHADER_MANIFEST).read_bytes())
         actual_header = (ROOT / "src/hdCycles/cycles_node_catalog_generated.h").read_text(encoding="utf-8")
         checks["generated_header"] = actual_header == generator.header(stored, annotations)
         checks["exporter_unchanged"] = before_exporter == generator.digest(exporter.read_bytes())

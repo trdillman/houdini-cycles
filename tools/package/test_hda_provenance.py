@@ -6,16 +6,18 @@ import tempfile
 import unittest
 
 import hda_provenance as hda
+from hda_catalog_binding import validate_shader_definitions
 
 
 def fixture(root: Path, catalog: dict | None = None) -> dict:
     catalog = catalog or {"catalog_sha256": "a" * 64, "cycles_commit": "b" * 40,
-                          "nodes": [{"authorability": "exposed"}]}
+                          "nodes": [{"id": "synthetic", "authorability": "exposed"}]}
     for name in hda.INPUT_FILES:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# synthetic authoring input\n")
     (root / "src/hdCycles/resources/cycles_node_catalog.json").write_text(json.dumps(catalog))
+    (root / "src/hdCycles/resources/cycles_node_ui_annotations.json").write_text(json.dumps({"sockets": {}}))
     path = root / "houdini/python3.11libs/cycles_houdini/synthetic.py"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("# synthetic source\n")
@@ -26,6 +28,11 @@ def fixture(root: Path, catalog: dict | None = None) -> dict:
         content = ("synthetic host-only HDA " + name).encode()
         (otls / name).write_bytes(content)
         assets.append({"path": name, "sha256": hda.digest(content), "definitions": ["synthetic::" + name]})
+        if name == "cycles_shader_nodes.hda":
+            aliases = {"principled_bsdf": "principled_surface", "mix_closure": "mix_shader"}
+            assets[-1]["definitions"] = ["cycles::" + aliases.get(node["id"], node["id"]) + "::1.0"
+                for node in catalog["nodes"] if node["authorability"] == "exposed"] + [
+                    "cycles::material_output::1.0", "cycles::material_builder::1.0"]
     manifest = {"schema": "cycles_houdini.shader_nodes_hda.v1", "catalog_sha256": catalog["catalog_sha256"],
                 "cycles_commit": catalog["cycles_commit"],
                 "operator_count": 1 + sum(node["authorability"] == "exposed" for node in catalog["nodes"]),
@@ -88,6 +95,13 @@ class HdaProvenanceTests(unittest.TestCase):
         path.write_text("# changed during generation\n")
         with self.assertRaisesRegex(ValueError, "changed while"):
             hda.make_lock(self.root, "21.0.440", [], {}, inputs)
+
+    def test_shader_definition_names_are_exact_including_builder_and_output(self):
+        catalog = json.loads((self.root / "src/hdCycles/resources/cycles_node_catalog.json").read_bytes())
+        validate_shader_definitions(self.lock, catalog)
+        self.lock["assets"]["cycles_shader_nodes.hda"]["definitions"][0] = "cycles::wrong_shader::1.0"
+        with self.assertRaisesRegex(ValueError, "definition inventory differs"):
+            validate_shader_definitions(self.lock, catalog)
 
 
 if __name__ == "__main__":

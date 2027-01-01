@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/package"))
 from qualification import LEGACY_GATES, aggregate_native_packets, digest, export_native_packet, parity_errors
 from platform_layout import normalize_platform, plugin_paths
 from houdini_runtime import gpu_backend, hfs_root
+from package_provenance import verify_staged_package
 
 
 def sha256_file(path: Path) -> str:
@@ -37,6 +38,16 @@ def git_info(repo_root: Path) -> tuple[str, str]:
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo_root, text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=repo_root, text=True).strip()
     return head, dirty
+
+
+def final_package_identity(repo_root: Path, package_dir: Path, manifest_sha: str, plugins: dict[str, str]) -> dict:
+    """Observe the complete payload and external engine again after clean install."""
+    package, _, encoded = verify_staged_package(repo_root, package_dir)
+    actual_manifest = hashlib.sha256(encoded).hexdigest()
+    actual_plugins = {name: digest(package_dir / name) for name in plugins}
+    if actual_manifest.lower() != manifest_sha.lower() or actual_plugins != plugins or len(actual_plugins) != 4:
+        raise ValueError("Final package manifest or renderer identities changed during qualification")
+    return {"package_manifest_sha256": actual_manifest, "plugins_sha256": actual_plugins, "build": package["build"]}
 
 
 def _check_receipt(name: str, data: dict, head: str) -> bool:
@@ -265,12 +276,20 @@ def main() -> int:
                  and Path(zip_path_str).is_file() and sha256_file(Path(zip_path_str)) == zip_sha256)
     unchanged = unchanged and len(plugins_sha256) == 4 and plugins_sha256 == {
         name: digest(args.package_dir / name) for name in plugins_sha256 if (args.package_dir / name).is_file()}
+    final_identity, final_identity_error = {}, None
+    try:
+        final_identity = final_package_identity(repo_root, args.package_dir, package_sha256, plugins_sha256)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        unchanged = False
+        final_identity_error = str(error)
     gate4 = {
         "gate": "gate_4_commit_receipts",
         "status": "pass" if (all_passed and abi_ok and not dirty and total_skipped == 0 and unchanged and zip_verified) else "fail",
         "git_head": head,
         "git_dirty": bool(dirty or final_dirty),
         "source_and_artifacts_unchanged": unchanged,
+        "final_package_identity": final_identity,
+        "final_package_identity_error": final_identity_error,
         "abi_audit_passed": abi_ok,
         "abi_audit_receipt": str(abi_receipt_path),
         "package_manifest_sha256": package_sha256,

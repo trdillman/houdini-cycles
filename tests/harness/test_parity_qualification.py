@@ -19,6 +19,8 @@ sys.path.insert(0, str(ROOT / "tools/package"))
 import qualification as q
 import graph_error_qualification as graph_q
 import native_catalog_qualification as catalog_q
+import hda_provenance as hda_q
+from test_hda_provenance import fixture as hda_fixture
 import test_materialx_adapter_qualification as adapter_fixtures
 import test_checkpoint_qualification as checkpoint_fixtures
 import test_native_pattern_evidence as native_pattern_fixtures
@@ -48,9 +50,21 @@ def catalog_fixture():
         "generation_exporter_sha256": "d" * 64, "final_exporter_sha256": "e" * 64,
         "generation_exporter_role": "generation_executable_not_final_binary", "build_identity": identity, "build_features": features,
         "registered_nodes": 4, "exposed_nodes": 4, "runtime_search_paths": ["/synthetic/sdk"],
-        "build": {"synthetic": True}, "package_manifest_sha256": "f" * 64,
+        "build": {"synthetic": True, "houdini_version": "21.0.440", "python_version": "3.11"},
+        "hda_generation_lock_sha256": "f" * 64, "package_manifest_sha256": "f" * 64,
         "exporter_process": {"returncode": 0, "timed_out": False, "cleanup": {"errors": []}}}
     return raw, catalog, annotations, tool.header(catalog, annotations), report
+
+
+@pytest.fixture(autouse=True)
+def synthetic_hda_generation_source(tmp_path, monkeypatch):
+    """Retained packet controls use an explicit fake source, never native assets."""
+    source = tmp_path / "synthetic-hda-source"
+    catalog = catalog_fixture()[1]
+    hda_fixture(source, catalog)
+    path = source / "tools/generate_hdcycles_node_catalog.py"
+    path.write_bytes((ROOT / "tools/generate_hdcycles_node_catalog.py").read_bytes())
+    monkeypatch.setattr(catalog_q, "ROOT", source)
 
 
 @lru_cache(maxsize=1)
@@ -639,6 +653,14 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
         encoded = json.dumps(value).encode()
         contents["cycles/runtime_stage/config/" + name] = encoded
         contents["cycles/runtime_stage/hdCycles/hdCyclesDiscovery/resources/" + name] = encoded
+    source_hpath = catalog_q.ROOT / "houdini"
+    for path in source_hpath.rglob("*"):
+        if path.is_file():
+            contents["cycles/runtime_stage/houdini/" + path.relative_to(source_hpath).as_posix()] = path.read_bytes()
+    lock_path = "cycles/runtime_stage/houdini/" + hda_q.LOCK
+    lock = json.loads(contents[lock_path])
+    lock["houdini_version"] = version + ".440"
+    contents[lock_path] = json.dumps(lock).encode()
     contents["cycles/package_manifest.json"] = json.dumps({"build": {
         "source": {"git_head": HEAD, "git_dirty": False}, "platform": platform, "houdini_version": version + ".440", "python_version": "3.11"},
         "files": {key: {"sha256": hashlib.sha256(value).hexdigest()} for key, value in contents.items()}}).encode()
@@ -716,6 +738,8 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
             retain(name + "/catalog.json", stored_catalog)
             retain(name + "/annotations.json", annotations)
             retain(name + "/catalog_generated.h", header.encode())
+            data["hda_generation_lock_sha256"] = retain(name + "/hda_generation.json", contents[lock_path])
+            retain(name + "/shader_hda_manifest.json", (source_hpath / hda_q.SHADER_MANIFEST).read_bytes())
         if name.startswith("splats"):
             for command in q.splat_commands(data):
                 filename = command["log_path"].rsplit("/", 1)[-1]
@@ -785,6 +809,8 @@ def synthetic_packet(directory: Path, platform="windows", version="21.0", backen
         archive.writestr("release_manifest.json", json.dumps(manifest))
         archive.writestr("SHA256SUMS.txt", "synthetic unit-test control")
     gate4 = {"status": "pass", "git_head": HEAD, "git_dirty": False, "skipped_count": 0,
+             "final_package_identity": {"build": json.loads(contents["cycles/package_manifest.json"])["build"],
+                 "package_manifest_sha256": package_sha, "plugins_sha256": plugins}, "final_package_identity_error": None,
              "source_and_artifacts_unchanged": True, "clean_install_verified": True, "zip_receipts_verified": True,
              "abi_audit_passed": True, "release_zip_sha256": q.digest(directory / "release.zip"),
              "package_manifest_sha256": package_sha, "platform": parity["native_execution"]["sys_platform"],
@@ -830,6 +856,21 @@ def test_native_catalog_rebuilds_semantics_from_retained_final_reflection(tmp_pa
     reflection["nodes"].append({"runtime_type": "new_native_node", "inputs": [], "outputs": []})
     (directory / "native_reflection.json").write_text(json.dumps(reflection))
     assert catalog_q.artifact_errors(data, directory, packet.parent / "release.zip")
+
+
+def test_native_catalog_rejects_stale_hda_inside_retained_zip(tmp_path):
+    packet = synthetic_packet(tmp_path / "packet")
+    data = json.loads((packet.parent / "evidence/native_catalog.json").read_bytes())
+    directory = packet.parent / "evidence/native_catalog"
+    archive = packet.parent / "release.zip"
+    with zipfile.ZipFile(archive) as source:
+        contents = {name: source.read(name) for name in source.namelist()}
+    contents["cycles/runtime_stage/houdini/otls/cycles_shader_nodes.hda"] = b"stale HDA; package hashes alone could be relabelled"
+    with zipfile.ZipFile(archive, "w") as target:
+        for name, encoded in contents.items():
+            target.writestr(name, encoded)
+    with pytest.raises(ValueError, match="Generated HDA library differs"):
+        catalog_q.artifact_errors(data, directory, archive)
 
 
 @pytest.mark.parametrize("field,value", [("houdini_version", "22.0.440"), ("houdini_version", "21.0.999"),

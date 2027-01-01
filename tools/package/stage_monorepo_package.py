@@ -13,6 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from platform_layout import normalize_platform, plugin_paths, python_layout
+from hda_catalog_binding import verify_catalog_hdas
 
 from package_provenance import (
     HYDRA_RESOURCES,
@@ -197,6 +198,7 @@ def stage(
 ) -> dict:
     repo_root, build_dir, out_dir = repo_root.resolve(), build_dir.resolve(), out_dir.resolve()
     build, compiled_entries = verify_build(repo_root, build_dir)
+    source_hdas = verify_catalog_hdas(repo_root, repo_root / "houdini", build["houdini_version"])
     paths = cmake_paths(build_dir)
     platform = normalize_platform(build.get("platform", "windows"))
     python_version = build.get("python_version", "3.11")
@@ -225,6 +227,8 @@ def stage(
 
         stage_plugin_descriptors(payload, platform, build.get("usd_version", 2505))
         stage_houdini_assets(repo_root, payload / STAGE / "houdini", python_version)
+        if verify_catalog_hdas(repo_root, payload / STAGE / "houdini", build["houdini_version"]) != source_hdas:
+            raise ProvenanceError("Source HDA generation identity changed while staging")
         stage_runtime(repo_root, payload, deps_provider, runtime_bin_source, precompiled_root, osl_root, platform, Path(build["engine_source_dir"]) if "engine_source_dir" in build else None)
         stage_package_descriptor(repo_root, payload, build)
         notices = ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt")
