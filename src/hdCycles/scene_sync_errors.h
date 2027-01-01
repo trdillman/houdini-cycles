@@ -4,6 +4,7 @@
 
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 
 namespace hdcycles {
@@ -16,7 +17,7 @@ class SceneSyncErrors {
   {
     const std::lock_guard<std::mutex> lock(mutex_);
     errors_[id] = message;
-    lastError_ = message;
+    ownedErrors_.insert(message);
   }
   void Clear(const std::string &id)
   {
@@ -26,20 +27,23 @@ class SceneSyncErrors {
   std::string FirstError() const
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (errors_.empty()) return {};
-    lastError_ = errors_.begin()->second;
-    return lastError_;
+    return errors_.empty() ? std::string() : errors_.begin()->second;
   }
   bool Resolved(const std::string &message) const
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    return errors_.empty() && !lastError_.empty() && lastError_ == message;
+    return errors_.empty() && ownedErrors_.count(message) != 0;
+  }
+  void RetireResolved(const std::string &message)
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (errors_.empty() && ownedErrors_.count(message)) ownedErrors_.clear();
   }
 
  private:
   mutable std::mutex mutex_;
   std::map<std::string, std::string> errors_;
-  mutable std::string lastError_;
+  std::set<std::string> ownedErrors_;
 };
 
 }  // namespace hdcycles

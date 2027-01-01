@@ -170,7 +170,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     session->wait();
     if (!session->progress.get_cancel() && !session->device->have_error() &&
         _renderParam->sceneSyncErrors.Resolved(session->progress.get_error_message())) {
+      const std::string resolved = session->progress.get_error_message();
       session->progress.reset();
+      _renderParam->sceneSyncErrors.RetireResolved(resolved);
     }
   }
   const auto *const delegate = static_cast<const HdCyclesDelegate *>(GetRenderIndex()->GetRenderDelegate());
