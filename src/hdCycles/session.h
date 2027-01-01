@@ -215,6 +215,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
                               const std::string &batchIdentity) const;
   void MarkDeepProductsRendered(uint64_t sceneVersion, unsigned settingsVersion,
                                 const std::string &batchIdentity);
+  uint64_t GetDeepBatchExecutionCount() const;
   bool IsRenderingDeepProducts() const { return _renderingDeepProducts.load(); }
   void SetRenderingDeepProducts(bool value) { _renderingDeepProducts.store(value); }
 
@@ -274,6 +275,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   uint64_t _renderedDeepSceneVersion = 0;
   unsigned _renderedDeepSettingsVersion = 0;
   std::string _renderedDeepBatchIdentity;
+  uint64_t _deepBatchExecutionCount = 0;
 
   DeepRasterWindow _deepRasterWindow;
   std::string _deepSampleCountPass;

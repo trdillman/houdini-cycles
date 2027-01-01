@@ -158,6 +158,17 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   Session *const session = lifecycleLock.session;
   const auto *const delegate = static_cast<const HdCyclesDelegate *>(GetRenderIndex()->GetRenderDelegate());
   const auto products = _renderParam->GetDeepProducts();
+  const auto diagnoseDeepBatch = [&](const char *event) {
+    const char *diagnostic = std::getenv("HDCYCLES_DEEP_DIAGNOSTICS");
+    if (diagnostic && diagnostic[0] != '\0' && diagnostic[0] != '0') {
+      std::fprintf(stderr, "HDCYCLES_DEEP_BATCH event=%s session=%p completed=%llu scene=%llu settings=%u\n",
+          event, static_cast<void *>(_renderParam),
+          static_cast<unsigned long long>(_renderParam->GetDeepBatchExecutionCount()),
+          static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()),
+          delegate->GetRenderSettingsVersion());
+      std::fflush(stderr);
+    }
+  };
   std::vector<HdRenderPassStateSharedPtr> states;
   std::vector<DeepRenderProduct> executionProducts;
   std::string batchIdentity;
@@ -177,6 +188,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   if (session->params.background && !products.empty() &&
       _renderParam->DeepProductsNeedRender(_renderParam->GetSceneContentVersion(),
                                           delegate->GetRenderSettingsVersion(), batchIdentity)) {
+    diagnoseDeepBatch("execute");
     struct BatchGuard {
       HdCyclesSession *param;
       Session *session;
@@ -211,7 +223,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     _resetPending = false;
     _renderParam->MarkDeepProductsRendered(_renderParam->GetSceneContentVersion(),
                                           delegate->GetRenderSettingsVersion(), batchIdentity);
+    diagnoseDeepBatch("completed");
   }
+  else if (session->params.background && !products.empty()) diagnoseDeepBatch("cached");
   _ExecuteSingle(renderPassState, renderTags, session, nullptr);
 }
 

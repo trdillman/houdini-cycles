@@ -32,7 +32,20 @@ The serial adapter for the final qualification runner is:
 python tests/e2e_husk/gate_deep.py --package-dir PACKAGE_JSON_DIRECTORY --out-dir RECEIPT_DIRECTORY --husk HUSK_EXE --verifier DEEP_EXR_VERIFY_EXE
 ```
 
-It writes `gate_deep.json` with four mandatory checks across three real renders.
+It writes `gate_deep.json` with nine mandatory checks. The first four verify
+transparent surfaces, volume intervals and both independently framed products.
+A three-frame `husk` process then preserves its delegate, changes only the far
+camera at frame two and leaves rendering inputs unchanged at frame three. Native
+batch diagnostics must show two completed captures in the same session; the far
+camera depth must change from 7 to 8, then retain the same deep file bytes and
+modification time on the unchanged frame. Every frame is compared with its beauty.
+
+The final check saves actual native deep film checkpoints and attempts to restore
+them into a scene with a different camera. Qualification requires an ordinary
+nonzero `husk` exit, the visible scene-identity error, and unchanged checkpoint and
+deep EXR bytes. A timeout, crash, black image or zero exit cannot pass this check.
+The preparation helper uses the installed SDK's `hython`; override it with
+`--hython HYTHON_EXE` when required.
 CPU SVM is the default. An authorized GPU worker can explicitly add `--device OPTIX`;
 the receipt distinguishes the selected device. `--renderer-library DLL` additionally
 binds the receipt to the supplied renderer file hash. No host-test files substitute

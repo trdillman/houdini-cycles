@@ -1122,6 +1122,13 @@ void HdCyclesSession::MarkDeepProductsRendered(const uint64_t sceneVersion, cons
   _renderedDeepSceneVersion = sceneVersion;
   _renderedDeepSettingsVersion = settingsVersion;
   _renderedDeepBatchIdentity = batchIdentity;
+  ++_deepBatchExecutionCount;
+}
+
+uint64_t HdCyclesSession::GetDeepBatchExecutionCount() const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepBatchExecutionCount;
 }
 
 void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)

@@ -53,6 +53,7 @@ def main() -> int:
     parser.add_argument("--package-dir", required=True, type=Path)
     parser.add_argument("--out-dir", required=True, type=Path)
     parser.add_argument("--husk", type=Path, default=SDK / "husk.exe")
+    parser.add_argument("--hython", type=Path, default=SDK / "hython.exe")
     parser.add_argument("--verifier", required=True, type=Path)
     parser.add_argument("--device", choices=["CPU", "OPTIX"], default="CPU")
     parser.add_argument("--timeout", type=int, default=240)
@@ -133,7 +134,11 @@ def main() -> int:
                     check["error"] = "husk failed or did not produce both native product files"
                 receipt["checks"].append(check)
                 print(check["name"], check["status"], flush=True)
-        passed = len(receipt["checks"]) == 4 and all(check["status"] == "pass"
+        from deep_gate_lifecycle import run_lifecycle_checks
+        lifecycle_checks, lifecycle_renders = run_lifecycle_checks(root, out, args, environment)
+        receipt["checks"].extend(lifecycle_checks)
+        receipt["renders"].extend(lifecycle_renders)
+        passed = len(receipt["checks"]) == 9 and all(check["status"] == "pass"
             for check in receipt["checks"] + receipt["renders"])
         receipt["status"] = "pass" if passed else "fail"
         result_code = 0 if passed else 1
