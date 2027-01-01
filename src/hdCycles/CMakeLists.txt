@@ -34,6 +34,7 @@ set(SRC_HD_CYCLES_HEADERS
   deep_output.h
   deep_samples.h
   deep_products.h
+  dielectric_priority_setting.h
   field.h
   file_reader.h
   geometry.h
