@@ -1,0 +1,14 @@
+Native lighting port from devanshutak25/hcycles-cycles, pinned donor
+8f2b049e38bd703d75c3b214f71c2d7c955f6026 (Apache-2.0).
+Original author: Devanshu Tak; Blender Foundation notices remain in the sources.
+
+Chronological donor layers: f191851d, cc9988e6, 705eeec2, 920fe1ec,
+fa50be85, 4c85f1d2, 839c7ec5, b7a57e2c, 2a69b6f5, 9f6345a1.
+Official 5.3 compatibility port supplied by the lighting lane at local commit
+96f2e2d6a94c8bbec9e181aeb480180a1fd970b3.
+
+This aggregate preserves per-light diffuse/specular factors, mixed-lobe MIS
+weights, shadow tint and distance, world sampling and light-filter link factors.
+It combines those with Deep output and LPE visible/unoccluded output. The LPE
+per-event weighting from donor 1a6813a029fd8c2c8e21257309d0a9355c7548a2
+was already present in the LPE layer and becomes active with these feature bits.

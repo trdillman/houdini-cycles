@@ -18,5 +18,6 @@
   "cmake/patches/cycles-bake-object.patch",
   "cmake/patches/cycles-openpbr.patch",
   "cmake/patches/cycles-layered.patch",
-  "cmake/patches/cycles-lpe-denoise.patch"
+  "cmake/patches/cycles-lpe-denoise.patch",
+  "cmake/patches/cycles-lighting.patch"
 ]
