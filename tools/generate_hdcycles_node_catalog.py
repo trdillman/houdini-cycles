@@ -24,6 +24,36 @@ AUTHORABLE = {
     "int", "int_array", "normal", "point", "string", "transform", "vector", "vector_array",
 }
 
+# Keys are native NodeType identifiers and raw socket names, never display labels.
+# Apply only when the exact runtime reflection contains the socket.
+NATIVE_SOCKET_UI_ANNOTATIONS = {
+    "principled_bsdf.transmission_roughness": {
+        "widget": "scalar", "minimum": -1, "maximum": 1,
+        "strict_minimum": True, "strict_maximum": True,
+        "help": "Independent refraction roughness. Negative values (default -1) follow Roughness. Zero gives smooth transmission; reflection keeps Roughness.",
+    },
+    "principled_hair_bsdf.tt_roughness_scale": {
+        "widget": "scalar", "minimum": 0.0001, "maximum": 8,
+        "strict_minimum": True, "strict_maximum": False,
+        "help": "Chiang TT longitudinal variance multiplier (default 0.25). Larger values widen transmitted highlights. The native kernel accepts up to 10000. Ignored by the Huang model.",
+    },
+    "principled_hair_bsdf.trt_roughness_scale": {
+        "widget": "scalar", "minimum": 0.0001, "maximum": 8,
+        "strict_minimum": True, "strict_maximum": False,
+        "help": "Chiang TRT and residual longitudinal variance multiplier (default 4). Larger values widen internal-reflection highlights. The native kernel accepts up to 10000. Ignored by Huang.",
+    },
+    "principled_hair_bsdf.closure_weight": {
+        "widget": "color", "minimum": 0, "maximum": 4,
+        "strict_minimum": True, "strict_maximum": False,
+        "help": "Per-channel surface weight (default white). Multiplies the Hair closure independently of absorption Tint. HDR values above one are retained.",
+    },
+    "principled_hair_bsdf.random": {
+        "widget": "scalar", "minimum": 0, "maximum": 1,
+        "strict_minimum": False, "strict_maximum": False,
+        "help": "Linked random value controls melanin and roughness randomization. Unconnected uses native per-curve random. Karma Hair custom Hair ID and seed are translated through real White Noise graph nodes.",
+    },
+}
+
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -152,6 +182,9 @@ def main() -> None:
     annotations_path = resources / "cycles_node_ui_annotations.json"
     annotations = json.loads(annotations_path.read_text(encoding="utf-8"))
     known = {n["id"] + "." + s["name"] for n in catalog["nodes"] for s in n["inputs"]}
+    for key, annotation in NATIVE_SOCKET_UI_ANNOTATIONS.items():
+        if key in known:
+            annotations["sockets"][key] = dict(annotation)
     unknown = set(annotations["sockets"]) - known
     if unknown:
         raise ValueError(f"UI annotations reference removed sockets: {sorted(unknown)}")

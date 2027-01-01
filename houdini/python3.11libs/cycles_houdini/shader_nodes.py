@@ -144,6 +144,7 @@ def _parm_spec(node_id: str, socket: node_catalog.CatalogSocket) -> dict[str, An
         "default": _default_text(socket),
         "runtime_name": socket.name,
         "menu": tuple(item["name"] for item in socket.enum_values),
+        "ui": annotation,
     }
 
 
@@ -231,6 +232,17 @@ def _parm_block(parm: dict[str, Any]) -> str:
         items = " ".join(f'"{item}" "{item.replace("_", " ").title()}"' for item in parm["menu"])
         menu = f"\n        menu {{ {items} }}"
     ramp_range = "\n        range { 1! 10 }" if parm["parm_type"].startswith("ramp_") else ""
+    ui = parm.get("ui")
+    help_text = ""
+    if ui is not None:
+        if ui.minimum is not None:
+            lower = _number_text(ui.minimum) + ("!" if ui.strict_minimum else "")
+            upper = _number_text(ui.maximum) + ("!" if ui.strict_maximum else "")
+            ramp_range = f"\n        range {{ {lower} {upper} }}"
+        if ui.help:
+            import json
+
+            help_text = "\n        help " + json.dumps(ui.help, ensure_ascii=True)
     return f'''    parm {{
         name "{parm["name"]}"
         label "{parm["label"]}"
@@ -238,7 +250,7 @@ def _parm_block(parm: dict[str, Any]) -> str:
         size {parm["size"]}
         parmtag {{ sidefx::shader_parmtype "{parm["shader_type"]}" }}
         parmtag {{ cycles::socket_name "{parm["runtime_name"]}" }}
-        default {{ {parm["default"]} }}{ramp_range}{menu}
+        default {{ {parm["default"]} }}{ramp_range}{menu}{help_text}
     }}'''
 
 
