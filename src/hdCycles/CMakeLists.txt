@@ -102,7 +102,8 @@ set(SRC_HD_CYCLES
 if(EXISTS "${HOUDINI_USD_INCLUDE_DIR}/pxr/imaging/hgiGL" OR EXISTS "${USD_INCLUDE_DIR}/pxr/imaging/hgiGL")
   add_definitions(-DWITH_HYDRA_DISPLAY_DRIVER)
   list(APPEND SRC_HD_CYCLES display_driver.cpp)
-  list(APPEND SRC_HD_CYCLES_HEADERS display_driver.h)
+  list(APPEND SRC_HD_CYCLES viewport_wireframe_gl.cpp)
+  list(APPEND SRC_HD_CYCLES_HEADERS display_driver.h viewport_wireframe_gl.h)
   find_path(HDCYCLES_EPOXY_INCLUDE_DIR
     NAMES epoxy/gl.h
     PATHS

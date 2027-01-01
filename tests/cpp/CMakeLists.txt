@@ -100,6 +100,11 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
       Houdini::Dep::pxr_hd Houdini::Dep::pxr_python ${HOUDINI_CYCLES_PYTHON_TARGET})
     add_test(NAME constant_primvar_tests COMMAND constant_primvar_tests)
 
+    if(HOUDINI_CYCLES_BUILD_GPU_TESTS)
+      include(NativeViewportGlTests)
+      houdini_cycles_add_viewport_gl_tests()
+    endif()
+
     add_executable(deep_writer_tests deep_writer_tests.cpp)
     target_include_directories(deep_writer_tests PRIVATE "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
     target_link_libraries(deep_writer_tests PRIVATE cycles_hydra)
