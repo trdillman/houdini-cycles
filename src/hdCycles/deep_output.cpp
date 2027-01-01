@@ -23,6 +23,9 @@
 #include <cmath>
 #include <filesystem>
 #include <vector>
+#ifdef _WIN32
+#  include <windows.h>
+#endif
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -213,7 +216,16 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
     return false;
   }
   std::error_code ec;
+#ifdef _WIN32
+  // Windows filesystem::rename does not replace an existing destination.
+  if (!MoveFileExW(std::filesystem::path(temporary).c_str(),
+                   std::filesystem::path(path).c_str(),
+                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    ec = std::error_code(int(GetLastError()), std::system_category());
+  }
+#else
   std::filesystem::rename(temporary, path, ec);
+#endif
   if (ec) {
     LOG_WARNING << "Deep output " << path << ": " << ec.message();
     std::filesystem::remove(temporary, ec);

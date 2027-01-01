@@ -729,7 +729,7 @@ index f2607902c4ce555e37a5d8fdbef1fbaac5c23dc9..efbdded0c06badb20b11c2f84a626c3a
  }
  
 diff --git a/src/kernel/integrator/shade_volume.h b/src/kernel/integrator/shade_volume.h
-index 6e999bfd97377c91b142ec67edf8aeca059ac6b0..ea6342652e862fedc71ad54dc20d5649f697be29 100644
+index 6e999bfd97377c91b142ec67edf8aeca059ac6b0..62641f9b60aca3ad5501f1bfe12594a7df4df9ab 100644
 --- a/src/kernel/integrator/shade_volume.h
 +++ b/src/kernel/integrator/shade_volume.h
 @@ -1,4 +1,6 @@
@@ -1038,7 +1038,17 @@ index 6e999bfd97377c91b142ec67edf8aeca059ac6b0..ea6342652e862fedc71ad54dc20d5649
    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, diffuse_bounce) = INTEGRATOR_STATE(
        state, path, diffuse_bounce);
    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, glossy_bounce) = INTEGRATOR_STATE(
-@@ -2795,6 +2995,10 @@ volume_integrate_event(KernelGlobals kg,
+@@ -2724,7 +2924,8 @@ volume_integrate_event(KernelGlobals kg,
+                        ccl_private ShaderData *sd,
+                        const ccl_private RNGState *rng_state,
+                        ccl_private LightSample &ls,
+-                       ccl_private VolumeIntegrateResult &result)
++                       ccl_private VolumeIntegrateResult &result,
++                       ccl_global float *ccl_restrict render_buffer)
+ {
+ #  if defined(__PATH_GUIDING__) && PATH_GUIDING_LEVEL >= 1
+   /* The current path throughput which is used later to calculate per-segment throughput. */
+@@ -2795,6 +2996,10 @@ volume_integrate_event(KernelGlobals kg,
  #  endif
  
      result.direct_throughput /= continuation_probability;
@@ -1049,7 +1059,7 @@ index 6e999bfd97377c91b142ec67edf8aeca059ac6b0..ea6342652e862fedc71ad54dc20d5649
      integrate_volume_direct_light(kg,
                                    state,
                                    sd,
-@@ -2846,6 +3050,9 @@ volume_integrate_event(KernelGlobals kg,
+@@ -2846,6 +3051,9 @@ volume_integrate_event(KernelGlobals kg,
      }
  #  endif
  
@@ -1059,7 +1069,7 @@ index 6e999bfd97377c91b142ec67edf8aeca059ac6b0..ea6342652e862fedc71ad54dc20d5649
      if (integrate_volume_phase_scatter(kg, state, sd, ray, rng_state, &result.indirect_phases)) {
        return VOLUME_PATH_SCATTERED;
      }
-@@ -2898,7 +3105,12 @@ ccl_device VolumeIntegrateEvent volume_integrate(KernelGlobals kg,
+@@ -2898,7 +3106,12 @@ ccl_device VolumeIntegrateEvent volume_integrate(KernelGlobals kg,
      return VOLUME_PATH_CACHE_MISS;
    }
  
@@ -1073,7 +1083,7 @@ index 6e999bfd97377c91b142ec67edf8aeca059ac6b0..ea6342652e862fedc71ad54dc20d5649
  }
  
  ccl_device VolumeIntegrateEvent
-@@ -2939,12 +3151,112 @@ volume_integrate_ray_marching(KernelGlobals kg,
+@@ -2939,12 +3152,112 @@ volume_integrate_ray_marching(KernelGlobals kg,
      return VOLUME_PATH_CACHE_MISS;
    }
  
@@ -1187,7 +1197,7 @@ index 6e999bfd97377c91b142ec67edf8aeca059ac6b0..ea6342652e862fedc71ad54dc20d5649
  ccl_device_inline void integrator_shade_volume_setup(KernelGlobals kg,
                                                       IntegratorState state,
                                                       ccl_private Ray *ccl_restrict ray,
-@@ -3012,7 +3324,9 @@ ccl_device void integrator_shade_volume(KernelGlobals kg,
+@@ -3012,7 +3325,9 @@ ccl_device void integrator_shade_volume(KernelGlobals kg,
    Intersection isect ccl_optional_struct_init;
    integrator_shade_volume_setup(kg, state, &ray, &isect);
  
@@ -1197,7 +1207,7 @@ index 6e999bfd97377c91b142ec67edf8aeca059ac6b0..ea6342652e862fedc71ad54dc20d5649
    if (event == VOLUME_PATH_CACHE_MISS) {
      integrator_path_cache_miss(state, DEVICE_KERNEL_INTEGRATOR_SHADE_VOLUME);
      return;
-@@ -3032,7 +3346,9 @@ ccl_device void integrator_shade_volume_ray_marching(KernelGlobals kg,
+@@ -3032,7 +3347,9 @@ ccl_device void integrator_shade_volume_ray_marching(KernelGlobals kg,
    Intersection isect ccl_optional_struct_init;
    integrator_shade_volume_setup(kg, state, &ray, &isect);
  
