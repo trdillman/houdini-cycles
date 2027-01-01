@@ -57,7 +57,9 @@ def receipt_errors(data: dict, renderer_sha256: str) -> list[str]:
         keys = [check_key(c) for c in data["checks"]]
         if len(keys) != 40 or set(keys) != expected_checks():
             errors.append("pattern receipt must contain exactly all40 causal/reference checks")
-        for key in ("producer_sha256", "fixture_generator_sha256", "catalog_sha256", "husk_sha256"):
+        if any(r.get("passed") is not True for r in data["renders"]) or any(c.get("passed") is not True for c in data["checks"]):
+            errors.append("pattern producer reported a failed render/check")
+        for key in ("producer_sha256", "fixture_generator_sha256", "catalog_sha256", "husk_sha256", "renderer_sha256"):
             if not re.fullmatch(r"[a-f0-9]{64}", data.get(key, "")):
                 errors.append("missing pattern source/catalog/tool hash: " + key)
         names = [j["name"] for j in data["jobs"]]
@@ -157,7 +159,8 @@ def _artifact_errors(data: dict, directory: Path) -> list[str]:
             errors.append("actual pattern image dimensions differ")
         measured = image.stats()
         for label in ("Avg", "StdDev"):
-            if len(render["stats"][label]) != 4 or any(abs(a - b) > 2e-6 for a, b in zip(measured[label], render["stats"][label])):
+            if len(render["stats"][label]) != 4 or any(not math.isfinite(b) or isinstance(b, bool) or
+                    abs(a - b) > 2e-6 for a, b in zip(measured[label], render["stats"][label])):
                 errors.append("pattern claimed statistics differ from actual EXR pixels: " + case)
         images[backend, case] = image
     native_scene = directory / "fixtures/noise_materialx_karma.usda"
@@ -169,6 +172,10 @@ def _artifact_errors(data: dict, directory: Path) -> list[str]:
     native_image = read_exr(directory / "native_karma_noise.exr")
     if (native_image.width, native_image.height) != (64, 64) or max(native_image.stats()["StdDev"][:3]) < .05:
         errors.append("actual native Karma reference lacks required spatial distribution")
+    for label in ("Avg", "StdDev"):
+        if len(native["stats"][label]) != 4 or any(not math.isfinite(b) or isinstance(b, bool) or
+                abs(a - b) > 2e-6 for a, b in zip(native_image.stats()[label], native["stats"][label])):
+            errors.append("claimed native Karma statistics differ from actual pixels")
     native_job = jobs["native_karma_noise"][0][0]
     if native_job["command"][native_job["command"].index("-R") + 1] != "BRAY_HdKarma":
         errors.append("independent native Karma command differs")
@@ -177,7 +184,8 @@ def _artifact_errors(data: dict, directory: Path) -> list[str]:
     def comparison(key, value, lower, upper):
         if (lower is not None and value <= lower) or (upper is not None and value >= upper):
             errors.append("actual pattern image comparison failed: " + repr(key))
-        if not math.isfinite(checks[key]["rms"]) or abs(checks[key]["rms"] - value) > max(1e-7, value * 1e-5):
+        if (not math.isfinite(checks[key]["rms"]) or isinstance(checks[key]["rms"], bool) or
+                abs(checks[key]["rms"] - value) > max(1e-7, value * 1e-5)):
             errors.append("claimed pattern RMS differs from actual pixels: " + repr(key))
 
     for backend in ("SVM", "OSL"):
@@ -190,7 +198,9 @@ def _artifact_errors(data: dict, directory: Path) -> list[str]:
             mean, stddev = sum(stats["Avg"][:3]) / 3, max(stats["StdDev"][:3])
             ok = mean < .0001 if case == "flake_coverage0" else mean > .99 if case == "flake_coverage1" else stddev > .05
             check = checks[backend, "condition", case]
-            if not ok or abs(check["mean"] - mean) > 2e-6 or abs(check["stddev"] - stddev) > 2e-6:
+            if (not ok or not all(math.isfinite(check[key]) and not isinstance(check[key], bool)
+                                  for key in ("mean", "stddev")) or
+                    abs(check["mean"] - mean) > 2e-6 or abs(check["stddev"] - stddev) > 2e-6):
                 errors.append("actual pattern coverage/distribution condition differs: " + case)
     for case in CASES:
         comparison((CROSS_KIND, case), rms(images["SVM", case], images["OSL", case]), None,

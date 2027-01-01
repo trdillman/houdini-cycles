@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import tempfile
 import zlib
 import uuid
 
@@ -24,8 +25,8 @@ BINARY = "a" * 64
 
 @pytest.fixture
 def tmp_path():
-    # Use the task temp volume without pytest's Windows mode-0700 ACL lookup.
-    base = Path(os.environ["TEMP"]).resolve()
+    # Confine every synthetic artifact and recursive cleanup to the selected task temp root.
+    base = Path(os.environ.get("TEMP", tempfile.gettempdir())).resolve()
     path = base / ("native-evidence-unit-" + uuid.uuid4().hex)
     path.mkdir()
     try:
@@ -172,6 +173,9 @@ def test_exr_actual_pixels_and_zip_layout(tmp_path, compression):
 def test_exr_rejects_unreadable_and_nonfinite_pixels(tmp_path):
     path = tmp_path / "bad.exr"; path.write_bytes(b"same unreadable bytes")
     with pytest.raises(ValueError): read_exr(path)
+    write_exr(path, 16, 16, lambda x, y: (.5, .5, .5, 1), 2)
+    value = bytearray(path.read_bytes()); value[-1] ^= 1; path.write_bytes(value)
+    with pytest.raises(ValueError): read_exr(path)
     write_exr(path, 2, 2, lambda x, y: (float("nan"), 0, 0, 1), 2)
     with pytest.raises(ValueError): read_exr(path)
 
@@ -194,10 +198,16 @@ def test_pattern_rejects_flat_images_even_with_rehashed_files_and_old_true_flags
         write_exr(path, 64, 64, lambda x, y: (.5, .5, .5, 1), 2)
         render["image_sha256"] = sha(path)
         render["stats"] = read_exr(path).stats()
+    native = tmp_path / "native_karma_noise.exr"
+    write_exr(native, 64, 64, lambda x, y: (.5, .5, .5, 1), 2)
+    data["native_karma_reference"].update(image_sha256=sha(native), stats=read_exr(native).stats())
+    for check in data["checks"]:
+        if "rms" in check: check["rms"] = 0
+        if "mean" in check: check.update(mean=.5, stddev=0)
     assert pattern.artifact_errors(data, tmp_path)
 
 
-@pytest.mark.parametrize("mutation", ["duplicate", "cpu", "plugin", "source", "catalog", "crash", "rms"])
+@pytest.mark.parametrize("mutation", ["duplicate", "cpu", "plugin", "source", "catalog", "crash", "rms", "nan_stats", "nan_condition"])
 def test_pattern_rejects_adversarial_retained_evidence(tmp_path, mutation):
     data = pattern_packet(tmp_path)
     if mutation == "duplicate": data["renders"][-1] = copy.deepcopy(data["renders"][0])
@@ -212,7 +222,9 @@ def test_pattern_rejects_adversarial_retained_evidence(tmp_path, mutation):
     elif mutation == "catalog":
         path = tmp_path / "catalog.json"; path.write_text('{"nodes":[]}'); data["catalog_sha256"] = sha(path)
     elif mutation == "crash": data["jobs"][1]["returncode"] = -1073741819
-    else: data["checks"][0]["rms"] = .1
+    elif mutation == "rms": data["checks"][0]["rms"] = .1
+    elif mutation == "nan_stats": data["renders"][0]["stats"]["Avg"][0] = float("nan")
+    else: next(c for c in data["checks"] if "mean" in c)["mean"] = float("nan")
     assert pattern.receipt_errors(data, BINARY) or pattern.artifact_errors(data, tmp_path)
 
 
@@ -283,7 +295,7 @@ def test_subd_consumer_reopens_all_candidate_and_native_images(tmp_path):
     assert subd.artifact_errors(data, tmp_path)
 
 
-@pytest.mark.parametrize("mutation", ["flat", "coarse", "query", "plugin", "duplicate", "native_depth"])
+@pytest.mark.parametrize("mutation", ["flat", "coarse", "query", "plugin", "duplicate", "native_depth", "nan_witness"])
 def test_subd_rejects_adversarial_retained_evidence(tmp_path, mutation):
     data = subd_packet(tmp_path)
     if mutation in ("flat", "coarse"):
@@ -292,6 +304,7 @@ def test_subd_rejects_adversarial_retained_evidence(tmp_path, mutation):
             if mutation == "flat": write_exr(path, 96, 96, lambda x, y: (.5, .5, 0, 1), 2)
             else: shutil.copyfile(tmp_path / (shape + "_position.exr"), path)
             data["files"][shape + "_uv"]["image_sha256"] = sha(path)
+            data["witnesses"][shape] = subd.witnesses(read_exr(path), read_exr(tmp_path / (shape + "_position.exr")))
     elif mutation == "query":
         path = tmp_path / "square_uv.usda"; path.write_text(path.read_text().replace("ray:hituv", "ray:hitP"))
         data["files"]["square_uv"]["scene_sha256"] = sha(path)
@@ -300,6 +313,7 @@ def test_subd_rejects_adversarial_retained_evidence(tmp_path, mutation):
         value = sha(path); data["files"]["square_uv"]["log_sha256"] = value
         next(j for j in data["runs"] if j["name"] == "square_uv")["log_sha256"] = value
     elif mutation == "duplicate": data["runs"][-1] = copy.deepcopy(data["runs"][0])
+    elif mutation == "nan_witness": data["witnesses"]["square"][0]["uv"][0] = float("nan")
     else:
         path = tmp_path / "native_reference/triangle_d2_uv.exr"
         shutil.copyfile(tmp_path / "native_reference/triangle_d1_uv.exr", path)

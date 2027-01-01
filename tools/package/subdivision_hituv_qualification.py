@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 
@@ -32,13 +33,15 @@ def receipt_errors(data: dict, renderer_sha256: str) -> list[str]:
             errors.append("subdivision receipt renderer/backend identity differs")
         if set(data["files"]) != CASES or set(data["checks"]) != CHECKS:
             errors.append("subdivision receipt requires exactly six actual candidate cases/checks")
+        if any(value is not True for value in data["checks"].values()):
+            errors.append("subdivision producer reported a failed semantic check")
         jobs = data["runs"]
         names = [j["name"] for j in jobs]
         if len(names) != 12 or set(names) != CASES | {n + "_pixels" for n in CASES}:
             errors.append("subdivision receipt actual job denominator differs")
         if len({j["log_file"] for j in jobs}) != len(jobs) or not all(clean_process(j) for j in jobs):
             errors.append("subdivision job failed, crashed, reused logs or required cleanup")
-        for key in ("source_sha256", "fixture_generator_sha256", "native_reference_sha256"):
+        for key in ("source_sha256", "fixture_generator_sha256", "native_reference_sha256", "renderer_sha256"):
             if not re.fullmatch(r"[a-f0-9]{64}", data.get(key, "")):
                 errors.append("missing subdivision source/reference hash: " + key)
         return errors
@@ -154,13 +157,14 @@ def _artifact_errors(data: dict, directory: Path) -> list[str]:
         if shape != "pentagon" and max(coarse_error(w, shape == "triangle") for w in actual) <= .1:
             errors.append("actual candidate still substitutes coarse coordinates: " + shape)
         claimed = data["witnesses"][shape]
-        if len(claimed) != len(actual) or any(a[key] != b[key] for a, b in zip(actual, claimed)
-                                              for key in ("pixel", "uv", "encoded_position")):
-            # OIIO's dump rounds float values. Half pixels need only its displayed precision.
-            if (len(claimed) != len(actual) or any(a["pixel"] != b["pixel"] or
-                    any(abs(x - y) > 1e-5 for key in ("uv", "encoded_position") for x, y in zip(a[key], b[key]))
-                    for a, b in zip(actual, claimed))):
-                errors.append("claimed candidate witnesses differ from actual EXR pixels: " + shape)
+        # OIIO's dump rounds float values. Require finite, correctly sized numeric witnesses
+        # and only its displayed precision, never equality of two different adaptive grids.
+        if (len(claimed) != len(actual) or any(a["pixel"] != b["pixel"] or
+                any(len(b[key]) != 2 for key in ("uv", "encoded_position")) or
+                any(not math.isfinite(y) or isinstance(y, bool) or abs(x - y) > 1e-5
+                    for key in ("uv", "encoded_position") for x, y in zip(a[key], b[key]))
+                for a, b in zip(actual, claimed))):
+            errors.append("claimed candidate witnesses differ from actual EXR pixels: " + shape)
     return errors
 
 
