@@ -74,19 +74,23 @@ def main() -> int:
                                             env=env, timeout=args.timeout_seconds)
                 log = Path(result.log_path).read_text(encoding="utf-8", errors="replace")
                 record = {**result.receipt(), "id": case["id"], "backend": backend,
-                          "fixture_sha256": hashlib.sha256(Path(case["path"]).read_bytes()).hexdigest()}
+                          "fixture_sha256": hashlib.sha256(Path(case["path"]).read_bytes()).hexdigest(),
+                          "backend_verified": False, "translator_verified": False, "finite_components": 0}
                 receipt["renders"].append(record)
                 if result.timed_out or result.returncode or not image.is_file():
                     raise RuntimeError(case["id"] + ": packaged render failed")
                 if "HDCYCLES_ACTIVE_RENDER backend=CPU shading=" + backend not in log:
                     raise RuntimeError(case["id"] + ": actual requested CPU shading system was not constructed")
+                record["backend_verified"] = True
                 if "HDCYCLES_MATERIAL_GRAPH material=/World/Material translator=Houdini" not in log:
                     raise RuntimeError(case["id"] + ": full Houdini builder was not used")
                 if "HDCYCLES_MATERIAL_REJECTED" in log or "HDCYCLES_OSL_FALLBACK" in log:
                     raise RuntimeError(case["id"] + ": shader rejection or backend fallback")
+                record["translator_verified"] = True
                 pixels = rgb_pixels(args.oiiotool, image)
                 if not pixels or not all(math.isfinite(value) for value in pixels) or max(pixels) < 0.01:
                     raise RuntimeError(case["id"] + ": nonfinite or empty image")
+                record["finite_components"] = len(pixels)
                 images[case["id"]] = pixels
                 record["image_sha256"] = hashlib.sha256(image.read_bytes()).hexdigest()
                 print(backend, case["id"], "rendered", flush=True)
