@@ -73,7 +73,26 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     target_link_libraries(houdini_rat_image_tests PRIVATE cycles_common Houdini)
     add_test(NAME houdini_rat_image_tests COMMAND houdini_rat_image_tests
       "${CMAKE_CURRENT_BINARY_DIR}/rat_images")
-    list(APPEND _native_image_tests deep_writer_tests deep_exr_verify houdini_rat_image_tests)
+    add_executable(shader_expansion_tests shader_expansion_tests.cpp)
+    target_include_directories(shader_expansion_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+    target_link_libraries(shader_expansion_tests PRIVATE cycles_hydra)
+    add_test(NAME shader_expansion_tests COMMAND shader_expansion_tests)
+
+    add_executable(export_cycles_node_catalog "${PROJECT_SOURCE_DIR}/tools/export_cycles_node_catalog.cpp")
+    target_include_directories(export_cycles_node_catalog PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+    target_link_libraries(export_cycles_node_catalog PRIVATE cycles_hydra)
+    target_compile_features(export_cycles_node_catalog PRIVATE cxx_std_20)
+
+    add_executable(glint_kernel_tests glint_kernel_tests.cpp)
+    target_include_directories(glint_kernel_tests PRIVATE
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/third_party/atomic")
+    target_compile_definitions(glint_kernel_tests PRIVATE
+      "CCL_NAMESPACE_BEGIN=namespace ccl {" "CCL_NAMESPACE_END=}")
+    target_link_libraries(glint_kernel_tests PRIVATE Houdini bf::dependencies::openimageio)
+    add_test(NAME glint_kernel_tests COMMAND glint_kernel_tests)
+
+    list(APPEND _native_image_tests deep_writer_tests deep_exr_verify houdini_rat_image_tests
+      shader_expansion_tests glint_kernel_tests)
   endif()
   if(WITH_CYCLES_PTEX)
     add_executable(ptex_image_loader_tests ptex_image_loader_tests.cpp)
@@ -84,6 +103,12 @@ if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)
     add_test(NAME ptex_image_loader_tests COMMAND ptex_image_loader_tests
       "${CMAKE_CURRENT_BINARY_DIR}/ptex_images")
     list(APPEND _native_image_tests ptex_image_loader_tests)
+  endif()
+  if(WITH_CYCLES_PATH_GUIDING)
+    add_executable(openpgl_runtime_tests openpgl_runtime_tests.cpp)
+    target_link_libraries(openpgl_runtime_tests PRIVATE openpgl::openpgl)
+    add_test(NAME openpgl_runtime_tests COMMAND openpgl_runtime_tests)
+    list(APPEND _native_image_tests openpgl_runtime_tests)
   endif()
   foreach(_native_test IN LISTS _native_image_tests)
     target_compile_features(${_native_test} PRIVATE cxx_std_20)

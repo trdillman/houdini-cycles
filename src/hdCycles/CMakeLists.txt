@@ -46,6 +46,9 @@ set(SRC_HD_CYCLES_HEADERS
   mesh.h
   node_util.h
   output_driver.h
+  graph_util.h
+  outline.h
+  parallax_occlusion.h
   pointcloud.h
   render_buffer.h
   render_delegate.h
@@ -74,6 +77,8 @@ set(SRC_HD_CYCLES
   mesh.cpp
   node_util.cpp
   output_driver.cpp
+  outline.cpp
+  parallax_occlusion.cpp
   pointcloud.cpp
   render_buffer.cpp
   render_delegate.cpp
