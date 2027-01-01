@@ -57,10 +57,12 @@ The executable's optional argument retains generated `.ptx` fixtures in that
 directory. Place `tests/usd_scenes/textures/ptex_adjacent_quads.usda` there
 for a Hydra render witness. No authored UV map is present in that scene.
 
-The native filter comparisons cover 69,045 samples: closed quad vertices of
-valence 3/4/5/8, tangent-vector mode, anisotropic face resolution, footprints from
-zero to 1.3, mixed quad/pentagon subfaces, triangle vertices of valence 3/6/9,
-constant/varying faces, and uint8/uint16/half/float with grayscale or extra alpha.
+The native filter comparisons cover 324,000 samples: closed quad vertices of
+valence 3/4/5/8/10/12, tangent-vector mode, anisotropic face resolution, three
+footprint orientations, mixed quad/pentagon subfaces, triangle vertices of
+valence 3/6/9, constant/varying faces, and uint8/uint16/half/float with grayscale
+or extra alpha. All nine clamp/black/periodic U/V boundary combinations are
+compared at coordinates outside the unit face and footprints up to 32 faces.
 The checks run with MSVC 14.39 and Houdini 21.0.440's native Ptex runtime.
 
 The CPU executable also writes `.gpu.bin` files containing lossless input images,

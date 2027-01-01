@@ -56,7 +56,7 @@ PtexRGBA ReadNativeData(const PtexAccess &ctx, int index)
 
 size_t native_reference_samples = 0;
 
-void CheckNativeFilter(const fs::path &path)
+void CheckNativeFilter(const fs::path &path, bool boundary = false)
 {
   Ptex::String error;
   Ptex::PtexPtr<Ptex::PtexTexture> source(Ptex::PtexTexture::open(path.string().c_str(), error));
@@ -92,45 +92,66 @@ void CheckNativeFilter(const fs::path &path)
                                   mode == 1 ? Ptex::PtexFilter::f_bilinear :
                                               Ptex::PtexFilter::f_bspline)));
     for (int face = 0; face < source->numFaces(); face++) {
-      for (float u : {0.0f, 0.005f, 0.125f, 0.5f, 0.875f, 0.995f, 1.0f}) {
-        for (float v : {0.0f, 0.005f, 0.25f, 0.5f, 0.75f, 0.995f, 1.0f}) {
-          for (float width : {0.0f, 0.1f, 0.3f, 0.7f, 1.3f}) {
-            float dxu = width, dxv = width * 0.1f, dyu = width * 0.3f, dyv = width * 0.2f;
-            if (source->meshType() == Ptex::mt_triangle && u + v > 1)
-              continue;
-            const auto actual = ptex_native_filter(ctx, face, u, v, dxu, dxv, dyu, dyv, mode);
-            std::vector<float> native(size_t(source->numChannels()));
-            reference->eval(
-                native.data(), 0, source->numChannels(), face, u, v, dxu, dxv, dyu, dyv);
-            float expected[4];
-            const int alpha = source->alphaChannel(),
-                      colors = source->numChannels() - int(alpha >= 0);
-            for (int c = 0; c < 3; c++) {
-              const int color = colors == 1 ? 0 : c,
-                        index = color + int(alpha >= 0 && color >= alpha);
-              expected[c] = color < colors ? native[index] : 0;
-            }
-            expected[3] = alpha >= 0 ? native[alpha] : 1;
-            GpuSample sample{face,
-                             mode,
-                             u,
-                             v,
-                             dxu,
-                             dxv,
-                             dyu,
-                             dyv,
-                             {expected[0], expected[1], expected[2], expected[3]}};
-            gpu_samples.push_back(sample);
-            native_reference_samples++;
-            for (int c = 0; c < 4; c++) {
-              if (!std::isfinite(ptex_component(actual, c)) || !std::isfinite(expected[c]) ||
-                  std::abs(ptex_component(actual, c) - expected[c]) > 1e-4f)
-              {
-                std::cerr << path.filename() << " native mode=" << mode << " face=" << face
-                          << " uv=" << u << ',' << v << " footprint=" << width << " c=" << c
-                          << " device=" << ptex_component(actual, c)
-                          << " reference=" << expected[c] << '\n';
-                throw std::runtime_error("portable native Ptex filter differs");
+      const std::vector<float> us =
+          boundary ? std::vector<float>{-1.25f, -0.005f, 0.0f, 0.5f, 1.0f, 1.005f, 2.5f} :
+                     std::vector<float>{0.0f, 0.005f, 0.125f, 0.5f, 0.875f, 0.995f, 1.0f};
+      const std::vector<float> vs = boundary ? us :
+                                               std::vector<float>{
+                                                   0.0f, 0.005f, 0.25f, 0.5f, 0.75f, 0.995f, 1.0f};
+      const std::vector<float> widths = boundary ?
+                                            std::vector<float>{0.0f, 0.002f, 0.7f, 4.0f, 32.0f} :
+                                            std::vector<float>{0.0f, 0.1f, 0.3f, 0.7f, 1.3f};
+      for (float u : us) {
+        for (float v : vs) {
+          for (float width : widths) {
+            for (int orientation : {0, 1, 2}) {
+              float dxu = width, dxv = width * 0.1f, dyu = width * 0.3f, dyv = width * 0.2f;
+              if (orientation == 1) {
+                std::swap(dxu, dxv);
+                std::swap(dyu, dyv);
+              }
+              if (orientation == 2) {
+                dxu = -0.6f * width;
+                dxv = 0.8f * width;
+                dyu = 0.02f * width;
+                dyv = 0.015f * width;
+              }
+              if (source->meshType() == Ptex::mt_triangle && u + v > 1)
+                continue;
+              const auto actual = ptex_native_filter(ctx, face, u, v, dxu, dxv, dyu, dyv, mode);
+              std::vector<float> native(size_t(source->numChannels()));
+              reference->eval(
+                  native.data(), 0, source->numChannels(), face, u, v, dxu, dxv, dyu, dyv);
+              float expected[4];
+              const int alpha = source->alphaChannel(),
+                        colors = source->numChannels() - int(alpha >= 0);
+              for (int c = 0; c < 3; c++) {
+                const int color = colors == 1 ? 0 : c,
+                          index = color + int(alpha >= 0 && color >= alpha);
+                expected[c] = color < colors ? native[index] : 0;
+              }
+              expected[3] = alpha >= 0 ? native[alpha] : 1;
+              GpuSample sample{face,
+                               mode,
+                               u,
+                               v,
+                               dxu,
+                               dxv,
+                               dyu,
+                               dyv,
+                               {expected[0], expected[1], expected[2], expected[3]}};
+              gpu_samples.push_back(sample);
+              native_reference_samples++;
+              for (int c = 0; c < 4; c++) {
+                if (!std::isfinite(ptex_component(actual, c)) || !std::isfinite(expected[c]) ||
+                    std::abs(ptex_component(actual, c) - expected[c]) > 1e-4f)
+                {
+                  std::cerr << path.filename() << " native mode=" << mode << " face=" << face
+                            << " uv=" << u << ',' << v << " footprint=" << width << " c=" << c
+                            << " device=" << ptex_component(actual, c)
+                            << " reference=" << expected[c] << '\n';
+                  throw std::runtime_error("portable native Ptex filter differs");
+                }
               }
             }
           }
@@ -232,6 +253,34 @@ void CheckNativeStorage(const fs::path &directory, Ptex::DataType type, int chan
   Require(writer->close(error), "close Ptex storage fixture");
   writer.reset();
   CheckNativeFilter(path);
+}
+
+void CheckNativeBorders(const fs::path &directory)
+{
+  for (int u = 0; u < 3; u++)
+    for (int v = 0; v < 3; v++) {
+      const auto path = directory /
+                        ("border-" + std::to_string(u) + "-" + std::to_string(v) + ".ptx");
+      Ptex::String error;
+      Ptex::PtexPtr<Ptex::PtexWriter> writer(Ptex::PtexWriter::open(
+          path.string().c_str(), Ptex::mt_quad, Ptex::dt_float, 4, 3, 1, error));
+      Require(writer.get() != nullptr, "open native border fixture");
+      writer->setBorderModes(Ptex::BorderMode(u), Ptex::BorderMode(v));
+      float pixels[8 * 4 * 4];
+      for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 8; x++) {
+          float *p = pixels + 4 * (y * 8 + x);
+          p[0] = float(x * x) / 64;
+          p[1] = float(y * y) / 16;
+          p[2] = float(x + y) / 16;
+          p[3] = 1;
+        }
+      Require(writer->writeFace(0, Ptex::FaceInfo(Ptex::Res(3, 2)), pixels),
+              "write native border fixture");
+      Require(writer->close(error), "close native border fixture");
+      writer.reset();
+      CheckNativeFilter(path, true);
+    }
 }
 
 void CheckMixedNgon(const fs::path &directory)
@@ -618,7 +667,8 @@ int main(int argc, char **argv)
                 ptex_polygon_face_id(-1, 0) == -1 && ptex_polygon_face_id(-1, 1) == -1,
             "Ptex mesh-type mismatches use missing color instead of another face");
     CheckMixedNgon(directory);
-    for (int valence : {3, 4, 5, 8}) {
+    CheckNativeBorders(directory);
+    for (int valence : {3, 4, 5, 8, 10, 12}) {
       CheckCornerValence(directory, valence, false);
       CheckCornerValence(directory, valence, true);
     }
