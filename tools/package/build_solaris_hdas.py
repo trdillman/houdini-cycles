@@ -237,9 +237,11 @@ def build_rendersettings_hda(otls_dir: Path) -> None:
         hou.MenuParmTemplate(
             "cycles_device_type",
             "Device Type",
-            menu_items=("OPTIX", "CUDA", "HIP", "METAL", "CPU"),
-            menu_labels=("OptiX (GPU)", "CUDA (GPU)", "HIP (AMD GPU)", "Metal (Apple)", "CPU"),
-            default_value=0,
+            menu_items=("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI"),
+            menu_labels=("CPU", "CUDA (GPU)", "OptiX (GPU)", "Automatic", "CUDA + CPU", "OptiX + CPU",
+                         "HIP (AMD GPU)", "HIP RT (AMD GPU)", "Metal (Apple)", "oneAPI (Intel GPU)"),
+            default_value=2,
+            help="Request a Cycles backend or device combination. Availability depends on the renderer build and installed devices; an unavailable explicit request reports an error. Device Mask selects its device members.",
         )
     )
     f_dev.addParmTemplate(hou.StringParmTemplate("cycles_device_mask", "Device Mask", 1, default_value=("0",)))
