@@ -55,6 +55,10 @@ add_executable(viewport_hud_tests viewport_hud_tests.cpp "${PROJECT_SOURCE_DIR}/
 target_include_directories(viewport_hud_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
 add_test(NAME viewport_hud_tests COMMAND viewport_hud_tests)
 
+add_executable(viewport_resolution_tests viewport_resolution_tests.cpp)
+target_include_directories(viewport_resolution_tests PRIVATE "${PROJECT_SOURCE_DIR}/src/hdCycles")
+add_test(NAME viewport_resolution_tests COMMAND viewport_resolution_tests)
+
 # SDK/engine tests use real files and native libraries. They are absent from the
 # host-only preset and remain ordinary failing CTests when enabled.
 if(HOUDINI_CYCLES_BUILD_CYCLES_ENGINE AND HOUDINI_CYCLES_HAS_HDK)

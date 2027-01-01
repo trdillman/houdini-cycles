@@ -51,6 +51,7 @@ set(SRC_HD_CYCLES_HEADERS
   parallax_occlusion.h
   pointcloud.h
   render_buffer.h
+  viewport_resolution.h
   render_delegate.h
   render_pass.h
   scene_index_filters.h
