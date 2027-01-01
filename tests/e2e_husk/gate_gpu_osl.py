@@ -76,6 +76,13 @@ def Scope "Render" {{
 '''
 
 
+def cache_state(directory: Path) -> dict:
+    """Record owned disk state without assuming a driver cache hit."""
+    files = [path for path in directory.rglob("*") if path.is_file()]
+    return {"path": str(directory), "files": len(files),
+            "bytes": sum(path.stat().st_size for path in files)}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package-dir", type=Path, required=True)
@@ -94,9 +101,14 @@ def main() -> int:
         receipt["build"] = manifest["build"]
         receipt["package_manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
         cache = out / "cache"
-        if cache.exists():
-            raise RuntimeError("Use a fresh output directory so the cold compile is observable")
-        cache.mkdir()
+        optix_cache = out / "optix_cache"
+        cuda_cache = out / "cuda_cache"
+        for directory in (cache, optix_cache, cuda_cache):
+            if directory.exists():
+                raise RuntimeError("Use a fresh output directory so the cold compile is observable")
+            directory.mkdir()
+        receipt["cache_directories"] = {
+            "osl": str(cache), "optix": str(optix_cache), "cuda": str(cuda_cache)}
         shader = out / "stripe_emit.osl"
         shader.write_text(
             "shader stripe_emit(float Freq=6, output closure color CL=0) {\n"
@@ -107,7 +119,10 @@ def main() -> int:
         env = make_env(args.package_dir, out, device="OPTIX")
         env["CYCLES_HOUDINI_ROOT"] = str(args.package_dir.resolve() / "cycles")
         env.update(CYCLES_DEVICE="OPTIX", CYCLES_USE_OSL="1", CYCLES_OPTIX_OSL="1",
-                   CYCLES_OSL_CACHE_DIR=str(cache), HDCYCLES_GPU_DIAGNOSTICS="1")
+                   CYCLES_OSL_CACHE_DIR=str(cache), HDCYCLES_GPU_DIAGNOSTICS="1",
+                   CYCLES_STARTUP_DIAGNOSTICS="1", OPTIX_CACHE_PATH=str(optix_cache),
+                   OPTIX_CACHE_MAXSIZE=str(2 * 1024**3),
+                   CUDA_CACHE_PATH=str(cuda_cache), CUDA_CACHE_DISABLE="0")
         # The existing metric helpers accept an explicitly selected native tool.
         import gate2_causal_ablations as metrics
         metrics.OIIO_EXE = str(args.oiiotool)
@@ -122,17 +137,35 @@ def main() -> int:
             usd.write_text(scene(source, frequency), encoding="utf-8")
             command = [str(args.husk), "-R", "HdCyclesPlugin", "--gpu", "-r", "160", "90",
                        "-s", "/Render/Settings", "-o", str(exr), str(usd)]
+            caches_before = {kind: cache_state(directory) for kind, directory in
+                             (("osl", cache), ("optix", optix_cache), ("cuda", cuda_cache))}
             result = run_logged_command(command, out / f"{name}.log", env=env, timeout=args.timeout_seconds)
             log = Path(result.log_path).read_text(encoding="utf-8", errors="replace")
             actual = "HDCYCLES_ACTIVE_RENDER backend=OPTIX shading=OSL" in log
             fallback = any(marker in log for marker in (
                 "event=gpu_osl_deferred", "event=gpu_osl_unsupported", "HDCYCLES_OSL_FALLBACK"))
+            cache_status = next((line for line in log.splitlines() if
+                                 "CYCLES_STARTUP_DIAG phase=optix.cache event=state " in line), "")
+            cache_path = cache_status.partition(" path=")[2]
+            cache_verified = ("enabled=1 " in cache_status and
+                              "enabled_result=0 " in cache_status and
+                              "location_result=0 " in cache_status and
+                              bool(cache_path) and Path(cache_path).resolve() == optix_cache.resolve())
             record = {**result.receipt(), "name": name,
                       "actual_optix_osl": actual, "fallback": fallback,
+                      "optix_cache_runtime": cache_status, "optix_cache_verified": cache_verified,
+                      "driver_cache_messages": [line for line in log.splitlines() if
+                                                "phase=optix.driver_log " in line and
+                                                "cache" in line.lower()],
+                      "caches_before": caches_before,
+                      "caches_after": {kind: cache_state(directory) for kind, directory in
+                                       (("osl", cache), ("optix", optix_cache), ("cuda", cuda_cache))},
                       "image_sha256": hashlib.sha256(exr.read_bytes()).hexdigest() if exr.is_file() else None}
             receipt["runs"].append(record)
             if result.timed_out or result.cleanup["errors"] or result.returncode != 0 or not exr.is_file() or not actual or fallback:
                 raise RuntimeError(f"{name}: actual OptiX OSL rendering failed; inspect {name}.log")
+            if not cache_verified:
+                raise RuntimeError(f"{name}: OptiX did not confirm the isolated enabled disk cache")
             if name == "cold" and "HDCYCLES_OSL_CACHE status=miss" not in log:
                 raise RuntimeError("Cold run did not compile the authored OSL shader")
             if name == "warm" and "HDCYCLES_OSL_CACHE status=hit" not in log:
