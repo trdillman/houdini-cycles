@@ -134,6 +134,7 @@ void GeometryLight::Sync(HdCyclesSession *session, Scene *scene, HdSceneDelegate
                           const SdfPath &id, const HdContainerDataSourceHandle &prim,
                           Geometry *geometry, const std::vector<Object *> &instances)
 {
+  session->sceneSyncErrors.Clear(id.GetString());
   auto originalShaders = geometry->get_used_shaders();
   try {
     SyncImpl(session, scene, delegate, id, prim, geometry, instances);
@@ -148,6 +149,7 @@ void GeometryLight::Sync(HdCyclesSession *session, Scene *scene, HdSceneDelegate
       _shader->tag_update(scene);
     }
     const std::string message = "Geometry light " + id.GetString() + ": " + exception.what();
+    session->sceneSyncErrors.Set(id.GetString(), message);
     session->session->progress.set_error(message);
     TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
   }
@@ -270,6 +272,7 @@ void GeometryLight::SyncImpl(HdCyclesSession *session, Scene *scene, HdSceneDele
 
 void GeometryLight::Finalize(HdCyclesSession *session, Scene *scene, const SdfPath &id)
 {
+  session->sceneSyncErrors.Clear(id.GetString());
   session->lightLinks.RemoveLight(scene, id.GetString());
   // Scene owns generated shaders, as it owns the default analytic-light shaders.
   _shader = nullptr;

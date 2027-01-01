@@ -331,12 +331,15 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                          HdRenderParam *renderParam,
                          HdDirtyBits *dirtyBits)
 {
+  auto *session = static_cast<HdCyclesSession *>(renderParam);
+  if (*dirtyBits != DirtyBits::Clean) {
+    session->sceneSyncErrors.Clear(GetId().GetString());
+  }
   try {
     SyncImpl(sceneDelegate, renderParam, dirtyBits);
   }
   catch (const std::exception &exception) {
     const SceneLock lock(renderParam);
-    auto *session = static_cast<HdCyclesSession *>(renderParam);
     const std::string message = "Light " + GetId().GetString() + ": " + exception.what();
     if (_defaultShader) {
       _defaultShader->set_graph(make_unique<ShaderGraph>());
@@ -347,6 +350,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       _light->set_is_enabled(false);
       _light->tag_update(lock.scene);
     }
+    session->sceneSyncErrors.Set(GetId().GetString(), message);
     session->session->progress.set_error(message);
     TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
     *dirtyBits = DirtyBits::Clean;
@@ -1105,6 +1109,7 @@ void HdCyclesLight::PopulateShaderGraph(HdSceneDelegate *sceneDelegate)
 
 void HdCyclesLight::Finalize(HdRenderParam *renderParam)
 {
+  static_cast<HdCyclesSession *>(renderParam)->sceneSyncErrors.Clear(GetId().GetString());
   if (!_light && !_tubeMesh) {
     return;
   }
