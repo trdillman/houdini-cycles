@@ -32,11 +32,17 @@ def verify_executable_roles(author: dict, selected: dict[str, Path] | None) -> N
             raise RuntimeError("Selected native SDK executable differs from frozen role: " + role)
 
 
+def verify_source_commit(author: dict, identity: dict, manifest: dict) -> None:
+    if author["source_commit"] != identity["source_commit"] or author["source_commit"] != manifest["build"]["source"]["git_head"]:
+        raise RuntimeError("Frozen source commit differs from the staged build")
+
+
 def verify_inputs(author: dict, plan: dict, package: Path, corpus: Path, author_file: Path,
                   executable_roles: dict[str, Path] | None = None) -> None:
     """Recheck the actual immutable input bytes, not merely receipt strings."""
     identity = plan["identity"]
     manifest, _, raw_manifest = verify_staged_package(ROOT, package)
+    verify_source_commit(author, identity, manifest)
     if manifest["build"] != author["package_build"]:
         raise RuntimeError("Staged package build provenance changed")
     actual = {"source_commit": author["source_commit"], "source_sha256": digest(author["source_files_sha256"]),

@@ -12,7 +12,7 @@ import materialx_shard_protocol as protocol
 import materialx_shard_lease as lease
 from materialx_shard_aggregate import verify_execution
 from materialx_shard_resume import coordinator_lock, remaining
-from materialx_shard_worker import verify_executable_roles
+from materialx_shard_worker import verify_executable_roles, verify_source_commit
 from materialx_shard_containment import ContainedProcess
 
 
@@ -61,6 +61,13 @@ class ShardProtocolTests(unittest.TestCase):
             substituted = dict(roles, husk=Path(directory) / "other_husk")
             with self.assertRaises(RuntimeError):
                 verify_executable_roles(author, substituted)
+
+    def test_frozen_source_commit_must_match_staged_build(self):
+        author = {"source_commit": "commit-a"}
+        identity = {"source_commit": "commit-a"}
+        verify_source_commit(author, identity, {"build": {"source": {"git_head": "commit-a"}}})
+        with self.assertRaises(RuntimeError):
+            verify_source_commit(author, identity, {"build": {"source": {"git_head": "commit-b"}}})
 
     def test_missing_duplicate_lease_and_missing_run_fail(self):
         for shards in (self.shards[:-1], self.shards + [self.shards[0]]):

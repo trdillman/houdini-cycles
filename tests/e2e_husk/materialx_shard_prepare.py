@@ -42,7 +42,13 @@ def prepare(args) -> None:
                "native_binary_roles": {name: str(getattr(args, name)) for name in ("hython", "husk", "oiiotool")},
                "gate_sha256": sha(ROOT / "tests/e2e_husk/materialx_corpus_runtime.py"),
                "author_source_sha256": sha(author_source), "contract_source_sha256": sha(contract_source)}
+    dependencies = tuple("tests/e2e_husk/" + name for name in (
+        "materialx_corpus_author.py", "materialx_corpus_contract.py", "materialx_asset_contract.py",
+        "materialx_numeric_contract.py", "materialx_adapter_causality.py")) + ("tests/harness/runtime_command.py",)
+    receipt["source_file_sha256"] = {name: sha(ROOT / name) for name in dependencies}
     package_manifest, _, package_bytes = verify_staged_package(ROOT, args.package_dir)
+    if package_manifest["build"]["source"]["git_head"] != commit:
+        raise RuntimeError("Frozen author source differs from staged build")
     receipt["package_manifest_sha256"] = hashlib.sha256(package_bytes).hexdigest()
     receipt["package_build"] = package_manifest["build"]
     if not receipt["renderer_sha256"] or not receipt["kernel_sha256"]:
@@ -68,6 +74,7 @@ def prepare(args) -> None:
             authored["sdk"]["materialx_version"] != receipt["corpus"]["materialx_version"] or
             process["returncode"] != 0 or process["timed_out"] or process["cleanup"]["errors"] or
             authored.get("source_stable") is not True or authored.get("author_source_sha256") != receipt["author_source_sha256"] or
+            authored.get("source_file_sha256") != receipt["source_file_sha256"] or
             authored.get("contract_source_sha256") != receipt["contract_source_sha256"] or
             any(item["status"] != "pass" for item in receipt["inventory"]["documents"] + receipt["inventory"]["renderables"])):
         raise RuntimeError("Full native corpus authoring failed")
@@ -91,6 +98,8 @@ def prepare(args) -> None:
     receipt["control_artifact_sha256"] = {str(path): sha(path) for path in out.glob("control_*") if path.is_file()}
     if any(sha(Path(path)) != value for path, value in source_hashes.items()):
         raise RuntimeError("Source changed during native authoring")
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() != commit:
+        raise RuntimeError("Source commit changed during native authoring")
     receipt["status"] = "pass"
     author_file = out / "frozen_authoring.json"
     author_file.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
