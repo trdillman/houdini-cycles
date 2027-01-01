@@ -204,7 +204,7 @@ def render(args, scene: Path, output: Path, env: dict, backend: str, shading: st
     attested = ("BRAY_HdKarma" in text or "Karma" in text) if karma else bool(active and all(p == (backend, shading) for p in active))
     failures = [marker for marker in ("HDCYCLES_MATERIAL_REJECTED", "HDCYCLES_SHADER_FALLBACK",
                 "could not be translated", "MaterialX libraries not found", "Unknown MaterialX",
-                "Failed to load image", "Unable to open image", "Invalid shader") if marker in text]
+                "Failed to load image", "Unable to open image", "Invalid shader", "Unhandled node type") if marker in text]
     translated = bool(re.search(r"HDCYCLES_MATERIAL_GRAPH .*translator=MaterialX\b", text))
     nodes = translation_records(text, "HDCYCLES_MATERIAL_NODE")
     data = {"command": run, "image": str(output), "log_sha256": sha(log),
@@ -384,7 +384,11 @@ def main() -> int:
                 if element.get("authoring_process_scope_verified") is not True or sha(Path(scope["path"])) != scope["sha256"]:
                     raise RuntimeError("Isolated custom declaration/implementation scope changed")
                 karma_env["PXR_MTLX_PLUGIN_SEARCH_PATHS"] = scope["directory"]
-                karma = render(args, Path(element["scene"]), case_dir / "karma.exr", karma_env, "CPU", "SVM", karma=True)
+                reference = element.get("karma_reference", element)
+                if sha(Path(reference["scene"])) != reference["scene_sha256"]:
+                    raise RuntimeError("Karma reference scene changed after native authoring")
+                karma = render(args, Path(reference["scene"]), case_dir / "karma.exr", karma_env, "CPU", "SVM", karma=True)
+                karma["reference_lowering"] = reference.get("lowering")
                 if not karma["pass"]:
                     receipt["failed_reference"] = {"renderable_id": element["id"], "karma": karma}
                     raise RuntimeError("Karma reference failed: " + element["id"])
