@@ -84,8 +84,25 @@ def main() -> int:
                                       log_path=out / f'{channel}_{label}.log')
                 images.append(image); errors.append('' if ok else error)
             diff = oiio_diff_metrics(*images) if not any(errors) else {}
-            passed = bool(diff.get('rms_reported') and diff.get('rms_error', 0) > 0.002)
-            results.append({'channel': channel, 'pass': passed, 'errors': errors, 'difference': diff})
+            disabled_diff = {}
+            if channel != 'displayColor' and not any(errors):
+                # The very same animated scene with motion blur disabled must match
+                # the static center sample; otherwise the ON difference is not causal.
+                disabled_image = out / f'{channel}_motion_disabled.exr'
+                ok, _, error = render(out / f'{channel}_animated.usda', disabled_image, env,
+                                      res=(96, 96), use_gpu=False,
+                                      extra_args=['-f', '1', '-s', '/Render/Settings', '--disable-motionblur'],
+                                      log_path=out / f'{channel}_motion_disabled.log')
+                if ok:
+                    disabled_diff = oiio_diff_metrics(images[0], disabled_image)
+                else:
+                    errors.append(error or 'motion-disabled render failed')
+            causal = (channel == 'displayColor' or
+                      (disabled_diff.get('rms_reported') and disabled_diff.get('rms_error', 1) < 0.002))
+            passed = bool(not any(errors) and causal and diff.get('rms_reported') and
+                          diff.get('rms_error', 0) > 0.002)
+            results.append({'channel': channel, 'pass': passed, 'errors': errors,
+                            'difference': diff, 'motion_disabled_difference': disabled_diff})
     receipt = {'device_requested': 'CPU', 'plugin_sha256': identity, 'checks': results}
     (out / 'gsplat_motion_receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps(receipt, indent=2))
