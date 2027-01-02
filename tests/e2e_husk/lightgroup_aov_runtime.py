@@ -212,7 +212,7 @@ def main() -> int:
             receipt["runs"].append(record)
             if args.prepare_only:
                 continue
-            process = run_logged_command([str(args.husk), "-R", "HdCyclesPlugin"] + (["--gpu"] if args.device != "CPU" else []) + ["-r", "96", "96", "-s", "/Render/Settings",
+            process = run_logged_command([str(args.husk), "-R", "HdCyclesPlugin", "-r", "96", "96", "-s", "/Render/Settings",
                 "-o", str(scene.with_suffix(".exr")), str(scene)], out / (name + ".log"), env=env, timeout=args.timeout_seconds)
             record.update(process.receipt())
             if process.returncode != 0 or process.timed_out or process.cleanup["errors"]:
@@ -239,7 +239,7 @@ def main() -> int:
             receipt["checks"].extend(causal_checks(images, kinds))
             scene = out / "empty_group.usda"
             author_scene(scene, kinds[0], False, args.device, invalid=True)
-            process = run_logged_command([str(args.husk), "-R", "HdCyclesPlugin"] + (["--gpu"] if args.device != "CPU" else []) + ["-r", "96", "96", "-s", "/Render/Settings",
+            process = run_logged_command([str(args.husk), "-R", "HdCyclesPlugin", "-r", "96", "96", "-s", "/Render/Settings",
                 "-o", str(scene.with_suffix(".exr")), str(scene)], out / "empty_group.log", env=env, timeout=args.timeout_seconds)
             diagnostic = (out / "empty_group.log").read_text(errors="replace")
             receipt["invalid_empty_group"] = {**process.receipt(), "image_created": scene.with_suffix(".exr").exists()}

@@ -39,6 +39,7 @@ def Scope "Render" {
         token dataType = "color3f"
         token sourceType = "raw"
         string sourceName = "normal"
+        custom string driver:parameters:aov:husk:name = "N"
     }
     def RenderProduct "Product" {
         token productName = "normal_projection.exr"

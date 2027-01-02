@@ -104,6 +104,7 @@ def Xform "World" {{
     def DomeLight "Env" {{
         float inputs:intensity = 0.8
         color3f inputs:color = (0.95, 0.97, 1.0)
+        bool inputs:visibleInPrimaryRay = false
     }}
 
     def DistantLight "Key" {{
@@ -135,6 +136,7 @@ def Scope "Render" {{
         int2 resolution = (160, 90)
         int cycles:samples = 32
         bool cycles:use_denoising = false
+        bool cycles:film_transparent = true
         int pathtracedsamples = 32
     }}
 }}

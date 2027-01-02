@@ -268,7 +268,7 @@ def main() -> int:
             receipt["runs"].append(record)
             if args.prepare_only:
                 continue
-            command = [str(args.husk), "-R", "HdCyclesPlugin", "--gpu", "-r", "192", "108",
+            command = [str(args.husk), "-R", "HdCyclesPlugin", "-r", "192", "108",
                        "-s", "/Render/rendersettings", "-o", str(scene.with_suffix(".exr")), str(scene)]
             start = time.perf_counter()
             result = subprocess.run(command, env=env, capture_output=True, text=True,

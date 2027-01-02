@@ -482,7 +482,8 @@ void HdCyclesLight::SyncImpl(HdSceneDelegate *sceneDelegate,
       }
     }
 
-    value = sceneDelegate->GetLightParamValue(id, HdLightTokens->shadowEnable);
+    value = GetLightInputValue(sceneDelegate, id, HdLightTokens->shadowEnable,
+                               TfToken("inputs:shadow:enable"));
     if (!value.IsEmpty()) {
       _light->set_cast_shadow(value.Get<bool>());
     }

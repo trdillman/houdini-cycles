@@ -888,6 +888,17 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
       if (setting == settings.end()) setting = settings.find(entry.second);
       if (setting != settings.end()) delegate->SetRenderSetting(TfToken(entry.first), setting->second);
     }
+    bool disableMotionBlur = false;
+    if (const auto setting = settings.find("disableMotionBlur"); setting != settings.end()) {
+      disableMotionBlur = setting->second.GetWithDefault(false);
+    }
+    for (const auto &product : GetRenderProducts()) {
+      if (product.disableMotionBlur) {
+        disableMotionBlur = true;
+        break;
+      }
+    }
+    delegate->SetRenderSetting(TfToken("cycles:disable_motion_blur"), VtValue(disableMotionBlur));
     std::vector<DeepRenderProduct> deepProducts;
     std::string deepError;
     if (!ResolveDeepProducts(GetRenderProducts(), deepProducts, deepError)) {

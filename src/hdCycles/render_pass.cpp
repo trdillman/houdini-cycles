@@ -469,8 +469,11 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
                                           scene->camera);
     }
 
+    const bool disableMotionBlur =
+        (product && product->disableMotionBlur) ||
+        renderDelegate->GetRenderSetting(TfToken("cycles:disable_motion_blur")).GetWithDefault(false);
     if (product && product->disableDepthOfField) scene->camera->set_aperturesize(0.0f);
-    if (product && product->disableMotionBlur) {
+    if (disableMotionBlur) {
       scene->camera->set_shuttertime(0.0f);
       scene->integrator->set_motion_blur(false);
     }
@@ -520,8 +523,8 @@ bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &render
 
     // Hydra can sync mesh Rprims before camera Sprims, and unused cameras
     // may also sync. The pass's camera is the authoritative shutter.
-    const double shutterOpen = camera && !(product && product->disableMotionBlur) ? camera->GetShutterOpen() : 0.0;
-    const double shutterClose = camera && !(product && product->disableMotionBlur) ? camera->GetShutterClose() : 0.0;
+    const double shutterOpen = camera && !disableMotionBlur ? camera->GetShutterOpen() : 0.0;
+    const double shutterClose = camera && !disableMotionBlur ? camera->GetShutterClose() : 0.0;
     const bool shutterChanged = _renderParam->SetShutterInterval(shutterOpen, shutterClose);
     const uint64_t meshMotionVersion = _renderParam->GetMeshMotionVersion();
     // Meshes belong to the shared session: another pass may have changed their
