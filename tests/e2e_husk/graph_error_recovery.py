@@ -154,19 +154,25 @@ def main() -> int:
         env = make_env(args.package_dir.resolve(), out / "prefs", device="CPU")
         env["CYCLES_USE_OSL"] = "0"
         env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
-        # Native executables do not process Houdini package JSON. Register only
-        # the candidate's public plugin files and put its runtime DLLs first.
+        # Native executables do not process Houdini package JSON. Register the
+        # candidate's public plugin files plus Houdini's usd_plugins (for
+        # usdKarma schemas such as KarmaGelLightFilter) and put its runtime
+        # DLLs first.
         runtime = args.package_dir.resolve() / "cycles/runtime_stage"
         plugins = sorted(runtime.rglob("plugInfo.json"))
         matching = [p for p in plugins if any(v.get("Name") == "hdCycles" for v in json.loads(p.read_text()).get("Plugins", []))]
         if len(matching) != 1:
             raise ValueError("Expected exactly one staged hdCycles plugin registration")
         plugin = args.package_dir.resolve() / next(iter(receipt["binary_sha256"]))
-        env["PXR_PLUGINPATH_NAME"] = os.pathsep.join(str(p.parent) for p in plugins)
+        hfsbin = Path(houdini_executable("hython")).parent
+        usd_plugins = hfsbin.parent / "houdini/dso/usd_plugins"
+        plugin_paths = [str(p.parent) for p in plugins]
+        if usd_plugins.is_dir():
+            plugin_paths.append(str(usd_plugins))
+        env["PXR_PLUGINPATH_NAME"] = os.pathsep.join(plugin_paths)
         env["CYCLES_HOUDINI_ROOT"] = str(runtime)
         env["CYCLES_KERNEL_PATH"] = str(runtime / "source")
         env["CYCLES_OSL_PATH"] = str(runtime / "osl")
-        hfsbin = Path(houdini_executable("hython")).parent
         env["HFS"] = str(hfsbin.parent)
         env["PXR_MTLX_STDLIB_SEARCH_PATHS"] = str(hfsbin.parent / "houdini/materialx")
         env["PATH"] = os.pathsep.join((str(runtime / "bin"), str(hfsbin), env.get("PATH", "")))

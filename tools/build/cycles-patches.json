@@ -38,5 +38,6 @@
   "cmake/patches/cycles-dlss-selection-recovery.patch",
   "cmake/patches/cycles-subd-hituv-domain.patch",
   "cmake/patches/cycles-materialx-patterns.patch",
-  "cmake/patches/cycles-owned-error-refresh.patch"
+  "cmake/patches/cycles-owned-error-refresh.patch",
+  "cmake/patches/cycles-optix-osl-shadow-compile.patch"
 ]

@@ -59,7 +59,29 @@ void HdCyclesSceneIndexFilter::_RefreshFilterDependencies(const SdfPath &path) {
     const auto &array = value.UncheckedGet<VtArray<SdfPath>>();
     filters.assign(array.begin(), array.end());
   }
-  for (const SdfPath &filter : filters) {
+  SdfPath resolvedPrefix;
+  if (!_GetInputSceneIndex()->GetPrim(path).dataSource) {
+    // Nothing to resolve against.
+  }
+  else if (!path.IsEmpty() && path.GetPathElementCount() >= 2) {
+    resolvedPrefix = SdfPath::AbsoluteRootPath().AppendChild(path.GetNameToken());
+    // Compute the first path element (e.g. "/scene" for "/scene/World/Light0").
+    SdfPath cursor = path;
+    while (cursor.GetPathElementCount() > 1) {
+      cursor = cursor.GetParentPath();
+    }
+    resolvedPrefix = cursor;
+  }
+  for (SdfPath &filter : filters) {
+    if (!filter.IsEmpty() && filter.IsAbsolutePath() &&
+        !_GetInputSceneIndex()->GetPrim(filter).dataSource &&
+        !resolvedPrefix.IsEmpty() && !filter.HasPrefix(resolvedPrefix)) {
+      const SdfPath prefixed =
+          resolvedPrefix.AppendPath(filter.MakeRelativePath(SdfPath::AbsoluteRootPath()));
+      if (_GetInputSceneIndex()->GetPrim(prefixed).dataSource) {
+        filter = prefixed;
+      }
+    }
     _filterUsers[filter].insert(path);
   }
   if (!filters.empty()) {
