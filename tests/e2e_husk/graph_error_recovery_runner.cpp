@@ -12,6 +12,7 @@
 #include <pxr/imaging/hd/renderBuffer.h>
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
+#include <pxr/imaging/hd/sceneIndexPluginRegistry.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hdx/taskController.h>
 #include <pxr/usd/usd/stage.h>
@@ -111,7 +112,11 @@ int main(int argc, char **argv)
     createInfo.stage = stage;
     UsdImagingSceneIndices sceneIndices = UsdImagingCreateSceneIndices(createInfo);
     sceneIndices.stageSceneIndex->SetTime(UsdTimeCode(1));
-    index->InsertSceneIndex(sceneIndices.finalSceneIndex, SdfPath("/scene"));
+    const HdSceneIndexBaseRefPtr cyclesScene =
+        HdSceneIndexPluginRegistry::GetInstance().AppendSceneIndicesForRenderer(
+            "Cycles", sceneIndices.finalSceneIndex);
+    index->InsertSceneIndex(cyclesScene ? cyclesScene : sceneIndices.finalSceneIndex,
+                            SdfPath("/scene"));
     HdxTaskController controller(index.get(), SdfPath("/tasks"), false); // GPU disabled.
     controller.SetEnablePresentation(false);
     controller.SetEnableSelection(false);
