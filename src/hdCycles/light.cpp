@@ -353,6 +353,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     }
     hdcycles::RecordSceneSyncFailure(session->sceneSyncErrors, GetId().GetString(),
                                     session->session->progress, message);
+    std::fprintf(stderr, "HDCYCLES_MATERIAL_REJECTED %s\n", message.c_str());
+    std::fflush(stderr);
     TF_RUNTIME_ERROR("HDCYCLES_MATERIAL_REJECTED %s", message.c_str());
     *dirtyBits = DirtyBits::Clean;
   }
