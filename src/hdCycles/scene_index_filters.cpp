@@ -60,11 +60,7 @@ void HdCyclesSceneIndexFilter::_RefreshFilterDependencies(const SdfPath &path) {
     filters.assign(array.begin(), array.end());
   }
   SdfPath resolvedPrefix;
-  if (!_GetInputSceneIndex()->GetPrim(path).dataSource) {
-    // Nothing to resolve against.
-  }
-  else if (!path.IsEmpty() && path.GetPathElementCount() >= 2) {
-    resolvedPrefix = SdfPath::AbsoluteRootPath().AppendChild(path.GetNameToken());
+  if (!path.IsEmpty() && path.GetPathElementCount() >= 2) {
     // Compute the first path element (e.g. "/scene" for "/scene/World/Light0").
     SdfPath cursor = path;
     while (cursor.GetPathElementCount() > 1) {
@@ -72,20 +68,26 @@ void HdCyclesSceneIndexFilter::_RefreshFilterDependencies(const SdfPath &path) {
     }
     resolvedPrefix = cursor;
   }
-  for (SdfPath &filter : filters) {
-    if (!filter.IsEmpty() && filter.IsAbsolutePath() &&
-        !_GetInputSceneIndex()->GetPrim(filter).dataSource &&
-        !resolvedPrefix.IsEmpty() && !filter.HasPrefix(resolvedPrefix)) {
-      const SdfPath prefixed =
-          resolvedPrefix.AppendPath(filter.MakeRelativePath(SdfPath::AbsoluteRootPath()));
-      if (_GetInputSceneIndex()->GetPrim(prefixed).dataSource) {
-        filter = prefixed;
-      }
+  SdfPathVector tracked;
+  for (const SdfPath &filter : filters) {
+    if (filter.IsEmpty()) {
+      continue;
     }
+    tracked.push_back(filter);
+    // Track the prefix-resolved path even before the filter prim has been
+    // added so _PrimsAdded ordering cannot drop dirty/removal propagation.
+    if (filter.IsAbsolutePath() && !resolvedPrefix.IsEmpty() &&
+        !filter.HasPrefix(resolvedPrefix) &&
+        !_GetInputSceneIndex()->GetPrim(filter).dataSource) {
+      tracked.push_back(
+          resolvedPrefix.AppendPath(filter.MakeRelativePath(SdfPath::AbsoluteRootPath())));
+    }
+  }
+  for (const SdfPath &filter : tracked) {
     _filterUsers[filter].insert(path);
   }
-  if (!filters.empty()) {
-    _lightFilters[path] = std::move(filters);
+  if (!tracked.empty()) {
+    _lightFilters[path] = std::move(tracked);
   }
 }
 
