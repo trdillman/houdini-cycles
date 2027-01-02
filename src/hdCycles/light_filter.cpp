@@ -340,13 +340,25 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
       continue;
     }
 
+    const TfToken linkCategory = GetLightTypedValue<TfToken>(
+        HdLightSchema::GetFromParent(prim.dataSource).GetContainer(), HdTokens->lightFilterLink);
+    if (linkCategory.IsEmpty()) {
+      const HdCollectionSchema filterLinkCollection =
+          HdCollectionsSchema::GetFromParent(prim.dataSource).GetCollection(TfToken("filterLink"));
+      const HdPathExpressionDataSourceHandle exprDs =
+          filterLinkCollection.GetMembershipExpression();
+      if (exprDs && exprDs->GetTypedValue(0.0f).IsEmpty()) {
+        // Authored filterLink collection with empty membership expression links
+        // the filter to zero objects (distinct from no filterLink authored).
+        continue;
+      }
+    }
     HdCyclesLightFilter &filter = filters.emplace_back();
     filter.path = path;
     filter.id = filterId;
     /* The category of its filterLink collection: HdsiLightLinkingSceneIndex puts it on the
      * filter as lightFilterLink (the Hydra 1.0 name). */
-    filter.linkCategory = GetLightTypedValue<TfToken>(
-        HdLightSchema::GetFromParent(prim.dataSource).GetContainer(), HdTokens->lightFilterLink);
+    filter.linkCategory = linkCategory;
     filter.params = LightFilterDefaults(filterId);
     filter.network = network.GetContainer();
     filter.primDs = prim.dataSource;

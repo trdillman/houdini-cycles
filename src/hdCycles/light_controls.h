@@ -9,6 +9,7 @@
 #include <pxr/imaging/hd/light.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <algorithm>
+#include <cfloat>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -55,7 +56,7 @@ inline uint32_t ApplyUsdLightControls(HdSceneDelegate *delegate, const SdfPath &
     // A non-shadowing light still needs bounce-ray energy. A white shadow tint
     // adds the occluded part through NEE without losing that energy or its MIS.
     light->set_cast_shadow(true);
-    light->set_shadow_distance(distance < 0 ? -1 : distance * metersPerUnit);
+    light->set_shadow_distance(distance < 0 ? FLT_MAX : distance * metersPerUnit);
   }
   object->set_light_diffuse_factor(!light && !dome ? diffuse : 1.0f);
   object->set_light_specular_factor(!light && !dome ? specular : 1.0f);

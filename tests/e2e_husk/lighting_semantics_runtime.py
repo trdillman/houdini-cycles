@@ -47,6 +47,8 @@ def main():
             shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(1)
             shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(.3)
         light = stage.GetPrimAtPath("/World/Light0")
+        if any(key.startswith("shadow:") for key in attributes):
+            light.AddAppliedSchema("ShadowAPI")
         for key, value in attributes.items():
             kind_type = Sdf.ValueTypeNames.Bool if isinstance(value, bool) else (
                 Sdf.ValueTypeNames.Color3f if isinstance(value, tuple) else Sdf.ValueTypeNames.Float)
