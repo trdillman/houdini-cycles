@@ -135,7 +135,9 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
             str(scene_path),
         ]
         t0 = time.perf_counter()
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        log_path = vram_dir / "husk_vram.log"
+        log_f = open(log_path, "w", encoding="utf-8", errors="replace")
+        proc = subprocess.Popen(cmd, env=env, stdout=log_f, stderr=subprocess.STDOUT, text=True)
         checkpoints: list[dict] = []
         frame_10_sample: dict | None = None
         frame_48_sample: dict | None = None
@@ -158,7 +160,10 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
                 proc.kill()
                 break
             time.sleep(0.05)
-        stdout, stderr = proc.communicate()
+        proc.wait()
+        log_f.close()
+        stderr = log_path.read_text(encoding="utf-8", errors="replace")
+        stdout = ""
         elapsed_s = round(time.perf_counter() - t0, 2)
         rendered = len(list(vram_dir.glob("frame.*.exr")))
         if frame_48_sample is not None:

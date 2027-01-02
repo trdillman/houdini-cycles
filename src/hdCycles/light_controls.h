@@ -33,7 +33,7 @@ inline uint32_t ApplyUsdLightControls(HdSceneDelegate *delegate, const SdfPath &
   if (camera.IsEmpty()) camera = input("karma:light:renderlightgeo");
   if (camera.IsEmpty()) camera = delegate->GetLightParamValue(id, TfToken("inputs:visibleInPrimaryRay"));
   const bool cameraVisible = camera.IsHolding<bool>() ? camera.UncheckedGet<bool>() :
-                            camera.IsHolding<int>() ? camera.UncheckedGet<int>() != 0 : dome;
+                            camera.IsHolding<int>() ? camera.UncheckedGet<int>() != 0 : false;
   if (!cameraVisible) mask &= ~PATH_RAY_VISIBILITY_CAMERA;
   const char *names[] = {"diffuse", "glossy", "transmission", "volume_scatter"};
   const uint32_t bits[] = {PATH_RAY_VISIBILITY_DIFFUSE, PATH_RAY_VISIBILITY_GLOSSY,
