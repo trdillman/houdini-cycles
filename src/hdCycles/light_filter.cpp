@@ -23,6 +23,7 @@
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/base/vt/value.h>
+#include <pxr/imaging/hd/collectionsSchema.h>
 #include <pxr/imaging/hd/light.h>
 #include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/materialConnectionSchema.h>
@@ -339,13 +340,23 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
       continue;
     }
 
+    /* The category of its filterLink collection: HdsiLightLinkingSceneIndex puts it on the
+     * filter as lightFilterLink (the Hydra 1.0 name). */
+    const TfToken linkCategory = GetLightTypedValue<TfToken>(
+        HdLightSchema::GetFromParent(prim.dataSource).GetContainer(), HdTokens->lightFilterLink);
+    if (linkCategory.IsEmpty()) {
+      const HdCollectionSchema filterLinkCollection =
+          HdCollectionsSchema::GetFromParent(prim.dataSource).GetCollection(TfToken("filterLink"));
+      if (filterLinkCollection.GetContainer()) {
+        // An authored filterLink collection with empty membership links the filter
+        // to zero objects (distinct from no filterLink collection authored).
+        continue;
+      }
+    }
     HdCyclesLightFilter &filter = filters.emplace_back();
     filter.path = path;
     filter.id = filterId;
-    /* The category of its filterLink collection: HdsiLightLinkingSceneIndex puts it on the
-     * filter as lightFilterLink (the Hydra 1.0 name). */
-    filter.linkCategory = GetLightTypedValue<TfToken>(
-        HdLightSchema::GetFromParent(prim.dataSource).GetContainer(), HdTokens->lightFilterLink);
+    filter.linkCategory = linkCategory;
     filter.params = LightFilterDefaults(filterId);
     filter.network = network.GetContainer();
     filter.primDs = prim.dataSource;
@@ -709,7 +720,8 @@ static void BuildGoboNodes(ShaderGraph *graph,
                            const HdCyclesLightFilter &filter,
                            const float halfAngleDeg,
                            ShaderNode *outputNode,
-                           ShaderOutput *local = nullptr)
+                           ShaderOutput *local = nullptr,
+                           const bool maskBackHemisphere = true)
 {
   const std::string filename = ResolveLightPackagedFile(FilterString(filter, _tokens->map));
   if (filename.empty()) {
@@ -807,13 +819,17 @@ static void BuildGoboNodes(ShaderGraph *graph,
     color = scale->output("Vector");
   }
 
-  /* No light behind the light. */
-  VectorMathNode *front = graph->create_node<VectorMathNode>();
-  front->set_math_type(NODE_VECTOR_MATH_SCALE);
-  graph->connect(color, front->input("Vector1"));
-  graph->connect(projection.valid, front->input("Scale"));
-
-  SpliceColorMultiply(graph, outputNode, front->output("Vector"));
+  /* No light behind directional/spot lights; omnidirectional sphere lights keep +Z. */
+  if (maskBackHemisphere) {
+    VectorMathNode *front = graph->create_node<VectorMathNode>();
+    front->set_math_type(NODE_VECTOR_MATH_SCALE);
+    graph->connect(color, front->input("Vector1"));
+    graph->connect(projection.valid, front->input("Scale"));
+    SpliceColorMultiply(graph, outputNode, front->output("Vector"));
+  }
+  else {
+    SpliceColorMultiply(graph, outputNode, color);
+  }
 }
 
 /* Houdini's barndoors (usd_barndoor in usd_light.h), for Karma's barndoor light filter and the
@@ -1248,8 +1264,11 @@ bool HdCyclesLightFilters::BuildNodes(ShaderGraph *graph,
                        dome ? DirectionFromDome(graph, rotation) : PointFromSample(graph));
       }
       else {
-        /* From the cone angle, or 45 degrees for none. */
-        BuildGoboNodes(graph, filter, coneAngle < 90.0f ? coneAngle : 45.0f, target(filter));
+        /* From the cone angle, or 45 degrees for none. Omnidirectional sphere lights
+         * without a shaping cone keep their back hemisphere illuminated. */
+        const bool maskBack = !(_lightType == HdPrimTypeTokens->sphereLight && coneAngle >= 90.0f);
+        BuildGoboNodes(graph, filter, coneAngle < 90.0f ? coneAngle : 45.0f, target(filter),
+                       nullptr, maskBack);
       }
       hasSpatialVarying = true;
     }

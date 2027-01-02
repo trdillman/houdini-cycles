@@ -46,19 +46,25 @@ inline uint32_t ApplyUsdLightControls(HdSceneDelegate *delegate, const SdfPath &
   const float specular = std::max(0.0f, number(input("specular"), 1) * filterSpecular);
   if (diffuse == 0) mask &= ~PATH_RAY_VISIBILITY_DIFFUSE;
   if (specular == 0) mask &= ~PATH_RAY_VISIBILITY_GLOSSY;
+  const float distance = number(
+      input("shadow:distance").IsEmpty() ? delegate->GetLightParamValue(id, HdLightTokens->shadowDistance)
+                                         : input("shadow:distance"), -1);
   if (light) {
     light->set_diffuse_factor(diffuse);
     light->set_specular_factor(specular);
     // A non-shadowing light still needs bounce-ray energy. A white shadow tint
     // adds the occluded part through NEE without losing that energy or its MIS.
     light->set_cast_shadow(true);
-    const float distance = number(input("shadow:distance"), -1);
     light->set_shadow_distance(distance < 0 ? -1 : distance * metersPerUnit);
   }
   object->set_light_diffuse_factor(!light && !dome ? diffuse : 1.0f);
   object->set_light_specular_factor(!light && !dome ? specular : 1.0f);
-  GfVec3f color = input("shadow:color").GetWithDefault(GfVec3f(0));
-  if (!input("shadow:enable").GetWithDefault(true)) color = GfVec3f(1);
+  VtValue shadowColorVal = input("shadow:color");
+  if (shadowColorVal.IsEmpty()) shadowColorVal = delegate->GetLightParamValue(id, HdLightTokens->shadowColor);
+  GfVec3f color = shadowColorVal.GetWithDefault(GfVec3f(0));
+  VtValue shadowEnableVal = input("shadow:enable");
+  if (shadowEnableVal.IsEmpty()) shadowEnableVal = delegate->GetLightParamValue(id, HdLightTokens->shadowEnable);
+  if (!shadowEnableVal.GetWithDefault(true)) color = GfVec3f(1);
   object->set_shadow_color(make_float3(std::max(0.0f, color[0]), std::max(0.0f, color[1]),
                                       std::max(0.0f, color[2])));
   return mask;
