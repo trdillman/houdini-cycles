@@ -120,7 +120,7 @@ def read_aovs(path: Path) -> dict:
                 # or ordinal fallback can turn a missing AOV into a passing test.
                 indices = [names.index(name + "." + c) for c in "RGBA"[:count]
                            if name + "." + c in names]
-                if len(indices) != count and part == name:
+                if len(indices) != count and (part == name or (name == "color" and part == "C")):
                     indices = [names.index(c) for c in "RGBA"[:count] if c in names]
                 if len(indices) == count:
                     if name in result:
