@@ -23,6 +23,7 @@ def scene(shader: Path, frequency: float) -> str:
     return f'''#usda 1.0
 (
     defaultPrim = "World"
+    metersPerUnit = 1
     renderSettingsPrimPath = "/Render/Settings"
 )
 def Xform "World" {{
