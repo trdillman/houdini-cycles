@@ -52,6 +52,13 @@ void Roughness(const UsdStageRefPtr &stage, const SdfPath &path, bool valid)
 
 void Filter(const UsdStageRefPtr &stage, bool valid)
 {
+  if (!valid) {
+    // Ensure the authored output exists on the USD shader prim so UsdImaging
+    // forwards the connection to Hydra, where MaterialX validation rejects
+    // NoSuchOutput against ND_constant_float's NodeDef.
+    UsdShadeShader(stage->GetPrimAtPath(SdfPath("/lightFilters/Multiplier")))
+        .CreateOutput(TfToken("NoSuchOutput"), SdfValueTypeNames->Float);
+  }
   const auto input = stage->GetPrimAtPath(SdfPath("/lightFilters/Filter"))
                          .GetAttribute(TfToken("inputs:intensity"));
   if (!input.SetConnections({SdfPath(valid ? "/lightFilters/Multiplier.outputs:out" :
