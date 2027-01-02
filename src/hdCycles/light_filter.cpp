@@ -272,16 +272,35 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
     };
     SdfPath resolvedPath = path;
     HdSceneIndexPrim prim = GetLightPrim(sceneDelegate, resolvedPath);
-    if (prim.primType != HdPrimTypeTokens->lightFilter && sceneDelegate) {
-      const SdfPath delegateId = sceneDelegate->GetDelegateID();
-      if (!delegateId.IsAbsoluteRootPath() && path.IsAbsolutePath() &&
-          !path.HasPrefix(delegateId)) {
-        const SdfPath prefixed =
-            delegateId.AppendPath(path.MakeRelativePath(SdfPath::AbsoluteRootPath()));
-        const HdSceneIndexPrim candidate = GetLightPrim(sceneDelegate, prefixed);
-        if (candidate.primType == HdPrimTypeTokens->lightFilter) {
-          prim = candidate;
-          resolvedPath = prefixed;
+    if (prim.primType != HdPrimTypeTokens->lightFilter && path.IsAbsolutePath()) {
+      const SdfPath rel = path.MakeRelativePath(SdfPath::AbsoluteRootPath());
+      if (sceneDelegate) {
+        const SdfPath delegateId = sceneDelegate->GetDelegateID();
+        if (!delegateId.IsAbsoluteRootPath() && !path.HasPrefix(delegateId)) {
+          const SdfPath prefixed = delegateId.AppendPath(rel);
+          const HdSceneIndexPrim candidate = GetLightPrim(sceneDelegate, prefixed);
+          if (candidate.primType == HdPrimTypeTokens->lightFilter) {
+            prim = candidate;
+            resolvedPath = prefixed;
+          }
+        }
+      }
+      if (prim.primType != HdPrimTypeTokens->lightFilter) {
+        // In Hydra 2, InsertSceneIndex() may mount a prefixed scene index while
+        // HdSceneIndexAdapterSceneDelegate::GetDelegateID() still reports "/".
+        // Walk the light path's ancestor prefixes to resolve the mounted filter.
+        SdfPath prefix = id.GetParentPath();
+        while (!prefix.IsEmpty() && !prefix.IsAbsoluteRootPath()) {
+          if (!path.HasPrefix(prefix)) {
+            const SdfPath prefixed = prefix.AppendPath(rel);
+            const HdSceneIndexPrim candidate = GetLightPrim(sceneDelegate, prefixed);
+            if (candidate.primType == HdPrimTypeTokens->lightFilter) {
+              prim = candidate;
+              resolvedPath = prefixed;
+              break;
+            }
+          }
+          prefix = prefix.GetParentPath();
         }
       }
     }
