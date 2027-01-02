@@ -204,7 +204,8 @@ def main():
             '--output', str(invalid_image)], out / 'unavailable.log', env=env, timeout=300)
         log = Path(process.log_path).read_text(encoding='utf-8', errors='replace')
         rejected = (process.returncode == 1 and not process.timed_out and not process.cleanup['errors'] and
-                    'out of range' in log.lower() and not invalid_film.exists() and not invalid_image.exists() and
+                    ('out of range' in log.lower() or 'unavailable_explicit_device' in log.lower()) and
+                    not invalid_film.exists() and not invalid_image.exists() and
                     'HDCYCLES_ACTIVE_RENDER backend=' not in log)
         receipt['unavailable_device'] = {**process.receipt(), 'rejection_verified': rejected,
                                          'log_sha256': hashlib.sha256(Path(process.log_path).read_bytes()).hexdigest(),

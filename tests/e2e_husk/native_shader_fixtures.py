@@ -124,6 +124,7 @@ def build_fixtures(destination: Path, samples: int = 128, catalog_path: Path | N
         color = UsdRender.Var.Define(stage, "/Render/Color")
         color.CreateDataTypeAttr("color4f")
         color.CreateSourceNameAttr("color")
+        color.GetPrim().CreateAttribute("driver:parameters:aov:husk:name", Sdf.ValueTypeNames.String).Set("C")
         product = UsdRender.Product.Define(stage, "/Render/Beauty")
         product.CreateProductNameAttr(name + ".exr")
         product.CreateProductTypeAttr("raster")

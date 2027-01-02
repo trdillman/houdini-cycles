@@ -67,6 +67,7 @@ def build(out: Path, samples: int, catalog_path: Path | None = None) -> dict:
             settings.GetPrim().CreateAttribute("cycles:" + key, type_name).Set(value)
         color = UsdRender.Var.Define(stage, "/Render/Color")
         color.CreateDataTypeAttr("color4f"); color.CreateSourceNameAttr("color")
+        color.GetPrim().CreateAttribute("driver:parameters:aov:husk:name", Sdf.ValueTypeNames.String).Set("C")
         product = UsdRender.Product.Define(stage, "/Render/Beauty")
         product.CreateProductNameAttr(name + ".exr")
         product.CreateOrderedVarsRel().SetTargets([color.GetPath()])
