@@ -471,8 +471,12 @@ void HdCyclesLight::SyncImpl(HdSceneDelegate *sceneDelegate,
     _light->set_normalize(value.IsHolding<bool>() && value.UncheckedGet<bool>());
 
     // Prefer the authored USD input over an adapter's synthetic legacy default.
-    value = GetLightInputValue(sceneDelegate, id, TfToken("inputs:visibleInPrimaryRay"),
-                               _tokens->visibleInPrimaryRay);
+    // On DomeLight, UsdImaging injects a synthetic visibleInPrimaryRay=true even
+    // when unauthored, which breaks transparent-background alpha compositing.
+    value = sceneDelegate->GetLightParamValue(id, TfToken("inputs:visibleInPrimaryRay"));
+    if (value.IsEmpty() && _lightType != HdPrimTypeTokens->domeLight) {
+      value = sceneDelegate->GetLightParamValue(id, _tokens->visibleInPrimaryRay);
+    }
     if (!value.IsEmpty()) {
       if (value.Get<bool>()) {
         _instanceVisibility |= PATH_RAY_VISIBILITY_CAMERA;

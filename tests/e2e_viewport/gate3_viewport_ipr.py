@@ -126,7 +126,7 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
         cmd = [
             HUSK_EXE,
             "-R", "HdCyclesPlugin",
-            "--gpu",
+            "--restart-delegate", "0",
             "-r", "512", "288",
             "-p", "16",
             "-f", "1",

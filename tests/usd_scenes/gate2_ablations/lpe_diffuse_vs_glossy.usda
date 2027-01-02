@@ -130,7 +130,7 @@ def Scope "Render"
         {
             token dataType = "color3f"
             string driver:parameters:aov:name = "lpe_diffuse"
-            string sourceName = "lpe:C<RD>.*"
+            string sourceName = "lpe:C<RD>.*L"
             token sourceType = "raw"
         }
 
@@ -138,7 +138,7 @@ def Scope "Render"
         {
             token dataType = "color3f"
             string driver:parameters:aov:name = "lpe_glossy"
-            string sourceName = "lpe:C<RS>.*"
+            string sourceName = "lpe:C<RS>.*L"
             token sourceType = "raw"
         }
 

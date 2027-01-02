@@ -3013,14 +3013,20 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
     else {
       output = outputName ? node->output(outputName) : nullptr;
 #ifdef WITH_OSL
-      if (!output && dynamic_cast<OSLNode *>(node) != nullptr && !node->outputs.empty()) {
+      if (auto *oslNode = dynamic_cast<OSLNode *>(node);
+          !output && oslNode != nullptr && !node->outputs.empty()) {
         for (ShaderOutput *candidate : node->outputs) {
           if (outputName && candidate->socket_type.name.string() == outputName) {
             output = candidate;
             break;
           }
         }
-        if (!output && (!outputName || !*outputName)) {
+        // Custom file-backed OSL shaders expose BSDF/Ci while USD connects
+        // outputs:surface or outputs:out. Fall back for single-output custom OSL
+        // shaders, while still rejecting explicitly unknown outputs on built-in nodes.
+        const bool customOsl = (!oslNode->filepath.empty() || !oslNode->bytecode_hash.empty()) &&
+                               node->outputs.size() == 1;
+        if (!output && (!outputName || !*outputName || customOsl)) {
           output = node->outputs[0];
         }
       }
