@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 from cycles_houdini.package_paths import houdini_root
 from typing import Any
@@ -27,6 +28,7 @@ _VOP_DATA_TYPES = {
     "float_array": "floata",
     "int": "int",
     "int_array": "inta",
+    "uint": "string",
     "normal": "normal",
     "point": "vector",
     "string": "string",
@@ -35,6 +37,16 @@ _VOP_DATA_TYPES = {
     "vector_array": "vectora",
 }
 _ARRAY_SOCKET_TYPES = {"color_array", "float_array", "int_array", "vector_array"}
+_AUTO_INPUT_SOURCES = {
+    "LINK_TEXTURE_GENERATED": "Texture Coordinate / Generated",
+    "LINK_TEXTURE_NORMAL": "Texture Coordinate / Normal",
+    "LINK_TEXTURE_UV": "Texture Coordinate / UV",
+    "LINK_TEXTURE_INCOMING": "object-space incoming direction",
+    "LINK_INCOMING": "Geometry / Incoming",
+    "LINK_NORMAL": "Geometry / Normal (surface shading normal)",
+    "LINK_POSITION": "Geometry / Position (world-space shading position)",
+    "LINK_TANGENT": "Geometry / Tangent",
+}
 
 
 def is_material_builder(node: Any) -> bool:
@@ -66,6 +78,9 @@ def _default_text(socket: node_catalog.CatalogSocket) -> str:
         rows = [list(row) for row in value]
         if len(rows) == 3 and all(len(row) == 4 for row in rows):
             rows.append([0, 0, 0, 1])
+            # Reflection contains Cycles' column-vector 3x4 transform. USD/Houdini
+            # matrix parameters use row vectors, matching the Hydra native setter.
+            rows = [list(column) for column in zip(*rows)]
         return " ".join(_number_text(item) for row in rows for item in row)
     if isinstance(value, list):
         return " ".join(_number_text(item) for item in value)
@@ -128,22 +143,38 @@ def _parm_spec(node_id: str, socket: node_catalog.CatalogSocket) -> dict[str, An
         parm_type, size, shader_type = "float", 3, "vector3f"
     elif socket.type == "transform":
         parm_type, size, shader_type = "float", 16, "matrix4f"
-    elif socket.type in {"string", "enum"}:
+    elif socket.type in {"string", "enum", "uint"}:
         is_asset = socket.type == "string" and annotation is not None and annotation.widget == "asset"
         parm_type, size, shader_type = ("image" if is_asset else "string"), 1, (
             "asset" if is_asset else "string"
         )
     else:
         raise node_catalog.CatalogError(f"unsupported Houdini parameter type: {socket.type}")
+    # ShaderGraph::default_inputs supplies these inputs from geometry/texture
+    # coordinates even if a stored fallback value was authored. Keep the input
+    # pin and stored parameter for extraction, but hide the ineffective editor.
+    # OSL-internal inputs are backend-specific and are not unconditional here.
+    automatic_input = next((source for flag, source in _AUTO_INPUT_SOURCES.items()
+                            if flag in socket.flags), "") if "OSL_INTERNAL" not in socket.flags else ""
+    help_text = ("Unsigned 32-bit value: decimal 0..4294967295 or hexadecimal "
+                 "0x00000000..0xFFFFFFFF. All 32 bits are preserved.") if socket.type == "uint" else ""
+    if automatic_input:
+        help_text = (f"Connection-only input. When unconnected, uses {automatic_input}. "
+                     "Connect a compatible shader output to override.")
+        if node_id == "raycast" and socket.name == "direction":
+            help_text += " For a constant direction, connect Combine XYZ."
     return {
         "name": socket.authoring_name,
         "label": socket.label,
         "parm_type": parm_type,
         "size": size,
         "shader_type": shader_type,
-        "default": _default_text(socket),
+        "default": json.dumps(str(socket.default)) if socket.type == "uint" else _default_text(socket),
         "runtime_name": socket.name,
         "menu": tuple(item["name"] for item in socket.enum_values),
+        "ui": annotation,
+        "help": help_text,
+        "automatic_input": automatic_input,
     }
 
 
@@ -231,14 +262,27 @@ def _parm_block(parm: dict[str, Any]) -> str:
         items = " ".join(f'"{item}" "{item.replace("_", " ").title()}"' for item in parm["menu"])
         menu = f"\n        menu {{ {items} }}"
     ramp_range = "\n        range { 1! 10 }" if parm["parm_type"].startswith("ramp_") else ""
+    ui = parm.get("ui")
+    automatic_input = parm.get("automatic_input", "")
+    invisible = "\n        invisible" if automatic_input else ""
+    automatic_tag = ("\n        parmtag { cycles::automatic_input " + json.dumps(automatic_input) + " }") if automatic_input else ""
+    help_text = "\n        help " + json.dumps(parm["help"], ensure_ascii=True) if parm.get("help") else ""
+    if ui is not None:
+        if ui.minimum is not None:
+            lower = _number_text(ui.minimum) + ("!" if ui.strict_minimum else "")
+            upper = _number_text(ui.maximum) + ("!" if ui.strict_maximum else "")
+            ramp_range = f"\n        range {{ {lower} {upper} }}"
+        if ui.help:
+            text = ui.help + (" " + parm["help"] if automatic_input else "")
+            help_text = "\n        help " + json.dumps(text, ensure_ascii=True)
     return f'''    parm {{
         name "{parm["name"]}"
         label "{parm["label"]}"
         type {parm["parm_type"]}
-        size {parm["size"]}
+        size {parm["size"]}{invisible}
         parmtag {{ sidefx::shader_parmtype "{parm["shader_type"]}" }}
-        parmtag {{ cycles::socket_name "{parm["runtime_name"]}" }}
-        default {{ {parm["default"]} }}{ramp_range}{menu}
+        parmtag {{ cycles::socket_name "{parm["runtime_name"]}" }}{automatic_tag}
+        default {{ {parm["default"]} }}{ramp_range}{menu}{help_text}
     }}'''
 
 
@@ -256,7 +300,7 @@ def _dialog_script(spec: dict[str, Any]) -> str:
     name "{_operator_name(spec["type"])}"
     script "{spec["shader"]}"
     label "{spec["label"]}"
-    rendermask USD
+    rendermask cycles
     shadertype {spec["shadertype"]}
     externalshader 1
 
@@ -266,6 +310,18 @@ def _dialog_script(spec: dict[str, Any]) -> str:
 {parms}
 }}
 '''
+
+
+def _node_help(spec: dict[str, Any]) -> str:
+    lines = [f'= {spec["label"]} =', "#type: node", "#context: vop", "",
+             "Native Cycles shader. Connect its inputs and outputs in a Cycles material graph."]
+    automatic = [parm for parm in spec["parms"] if parm.get("automatic_input")]
+    if automatic:
+        lines += ["", "== Automatic inputs ==", "",
+                  "These inputs keep their connection pins. Their unconnected values come from the shader geometry:", ""]
+        for parm in automatic:
+            lines += [f'{parm["label"]}:', "    " + parm["help"], ""]
+    return "\n".join(lines) + "\n"
 
 
 def _definition_for_type(hou: Any, hda_path: Path, type_name: str) -> Any:
@@ -360,6 +416,7 @@ def build_cycles_shader_nodes_hda(
         definition = _definition_for_type(hou, output, spec["type"])
         definition.setIcon(MATERIAL_ICON)
         definition.sections()["DialogScript"].setContents(_dialog_script(spec))
+        definition.addSection("Help", _node_help(spec))
 
     hou.hda.installFile(str(output), change_oplibraries_file=False, force_use_assets=True)
     hou.hda.reloadFile(str(output))

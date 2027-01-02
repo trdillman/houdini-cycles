@@ -11,11 +11,12 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Callable, Mapping
+from cycles_houdini.device_selection import normalize_device_spec
 
 
 SCHEMA = "cycles_houdini.render_preferences.v1"
 FILE_NAME = "render_preferences.json"
-SUPPORTED_DEVICES = ("CPU", "CUDA", "OPTIX")
+SUPPORTED_DEVICES = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI")
 DEFAULTS = {
     "schema": SCHEMA,
     "device": "CPU",
@@ -35,11 +36,7 @@ def preferences_path(*, environ: Mapping[str, str] | None = None) -> Path:
 
 
 def validate_preferences(values: Mapping[str, Any]) -> dict[str, Any]:
-    device = str(values.get("device", DEFAULTS["device"])).strip().upper()
-    if device not in SUPPORTED_DEVICES:
-        raise ValueError(
-            f"Unsupported global Cycles device {device!r}; expected CPU, CUDA, or OPTIX"
-        )
+    device = normalize_device_spec(str(values.get("device", DEFAULTS["device"])))
     device_id = str(values.get("device_id", "")).strip()
     if device == "CPU":
         device_id = ""

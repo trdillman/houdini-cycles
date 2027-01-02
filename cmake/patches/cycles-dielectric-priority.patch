@@ -1,0 +1,1314 @@
+# Houdini Cycles: native nested dielectric priority and relative medium IOR.
+# Applies after cycles-glint, cycles-openpbr and cycles-layered patches.
+# Source: devanshutak25/hcycles-cycles, Apache-2.0; Devanshu Tak.
+# Original file SPDX retained. Donor commits (chronological layers):
+#   6d30d7cdaeedb280977003d314b59eb220e141e5
+#   865894520b4b851f52197967c3e0ac447c3cdc9a
+#   1e2c071942f0ead8c026c00f09fd1ea432071f66
+#   f5e3986bfdadb476e4fa0f03f971426d9f34f4d6
+#   12df931418506f24873bf62089fffef76c6cd838
+#   5cc6d438cd958f0469ba353b213113ee0245165c
+#   4354992758bcf415e6214b9069019db50b22ab06
+#   e7fc88a63e19fe2c8cffe42ff17e393b18db5183
+#   0ae7549e1c56d8783f2c69151b77c1762dbeb8d1
+# Final nested-medium helper and OSL masking/F0 corrections taken from pinned
+# 8f2b049e38bd703d75c3b214f71c2d7c955f6026: kernel/closure/bsdf_transparent.h,
+# kernel/osl/closures_setup.h. Adapted to upstream 5.3 OSL closure interfaces.
+# Independent dielectric stack preserves native volume extinction stack semantics,
+# including the donor limitation that extinction of masked media is still integrated.
+# Shader, object and scene default priorities; relative IOR; cutout/thin-wall/exit fixes.
+
+diff --git a/src/kernel/camera/camera.h b/src/kernel/camera/camera.h
+index dd9ece69341d996563b61f87a62492a154bee137..9264e7501f04984c57ebcb0e52dd9357a9cff170 100644
+--- a/src/kernel/camera/camera.h
++++ b/src/kernel/camera/camera.h
+@@ -325,6 +325,8 @@ ccl_device_inline Spectrum camera_sample_custom(KernelGlobals kg,
+   sd->shader = SHADER_NONE;
+   sd->type = PRIMITIVE_NONE;
+   sd->runtime_flag = 0;
++  sd->opposite_ior = 1.0f;
++  sd->medium_ior = 1.0f;
+   sd->shader_flag = 0;
+ 
+   /* Execute OSL shader to sample position, direction and transmission. */
+diff --git a/src/kernel/closure/bsdf_transparent.h b/src/kernel/closure/bsdf_transparent.h
+index d781ef27beb2bb4f4341cb1df591c9b956bfce2d..70b50e6a324140412f0c979f2ccca9ef0f0c72be 100644
+--- a/src/kernel/closure/bsdf_transparent.h
++++ b/src/kernel/closure/bsdf_transparent.h
+@@ -61,6 +61,24 @@ ccl_device void bsdf_transparent_setup(ccl_private ShaderData *sd,
+   }
+ }
+ 
++/* Nested dielectrics: records the absolute IOR of a dielectric closure for the dielectric stack
++ * and, when the surface is masked by a medium of higher priority, replaces the closure by a
++ * transparent one. Unmasked closures refract with `ior / sd->opposite_ior`. */
++ccl_device_inline bool bsdf_dielectric_priority_masked(ccl_private ShaderData *sd,
++                                                       const Spectrum weight,
++                                                       const uint32_t path_flag,
++                                                       const float ior)
++{
++  if (ior > 0.0f) {
++    sd->medium_ior = ior;
++  }
++  if (!(sd->runtime_flag & SR_PRIORITY_MASKED)) {
++    return false;
++  }
++  bsdf_transparent_setup(sd, weight, path_flag);
++  return true;
++}
++
+ ccl_device Spectrum bsdf_transparent_eval(const ccl_private ShaderClosure * /*sc*/,
+                                           const float3 /*wi*/,
+                                           const float3 /*wo*/,
+diff --git a/src/kernel/closure/openpbr_util.h b/src/kernel/closure/openpbr_util.h
+index 1759c728e683a16bf0d303af0761f86ca36aa120..e4ec4c7e12d64226538e3cfa744621efff64b330 100644
+--- a/src/kernel/closure/openpbr_util.h
++++ b/src/kernel/closure/openpbr_util.h
+@@ -174,12 +174,13 @@ ccl_device_forceinline float openpbr_modulate_ior(const float ior, const float w
+ 
+ ccl_device_inline Specular openpbr_specular(const ccl_global SVMNodeOpenPBRBsdfData &data,
+                                             ccl_private float *ccl_restrict stack,
+-                                            const ccl_private Coat &coat)
++                                            const ccl_private Coat &coat,
++                                            const float outside_ior = 1.0f)
+ {
+   Specular specular;
+   specular.color = rgb_to_spectrum(saturate(stack_load(stack, data.specular_color)));
+   specular.weight = closure_weight_cutoff(stack_load(stack, data.specular_weight));
+-  specular.ior = max(stack_load(stack, data.specular_ior), CLOSURE_EPS);
++  specular.ior = max(stack_load(stack, data.specular_ior), CLOSURE_EPS) / outside_ior;
+   specular.roughness = saturatef(stack_load(stack, data.specular_roughness));
+   specular.retroreflectivity = saturatef(stack_load(stack, data.specular_retroreflectivity));
+ 
+diff --git a/src/kernel/data_template.h b/src/kernel/data_template.h
+index 8599533c2455c4b16ede83f0f6ce0018a819c13c..ea67f1ca2d3605493df518568723c99e9e832584 100644
+--- a/src/kernel/data_template.h
++++ b/src/kernel/data_template.h
+@@ -259,7 +259,8 @@ KERNEL_STRUCT_MEMBER(integrator, int, use_surface_guiding)
+ KERNEL_STRUCT_MEMBER(integrator, int, use_volume_guiding)
+ KERNEL_STRUCT_MEMBER(integrator, int, use_guiding_direct_light)
+ KERNEL_STRUCT_MEMBER(integrator, int, use_guiding_mis_weights)
+-KERNEL_STRUCT_MEMBER(integrator, int, pad1)
++/* Nested dielectric priority of objects and shaders without one. */
++KERNEL_STRUCT_MEMBER(integrator, int, dielectric_default_priority)
+ 
+ KERNEL_STRUCT_MEMBER(integrator, float2, pixel_jitter)
+ KERNEL_STRUCT_END(KernelIntegrator)
+diff --git a/src/kernel/features.h b/src/kernel/features.h
+index 79ac8d1f67ed622cb47f8dc6670063d9536bd0ab..72bda514a6018e69fad8127b6dc7c186296d7204 100644
+--- a/src/kernel/features.h
++++ b/src/kernel/features.h
+@@ -88,6 +88,9 @@ CCL_NAMESPACE_BEGIN
+ /* Gaussian splats. */
+ #define KERNEL_FEATURE_GSPLATS (1ULL << 32ULL)
+ 
++/* Nested dielectric volume-stack priority. */
++#define KERNEL_FEATURE_DIELECTRIC_PRIORITY (1ULL << 33ULL)
++
+ #define KERNEL_FEATURE_DEEP (1ULL << 44ULL)
+ #define KERNEL_FEATURE_LPE (1ULL << 37)
+ #define KERNEL_FEATURE_LPE_UNOCCLUDED (1ULL << 38)
+diff --git a/src/kernel/geom/shader_data.h b/src/kernel/geom/shader_data.h
+index ed9525fd13430607aeea71494ab689edd41ce82b..7f52bd7141d9e80a30f2e90aab1738595ce2491c 100644
+--- a/src/kernel/geom/shader_data.h
++++ b/src/kernel/geom/shader_data.h
+@@ -63,6 +63,8 @@ ccl_device_inline
+   sd->object_flag = kernel_data_fetch(object_flag, sd->object);
+   sd->prim = isect->prim;
+   sd->runtime_flag = 0;
++  sd->opposite_ior = 1.0f;
++  sd->medium_ior = 1.0f;
+   sd->shader_flag = 0;
+ 
+   /* Read matrices and time. */
+@@ -177,6 +179,8 @@ ccl_device_inline void shader_setup_from_sample(KernelGlobals kg,
+   sd->time = time;
+   sd->ray_length = t;
+   sd->runtime_flag = 0;
++  sd->opposite_ior = 1.0f;
++  sd->medium_ior = 1.0f;
+   sd->shader_flag = kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).flags;
+   sd->object_flag = 0;
+   if (sd->object != OBJECT_NONE) {
+@@ -324,6 +328,8 @@ ccl_device void shader_setup_from_curve(KernelGlobals kg,
+   /* Shader */
+   sd->shader = kernel_data_fetch(curves, prim).shader_id;
+   sd->runtime_flag = 0;
++  sd->opposite_ior = 1.0f;
++  sd->medium_ior = 1.0f;
+   sd->shader_flag = kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).flags;
+ 
+   /* Object */
+@@ -404,6 +410,8 @@ ccl_device_inline void shader_setup_from_background(KernelGlobals kg,
+   sd->wi = -ray_D;
+   sd->shader = kernel_data.background.surface_shader;
+   sd->runtime_flag = 0;
++  sd->opposite_ior = 1.0f;
++  sd->medium_ior = 1.0f;
+   sd->shader_flag = kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).flags;
+   sd->object_flag = 0;
+   sd->time = ray_time;
+@@ -446,6 +454,8 @@ ccl_device_inline void shader_setup_from_volume(ccl_private ShaderData *ccl_rest
+   sd->wi = -ray->D;
+   sd->shader = SHADER_NONE;
+   sd->runtime_flag = 0;
++  sd->opposite_ior = 1.0f;
++  sd->medium_ior = 1.0f;
+   sd->shader_flag = 0;
+   sd->object_flag = 0;
+   sd->time = ray->time;
+diff --git a/src/kernel/integrator/mnee.h b/src/kernel/integrator/mnee.h
+index 61b79abe8cf8ab00ca77932d870ebb9331eabbb7..67057b4995a4f297627097512ac6aee4ce01c6a0 100644
+--- a/src/kernel/integrator/mnee.h
++++ b/src/kernel/integrator/mnee.h
+@@ -131,6 +131,8 @@ ccl_device_inline void mnee_setup_manifold_vertex(KernelGlobals kg,
+ 
+   sd_vtx->type = isect->type;
+   sd_vtx->runtime_flag = 0;
++  sd_vtx->opposite_ior = 1.0f;
++  sd_vtx->medium_ior = 1.0f;
+   sd_vtx->shader_flag = 0;
+   sd_vtx->object_flag = kernel_data_fetch(object_flag, sd_vtx->object);
+ 
+diff --git a/src/kernel/integrator/path_state.h b/src/kernel/integrator/path_state.h
+index 9f1c8ba5dac9eca087ae57af291e62af6a440529..8148c24722718f0d3c5be048274b87c711bc0235 100644
+--- a/src/kernel/integrator/path_state.h
++++ b/src/kernel/integrator/path_state.h
+@@ -112,6 +112,10 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
+     INTEGRATOR_STATE_ARRAY_WRITE(state, volume_stack, 1, shader) = SHADER_NONE;
+   }
+ 
++  if (kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY) {
++    INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, 0, shader) = SHADER_NONE;
++  }
++
+ #ifdef __DENOISING_FEATURES__
+   if (kernel_data.kernel_features & KERNEL_FEATURE_DENOISING) {
+     INTEGRATOR_STATE_WRITE(state, path, flag) |= PATH_RAY_DENOISING_FEATURES;
+diff --git a/src/kernel/integrator/shade_surface.h b/src/kernel/integrator/shade_surface.h
+index 1413da26151a5ecc2fdbf1df58c22bff342b8317..6621707e6085050fae718b21ad250a2ad94ba487 100644
+--- a/src/kernel/integrator/shade_surface.h
++++ b/src/kernel/integrator/shade_surface.h
+@@ -932,6 +932,7 @@ ccl_device int integrate_surface(KernelGlobals kg,
+   /* Setup shader data. */
+   ShaderData sd;
+   integrate_surface_shader_setup(kg, state, &sd);
++  dielectric_stack_setup_surface(kg, state, &sd);
+   PROFILING_SHADER(sd.object, sd.shader);
+ 
+   int continue_path_label = 0;
+@@ -1096,6 +1097,10 @@ ccl_device int integrate_surface(KernelGlobals kg,
+     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+   }
+ 
++  if (continue_path_label & LABEL_TRANSMIT) {
++    dielectric_stack_enter_exit(kg, state, &sd, continue_path_label);
++  }
++
+   return continue_path_label;
+ }
+ 
+diff --git a/src/kernel/integrator/state_template.h b/src/kernel/integrator/state_template.h
+index 0623921659208bec74e9986b9f2fa457d39f04bd..f645b77f2c7ce8f222f3da106596bef6f60744f7 100644
+--- a/src/kernel/integrator/state_template.h
++++ b/src/kernel/integrator/state_template.h
+@@ -151,6 +151,14 @@ KERNEL_STRUCT_END_ARRAY(volume_stack,
+                         KERNEL_STRUCT_VOLUME_STACK_SIZE,
+                         KERNEL_STRUCT_VOLUME_STACK_SIZE)
+ 
++/***************************** Dielectric Priority Stack **********************/
++
++KERNEL_STRUCT_BEGIN(dielectric_stack)
++KERNEL_STRUCT_ARRAY_MEMBER(dielectric_stack, int, object, KERNEL_FEATURE_DIELECTRIC_PRIORITY)
++KERNEL_STRUCT_ARRAY_MEMBER(dielectric_stack, int, shader, KERNEL_FEATURE_DIELECTRIC_PRIORITY)
++KERNEL_STRUCT_ARRAY_MEMBER(dielectric_stack, float, ior, KERNEL_FEATURE_DIELECTRIC_PRIORITY)
++KERNEL_STRUCT_END_ARRAY(dielectric_stack, MAX_DIELECTRIC_STACK_SIZE, MAX_DIELECTRIC_STACK_SIZE)
++
+ /************************************ Path Guiding *****************************/
+ KERNEL_STRUCT_BEGIN(guiding)
+ #if defined(__PATH_GUIDING__)
+diff --git a/src/kernel/integrator/volume_stack.h b/src/kernel/integrator/volume_stack.h
+index cb0c5efbad9521e9e56274fc311a4941df37d7d1..628df9b3ed3e010a12bf771a9e7d4de638cbbe2e 100644
+--- a/src/kernel/integrator/volume_stack.h
++++ b/src/kernel/integrator/volume_stack.h
+@@ -270,4 +270,150 @@ ccl_device VolumeSampleMethod volume_stack_sample_method(KernelGlobals kg, Integ
+ 
+ #endif /* __VOLUME__ */
+ 
++/* Dielectric Priority Stack
++ *
++ * Nested dielectrics like glass, water and ice, modeled with overlapping surfaces: the media a
++ * path entered through surfaces of shaders with a volume stack priority, with their IOR. Inside
++ * a medium of higher priority, the dielectric closures of lower priority surfaces become
++ * transparent, and the other surfaces refract with the IOR relative to the medium on the other
++ * side. Priority 0 (the default) disables this for a shader. This follows Blender PR #118478,
++ * but uses its own small stack instead of the volume stack, so volume rendering is unchanged
++ * (volumes of masked media still render where media overlap).
++ *
++ * An object priority of 0 or more overrides the one of its shaders (as in Karma, where geometry
++ * properties beat material properties). Surfaces with neither take the scene default priority.
++ * Without a shader priority, a surface only enters the stack when a dielectric closure recorded
++ * an IOR and the path did not just pass through its transparency (cutouts, alpha), so fog,
++ * volume boundaries and cutout cards never mask the media they are in.
++ *
++ * Media of equal priority nest (Schmidt and Budge): a surface inside a medium of its own priority
++ * refracts against that medium, so overlapping glass of one priority merges. With a scene default
++ * priority (Karma priorities in the scene) they do not, as in Karma, where overlapping glass
++ * objects of any equal priority refract at each surface. */
++
++/* Priority of the object, else of the shader, else -1. */
++ccl_device_inline int dielectric_priority_authored(KernelGlobals kg,
++                                                   const int object,
++                                                   const int shader)
++{
++  const int object_priority = kernel_data_fetch(objects, object).dielectric_priority;
++  if (object_priority >= 0) {
++    return object_priority;
++  }
++  const int priority = kernel_data_fetch(shaders, (shader & SHADER_MASK)).volume_stack_priority;
++  return (priority > 0) ? priority : -1;
++}
++
++ccl_device_inline int dielectric_priority(KernelGlobals kg, const int object, const int shader)
++{
++  const int priority = dielectric_priority_authored(kg, object, shader);
++  return (priority >= 0) ? priority : kernel_data.integrator.dielectric_default_priority;
++}
++
++/* Mask the surface or set the IOR of the medium on its other side, before shader evaluation. */
++ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
++                                                      ConstIntegratorState state,
++                                                      ccl_private ShaderData *sd)
++{
++  if (!(kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY)) {
++    return;
++  }
++  const int priority = dielectric_priority(kg, sd->object, sd->shader);
++  if (priority == 0) {
++    return;
++  }
++
++  /* The highest priority medium other than this surface's own is on its other side: the one the
++   * path is in when entering, the one it gets into when leaving. */
++  const bool skip_ties = kernel_data.integrator.dielectric_default_priority > 0;
++  int active_priority = 0;
++  float active_ior = 1.0f;
++  for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
++    const int shader = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, shader);
++    if (shader == SHADER_NONE) {
++      break;
++    }
++    if (shader == sd->shader &&
++        INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object) == sd->object)
++    {
++      continue;
++    }
++    const int entry_priority = dielectric_priority(
++        kg, INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object), shader);
++    if (entry_priority > active_priority && !(skip_ties && entry_priority == priority)) {
++      active_priority = entry_priority;
++      active_ior = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, ior);
++    }
++  }
++
++  if (priority < active_priority) {
++    sd->runtime_flag |= SR_PRIORITY_MASKED;
++  }
++  else {
++    sd->opposite_ior = active_ior;
++  }
++}
++
++/* Enter or leave the medium of the surface after a transmission bounce. */
++ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
++                                            IntegratorState state,
++                                            const ccl_private ShaderData *sd,
++                                            const int label)
++{
++  if (!(kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY)) {
++    return;
++  }
++  if (dielectric_priority(kg, sd->object, sd->shader) == 0) {
++    return;
++  }
++  /* Object and default priorities only apply to dielectrics, see above. Entering through the
++   * transparency of a masked surface still enters, to leave it again on the other side. Only
++   * entries are gated: an exit without an entry is ignored, and an entry whose dielectric has no
++   * weight at the exit (a mix driven by a texture or the ray type) must still leave. */
++  if (!(sd->runtime_flag & SR_BACKFACING) &&
++      kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).volume_stack_priority <= 0 &&
++      (sd->medium_ior == 1.0f ||
++       ((label & LABEL_TRANSPARENT) && !(sd->runtime_flag & SR_PRIORITY_MASKED))))
++  {
++    return;
++  }
++
++  int found = -1;
++  int size = 0;
++  for (; size < MAX_DIELECTRIC_STACK_SIZE; size++) {
++    const int shader = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, size, shader);
++    if (shader == SHADER_NONE) {
++      break;
++    }
++    if (shader == sd->shader &&
++        INTEGRATOR_STATE_ARRAY(state, dielectric_stack, size, object) == sd->object)
++    {
++      found = size;
++    }
++  }
++
++  if (sd->runtime_flag & SR_BACKFACING) {
++    /* Leave: move the last entry into the found one. Leaving a medium that was never entered
++     * (stack full, or the camera inside) is ignored. */
++    if (found != -1) {
++      const int last = size - 1;
++      INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, found, object) =
++          INTEGRATOR_STATE_ARRAY(state, dielectric_stack, last, object);
++      INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, found, shader) =
++          INTEGRATOR_STATE_ARRAY(state, dielectric_stack, last, shader);
++      INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, found, ior) =
++          INTEGRATOR_STATE_ARRAY(state, dielectric_stack, last, ior);
++      INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, last, shader) = SHADER_NONE;
++    }
++  }
++  /* Thin-walled surfaces set a medium IOR of 0: a sheet has no inside to enter, whatever its
++   * priority. */
++  else if (found == -1 && size < MAX_DIELECTRIC_STACK_SIZE - 1 && sd->medium_ior != 0.0f) {
++    INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, object) = sd->object;
++    INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, shader) = sd->shader;
++    INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, ior) = sd->medium_ior;
++    INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size + 1, shader) = SHADER_NONE;
++  }
++}
++
+ CCL_NAMESPACE_END
+diff --git a/src/kernel/osl/closures_setup.h b/src/kernel/osl/closures_setup.h
+index 200df46b002c88198786478dce8843710fceed1a..053dd0f83ec6d53219d8f3747893f8754345cca4 100644
+--- a/src/kernel/osl/closures_setup.h
++++ b/src/kernel/osl/closures_setup.h
+@@ -76,13 +76,30 @@ ccl_device_forceinline bool osl_closure_skip(KernelGlobals kg,
+ 
+ /* Diffuse */
+ 
++ccl_device_forceinline bool osl_closure_priority_masked(ccl_private ShaderData *sd,
++                                                        const uint32_t path_flag,
++                                                        const float3 weight,
++                                                        const float ior,
++                                                        float3 *layer_albedo)
++{
++  if (!bsdf_dielectric_priority_masked(
++          sd, rgb_to_spectrum(weight), path_flag, (sd->medium_ior == 0.0f) ? 0.0f : ior))
++  {
++    return false;
++  }
++  if (layer_albedo != nullptr) {
++    *layer_albedo = weight;
++  }
++  return true;
++}
++
+ ccl_device void osl_closure_diffuse_setup(KernelGlobals kg,
+                                           ccl_private ShaderData *sd,
+                                           const PathRayVisibility path_visibility,
+                                           const uint32_t /*path_flag*/,
+                                           const float3 weight,
+                                           const ccl_private DiffuseClosure *closure,
+-                                          float3 * /*layer_albedo*/)
++                                          float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -99,7 +116,7 @@ ccl_device void osl_closure_oren_nayar_setup(KernelGlobals kg,
+                                              const uint32_t /*path_flag*/,
+                                              const float3 weight,
+                                              const ccl_private OrenNayarClosure *closure,
+-                                             float3 * /*layer_albedo*/)
++                                             float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -117,7 +134,7 @@ ccl_device void osl_closure_oren_nayar_diffuse_bsdf_setup(
+     const uint32_t /*path_flag*/,
+     const float3 weight,
+     const ccl_private OrenNayarDiffuseBSDFClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -136,7 +153,7 @@ ccl_device void osl_closure_burley_diffuse_bsdf_setup(
+     const uint32_t /*path_flag*/,
+     const float3 weight,
+     ccl_private const BurleyDiffuseBSDFClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -159,7 +176,7 @@ ccl_device void osl_closure_translucent_setup(KernelGlobals kg,
+                                               const uint32_t /*path_flag*/,
+                                               const float3 weight,
+                                               const ccl_private TranslucentClosure *closure,
+-                                              float3 * /*layer_albedo*/)
++                                              float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -176,7 +193,7 @@ ccl_device void osl_closure_translucent_bsdf_setup(
+     const uint32_t /*path_flag*/,
+     const float3 weight,
+     const ccl_private TranslucentBSDFClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -192,7 +209,7 @@ ccl_device void osl_closure_reflection_setup(KernelGlobals kg,
+                                              const uint32_t /*path_flag*/,
+                                              const float3 weight,
+                                              const ccl_private ReflectionClosure *closure,
+-                                             float3 * /*layer_albedo*/)
++                                             float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_SINGULAR)) {
+     return;
+@@ -214,11 +231,14 @@ ccl_device void osl_closure_reflection_setup(KernelGlobals kg,
+ ccl_device void osl_closure_refraction_setup(KernelGlobals kg,
+                                              ccl_private ShaderData *sd,
+                                              const PathRayVisibility path_visibility,
+-                                             const uint32_t /*path_flag*/,
++                                             const uint32_t path_flag,
+                                              const float3 weight,
+                                              const ccl_private RefractionClosure *closure,
+-                                             float3 * /*layer_albedo*/)
++                                             float3 * layer_albedo)
+ {
++  if (osl_closure_priority_masked(sd, path_flag, weight, closure->ior, layer_albedo)) {
++    return;
++  }
+   if (osl_closure_skip(kg, path_visibility, LABEL_SINGULAR)) {
+     return;
+   }
+@@ -232,7 +252,8 @@ ccl_device void osl_closure_refraction_setup(KernelGlobals kg,
+   const bool backfacing = (sd->runtime_flag & SR_BACKFACING);
+ 
+   bsdf->N = maybe_ensure_valid_specular_reflection(sd, safe_normalize_fallback(closure->N, sd->N));
+-  bsdf->ior = backfacing ? 1.0f / closure->ior : closure->ior;
++  const float ior = closure->ior / sd->opposite_ior;
++  bsdf->ior = backfacing ? 1.0f / ior : ior;
+   bsdf->alpha_x = bsdf->alpha_y = 0.0f;
+   bsdf->retroreflectivity = 0.0f;
+ 
+@@ -245,7 +266,7 @@ ccl_device void osl_closure_transparent_setup(KernelGlobals /*kg*/,
+                                               const uint32_t path_flag,
+                                               const float3 weight,
+                                               const ccl_private TransparentClosure * /*closure*/,
+-                                              float3 * /*layer_albedo*/)
++                                              float3 * layer_albedo)
+ {
+   bsdf_transparent_setup(sd, rgb_to_spectrum(weight), path_flag);
+ }
+@@ -257,7 +278,7 @@ ccl_device void osl_closure_transparent_bsdf_setup(
+     const uint32_t path_flag,
+     const float3 weight,
+     const ccl_private TransparentBSDFClosure * /*closure*/,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   bsdf_transparent_setup(sd, rgb_to_spectrum(weight), path_flag);
+ }
+@@ -268,7 +289,7 @@ ccl_device void osl_closure_ray_portal_bsdf_setup(KernelGlobals /*kg*/,
+                                                   const uint32_t /*path_flag*/,
+                                                   const float3 weight,
+                                                   const ccl_private RayPortalBSDFClosure *closure,
+-                                                  float3 * /*layer_albedo*/)
++                                                  float3 * layer_albedo)
+ {
+   bsdf_ray_portal_setup(sd, rgb_to_spectrum(weight), closure->position, closure->direction);
+ }
+@@ -276,12 +297,16 @@ ccl_device void osl_closure_ray_portal_bsdf_setup(KernelGlobals /*kg*/,
+ ccl_device void osl_closure_coat_bsdf_setup(KernelGlobals kg,
+                                             ccl_private ShaderData *sd,
+                                             const PathRayVisibility path_visibility,
+-                                            const uint32_t /*path_flag*/,
++                                            const uint32_t path_flag,
+                                             const float3 weight,
+                                             const ccl_private CoatBSDFClosure *closure,
+                                             float3 *layer_albedo)
+ {
+   osl_zero_albedo(layer_albedo);
++  if (osl_closure_priority_masked(sd, path_flag, weight, 0.0f, layer_albedo)) {
++    return;
++  }
++
+ 
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY | LABEL_REFLECT)) {
+     return;
+@@ -289,7 +314,7 @@ ccl_device void osl_closure_coat_bsdf_setup(KernelGlobals kg,
+ 
+   Coat coat;
+   coat.tint = rgb_to_spectrum(closure->color);
+-  coat.ior = closure->ior;
++  coat.ior = (sd->opposite_ior != 1.0f) ? fmaxf(closure->ior / sd->opposite_ior, 1.0f) : closure->ior;
+   coat.N = maybe_ensure_valid_specular_reflection(sd, safe_normalize_fallback(closure->N, sd->N));
+   coat.roughness = closure->roughness;
+   coat.weight = 1.0f;
+@@ -307,12 +332,16 @@ ccl_device void osl_closure_coat_bsdf_setup(KernelGlobals kg,
+ ccl_device void osl_closure_dielectric_bsdf_setup(KernelGlobals kg,
+                                                   ccl_private ShaderData *sd,
+                                                   const PathRayVisibility path_visibility,
+-                                                  const uint32_t /*path_flag*/,
++                                                  const uint32_t path_flag,
+                                                   const float3 weight,
+                                                   const ccl_private DielectricBSDFClosure *closure,
+                                                   float3 *layer_albedo)
+ {
+   osl_zero_albedo(layer_albedo);
++  if (osl_closure_priority_masked(sd, path_flag, weight, is_zero(closure->transmission_tint) ? 0.0f : closure->ior, layer_albedo)) {
++    return;
++  }
++
+ 
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY | LABEL_REFLECT)) {
+     return;
+@@ -341,7 +370,8 @@ ccl_device void osl_closure_dielectric_bsdf_setup(KernelGlobals kg,
+   bsdf->N = maybe_ensure_valid_specular_reflection(sd, safe_normalize_fallback(closure->N, sd->N));
+   bsdf->alpha_x = closure->alpha_x;
+   bsdf->alpha_y = closure->alpha_y;
+-  bsdf->ior = backfacing ? 1.0f / closure->ior : closure->ior;
++  const float ior = closure->ior / sd->opposite_ior;
++  bsdf->ior = backfacing ? 1.0f / ior : ior;
+   bsdf->ior = bsdf_glass_ior(sd, bsdf->ior, closure->inv_abbe);
+   bsdf->T = closure->T;
+   bsdf->retroreflectivity = closure->retroreflectivity;
+@@ -378,7 +408,7 @@ ccl_device void osl_closure_conductor_bsdf_setup(KernelGlobals kg,
+                                                  const uint32_t /*path_flag*/,
+                                                  const float3 weight,
+                                                  const ccl_private ConductorBSDFClosure *closure,
+-                                                 float3 * /*layer_albedo*/)
++                                                 float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY | LABEL_REFLECT)) {
+     return;
+@@ -428,7 +458,7 @@ ccl_device void osl_closure_generalized_schlick_bsdf_setup(
+     KernelGlobals kg,
+     ccl_private ShaderData *sd,
+     const PathRayVisibility path_visibility,
+-    const uint32_t /*path_flag*/,
++    const uint32_t path_flag,
+     const float3 weight,
+     const ccl_private GeneralizedSchlickBSDFClosure *closure,
+     float3 *layer_albedo)
+@@ -438,6 +468,24 @@ ccl_device void osl_closure_generalized_schlick_bsdf_setup(
+   const bool has_reflection = !is_zero(closure->reflection_tint);
+   const bool has_transmission = !is_zero(closure->transmission_tint);
+ 
++  /* A negative exponent is the real IOR (trick for the Principled BSDF), else it comes from F0.
++   * Only a real IOR or a transmitting closure describes a medium: an F0 only reflection (metals,
++   * F82, specular workflows) keeps its IOR and records none. */
++  const bool medium = has_transmission || closure->exponent < 0.0f;
++  const float absolute_ior = (closure->exponent < 0.0f) ? -closure->exponent :
++                                                          ior_from_F0(average(closure->f0));
++  if (osl_closure_priority_masked(
++          sd, path_flag, weight, medium ? absolute_ior : 0.0f, layer_albedo))
++  {
++    return;
++  }
++  const float relative_ior = medium ? absolute_ior / sd->opposite_ior : absolute_ior;
++  /* F0 for the relative IOR, keeping the tint of the closure's F0. */
++  const float absolute_F0 = F0_from_ior(absolute_ior);
++  const float f0_scale = (relative_ior != absolute_ior && absolute_F0 > 0.0f) ?
++                             F0_from_ior(relative_ior) / absolute_F0 :
++                             1.0f;
++
+   int label = LABEL_GLOSSY | LABEL_REFLECT;
+   if (has_transmission) {
+     label |= LABEL_TRANSMIT;
+@@ -472,12 +520,11 @@ ccl_device void osl_closure_generalized_schlick_bsdf_setup(
+      * to the F0...F90 range, this allows us to use the real IOR.
+      * Computing it back from F0 might give a different result in case of specular
+      * tinting. */
+-    const float ior = backfacing ? 1.0f / -closure->exponent : -closure->exponent;
++    const float ior = backfacing ? 1.0f / relative_ior : relative_ior;
+     bsdf->ior = bsdf_glass_ior(sd, ior, closure->inv_abbe);
+   }
+   else {
+-    const float ior = ior_from_F0(average(closure->f0));
+-    bsdf->ior = backfacing ? 1.0f / ior : ior;
++    bsdf->ior = backfacing ? 1.0f / relative_ior : relative_ior;
+   }
+ 
+   bool preserve_energy = false;
+@@ -518,9 +565,9 @@ ccl_device void osl_closure_generalized_schlick_bsdf_setup(
+                                                     zero_spectrum();
+   fresnel->tint.transmittance = refractive_caustics ? rgb_to_spectrum(closure->transmission_tint) :
+                                                       zero_spectrum();
+-  fresnel->f0 = rgb_to_spectrum(closure->f0);
++  fresnel->f0 = rgb_to_spectrum(closure->f0) * f0_scale;
+   fresnel->f90 = rgb_to_spectrum(closure->f90);
+-  fresnel->exponent = closure->exponent;
++  fresnel->exponent = (closure->exponent < 0.0f) ? -relative_ior : closure->exponent;
+   fresnel->thin_film.thickness = closure->thinfilm_thickness;
+   fresnel->thin_film.ior = closure->thinfilm_ior;
+   if (backfacing) {
+@@ -547,6 +594,11 @@ ccl_device void osl_closure_thin_glass_setup(KernelGlobals kg,
+                                              float3 *layer_albedo)
+ {
+   osl_zero_albedo(layer_albedo);
++  sd->medium_ior = 0.0f;
++  if (osl_closure_priority_masked(sd, path_flag, weight, 0.0f, layer_albedo)) {
++    return;
++  }
++
+ 
+   const bool has_reflection = !is_zero(closure->reflection_tint);
+   const bool has_transmission = !is_zero(closure->transmission_tint);
+@@ -599,12 +651,17 @@ ccl_device void osl_closure_thin_glass_setup(KernelGlobals kg,
+ ccl_device void osl_closure_thin_subsurface_setup(KernelGlobals kg,
+                                                   ccl_private ShaderData *sd,
+                                                   const PathRayVisibility path_visibility,
+-                                                  const uint32_t /*path_flag*/,
++                                                  const uint32_t path_flag,
+                                                   const float3 weight,
+                                                   const ccl_private ThinSubsurfaceClosure *closure,
+                                                   float3 *layer_albedo)
+ {
+   osl_zero_albedo(layer_albedo);
++  sd->medium_ior = 0.0f;
++  if (osl_closure_priority_masked(sd, path_flag, weight, 0.0f, layer_albedo)) {
++    return;
++  }
++
+ 
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -620,12 +677,16 @@ ccl_device void osl_closure_thin_subsurface_setup(KernelGlobals kg,
+ ccl_device void osl_closure_microfacet_setup(KernelGlobals kg,
+                                              ccl_private ShaderData *sd,
+                                              const PathRayVisibility path_visibility,
+-                                             const uint32_t /*path_flag*/,
++                                             const uint32_t path_flag,
+                                              const float3 weight,
+                                              const ccl_private MicrofacetClosure *closure,
+                                              float3 *layer_albedo)
+ {
+   osl_zero_albedo(layer_albedo);
++  if (osl_closure_priority_masked(sd, path_flag, weight, closure->refract ? closure->ior : 0.0f, layer_albedo)) {
++    return;
++  }
++
+ 
+   const int label = (closure->refract) ? LABEL_TRANSMIT : LABEL_REFLECT;
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY | label)) {
+@@ -643,7 +704,8 @@ ccl_device void osl_closure_microfacet_setup(KernelGlobals kg,
+   bsdf->N = maybe_ensure_valid_specular_reflection(sd, safe_normalize_fallback(closure->N, sd->N));
+   bsdf->alpha_x = closure->alpha_x;
+   bsdf->alpha_y = closure->alpha_y;
+-  bsdf->ior = backfacing ? 1.0f / closure->ior : closure->ior;
++  const float ior = closure->ior / sd->opposite_ior;
++  bsdf->ior = backfacing ? 1.0f / ior : ior;
+   bsdf->T = closure->T;
+   bsdf->retroreflectivity = closure->retroreflectivity;
+ 
+@@ -700,7 +762,7 @@ ccl_device void osl_closure_microfacet_f82_tint_setup(
+     const uint32_t /*path_flag*/,
+     const float3 weight,
+     const ccl_private MicrofacetF82TintClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY | LABEL_REFLECT)) {
+     return;
+@@ -756,11 +818,14 @@ ccl_device void osl_closure_microfacet_multi_ggx_glass_setup(
+     KernelGlobals kg,
+     ccl_private ShaderData *sd,
+     const PathRayVisibility path_visibility,
+-    const uint32_t /*path_flag*/,
++    const uint32_t path_flag,
+     const float3 weight,
+     const ccl_private MicrofacetMultiGGXGlassClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
++  if (osl_closure_priority_masked(sd, path_flag, weight, closure->ior, layer_albedo)) {
++    return;
++  }
+   /* Technically, the MultiGGX closure may also transmit. However,
+    * since this is set statically and only used for caustic flags, this
+    * is probably as good as it gets. */
+@@ -779,7 +844,8 @@ ccl_device void osl_closure_microfacet_multi_ggx_glass_setup(
+   bsdf->N = maybe_ensure_valid_specular_reflection(sd, safe_normalize_fallback(closure->N, sd->N));
+   bsdf->alpha_x = closure->alpha_x;
+   bsdf->alpha_y = bsdf->alpha_x;
+-  bsdf->ior = backfacing ? 1.0f / closure->ior : closure->ior;
++  const float ior = closure->ior / sd->opposite_ior;
++  bsdf->ior = backfacing ? 1.0f / ior : ior;
+ 
+   bsdf->T = zero_float3();
+   bsdf->retroreflectivity = closure->retroreflectivity;
+@@ -883,7 +949,7 @@ ccl_device void osl_closure_ashikhmin_velvet_setup(
+     const uint32_t /*path_flag*/,
+     const float3 weight,
+     const ccl_private AshikhminVelvetClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -933,7 +999,7 @@ ccl_device void osl_closure_layered_bsdf_setup(KernelGlobals /*kg*/,
+                                                const uint32_t /*path_flag*/,
+                                                const float3 weight,
+                                                const ccl_private LayeredBSDFClosure *closure,
+-                                               float3 * /*layer_albedo*/)
++                                               float3 * layer_albedo)
+ {
+   ccl_private LayeredBsdf *bsdf = (ccl_private LayeredBsdf *)bsdf_alloc(
+       sd, sizeof(LayeredBsdf), rgb_to_spectrum(weight));
+@@ -962,7 +1028,7 @@ ccl_device void osl_closure_diffuse_toon_setup(KernelGlobals kg,
+                                                const uint32_t /*path_flag*/,
+                                                const float3 weight,
+                                                const ccl_private DiffuseToonClosure *closure,
+-                                               float3 * /*layer_albedo*/)
++                                               float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+     return;
+@@ -987,7 +1053,7 @@ ccl_device void osl_closure_glossy_toon_setup(KernelGlobals kg,
+                                               const uint32_t /*path_flag*/,
+                                               const float3 weight,
+                                               const ccl_private GlossyToonClosure *closure,
+-                                              float3 * /*layer_albedo*/)
++                                              float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY)) {
+     return;
+@@ -1018,7 +1084,7 @@ ccl_device void osl_closure_emission_setup(KernelGlobals kg,
+                                            const uint32_t path_flag,
+                                            float3 weight,
+                                            const ccl_private GenericEmissiveClosure * /*closure*/,
+-                                           float3 * /*layer_albedo*/)
++                                           float3 * layer_albedo)
+ {
+   if (sd->runtime_flag & SR_IS_VOLUME_SHADER_EVAL) {
+     if ((path_visibility & PATH_RAY_VISIBILITY_SHADOW) || (path_flag & PATH_RAY_EXTINCTION)) {
+@@ -1027,6 +1093,7 @@ ccl_device void osl_closure_emission_setup(KernelGlobals kg,
+     }
+     weight *= object_volume_density(kg, sd->object);
+   }
++  if (!(sd->runtime_flag & SR_IS_VOLUME_SHADER_EVAL) && (sd->runtime_flag & SR_PRIORITY_MASKED)) return;
+   emission_setup(sd, rgb_to_spectrum(weight));
+ }
+ 
+@@ -1042,7 +1109,7 @@ ccl_device void osl_closure_background_setup(
+     const uint32_t /*path_flag*/,
+     const float3 weight,
+     const ccl_private GenericBackgroundClosure * /*closure*/,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   background_setup(sd, rgb_to_spectrum(weight));
+ }
+@@ -1058,7 +1125,7 @@ ccl_device void osl_closure_uniform_edf_setup(KernelGlobals kg,
+                                               const uint32_t path_flag,
+                                               float3 weight,
+                                               const ccl_private UniformEDFClosure *closure,
+-                                              float3 * /*layer_albedo*/)
++                                              float3 * layer_albedo)
+ {
+   weight *= closure->emittance;
+   if (sd->runtime_flag & SR_IS_VOLUME_SHADER_EVAL) {
+@@ -1068,6 +1135,7 @@ ccl_device void osl_closure_uniform_edf_setup(KernelGlobals kg,
+     }
+     weight *= object_volume_density(kg, sd->object);
+   }
++  if (!(sd->runtime_flag & SR_IS_VOLUME_SHADER_EVAL) && (sd->runtime_flag & SR_PRIORITY_MASKED)) return;
+   emission_setup(sd, rgb_to_spectrum(weight));
+ }
+ 
+@@ -1082,7 +1150,7 @@ ccl_device void osl_closure_holdout_setup(KernelGlobals /*kg*/,
+                                           const uint32_t /*path_flag*/,
+                                           const float3 weight,
+                                           const ccl_private HoldoutClosure * /*closure*/,
+-                                          float3 * /*layer_albedo*/)
++                                          float3 * layer_albedo)
+ {
+   closure_alloc(sd, sizeof(ShaderClosure), CLOSURE_HOLDOUT_ID, rgb_to_spectrum(weight));
+   sd->runtime_flag |= SR_HOLDOUT;
+@@ -1094,7 +1162,7 @@ ccl_device void osl_closure_diffuse_ramp_setup(KernelGlobals /*kg*/,
+                                                const uint32_t /*path_flag*/,
+                                                const float3 weight,
+                                                const ccl_private DiffuseRampClosure *closure,
+-                                               float3 * /*layer_albedo*/)
++                                               float3 * layer_albedo)
+ {
+   ccl_private DiffuseRampBsdf *bsdf = (ccl_private DiffuseRampBsdf *)bsdf_alloc(
+       sd, sizeof(DiffuseRampBsdf), rgb_to_spectrum(weight));
+@@ -1123,7 +1191,7 @@ ccl_device void osl_closure_phong_ramp_setup(KernelGlobals /*kg*/,
+                                              const uint32_t /*path_flag*/,
+                                              const float3 weight,
+                                              const ccl_private PhongRampClosure *closure,
+-                                             float3 * /*layer_albedo*/)
++                                             float3 * layer_albedo)
+ {
+   ccl_private PhongRampBsdf *bsdf = (ccl_private PhongRampBsdf *)bsdf_alloc(
+       sd, sizeof(PhongRampBsdf), rgb_to_spectrum(weight));
+@@ -1152,7 +1220,7 @@ ccl_device void osl_closure_bssrdf_setup(KernelGlobals /*kg*/,
+                                          const uint32_t path_flag,
+                                          const float3 weight,
+                                          const ccl_private BSSRDFClosure *closure,
+-                                         float3 * /*layer_albedo*/)
++                                         float3 * layer_albedo)
+ {
+   ClosureType type;
+   if (closure->method == make_string("burley", 186330084368958868ull)) {
+@@ -1196,7 +1264,7 @@ ccl_device void osl_closure_subsurface_bssrdf_setup(
+     const uint32_t path_flag,
+     const float3 weight,
+     const ccl_private SubsurfaceBSSRDFClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   ccl_private Bssrdf *bssrdf = bssrdf_alloc(sd, rgb_to_spectrum(closure->albedo * weight));
+   if (!bssrdf) {
+@@ -1227,7 +1295,7 @@ ccl_device void osl_closure_hair_reflection_setup(KernelGlobals kg,
+                                                   const uint32_t /*path_flag*/,
+                                                   const float3 weight,
+                                                   const ccl_private HairReflectionClosure *closure,
+-                                                  float3 * /*layer_albedo*/)
++                                                  float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY)) {
+     return;
+@@ -1255,7 +1323,7 @@ ccl_device void osl_closure_hair_transmission_setup(
+     const uint32_t /*path_flag*/,
+     const float3 weight,
+     const ccl_private HairTransmissionClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY)) {
+     return;
+@@ -1282,7 +1350,7 @@ ccl_device void osl_closure_hair_chiang_setup(KernelGlobals kg,
+                                               const uint32_t /*path_flag*/,
+                                               const float3 weight,
+                                               const ccl_private ChiangHairClosure *closure,
+-                                              float3 * /*layer_albedo*/)
++                                              float3 * layer_albedo)
+ {
+ #ifdef __HAIR__
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY)) {
+@@ -1313,7 +1381,7 @@ ccl_device void osl_closure_hair_huang_setup(KernelGlobals kg,
+                                              const uint32_t path_flag,
+                                              const float3 weight,
+                                              const ccl_private HuangHairClosure *closure,
+-                                             float3 * /*layer_albedo*/)
++                                             float3 * layer_albedo)
+ {
+ #ifdef __HAIR__
+   if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY)) {
+@@ -1378,7 +1446,7 @@ ccl_device void osl_closure_absorption_setup(
+     const uint32_t /*path_flag*/,
+     float3 weight,
+     const ccl_private VolumeAbsorptionClosure * /*closure*/,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   volume_extinction_setup(sd, rgb_to_spectrum(weight * object_volume_density(kg, sd->object)));
+ }
+@@ -1390,7 +1458,7 @@ ccl_device void osl_closure_henyey_greenstein_setup(
+     const uint32_t /*path_flag*/,
+     float3 weight,
+     const ccl_private VolumeHenyeyGreensteinClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   weight *= object_volume_density(kg, sd->object);
+   volume_extinction_setup(sd, rgb_to_spectrum(weight));
+@@ -1413,7 +1481,7 @@ ccl_device void osl_closure_fournier_forand_setup(
+     const uint32_t /*path_flag*/,
+     const float3 weight,
+     const ccl_private VolumeFournierForandClosure *closure,
+-    float3 * /*layer_albedo*/)
++    float3 * layer_albedo)
+ {
+   volume_extinction_setup(sd, rgb_to_spectrum(weight));
+ 
+@@ -1432,7 +1500,7 @@ ccl_device void osl_closure_draine_setup(KernelGlobals /*kg*/,
+                                          const uint32_t /*path_flag*/,
+                                          const float3 weight,
+                                          const ccl_private VolumeDraineClosure *closure,
+-                                         float3 * /*layer_albedo*/)
++                                         float3 * layer_albedo)
+ {
+   volume_extinction_setup(sd, rgb_to_spectrum(weight));
+ 
+@@ -1454,7 +1522,7 @@ ccl_device void osl_closure_rayleigh_setup(KernelGlobals /*kg*/,
+                                            const uint32_t /*path_flag*/,
+                                            const float3 weight,
+                                            const ccl_private VolumeRayleighClosure * /*closure*/,
+-                                           float3 * /*layer_albedo*/)
++                                           float3 * layer_albedo)
+ {
+   volume_extinction_setup(sd, rgb_to_spectrum(weight));
+ 
+@@ -1473,7 +1541,7 @@ ccl_device void osl_closure_anisotropic_vdf_setup(KernelGlobals kg,
+                                                   const uint32_t /*path_flag*/,
+                                                   float3 weight,
+                                                   const ccl_private AnisotropicVDFClosure *closure,
+-                                                  float3 * /*layer_albedo*/)
++                                                  float3 * layer_albedo)
+ {
+   if (!(sd->runtime_flag & SR_IS_VOLUME_SHADER_EVAL)) {
+     return;
+diff --git a/src/kernel/svm/closure.h b/src/kernel/svm/closure.h
+index 9eb94e49448e3b500668379e05bfb7ec7aaaeac7..51061ee90611348c9ddb0c11f49868124adfd6f7 100644
+--- a/src/kernel/svm/closure.h
++++ b/src/kernel/svm/closure.h
+@@ -164,7 +164,9 @@ principled_bsdf_emission(KernelGlobals kg,
+   if (coat_weight > CLOSURE_WEIGHT_CUTOFF) {
+     Coat coat;
+     coat.tint = rgb_to_spectrum(max(stack_load(stack, data.coat_tint), zero_float3()));
+-    coat.ior = fmaxf(stack_load(stack, data.coat_ior), 1.0f);
++    /* Nested dielectrics: against the medium outside, like the other dielectric layers (the
++     * same in OSL's coat closure). At most as dense: the coat reflects nothing then. */
++    coat.ior = fmaxf(stack_load(stack, data.coat_ior) / sd->opposite_ior, 1.0f);
+     coat.N = safe_normalize_fallback(stack_load_float3_default(stack, data.coat_normal_offset, N),
+                                      sd->N);
+     coat.roughness = saturatef(stack_load(stack, data.coat_roughness));
+@@ -185,6 +187,16 @@ principled_bsdf_emission(KernelGlobals kg,
+   return weight;
+ }
+ 
++/* Nested dielectrics: the OpenPBR coat reflects against the medium outside, as the Principled
++ * BSDF's coat (and OSL's coat closure). At most as dense: the coat reflects nothing then. */
++ccl_device_inline void openpbr_nested_coat_ior(const ccl_private ShaderData *sd,
++                                               ccl_private Coat &coat)
++{
++  if (coat.weight > 0.0f && sd->opposite_ior != 1.0f) {
++    coat.ior = fmaxf(coat.ior / sd->opposite_ior, 1.0f);
++  }
++}
++
+ /* Compute emission attenuated by coat and sheen for OpenPBR BSDF, and return the weight of the
+  * layers after emission. */
+ ccl_device_inline Spectrum openpbr_bsdf_emission(KernelGlobals kg,
+@@ -276,13 +288,16 @@ ccl_device
+     }
+     if (type == CLOSURE_BSDF_PRINCIPLED_ID) {
+       const ccl_global SVMNodePrincipledBsdfData &data = svm_node_get<SVMNodePrincipledBsdfData>(kg, &offset);
++      if (sd->runtime_flag & SR_PRIORITY_MASKED) return offset;
+       float3 N = safe_normalize_fallback(stack_load_float3_default(stack, data.normal_offset, sd->N), sd->N);
+       principled_bsdf_emission(kg, sd, stack, data, N, ray_visibility, path_flag, mix_weight);
+     }
+     else {
+       const ccl_global SVMNodeOpenPBRBsdfData &data = svm_node_get<SVMNodeOpenPBRBsdfData>(kg, &offset);
++      if (sd->runtime_flag & SR_PRIORITY_MASKED) return offset;
+       const float3 N = openpbr_geometry_normal(sd, data, stack);
+       Coat coat = openpbr_coat(data, stack, N);
++      openpbr_nested_coat_ior(sd, coat);
+       openpbr_bsdf_emission(kg, sd, stack, data, coat, N, ray_visibility, path_flag, mix_weight);
+     }
+     return offset;
+@@ -298,6 +313,14 @@ ccl_device
+       const ccl_global SVMNodePrincipledBsdfData &data = svm_node_get<SVMNodePrincipledBsdfData>(
+           kg, &offset);
+ 
++      const float absolute_ior = fmaxf(stack_load(stack, data.ior), 1e-5f);
++      const bool thin_wall = stack_load(stack, data.thin_wall);
++      sd->medium_ior = thin_wall ? 0.0f : absolute_ior;
++      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, 0.0f)) {
++        break;
++      }
++      const float ior = absolute_ior / sd->opposite_ior;
++
+       float3 N = safe_normalize_fallback(stack_load_float3_default(stack, data.normal_offset, sd->N), sd->N);
+       Spectrum weight = principled_bsdf_emission(
+           kg, sd, stack, data, N, ray_visibility, path_flag, mix_weight);
+@@ -305,7 +328,6 @@ ccl_device
+       const Spectrum base_color = rgb_to_spectrum(
+           max(stack_load(stack, data.base_color), zero_float3()));
+       const Spectrum clamped_base_color = min(base_color, white);
+-      const float ior = fmaxf(stack_load(stack, data.ior), 1e-5f);
+       const float roughness = saturatef(stack_load(stack, data.roughness));
+       const float3 valid_reflection_N = maybe_ensure_valid_specular_reflection(sd, N);
+       const float anisotropic = saturatef(stack_load(stack, data.anisotropic));
+@@ -376,8 +398,6 @@ ccl_device
+         weight *= (1.0f - metallic);
+       }
+ 
+-      const bool thin_wall = stack_load(stack, data.thin_wall);
+-
+       /* Transmission component */
+       const float transmission_weight = saturatef(stack_load(stack, data.transmission_weight));
+       if (transmission_weight > CLOSURE_WEIGHT_CUTOFF) {
+@@ -548,8 +568,16 @@ ccl_device
+       const ccl_global SVMNodeOpenPBRBsdfData &data = svm_node_get<SVMNodeOpenPBRBsdfData>(
+           kg, &offset);
+ 
++      /* Nested dielectrics, as for the Principled BSDF: the specular IOR is the medium's. */
++      const float absolute_ior = fmaxf(stack_load(stack, data.specular_ior), CLOSURE_EPS);
++      sd->medium_ior = stack_load(stack, data.geometry_thin_walled) ? 0.0f : absolute_ior;
++      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, 0.0f)) {
++        break;
++      }
++
+       const float3 N = openpbr_geometry_normal(sd, data, stack);
+       Coat coat = openpbr_coat(data, stack, N);
++      openpbr_nested_coat_ior(sd, coat);
+       Spectrum weight = openpbr_bsdf_emission(
+           kg, sd, stack, data, coat, N, ray_visibility, path_flag, mix_weight);
+ 
+@@ -561,7 +589,7 @@ ccl_device
+ 
+       const Base base = openpbr_base(data, stack);
+       const Transmission transmission = openpbr_transmission(data, stack);
+-      const Specular specular = openpbr_specular(data, stack, coat);
++      const Specular specular = openpbr_specular(data, stack, coat, sd->opposite_ior);
+       const Subsurface subsurface = openpbr_subsurface(data, stack);
+ 
+       weight *= openpbr_coat_darkening(
+@@ -1081,6 +1109,12 @@ ccl_device
+       const ccl_global SVMNodeRefractionBsdfData &bsdf_data =
+           svm_node_get<SVMNodeRefractionBsdfData>(kg, &offset);
+ 
++      const Spectrum weight = closure_weight * mix_weight;
++      const float absolute_ior = fmaxf(stack_load(stack, bsdf_data.ior), 1e-5f);
++      if (bsdf_dielectric_priority_masked(sd, weight, path_flag, absolute_ior)) {
++        break;
++      }
++
+ #ifdef __CAUSTICS_TRICKS__
+       if (!kernel_data.integrator.caustics_refractive &&
+           (ray_visibility & PATH_RAY_VISIBILITY_DIFFUSE))
+@@ -1091,7 +1125,7 @@ ccl_device
+       float3 N = stack_load_float3_default(stack, bsdf_data.normal_offset, sd->N);
+       N = safe_normalize_fallback(N, sd->N);
+ 
+-      const Spectrum weight = closure_weight * mix_weight;
++
+       ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
+           sd, sizeof(MicrofacetBsdf), weight);
+ 
+@@ -1100,7 +1134,7 @@ ccl_device
+         bsdf->T = zero_float3();
+         bsdf->retroreflectivity = 0.0f;
+ 
+-        float eta = fmaxf(stack_load(stack, bsdf_data.ior), 1e-5f);
++        float eta = absolute_ior / sd->opposite_ior;
+         eta = (sd->runtime_flag & SR_BACKFACING) ? 1.0f / eta : eta;
+ 
+         /* setup bsdf */
+@@ -1125,6 +1159,12 @@ ccl_device
+       const ccl_global SVMNodeGlassBsdfData &bsdf_data = svm_node_get<SVMNodeGlassBsdfData>(
+           kg, &offset);
+ 
++      const float absolute_ior = fmaxf(stack_load(stack, bsdf_data.ior), 1e-5f);
++      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, absolute_ior))
++      {
++        break;
++      }
++
+ #ifdef __CAUSTICS_TRICKS__
+       const bool reflective_caustics = (kernel_data.integrator.caustics_reflective ||
+                                         (ray_visibility & PATH_RAY_VISIBILITY_DIFFUSE) == 0);
+@@ -1181,7 +1221,7 @@ ccl_device
+           }
+         }
+ 
+-        const float ior = fmaxf(stack_load(stack, bsdf_data.ior), 1e-5f);
++        const float ior = absolute_ior / sd->opposite_ior;
+         bsdf->ior = (sd->runtime_flag & SR_BACKFACING) ? 1.0f / ior : ior;
+ 
+         fresnel->f0 = make_float3(F0_from_ior(ior));
+diff --git a/src/kernel/types.h b/src/kernel/types.h
+index ee507bcdf76918d712cbe88eacf75c713933150a..ef6a4b0531816ed642079f8761d935e4ebe3b583 100644
+--- a/src/kernel/types.h
++++ b/src/kernel/types.h
+@@ -970,6 +970,9 @@ struct AttributeMap {
+ #  define MAX_VOLUME_STACK_SIZE __MAX_VOLUME_STACK_SIZE__
+ #endif
+ 
++/* Media of nested dielectrics a path can be inside of at once, plus the terminator. */
++#define MAX_DIELECTRIC_STACK_SIZE 4
++
+ #define MAX_VOLUME_CLOSURE 8  // NOLINT
+ /* Set the maximal resolution to be 128 (2^7) to limit traversing overhead. */
+ #define VOLUME_OCTREE_MAX_DEPTH 7
+@@ -1046,6 +1049,9 @@ enum ShaderRuntimeFlag {
+   SR_RAY_PORTAL = (1 << 12),
+   /* BSDF has dispersion. */
+   SR_BSDF_HAS_DISPERSION = (1 << 13),
++  /* Surface is inside a medium of higher volume stack priority, its dielectric closures are
++   * replaced by a transparent one (nested dielectrics). */
++  SR_PRIORITY_MASKED = (1 << 14),
+ 
+   /* Flags that indicate the presence of closures. */
+   SR_CLOSURE_FLAG = (SR_EMISSION | SR_BSDF | SR_BSDF_HAS_EVAL | SR_BSSRDF | SR_HOLDOUT |
+@@ -1212,6 +1218,11 @@ struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
+   float3 ray_P;
+   float ray_dP;
+ 
++  /* Nested dielectrics: IOR of the medium on the other side of the surface, and absolute IOR of
++   * the dielectric closures of this surface (recorded when the path enters it). */
++  float opposite_ior;
++  float medium_ior;
++
+   /* LCG state for closures that require additional random numbers. */
+   uint lcg_state;
+ #ifdef __SPECTRAL__
+@@ -1607,6 +1618,9 @@ struct KernelObject {
+   uint visibility;
+   int primitive_type;
+ 
++  /* Nested dielectric priority overriding the shader's, -1 for none. */
++  int dielectric_priority;
++
+   /* TODO: separate array to avoid memory overhead when not used. */
+   uint64_t light_set_membership;
+   uint receiver_light_set;
+@@ -1837,7 +1851,8 @@ struct KernelShader {
+   float cryptomatte_id;
+   int flags;
+   int pass_id;
+-  int pad2, pad3;
++  int volume_stack_priority;
++  int pad3;
+ };
+ static_assert_align(KernelShader, 16);
+ 
+diff --git a/src/scene/integrator.cpp b/src/scene/integrator.cpp
+index 32f48671c4a9085a15122c129fce073f2b2dd68c..3bb4be1065aef3fb0cf9cbe902977edbb3a9bd42 100644
+--- a/src/scene/integrator.cpp
++++ b/src/scene/integrator.cpp
+@@ -87,6 +87,7 @@ NODE_DEFINE(Integrator)
+ 
+   SOCKET_BOOLEAN(volume_ray_marching, "Biased", false);
+   SOCKET_INT(volume_max_steps, "Volume Max Steps", 1024);
++  SOCKET_INT(dielectric_default_priority, "Dielectric Default Priority", 0);
+   SOCKET_FLOAT(volume_step_rate, "Volume Step Rate", 1.0f);
+ 
+   static NodeEnum guiding_distribution_enum;
+@@ -276,6 +277,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
+ 
+   kintegrator->volume_ray_marching = volume_ray_marching;
+   kintegrator->volume_max_steps = volume_max_steps;
++  kintegrator->dielectric_default_priority = max(dielectric_default_priority, 0);
+ 
+   kintegrator->caustics_reflective = caustics_reflective;
+   kintegrator->caustics_refractive = caustics_refractive;
+@@ -476,6 +478,10 @@ uint64_t Integrator::get_kernel_features() const
+     kernel_features |= KERNEL_FEATURE_LIGHT_TREE;
+   }
+ 
++  if (dielectric_default_priority > 0) {
++    kernel_features |= KERNEL_FEATURE_DIELECTRIC_PRIORITY;
++  }
++
+   return kernel_features;
+ }
+ 
+diff --git a/src/scene/integrator.h b/src/scene/integrator.h
+index 61ae5c64f1f30e7176fc05fe64ddd60dcaa8be55..5fcd895238c7926626b86e049b27aacfae85cb17 100644
+--- a/src/scene/integrator.h
++++ b/src/scene/integrator.h
+@@ -66,6 +66,9 @@ class Integrator : public Node {
+ 
+   NODE_SOCKET_API(bool, volume_ray_marching)
+   NODE_SOCKET_API(int, volume_max_steps)
++
++  /* Nested dielectric priority of dielectrics without one on their object or shader. */
++  NODE_SOCKET_API(int, dielectric_default_priority)
+   NODE_SOCKET_API(float, volume_step_rate)
+ 
+   NODE_SOCKET_API(bool, use_guiding);
+diff --git a/src/scene/object.cpp b/src/scene/object.cpp
+index 8f681b697a4da7d524ec09475ce2e1fa5cbc9e47..3e68702137e0a4f7232bf46eef972017d7464633 100644
+--- a/src/scene/object.cpp
++++ b/src/scene/object.cpp
+@@ -107,6 +107,7 @@ NODE_DEFINE(Object)
+   SOCKET_INT(particle_index, "Particle Index", 0);
+ 
+   SOCKET_FLOAT(ao_distance, "AO Distance", 0.0f);
++  SOCKET_INT(dielectric_priority, "Dielectric Priority", -1);
+ 
+   SOCKET_COLOR(shadow_color, "Shadow Color", zero_float3());
+ 
+@@ -752,6 +753,7 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
+ 
+   kobject.visibility = ob->visibility_for_tracing();
+   kobject.primitive_type = geom->primitive_type();
++  kobject.dielectric_priority = ob->dielectric_priority;
+   kobject.shadow_color[0] = max(ob->shadow_color.x, 0.0f);
+   kobject.shadow_color[1] = max(ob->shadow_color.y, 0.0f);
+   kobject.shadow_color[2] = max(ob->shadow_color.z, 0.0f);
+diff --git a/src/scene/object.h b/src/scene/object.h
+index 9c3a824eeb5d8c3cfeb8913e6cf56543d71f8e3b..60316873543efb80e4b29578de8ec524cf546016 100644
+--- a/src/scene/object.h
++++ b/src/scene/object.h
+@@ -73,6 +73,8 @@ class Object : public Node {
+   NODE_SOCKET_API(int, particle_index);
+ 
+   NODE_SOCKET_API(float, ao_distance)
++  /* Nonnegative values override the shader dielectric priority. */
++  NODE_SOCKET_API(int, dielectric_priority)
+ 
+   /* Shadow color of a light or of a geometry light's emissive mesh: what an occluded light still
+    * contributes, L * (T + (1 - T) * color) with T the shadow transmission. Black (default) is a
+diff --git a/src/scene/scene.cpp b/src/scene/scene.cpp
+index aec9aa8f2da2833f77a7963ea96230bf2fa961b2..176a1866c1faa94f7d05ec7303a7a18a87d38263 100644
+--- a/src/scene/scene.cpp
++++ b/src/scene/scene.cpp
+@@ -615,6 +615,9 @@ void Scene::update_kernel_features()
+     if (reduce_max(object->get_shadow_color()) > 0.0f) {
+       kernel_features |= KERNEL_FEATURE_SHADOW_COLOR;
+     }
++    if (object->get_dielectric_priority() > 0) {
++      kernel_features |= KERNEL_FEATURE_DIELECTRIC_PRIORITY;
++    }
+     if (object->has_light_linking()) {
+       kernel_features |= KERNEL_FEATURE_LIGHT_LINKING;
+     }
+diff --git a/src/scene/shader.cpp b/src/scene/shader.cpp
+index f4244db5d1fd62bcecf1fc08988604eb401ae703..c9480e09a3ccaa01f1f5472db24064cc670f1c37 100644
+--- a/src/scene/shader.cpp
++++ b/src/scene/shader.cpp
+@@ -77,6 +77,7 @@ NODE_DEFINE(Shader)
+   SOCKET_ENUM(displacement_method, "Displacement Method", displacement_method_enum, DISPLACE_BUMP);
+ 
+   SOCKET_INT(pass_id, "Pass ID", 0);
++  SOCKET_INT(volume_stack_priority, "Volume Stack Priority", 0);
+ 
+   return type;
+ }
+@@ -717,6 +718,7 @@ void ShaderManager::device_update_common(Device * /*device*/,
+     /* regular shader */
+     kshader->flags = flag;
+     kshader->pass_id = shader->get_pass_id();
++    kshader->volume_stack_priority = max(shader->get_volume_stack_priority(), 0);
+     kshader->constant_emission[0] = shader->emission_estimate.x;
+     kshader->constant_emission[1] = shader->emission_estimate.y;
+     kshader->constant_emission[2] = shader->emission_estimate.z;
+@@ -916,6 +918,9 @@ uint64_t ShaderManager::get_kernel_features(Scene *scene)
+     if (shader->has_volume_connected) {
+       kernel_features |= KERNEL_FEATURE_VOLUME;
+     }
++    if (shader->get_volume_stack_priority() > 0) {
++      kernel_features |= KERNEL_FEATURE_DIELECTRIC_PRIORITY;
++    }
+   }
+ 
+   if (use_osl()) {
+diff --git a/src/scene/shader.h b/src/scene/shader.h
+index 6c13f3baaaab0dd9b721599c9b182791325d5680..37be079cc4db85d9a90a9135a567f89ce2740f65 100644
+--- a/src/scene/shader.h
++++ b/src/scene/shader.h
+@@ -76,6 +76,9 @@ class Shader : public Node {
+   unique_ptr<ShaderGraph> graph;
+ 
+   NODE_SOCKET_API(int, pass_id)
++  /* Nested dielectrics: inside a medium of higher priority, the dielectric closures of this
++   * shader are skipped. 0 disables it. */
++  NODE_SOCKET_API(int, volume_stack_priority)
+ 
+   /* sampling */
+   NODE_SOCKET_API(EmissionSampling, emission_sampling_method)

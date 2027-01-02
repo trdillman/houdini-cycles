@@ -1,0 +1,1779 @@
+diff --git a/src/integrator/path_trace_work_gpu.cpp b/src/integrator/path_trace_work_gpu.cpp
+index fb313873..c924b9f5 100644
+--- a/src/integrator/path_trace_work_gpu.cpp
++++ b/src/integrator/path_trace_work_gpu.cpp
+@@ -1377,7 +1377,11 @@ bool PathTraceWorkGPU::kernel_creates_shadow_paths(DeviceKernel kernel)
+           kernel == DEVICE_KERNEL_INTEGRATOR_INTERSECT_MNEE ||
+           kernel == DEVICE_KERNEL_INTEGRATOR_SHADE_VOLUME ||
+           kernel == DEVICE_KERNEL_INTEGRATOR_SHADE_VOLUME_RAY_MARCHING ||
+-          kernel == DEVICE_KERNEL_INTEGRATOR_SHADE_DEDICATED_LIGHT);
++          kernel == DEVICE_KERNEL_INTEGRATOR_SHADE_DEDICATED_LIGHT ||
++          /* AO pass rays of depth-peeled Gaussian splats (gsplat_peel_ao()). */
++          (kernel == DEVICE_KERNEL_INTEGRATOR_INTERSECT_CLOSEST &&
++           (device_scene_->data.kernel_features & KERNEL_FEATURE_AO_PASS) &&
++           device_scene_->data.bvh.gsplat_peel_visibility != 0));
+ }
+ 
+ bool PathTraceWorkGPU::kernel_creates_ao_paths(DeviceKernel kernel)
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index d4178aea..13a2df60 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -136,6 +136,7 @@ set(SRC_KERNEL_GEOM_HEADERS
+   geom/geom_intersect.h
+   geom/gsplat.h
+   geom/gsplat_intersect.h
++  geom/gsplat_peel.h
+   geom/motion_curve.h
+   geom/motion_gsplat.h
+   geom/motion_point.h
+@@ -158,6 +159,7 @@ set(SRC_KERNEL_BAKE_HEADERS
+ 
+ set(SRC_KERNEL_BVH_HEADERS
+   bvh/bvh.h
++  bvh/gsplat_peel.h
+   bvh/intersect_filter.h
+   bvh/nodes.h
+   bvh/shadow_all.h
+@@ -193,6 +195,7 @@ set(SRC_KERNEL_INTEGRATOR_HEADERS
+   integrator/init_from_camera.h
+   integrator/intersect_dedicated_light.h
+   integrator/intersect_closest.h
++  integrator/intersect_gsplat_peel.h
+   integrator/intersect_mnee.h
+   integrator/intersect_shadow.h
+   integrator/intersect_subsurface.h
+diff --git a/src/kernel/bvh/bvh.h b/src/kernel/bvh/bvh.h
+index b2410f7b..3074e7ec 100644
+--- a/src/kernel/bvh/bvh.h
++++ b/src/kernel/bvh/bvh.h
+@@ -11,6 +11,7 @@
+ 
+ #include "kernel/geom/curve_intersect.h"
+ #include "kernel/geom/gsplat_intersect.h"
++#include "kernel/geom/gsplat_peel.h"
+ #include "kernel/geom/motion_triangle_intersect.h"
+ #include "kernel/geom/object.h"
+ #include "kernel/geom/point_intersect.h"
+@@ -222,6 +223,27 @@ ccl_device_intersect void scene_intersect_shadow_all(KernelGlobals kg,
+ #    include "kernel/bvh/traversal.h"
+ #  endif
+ 
++#  if defined(__POINTCLOUD__) && defined(__GSPLATS__)
++#    define BVH_FUNCTION_NAME bvh_intersect_gsplat_peel
++#    define BVH_FUNCTION_FEATURES BVH_POINTCLOUD
++#    include "kernel/bvh/gsplat_peel.h"
++#    if defined(__HAIR__)
++#      define BVH_FUNCTION_NAME bvh_intersect_gsplat_peel_hair
++#      define BVH_FUNCTION_FEATURES BVH_HAIR | BVH_POINTCLOUD
++#      include "kernel/bvh/gsplat_peel.h"
++#    endif
++#    if defined(__OBJECT_MOTION__)
++#      define BVH_FUNCTION_NAME bvh_intersect_gsplat_peel_motion
++#      define BVH_FUNCTION_FEATURES BVH_MOTION | BVH_POINTCLOUD
++#      include "kernel/bvh/gsplat_peel.h"
++#    endif
++#    if defined(__HAIR__) && defined(__OBJECT_MOTION__)
++#      define BVH_FUNCTION_NAME bvh_intersect_gsplat_peel_hair_motion
++#      define BVH_FUNCTION_FEATURES BVH_HAIR | BVH_MOTION | BVH_POINTCLOUD
++#      include "kernel/bvh/gsplat_peel.h"
++#    endif
++#  endif
++
+ ccl_device_intersect bool scene_intersect(KernelGlobals kg,
+                                           const ccl_private Ray *ray,
+                                           const uint visibility,
+@@ -438,4 +460,51 @@ ccl_device_intersect uint scene_intersect_volume(KernelGlobals kg,
+ 
+ #endif /* __BVH2__ */
+ 
++#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
++/* Collect the depth-peeled Gaussian splats along the ray (see gsplat_peel.h). Only Embree on the
++ * CPU, OptiX and software BVH2 have peel queries. Hardware traversals require their
++ * own implementations and must reject this mode until supported. */
++ccl_device_intersect void scene_intersect_gsplat_peel(KernelGlobals kg,
++                                                      const ccl_private Ray *ray,
++                                                      const uint visibility,
++                                                      ccl_private GSplatPeelBuffer *buffer)
++{
++  if (!intersection_ray_valid(ray)) return;
++#  if defined(__EMBREE__) && !defined(__KERNEL_ONEAPI__)
++  if (kernel_data.device_bvh) {
++    kernel_embree_intersect_gsplat_peel(kg, ray, visibility, buffer);
++    return;
++  }
++#  endif
++#  if defined(__KERNEL_OPTIX__)
++  scene_intersect_gsplat_peel_optix(ray, visibility, buffer);
++#  elif defined(__BVH2__)
++#    ifdef __OBJECT_MOTION__
++  if (kernel_data.bvh.have_motion) {
++#      ifdef __HAIR__
++    if (kernel_data.bvh.have_curves) {
++      bvh_intersect_gsplat_peel_hair_motion(kg, ray, visibility, buffer);
++      return;
++    }
++#      endif
++    bvh_intersect_gsplat_peel_motion(kg, ray, visibility, buffer);
++    return;
++  }
++#    endif
++#    ifdef __HAIR__
++  if (kernel_data.bvh.have_curves) {
++    bvh_intersect_gsplat_peel_hair(kg, ray, visibility, buffer);
++    return;
++  }
++#    endif
++  bvh_intersect_gsplat_peel(kg, ray, visibility, buffer);
++#  else
++  (void)kg;
++  (void)ray;
++  (void)visibility;
++  (void)buffer;
++#  endif
++}
++#endif
++
+ CCL_NAMESPACE_END
+diff --git a/src/kernel/bvh/gsplat_peel.h b/src/kernel/bvh/gsplat_peel.h
+new file mode 100644
+index 00000000..d7e4784c
+--- /dev/null
++++ b/src/kernel/bvh/gsplat_peel.h
+@@ -0,0 +1,198 @@
++/* SPDX-FileCopyrightText: 2009-2010 NVIDIA Corporation
++ * SPDX-FileCopyrightText: 2009-2012 Intel Corporation
++ * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Adapted code from NVIDIA Corporation. */
++
++#if BVH_FEATURE(BVH_HAIR)
++#  define NODE_INTERSECT bvh_node_intersect
++#else
++#  define NODE_INTERSECT bvh_aligned_node_intersect
++#endif
++
++/* This is a template BVH traversal function, where various features can be
++ * enabled/disabled. This way we can compile optimized versions for each case
++ * without new features slowing things down.
++ *
++ * BVH_HAIR: hair curve rendering
++ * BVH_POINTCLOUD: point cloud rendering
++ * BVH_MOTION: motion blur rendering
++ */
++
++ccl_device_noinline bool BVH_FUNCTION_FULL_NAME(BVH)(KernelGlobals kg,
++                                                     const ccl_private Ray *ray,
++                                                     ccl_private Intersection *isect,
++                                                     const uint visibility,
++                                                     ccl_private GSplatPeelBuffer *buffer)
++{
++  /* todo:
++   * - test if pushing distance on the stack helps (for non shadow rays)
++   * - separate version for shadow rays
++   * - likely and unlikely for if() statements
++   * - test restrict attribute for pointers
++   */
++
++  /* traversal stack in CUDA thread-local memory */
++  int traversal_stack[BVH_STACK_SIZE];
++  traversal_stack[0] = ENTRYPOINT_SENTINEL;
++
++  /* traversal variables in registers */
++  int stack_ptr = 0;
++  int node_addr = kernel_data.bvh.root;
++
++  /* ray parameters in registers */
++  float3 P = ray->P;
++  float3 dir = bvh_clamp_direction(ray->D);
++  float3 idir = bvh_inverse_direction(dir);
++  const float tmin = ray->tmin;
++  int object = OBJECT_NONE;
++
++  isect->t = ray->tmax;
++  isect->u = 0.0f;
++  isect->v = 0.0f;
++  isect->prim = PRIM_NONE;
++  isect->object = OBJECT_NONE;
++
++  /* traversal loop */
++  do {
++    do {
++      /* traverse internal nodes */
++      while (node_addr >= 0 && node_addr != ENTRYPOINT_SENTINEL) {
++        int node_addr_child1, traverse_mask;
++        float dist[2];
++        float4 cnodes = kernel_data_fetch(bvh_nodes, node_addr + 0);
++
++        {
++          traverse_mask = NODE_INTERSECT(kg,
++                                         P,
++#if BVH_FEATURE(BVH_HAIR)
++                                         dir,
++#endif
++                                         idir,
++                                         tmin,
++                                         isect->t,
++                                         node_addr,
++                                         visibility,
++                                         dist);
++        }
++
++        node_addr = __float_as_int(cnodes.z);
++        node_addr_child1 = __float_as_int(cnodes.w);
++
++        if (traverse_mask == 3) {
++          /* Both children were intersected, push the farther one. */
++          bool is_closest_child1 = (dist[1] < dist[0]);
++          if (is_closest_child1) {
++            int tmp = node_addr;
++            node_addr = node_addr_child1;
++            node_addr_child1 = tmp;
++          }
++
++          ++stack_ptr;
++          kernel_assert(stack_ptr < BVH_STACK_SIZE);
++          traversal_stack[stack_ptr] = node_addr_child1;
++        }
++        else {
++          /* One child was intersected. */
++          if (traverse_mask == 2) {
++            node_addr = node_addr_child1;
++          }
++          else if (traverse_mask == 0) {
++            /* Neither child was intersected. */
++            node_addr = traversal_stack[stack_ptr];
++            --stack_ptr;
++          }
++        }
++      }
++
++      /* if node is leaf, fetch triangle list */
++      if (node_addr < 0) {
++        float4 leaf = kernel_data_fetch(bvh_leaf_nodes, (-node_addr - 1));
++        int prim_addr = __float_as_int(leaf.x);
++
++        if (prim_addr >= 0) {
++          const int prim_addr2 = __float_as_int(leaf.y);
++          const uint type = __float_as_int(leaf.w);
++
++          /* pop */
++          node_addr = traversal_stack[stack_ptr];
++          --stack_ptr;
++
++          /* primitive intersection */
++          for (; prim_addr < prim_addr2; prim_addr++) {
++
++            const int prim_object = (object == OBJECT_NONE) ?
++                                        kernel_data_fetch(prim_object, prim_addr) :
++                                        object;
++            const int prim = kernel_data_fetch(prim_index, prim_addr);
++            if (intersection_skip_self_shadow(ray->self, prim_object, prim)) {
++              continue;
++            }
++
++#ifdef __SHADOW_LINKING__
++            if (intersection_skip_shadow_link(kg, ray->self, prim_object)) {
++              continue;
++            }
++#endif
++
++            if (((type & PRIMITIVE_ALL) == PRIMITIVE_GSPLAT ||
++                 (type & PRIMITIVE_ALL) == PRIMITIVE_MOTION_GSPLAT) &&
++                (kernel_data_fetch(prim_visibility, prim_addr) & visibility)) {
++              if ((type & PRIMITIVE_MOTION) && kernel_data.bvh.use_bvh_steps) {
++                const float2 prim_time = kernel_data_fetch(prim_time, prim_addr);
++                if (ray->time < prim_time.x || ray->time > prim_time.y) continue;
++              }
++              gsplat_peel_record(kg, *buffer, P, dir, tmin, ray->tmax, visibility,
++                                 prim_object, prim, ray->time,
++                                 kernel_data_fetch(prim_type, prim_addr));
++            }
++          }
++        }
++        else {
++          /* instance push */
++          object = kernel_data_fetch(prim_object, -prim_addr - 1);
++
++#if BVH_FEATURE(BVH_MOTION)
++          bvh_instance_motion_push(kg, object, ray, &P, &dir, &idir);
++#else
++          bvh_instance_push(kg, object, ray, &P, &dir, &idir);
++#endif
++
++          ++stack_ptr;
++          kernel_assert(stack_ptr < BVH_STACK_SIZE);
++          traversal_stack[stack_ptr] = ENTRYPOINT_SENTINEL;
++
++          node_addr = kernel_data_fetch(object_node, object);
++        }
++      }
++    } while (node_addr != ENTRYPOINT_SENTINEL);
++
++    if (stack_ptr >= 0) {
++      kernel_assert(object != OBJECT_NONE);
++
++      /* instance pop */
++      bvh_instance_pop(ray, &P, &dir, &idir);
++
++      object = OBJECT_NONE;
++      node_addr = traversal_stack[stack_ptr];
++      --stack_ptr;
++    }
++  } while (node_addr != ENTRYPOINT_SENTINEL);
++
++  return (isect->prim != PRIM_NONE);
++}
++
++ccl_device_inline void BVH_FUNCTION_NAME(KernelGlobals kg,
++                                         const ccl_private Ray *ray,
++                                         const uint visibility,
++                                         ccl_private GSplatPeelBuffer *buffer)
++{
++  Intersection unused;
++  BVH_FUNCTION_FULL_NAME(BVH)(kg, ray, &unused, visibility, buffer);
++}
++
++#undef BVH_FUNCTION_NAME
++#undef BVH_FUNCTION_FEATURES
++#undef NODE_INTERSECT
+diff --git a/src/kernel/bvh/traversal.h b/src/kernel/bvh/traversal.h
+index 640bab1a..9de5c7a6 100644
+--- a/src/kernel/bvh/traversal.h
++++ b/src/kernel/bvh/traversal.h
+@@ -235,6 +235,10 @@ ccl_device_noinline bool BVH_FUNCTION_FULL_NAME(BVH)(KernelGlobals kg,
+                 }
+ 
+                 const int point_type = kernel_data_fetch(prim_type, prim_addr);
++                if (!(kernel_data_fetch(prim_visibility, prim_addr) & visibility) ||
++                    gsplat_peel_object(kg, prim_object, visibility)) {
++                  break;
++                }
+                 const bool hit = gsplat_intersect(
+                     kg, isect, P, dir, tmin, isect->t, prim_object, prim, ray->time, point_type);
+                 if (hit) {
+diff --git a/src/kernel/data_template.h b/src/kernel/data_template.h
+index 6e5c1180..285e2979 100644
+--- a/src/kernel/data_template.h
++++ b/src/kernel/data_template.h
+@@ -66,8 +66,9 @@ KERNEL_STRUCT_MEMBER(bvh, int, use_bvh_steps)
+ KERNEL_STRUCT_MEMBER(bvh, int, curve_subdivisions)
+ /* Some object is in a trace set, so object_trace_sets is filled. */
+ KERNEL_STRUCT_MEMBER(bvh, int, have_trace_sets)
++/* Ray visibility for which objects with SD_OBJECT_GSPLAT_PEEL are depth peeled, 0 for none. */
++KERNEL_STRUCT_MEMBER(bvh, int, gsplat_peel_visibility)
+ /* Padding. */
+-KERNEL_STRUCT_MEMBER(bvh, int, pad1)
+ KERNEL_STRUCT_MEMBER(bvh, int, pad2)
+ KERNEL_STRUCT_MEMBER(bvh, int, pad3)
+ KERNEL_STRUCT_END(KernelBVH)
+@@ -267,6 +268,10 @@ KERNEL_STRUCT_MEMBER(integrator, int, use_guiding_direct_light)
+ KERNEL_STRUCT_MEMBER(integrator, int, use_guiding_mis_weights)
+ /* Nested dielectric priority of objects and shaders without one. */
+ KERNEL_STRUCT_MEMBER(integrator, int, dielectric_default_priority)
++KERNEL_STRUCT_MEMBER(integrator, float, gsplat_peel_transmittance_min)
++KERNEL_STRUCT_MEMBER(integrator, int, gsplat_peel_pad1)
++KERNEL_STRUCT_MEMBER(integrator, int, gsplat_peel_pad2)
++KERNEL_STRUCT_MEMBER(integrator, int, gsplat_peel_pad3)
+ 
+ KERNEL_STRUCT_MEMBER(integrator, float2, pixel_jitter)
+ KERNEL_STRUCT_END(KernelIntegrator)
+diff --git a/src/kernel/device/cpu/bvh.h b/src/kernel/device/cpu/bvh.h
+index 3e104d64..c7150b21 100644
+--- a/src/kernel/device/cpu/bvh.h
++++ b/src/kernel/device/cpu/bvh.h
+@@ -90,6 +90,13 @@ struct CCLLocalContext : public RTCRayQueryContext {
+   bool is_sss;
+ };
+ 
++#if defined(__GSPLATS__) && !defined(__KERNEL_ONEAPI__)
++struct CCLGSplatPeelContext : public RTCRayQueryContext {
++  KernelGlobals kg;
++  GSplatPeelBuffer *buffer;
++};
++#endif
++
+ struct CCLVolumeContext : public RTCRayQueryContext {
+   KernelGlobals kg;
+   const Ray *ray;
+@@ -265,6 +272,12 @@ ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
+   /* Currently only gaussian splats are handled via the custom geometry. */
+   const int primitive_type = kernel_data_fetch(objects, object).primitive_type;
+   kernel_assert(primitive_type & PRIMITIVE_GSPLAT);
++#  ifndef __KERNEL_ONEAPI__
++  if (gsplat_peel_object(kg, object, ray_hit->ray.mask)) {
++    args->valid[0] = 0;
++    return;
++  }
++#  endif
+ 
+   float isect_t;
+   if (!gsplat_intersect_test(kg,
+@@ -314,6 +327,61 @@ ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
+ #endif
+ }
+ 
++#if defined(__GSPLATS__) && !defined(__KERNEL_ONEAPI__)
++/* Peel query: no geometry is hit, the depth-peeled splats are recorded. */
++ccl_device_forceinline void kernel_embree_filter_gsplat_peel_func(
++    const RTCFilterFunctionNArguments *args)
++{
++  *args->valid = 0;
++}
++
++ccl_device_forceinline void kernel_embree_custom_gsplat_peel_func(
++    const RTCIntersectFunctionNArguments *args)
++{
++  kernel_assert(args->N == 1);
++  if (!args->valid[0]) {
++    return;
++  }
++  args->valid[0] = 0;
++
++  CCLGSplatPeelContext *ctx = (CCLGSplatPeelContext *)(args->context);
++  RTCRayHit *ray_hit = (RTCRayHit *)args->rayhit;
++  const ThreadKernelGlobalsCPU *kg = ctx->kg;
++
++  const uint object = custom_intersect_get_object(*ctx, args->geomID);
++  const int prim = args->primID + kernel_data_fetch(object_prim_offset, object);
++  const float3 ray_P = make_float3(ray_hit->ray.org_x, ray_hit->ray.org_y, ray_hit->ray.org_z);
++  const float3 ray_D = make_float3(ray_hit->ray.dir_x, ray_hit->ray.dir_y, ray_hit->ray.dir_z);
++
++  if (!gsplat_peel_record(kg,
++                          *ctx->buffer,
++                          ray_P,
++                          ray_D,
++                          ray_hit->ray.tnear,
++                          ray_hit->ray.tfar,
++                          ray_hit->ray.mask,
++                          object,
++                          prim,
++                          ray_hit->ray.time,
++                          kernel_data_fetch(objects, object).primitive_type))
++  {
++    return;
++  }
++
++  /* The buffer is full: report a hit at its last splat, so Embree culls what is behind it. */
++  ray_hit->ray.tfar = ctx->buffer->t[GSPLAT_PEEL_SIZE - 1];
++  ray_hit->hit.u = 0.0f;
++  ray_hit->hit.v = 0.0f;
++  ray_hit->hit.primID = args->primID;
++  ray_hit->hit.geomID = args->geomID;
++  ray_hit->hit.instID[0] = ctx->instID[0];
++#  ifdef RTC_GEOMETRY_INSTANCE_ARRAY
++  ray_hit->hit.instPrimID[0] = ctx->instPrimID[0];
++#  endif
++  args->valid[0] = -1;
++}
++#endif
++
+ ccl_device_forceinline void kernel_embree_custom_occluded_func_impl(
+     const RTCOccludedFunctionNArguments *args)
+ {
+@@ -719,6 +787,30 @@ ccl_device_intersect bool kernel_embree_intersect(KernelGlobals kg,
+ }
+ 
+ #ifdef __BVH_LOCAL__
++#if defined(__GSPLATS__) && !defined(__KERNEL_ONEAPI__)
++ccl_device_intersect void kernel_embree_intersect_gsplat_peel(KernelGlobals kg,
++                                                              const ccl_private Ray *ray,
++                                                              const uint visibility,
++                                                              GSplatPeelBuffer *buffer)
++{
++  CCLGSplatPeelContext ctx;
++  rtcInitRayQueryContext(&ctx);
++  ctx.kg = kg;
++  ctx.buffer = buffer;
++
++  RTCRayHit ray_hit;
++  kernel_embree_setup_rayhit(*ray, ray_hit, visibility);
++
++  RTCIntersectArguments args;
++  rtcInitIntersectArguments(&args);
++  args.filter = reinterpret_cast<RTCFilterFunctionN>(kernel_embree_filter_gsplat_peel_func);
++  args.intersect = reinterpret_cast<RTCIntersectFunctionN>(kernel_embree_custom_gsplat_peel_func);
++  args.feature_mask = CYCLES_EMBREE_USED_FEATURES;
++  args.context = &ctx;
++  rtcTraversableIntersect1(kernel_data.device_bvh, &ray_hit, &args);
++}
++#endif
++
+ ccl_device_intersect bool kernel_embree_intersect_local(KernelGlobals kg,
+                                                         const ccl_private Ray *ray,
+                                                         ccl_private LocalIntersection *local_isect,
+diff --git a/src/kernel/device/optix/bvh.h b/src/kernel/device/optix/bvh.h
+index c296b21f..689ba676 100644
+--- a/src/kernel/device/optix/bvh.h
++++ b/src/kernel/device/optix/bvh.h
+@@ -29,6 +29,10 @@ enum CustomPrimitiveHitKind {
+   CUSTOM_PRIMITIVE_HIT_KIND_POINT,
+ };
+ 
++/* Payload registers 2 and 3 of a Gaussian splat peel query: no pointer packs to this pair. Ray
++ * flags cannot mark the query, optixTraverse() drops them for the intersection program. */
++#define GSPLAT_PEEL_PAYLOAD_MARKER 0x5a1a7c0du
++
+ template<typename T> ccl_device_forceinline T *get_payload_ptr_0()
+ {
+   return pointer_unpack_from_uint<T>(optixGetPayload_0(), optixGetPayload_1());
+@@ -389,6 +393,38 @@ extern "C" __global__ void __intersection__point()
+   const float time = 0.0f;
+ #  endif
+ 
++#  if defined(__GSPLATS__)
++  if (type & PRIMITIVE_GSPLAT) {
++    const uint ray_visibility = optixGetPayload_4();
++    if (optixGetPayload_2() == GSPLAT_PEEL_PAYLOAD_MARKER &&
++        optixGetPayload_3() == ~GSPLAT_PEEL_PAYLOAD_MARKER)
++    {
++      /* Peel query: record, and once the buffer is full accept a hit at its last splat so the
++       * traversal culls what is behind it. */
++      GSplatPeelBuffer *buffer = get_payload_ptr_0<GSplatPeelBuffer>();
++      if (gsplat_peel_record(nullptr,
++                             *buffer,
++                             ray_P,
++                             ray_D,
++                             ray_tmin,
++                             optixGetRayTmax(),
++                             ray_visibility,
++                             object,
++                             prim,
++                             time,
++                             type))
++      {
++        optixReportIntersection(buffer->t[GSPLAT_PEEL_SIZE - 1], CUSTOM_PRIMITIVE_HIT_KIND_POINT);
++      }
++      return;
++    }
++    /* Depth-peeled splats are composited by scene_intersect_gsplat_peel_optix() instead. */
++    if (gsplat_peel_object(nullptr, object, ray_visibility)) {
++      return;
++    }
++  }
++#  endif
++
+   Intersection isect;
+   isect.t = optixGetRayTmax();
+ 
+@@ -506,6 +542,51 @@ ccl_device_intersect bool scene_intersect_shadow(KernelGlobals kg,
+   return optixHitObjectIsHit();
+ }
+ 
++#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
++ccl_device_intersect void scene_intersect_gsplat_peel_optix(const ccl_private Ray *ray,
++                                                            const uint visibility,
++                                                            ccl_private GSplatPeelBuffer *buffer)
++{
++  /* Note: some registers have hardcoded meaning.
++   * Be careful when changing the values here. See the note at the top of this file for more
++   * details. The any-hit program of PG_HITD skips self intersections, so a triangle is only
++   * accepted at the end of the segment. */
++  uint p0 = pointer_pack_to_uint_0(buffer);
++  uint p1 = pointer_pack_to_uint_1(buffer);
++  uint p2 = GSPLAT_PEEL_PAYLOAD_MARKER;
++  uint p3 = ~GSPLAT_PEEL_PAYLOAD_MARKER;
++  uint p4 = visibility;
++  uint p5 = PRIMITIVE_NONE;
++  uint p6 = pointer_pack_to_uint_0(ray);
++  uint p7 = pointer_pack_to_uint_1(ray);
++
++  uint ray_mask = visibility & 0xFF;
++  if (0 == ray_mask && (visibility & ~0xFF) != 0) {
++    ray_mask = 0xFF;
++  }
++
++  optixTraverse(intersection_ray_valid(ray) ? kernel_data.device_bvh : 0,
++                ray->P,
++                ray->D,
++                ray->tmin,
++                ray->tmax,
++                ray->time,
++                ray_mask,
++                OPTIX_RAY_FLAG_ENFORCE_ANYHIT,
++                0, /* SBT offset for PG_HITD */
++                0,
++                0,
++                p0,
++                p1,
++                p2,
++                p3,
++                p4,
++                p5,
++                p6,
++                p7);
++}
++#endif
++
+ #ifdef __BVH_LOCAL__
+ template<bool single_hit = false>
+ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
+diff --git a/src/kernel/film/data_passes.h b/src/kernel/film/data_passes.h
+index 3d1339ba..eb6ed1f3 100644
+--- a/src/kernel/film/data_passes.h
++++ b/src/kernel/film/data_passes.h
+@@ -24,6 +24,35 @@ ccl_device_inline size_t film_write_cryptomatte_pass(ccl_global float *ccl_restr
+   return depth * 4;
+ }
+ 
++/* Mist at P in the 0..1 range, with its falloff. */
++ccl_device_inline float film_mist(KernelGlobals kg, const float3 P)
++{
++  /* Bring depth into 0..1 range. */
++  const float mist_start = kernel_data.film.mist_start;
++  const float mist_inv_depth = kernel_data.film.mist_inv_depth;
++
++  const float depth = camera_distance(kg, P);
++  float mist = saturatef((depth - mist_start) * mist_inv_depth);
++
++  /* Falloff */
++  const float mist_falloff = kernel_data.film.mist_falloff;
++
++  if (mist_falloff == 1.0f) {
++    ;
++  }
++  else if (mist_falloff == 2.0f) {
++    mist = mist * mist;
++  }
++  else if (mist_falloff == 0.5f) {
++    mist = sqrtf(mist);
++  }
++  else {
++    mist = powf(mist, mist_falloff);
++  }
++
++  return mist;
++}
++
+ ccl_device_inline void film_write_data_passes(KernelGlobals kg,
+                                               IntegratorState state,
+                                               const uint32_t path_flag,
+@@ -135,28 +164,7 @@ ccl_device_inline void film_write_data_passes(KernelGlobals kg,
+                              surface_shader_transmission(kg, sd) * throughput);
+   }
+   if (flag & PASSMASK(MIST)) {
+-    /* Bring depth into 0..1 range. */
+-    const float mist_start = kernel_data.film.mist_start;
+-    const float mist_inv_depth = kernel_data.film.mist_inv_depth;
+-
+-    const float depth = camera_distance(kg, sd->P);
+-    float mist = saturatef((depth - mist_start) * mist_inv_depth);
+-
+-    /* Falloff */
+-    const float mist_falloff = kernel_data.film.mist_falloff;
+-
+-    if (mist_falloff == 1.0f) {
+-      ;
+-    }
+-    else if (mist_falloff == 2.0f) {
+-      mist = mist * mist;
+-    }
+-    else if (mist_falloff == 0.5f) {
+-      mist = sqrtf(mist);
+-    }
+-    else {
+-      mist = powf(mist, mist_falloff);
+-    }
++    const float mist = film_mist(kg, sd->P);
+ 
+     /* Modulate by transparency */
+     const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
+diff --git a/src/kernel/film/denoising_passes.h b/src/kernel/film/denoising_passes.h
+index a5b710fe..925e004a 100644
+--- a/src/kernel/film/denoising_passes.h
++++ b/src/kernel/film/denoising_passes.h
+@@ -214,7 +214,9 @@ ccl_device_forceinline void film_write_denoising_features_surface(KernelGlobals
+     }
+   }
+   else if (INTEGRATOR_STATE(state, path, bounce) == 1 && (path_flag & PATH_RAY_REFLECT)) {
+-    if (kernel_data.film.pass_denoising_specular_motion != PASS_UNUSED) {
++    if (kernel_data.film.pass_denoising_specular_motion != PASS_UNUSED &&
++        !(path_flag & PATH_RAY_SPECULAR_MOTION_DONE))
++    {
+       const float3 reflector_P = INTEGRATOR_STATE(state, ray, P);
+       const float3 reflector_N = INTEGRATOR_STATE(state, path, mis_origin_n);
+ 
+diff --git a/src/kernel/geom/gsplat.h b/src/kernel/geom/gsplat.h
+index 06869da2..bdde2fee 100644
+--- a/src/kernel/geom/gsplat.h
++++ b/src/kernel/geom/gsplat.h
+@@ -30,6 +30,36 @@ CCL_NAMESPACE_BEGIN
+ 
+ #if defined(__GSPLATS__)
+ 
++ccl_device_inline float3 gsplat_radiance_encoded(KernelGlobals kg,
++                                                 const int object,
++                                                 const int prim,
++                                                 const int primitive_type,
++                                                 const float time,
++                                                 const float3 direction)
++{
++  const int radiance_base_offset = gsplat_attr_radiance_base_offset(kg, object);
++  const float4 radiance_base = (primitive_type & PRIMITIVE_MOTION) ?
++                                   motion_gsplat_radiance_base(kg, object, prim, time) :
++                                   kernel_data_fetch(attributes_float4,
++                                                     radiance_base_offset + prim);
++
++  float3 color_srgb = spherical_harmonics_evaluate_band_L0(direction, make_float3(radiance_base));
++
++  /* TODO(sergey): Support motion blur for spherical harmonics. */
++  const int radiance_spherical_harmonics_rest_offset =
++      kernel_data_fetch(objects, object).gsplat.radiance_spherical_harmonics_rest_offset;
++  if (radiance_spherical_harmonics_rest_offset != ATTR_STD_NOT_FOUND) {
++    const ccl_global PackedSphericalHarmonicsRest &packed_spherical_harmonics_rest =
++        kernel_data_fetch(attributes_spherical_harmonics_rest,
++                          radiance_spherical_harmonics_rest_offset + prim);
++    color_srgb += spherical_harmonics_evaluate_rest(packed_spherical_harmonics_rest, direction);
++  }
++
++  /* Add 1/2 offset to mirror source code of [3dgs2023]. */
++  return color_srgb + 0.5f;
++}
++
++
+ ccl_device_inline float3 gsplat_radiance(KernelGlobals kg, const ccl_private ShaderData &sd)
+ {
+   kernel_assert(sd.type & PRIMITIVE_GSPLAT);
+diff --git a/src/kernel/geom/gsplat_intersect.h b/src/kernel/geom/gsplat_intersect.h
+index ebfdc909..eca80254 100644
+--- a/src/kernel/geom/gsplat_intersect.h
++++ b/src/kernel/geom/gsplat_intersect.h
+@@ -22,7 +22,7 @@ CCL_NAMESPACE_BEGIN
+  *               ACM Transactions on Graphics and SIGGRAPH Asia
+  *               https://gaussiantracer.github.io/
+  *
+- *  [sun2025]  Xin Sun and Iliyan Georgiev and Yun Fei and Miloš Hašan
++ *  [sun2025]  Xin Sun and Iliyan Georgiev and Yun Fei and MiloÅ¡ HaÅ¡an
+  *             "Stochastic ray tracing of transparent 3D Gaussians" (2025)
+  *             EGSR conference proceedings
+  *             https://iliyan.com/publications/GaussianRayTracing/
+@@ -77,6 +77,120 @@ ccl_device_forceinline GSplatIsectParams gsplat_intersect_get_params(
+   return params;
+ }
+ 
++ccl_device_forceinline bool gsplat_intersect_response(KernelGlobals kg,
++                                                      const float3 ray_P,
++                                                      const float3 ray_D,
++                                                      const float ray_tmin,
++                                                      const float ray_tmax,
++                                                      const int object,
++                                                      const int prim,
++                                                      const float time,
++                                                      const int primitive_type,
++                                                      ccl_private float &r_t,
++                                                      ccl_private float &r_opacity)
++{
++  const int position_offset = kernel_data_fetch(objects, object).position_offset;
++  const float4 point = (primitive_type & PRIMITIVE_MOTION) ?
++                           motion_gsplat_point(kg, object, prim, time) :
++                           kernel_data_fetch(points, position_offset + prim);
++
++  /* Intersect with the bounding sphere.
++   * Equivalent to IsNegligible() check in Algorithm 1 of [sun2025].
++   *
++   * Test the overlap of the ray range with the sphere, not a crossing of its surface: the range
++   * can lie entirely inside the sphere (a ray that starts inside it and is short, like the
++   * segments of depth peeling). */
++  {
++    const float3 center = make_float3(point);
++    const float rd2 = 1.0f / dot(ray_D, ray_D);
++    const float3 c0 = center - ray_P;
++    const float projC0 = dot(c0, ray_D) * rd2;
++    const float3 perp = c0 - projC0 * ray_D;
++    const float l2 = dot(perp, perp);
++    const float r2 = point.w * point.w;
++    if (!(l2 <= r2)) {
++      return false;
++    }
++    const float td = sqrtf((r2 - l2) * rd2);
++    if (!(projC0 - td <= ray_tmax && projC0 + td >= ray_tmin)) {
++      return false;
++    }
++  }
++
++  const GSplatIsectParams params = gsplat_intersect_get_params(
++      kg, object, prim, time, primitive_type);
++
++  const float3 mu = make_float3(point);
++
++  /* [3dgrt2024] Eq. (8).
++   * The division by scale could return NaN. Account for this in the distance check. */
++  const float3x3 S_inv = float3x3_scale(1.0f / params.scale);
++  const float3x3 R = quaternion_to_rotation(params.rotation);
++  const float3x3 R_T = transposed(R);
++  const float3x3 S_inv_x_R_T = S_inv * R_T;
++  const float3 o_g = S_inv_x_R_T * (ray_P - mu);
++  const float3 d_g = S_inv_x_R_T * ray_D;
++  const float t = -dot(o_g, d_g) / dot(d_g, d_g); /* tau_max in [3dgrt2024] */
++
++  /* Check the intersection with the Gaussian splat is within the valid ray range.
++   * The previous checks are based on the bounding sphere distance.
++   *
++   * The t might be lower than the ray_tmin when the ray origin is within the bounding sphere but
++   * is "past" the density extrema.
++   *
++   * Gracefully reject NaN distance (which could happen if the scale is 0 along any axis). */
++  if (!(t >= ray_tmin && t <= ray_tmax)) {
++    return false;
++  }
++
++  /* A ray that leaves a surface of splats (a shadow or bounce ray of a lit splat) starts at the
++   * maximum response of the splats overlapping there: skip splats whose maximum is less than one
++   * standard deviation from the ray origin, or a layer of flat splats shadows and lights itself. */
++  if (t * len(d_g) < 1.0f) {
++    return false;
++  }
++
++#    if 0
++  const float3 x = ray_P + t * ray_D;
++  const float3 x_minus_mu = x - mu;
++  /* Naive implementation calculating covariance matrix. [3dgrt2024] Eq. (2).
++   * Note that for the particle response evaluation we actually need an inverse of the covariance
++   * matrix.
++   *
++   * Start with the original equation  \Sigma = RSS^TR^T
++   * It could be simplified since S^T \equiv S due to the matrix being diagonal scale matrix:
++   * \Sigma = RS^2R^T.
++   *
++   *     \Sigma^{-1} = (RS^2R^T)^{-1} = (R^T)^{-1}(S^2)^{-1}R^{-1} = (R^{-1})^T(S^2)^{-1}R^{-1}
++   *
++   * Since R is an orthonormal rotation matrix: R^{-1} \equiv R^T
++   *
++   * There seems to be precision issues with the naive implementation resulting in the floaters in
++   * bicycle and garden scenes from Inria models set are rendered as large almost opaque spheres
++   * (instead of being almost transparent disks). A possible workaround for it is to clamp the
++   * scale, but it results in other issues (choosing clamping size, difference in the render
++   * results from the ground truth, etc.). */
++  const float3x3 Sigma_inv = R * float3x3_scale(1.0f / (params.scale * params.scale)) * R_T;
++  const float e = dot(x_minus_mu, Sigma_inv * x_minus_mu);
++#    else
++  /* Combination of [3dgrt2024] Eq. (8). and [ptir-gs] Eq. (1): the squared distance from the
++   * Gaussian center to the ray line in Gaussian space. Not S_inv * (x - mu), which loses all
++   * precision for near-2D splats (a scale of ~1e-9): the world space rounding of x (~1e-7) is
++   * divided by the scale. The direction is normalized before the cross product to avoid an
++   * overflow. */
++  const float3 c = cross(o_g, d_g * (1.0f / len(d_g)));
++  const float e = dot(c, c);
++#    endif
++
++  /* Particle response.
++   * [sun2025] Algorithm 1 (line 12). */
++  r_opacity = params.opacity * fast_expf(-1.0f / 2.0f * e);
++  r_t = t;
++
++  return true;
++}
++
++
+ /* Intersect ray against Gaussian splat.
+  * Performs stochastic alpha test described in [sun2025]. */
+ ccl_device_forceinline bool gsplat_intersect_test(KernelGlobals kg,
+diff --git a/src/kernel/geom/gsplat_peel.h b/src/kernel/geom/gsplat_peel.h
+new file mode 100644
+index 00000000..a6e259ca
+--- /dev/null
++++ b/src/kernel/geom/gsplat_peel.h
+@@ -0,0 +1,145 @@
++/* SPDX-FileCopyrightText: 2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include "kernel/globals.h"
++#include "kernel/types.h"
++
++#include "kernel/geom/gsplat_intersect.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* Depth peeling of Gaussian splats: the splats along a ray segment are collected in depth order
++ * in a small buffer (the k-buffer of [3dgrt2024]), composited front to back, and collected again
++ * behind the last one until the segment is opaque or has no more splats.
++ *
++ * Splat objects with SD_OBJECT_GSPLAT_PEEL are never hit by rays with a visibility in
++ * KernelBVH::gsplat_peel_visibility: the intersection functions skip them, the peel query of the
++ * BVH backend records them instead. */
++
++#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
++
++/* Splats collected by one peel query. Small, as the GPU keeps it in local memory. */
++#  ifdef __KERNEL_GPU__
++#    define GSPLAT_PEEL_SIZE 24
++#  else
++#    define GSPLAT_PEEL_SIZE 64
++#  endif
++/* Splats with a lower opacity are skipped and the opacity is clamped, as in [3dgs2023]. */
++#  define GSPLAT_PEEL_ALPHA_MIN (1.0f / 255.0f)
++#  define GSPLAT_PEEL_ALPHA_MAX 0.99f
++
++struct GSplatPeelBuffer {
++  /* Sort key of the last composited splat: splats at or before it are not collected again. */
++  float last_t;
++  int last_object;
++  int last_prim;
++
++  int num;
++  float t[GSPLAT_PEEL_SIZE];
++  float alpha[GSPLAT_PEEL_SIZE];
++  int object[GSPLAT_PEEL_SIZE];
++  int prim[GSPLAT_PEEL_SIZE];
++};
++
++ccl_device_forceinline bool gsplat_peel_object(KernelGlobals kg,
++                                               const int object,
++                                               const uint visibility)
++{
++  return (visibility & kernel_data.bvh.gsplat_peel_visibility) &&
++         !(visibility & PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL) &&
++         (kernel_data_fetch(object_flag, object) & SD_OBJECT_GSPLAT_PEEL);
++}
++
++/* Depth order, ties broken by object and primitive so every splat has one place. */
++ccl_device_forceinline bool gsplat_peel_key_less(
++    const float t0, const int object0, const int prim0, const float t1, const int object1,
++    const int prim1)
++{
++  return t0 < t1 || (t0 == t1 && (object0 < object1 || (object0 == object1 && prim0 < prim1)));
++}
++
++ccl_device_forceinline void gsplat_peel_insert(ccl_private GSplatPeelBuffer &buffer,
++                                               const float t,
++                                               const float alpha,
++                                               const int object,
++                                               const int prim)
++{
++  if (!gsplat_peel_key_less(buffer.last_t, buffer.last_object, buffer.last_prim, t, object, prim))
++  {
++    return;
++  }
++  /* Place of the splat: after every splat that is not behind it. */
++  int i = buffer.num;
++  while (i > 0 && gsplat_peel_key_less(
++                      t, object, prim, buffer.t[i - 1], buffer.object[i - 1], buffer.prim[i - 1]))
++  {
++    i--;
++  }
++  if (i == GSPLAT_PEEL_SIZE) {
++    return;
++  }
++  /* A primitive can be reported more than once in one traversal (OptiX): it is then just before
++   * its place, as the key orders it. */
++  if (i > 0 && buffer.t[i - 1] == t && buffer.object[i - 1] == object &&
++      buffer.prim[i - 1] == prim)
++  {
++    return;
++  }
++  for (int j = min(buffer.num, GSPLAT_PEEL_SIZE - 1); j > i; j--) {
++    buffer.t[j] = buffer.t[j - 1];
++    buffer.alpha[j] = buffer.alpha[j - 1];
++    buffer.object[j] = buffer.object[j - 1];
++    buffer.prim[j] = buffer.prim[j - 1];
++  }
++  if (buffer.num < GSPLAT_PEEL_SIZE) {
++    buffer.num++;
++  }
++  buffer.t[i] = t;
++  buffer.alpha[i] = alpha;
++  buffer.object[i] = object;
++  buffer.prim[i] = prim;
++}
++
++/* Record a splat met by a peel query. Returns true when the buffer is full, so the caller can
++ * shorten the ray to the last collected splat. */
++ccl_device_forceinline bool gsplat_peel_record(KernelGlobals kg,
++                                               ccl_private GSplatPeelBuffer &buffer,
++                                               const float3 ray_P,
++                                               const float3 ray_D,
++                                               const float ray_tmin,
++                                               const float ray_tmax,
++                                               const uint visibility,
++                                               const int object,
++                                               const int prim,
++                                               const float time,
++                                               const int primitive_type)
++{
++  if (!(primitive_type & PRIMITIVE_GSPLAT) || !gsplat_peel_object(kg, object, visibility)) {
++    return false;
++  }
++  float t;
++  float opacity;
++  if (gsplat_intersect_response(kg,
++                                ray_P,
++                                ray_D,
++                                ray_tmin,
++                                ray_tmax,
++                                object,
++                                prim,
++                                time,
++                                primitive_type,
++                                t,
++                                opacity) &&
++      opacity >= GSPLAT_PEEL_ALPHA_MIN)
++  {
++    gsplat_peel_insert(buffer, t, fminf(opacity, GSPLAT_PEEL_ALPHA_MAX), object, prim);
++  }
++  return buffer.num == GSPLAT_PEEL_SIZE;
++}
++
++#endif
++
++CCL_NAMESPACE_END
+diff --git a/src/kernel/integrator/intersect_closest.h b/src/kernel/integrator/intersect_closest.h
+index 01b989bb..fffedca5 100644
+--- a/src/kernel/integrator/intersect_closest.h
++++ b/src/kernel/integrator/intersect_closest.h
+@@ -10,6 +10,7 @@
+ #include "kernel/film/light_passes.h"
+ 
+ #include "kernel/integrator/guiding.h"
++#include "kernel/integrator/intersect_gsplat_peel.h"
+ #include "kernel/integrator/path_state.h"
+ #include "kernel/integrator/shadow_catcher.h"
+ 
+@@ -423,13 +424,25 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
+   ray.self.prim = last_isect_prim;
+   ray.self.light_object = OBJECT_NONE;
+   ray.self.light_prim = PRIM_NONE;
+-  bool hit = scene_intersect(kg, &ray, visibility, &isect);
++  uint isect_visibility = visibility;
++#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
++  bool gsplat_peel = (visibility & kernel_data.bvh.gsplat_peel_visibility) != 0;
++#  ifdef __VOLUME__
++  /* The volume of this segment is shaded after it: peeled emission would not be attenuated. */
++  if (gsplat_peel && !integrator_state_volume_stack_is_empty(kg, state)) {
++    gsplat_peel = false;
++    isect_visibility |= PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL;
++  }
++#  endif
++#endif
++  bool hit = scene_intersect(kg, &ray, isect_visibility, &isect);
+ 
+   /* TODO: remove this and do it in the various intersection functions instead. */
+   if (!hit) {
+     isect.prim = PRIM_NONE;
+   }
+ 
++
+   /* Setup mnee flag to signal last intersection with a caster */
+   const PathRayVisibility path_visibility = INTEGRATOR_STATE(state, path, visibility);
+   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
+@@ -477,6 +490,18 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
+           hit;
+   }
+ 
++#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
++  if (gsplat_peel) {
++    if (integrator_intersect_gsplat_peel(
++            kg, state, &ray, visibility, hit ? isect.t : ray.tmax, render_buffer))
++    {
++      integrator_path_terminate(
++          kg, state, render_buffer, DEVICE_KERNEL_INTEGRATOR_INTERSECT_CLOSEST);
++      return;
++    }
++  }
++#endif
++
+   /* Write intersection result into global integrator state memory. */
+   integrator_state_write_isect(state, &isect);
+ 
+diff --git a/src/kernel/integrator/intersect_gsplat_peel.h b/src/kernel/integrator/intersect_gsplat_peel.h
+new file mode 100644
+index 00000000..480cf646
+--- /dev/null
++++ b/src/kernel/integrator/intersect_gsplat_peel.h
+@@ -0,0 +1,519 @@
++/* SPDX-FileCopyrightText: 2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include "kernel/bvh/bvh.h"
++
++#include "kernel/camera/camera.h"
++
++#include "kernel/film/cryptomatte_passes.h"
++#include "kernel/film/data_passes.h"
++#include "kernel/film/denoising_passes.h"
++#include "kernel/film/light_passes.h"
++
++#include "kernel/geom/gsplat.h"
++#include "kernel/geom/gsplat_peel.h"
++#include "kernel/geom/object.h"
++#include "kernel/geom/primitive.h"
++#include "kernel/geom/shader_data.h"
++
++#include "kernel/integrator/path_state.h"
++#include "kernel/integrator/state_util.h"
++
++#include "kernel/sample/mapping.h"
++
++#include "kernel/util/colorspace.h"
++
++CCL_NAMESPACE_BEGIN
++
++#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
++
++#  define GSPLAT_PEEL_ROUND_SPAN 1.5f
++/* Transmittance at which the composite stops, as in [3dgs2023]. */
++#  define GSPLAT_PEEL_TRANSMITTANCE_MIN (kernel_data.integrator.gsplat_peel_transmittance_min)
++/* First-hit data passes peeled splats write (film_write_data_passes). */
++#  define GSPLAT_PEEL_DATA_PASSES \
++    (PASSMASK(DEPTH) | PASSMASK(OBJECT_ID) | PASSMASK(MATERIAL_ID) | PASSMASK(POSITION) | \
++     PASSMASK(NORMAL) | PASSMASK(ROUGHNESS) | PASSMASK(UV) | PASSMASK(MOTION))
++
++/* Linear light of composited splats with encoded color `color` and coverage `coverage`: the
++ * unpremultiplied color decoded, so a lone splat of opacity a and color c is a * c in linear
++ * light, as with the stochastic splats and Karma. */
++ccl_device_inline float3 gsplat_peel_decode(KernelGlobals kg,
++                                            const float3 color,
++                                            const float coverage)
++{
++  return (coverage > 0.0f) ?
++             rec709_to_rgb(kg, color_srgb_to_linear_v3(color / coverage)) * coverage :
++             zero_float3();
++}
++
++/* Whether peeled splats make AO pass rays, as integrate_surface_ao() for their stochastic hits:
++ * with no BSDF the rays add no light, so only for the AO pass. */
++ccl_device_inline bool gsplat_peel_write_ao(KernelGlobals kg, ConstIntegratorState state)
++{
++#  ifdef __AO__
++  return (kernel_data.kernel_features & KERNEL_FEATURE_AO_PASS) &&
++         (INTEGRATOR_STATE(state, path, visibility) & PATH_RAY_VISIBILITY_CAMERA) &&
++         !(INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_PASS);
++#  else
++  return false;
++#  endif
++}
++
++#  ifdef __AO__
++/* The AO ray of a peeled splat, as integrate_surface_ao() makes it for a stochastic hit with no
++ * BSDF: around the shading normal, from the splat's center, skipping the splat. The Cycles GPU
++ * scheduler then counts a shadow path per intersect_closest path
++ * (PathTraceWorkGPU::kernel_creates_shadow_paths). */
++ccl_device_inline void gsplat_peel_ao(KernelGlobals kg,
++                                      IntegratorState state,
++                                      const ccl_private ShaderData *ccl_restrict sd,
++                                      const float2 rand)
++{
++  float3 ao_D;
++  float ao_pdf;
++  sample_cos_hemisphere(sd->N, rand, &ao_D, &ao_pdf);
++
++  Ray ray ccl_optional_struct_init;
++  ray.P = sd->P;
++  ray.D = ao_D;
++  ray.tmin = 0.0f;
++  ray.tmax = kernel_data.integrator.ao_bounces_distance;
++  ray.time = sd->time;
++  ray.self.object = sd->object;
++  ray.self.prim = sd->prim;
++  ray.self.light_object = OBJECT_NONE;
++  ray.self.light_prim = PRIM_NONE;
++  ray.dP = differential_zero_compact();
++  ray.dD = differential_zero_compact();
++
++  IntegratorShadowState shadow_state = integrator_shadow_path_init(
++      kg, state, DEVICE_KERNEL_INTEGRATOR_INTERSECT_SHADOW, true);
++#    ifdef __VOLUME__
++  integrator_state_copy_volume_stack_to_shadow(kg, shadow_state, state);
++#    endif
++  integrator_state_write_shadow_ray(shadow_state, &ray);
++  integrator_state_write_shadow_ray_self(shadow_state, &ray);
++
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, render_pixel_index) = INTEGRATOR_STATE(
++      state, path, render_pixel_index);
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, rng_offset) = INTEGRATOR_STATE(
++      state, path, rng_offset);
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, rng_pixel) = INTEGRATOR_STATE(
++      state, path, rng_pixel);
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, sample) = INTEGRATOR_STATE(
++      state, path, sample);
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
++      state, path, visibility);
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = INTEGRATOR_STATE(state, path, flag) |
++                                                            PATH_RAY_SHADOW_FOR_AO;
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, bounce) = INTEGRATOR_STATE(
++      state, path, bounce);
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, transparent_bounce) = INTEGRATOR_STATE(
++      state, path, transparent_bounce);
++  if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, deep_slot) = INTEGRATOR_STATE(
++        state, path, deep_slot);
++  }
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, volume_bounds_bounce) = INTEGRATOR_STATE(
++      state, path, volume_bounds_bounce);
++  /* The whole path: the splat is hit with the probability of its part of it. */
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, throughput) = INTEGRATOR_STATE(
++      state, path, throughput);
++  if (kernel_data.kernel_features & KERNEL_FEATURE_AO_ADDITIVE) {
++    /* No diffuse closure: no AO light (surface_shader_ao()). */
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unshadowed_throughput) = zero_spectrum();
++  }
++}
++#  endif
++
++/* Passes of one peeled splat, which stochastic splats get from their hit: on the camera chain a
++ * deep sample, Cryptomatte, mist and the first-hit data passes, and the denoising depth and
++ * motion; the AO ray and the specular motion of a reflection if it is the splat a stochastic
++ * splat path would hit. Its coverage is the transmittance it takes (all that is left when the
++ * composite stops there), its light the change of the decoded composite it makes, so the deep
++ * samples add up to the composite and every front part of them is the composite of the splats
++ * in it. Peeled splats have the default splat shader, an emission: like their stochastic hits
++ * they have roughness 1, no albedo, normal or color in the denoising and color passes, and no
++ * shader AOVs. Not inlined: only with these passes, and kept out of the registers of the
++ * intersect kernel. */
++ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
++    KernelGlobals kg,
++    IntegratorState state,
++    const ccl_private Ray *ccl_restrict ray,
++    const float t,
++    const int object,
++    const int prim,
++    const float transmittance_before,
++    const float transmittance_after,
++    const float3 color_before,
++    const float3 color_after,
++    ccl_global float *ccl_restrict render_buffer)
++{
++  const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
++  const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
++  /* Fraction of the path the splat takes. */
++  const float weight = transmittance_before - ((transmittance_after <
++                                                GSPLAT_PEEL_TRANSMITTANCE_MIN) ?
++                                                   0.0f :
++                                                   transmittance_after);
++  const float coverage = average(throughput) * weight;
++  ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
++  const bool camera_chain = (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND) &&
++                            !(path_flag &
++                              (PATH_RAY_SHADOW_CATCHER_PASS | PATH_RAY_LPE_HOLDOUT));
++  const int bounce = INTEGRATOR_STATE(state, path, bounce);
++
++  if ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
++      (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND) && bounce == 0 &&
++      !(path_flag & PATH_RAY_LPE_HOLDOUT))
++  {
++    const int slot = film_write_deep_hit(kg,
++                                         buffer,
++                                         object,
++                                         object_cryptomatte_id(kg, object),
++                                         camera_z_depth(kg, ray->P + ray->D * t),
++                                         coverage);
++    /* The change of the composite clamped as film_write_surface_emission() clamps it (direct
++     * light), so the samples add up to the beauty with a clamped direct light too. */
++    Spectrum L_before = throughput *
++                        rgb_to_spectrum(gsplat_peel_decode(
++                            kg, color_before, 1.0f - transmittance_before));
++    Spectrum L_after = throughput * rgb_to_spectrum(gsplat_peel_decode(
++                                        kg, color_after, 1.0f - transmittance_after));
++    const int clamp_bounce = bounce - 1;
++    film_clamp_light(kg, &L_before, clamp_bounce);
++    film_clamp_light(kg, &L_after, clamp_bounce);
++    film_write_deep_light(kg, slot, path_flag, L_after - L_before, buffer);
++  }
++
++  if (kernel_data.film.cryptomatte_passes && camera_chain && coverage > 0.0f) {
++    /* As film_write_data_passes() with an opaque hit of the splat's coverage. */
++    const int depth = kernel_data.film.cryptomatte_depth;
++    ccl_global float *cryptomatte_buffer = buffer + kernel_data.film.pass_cryptomatte;
++    if (kernel_data.film.cryptomatte_passes & CRYPT_OBJECT) {
++      film_write_cryptomatte_slots(
++          cryptomatte_buffer, depth * 2, object_cryptomatte_id(kg, object), coverage);
++      cryptomatte_buffer += depth * 4;
++    }
++    if (kernel_data.film.cryptomatte_passes & CRYPT_MATERIAL) {
++      const int shader = kernel_data_fetch(points_shader, prim);
++      film_write_cryptomatte_slots(cryptomatte_buffer,
++                                   depth * 2,
++                                   kernel_data_fetch(shaders, (shader & SHADER_MASK)).cryptomatte_id,
++                                   coverage);
++      cryptomatte_buffer += depth * 4;
++    }
++    if (kernel_data.film.cryptomatte_passes & CRYPT_ASSET) {
++      film_write_cryptomatte_slots(
++          cryptomatte_buffer, depth * 2, object_cryptomatte_asset_id(kg, object), coverage);
++    }
++  }
++
++  const int pass_flag = kernel_data.film.pass_flag;
++  if ((pass_flag & PASSMASK(MIST)) && camera_chain) {
++    /* As film_write_data_passes() with an alpha of the splat's coverage. */
++    film_write_pass_float(buffer + kernel_data.film.pass_mist,
++                          (1.0f - film_mist(kg, ray->P + ray->D * t)) * coverage);
++  }
++
++#  ifdef __DENOISING_FEATURES__
++  const bool denoising = (path_flag & PATH_RAY_DENOISING_FEATURES) &&
++                         !(path_flag & PATH_RAY_SHADOW_CATCHER_PASS);
++  const bool write_specular_motion = denoising && bounce == 1 && (path_flag & PATH_RAY_REFLECT) &&
++                                     kernel_data.film.pass_denoising_specular_motion !=
++                                         PASS_UNUSED &&
++                                     !(path_flag & PATH_RAY_SPECULAR_MOTION_DONE);
++#  else
++  const bool write_specular_motion = false;
++#  endif
++
++  /* The AO ray and the specular motion come from the splat a stochastic splat path would hit,
++   * chosen with the probability of its part of the path, so the surfaces behind keep the rest
++   * of them, as with stochastic splats. */
++  const bool write_ao = gsplat_peel_write_ao(kg, state);
++  float3 rand = zero_float3();
++  bool hit = false;
++  if (write_ao || write_specular_motion) {
++    RNGState rng_state;
++    path_state_rng_load(state, &rng_state);
++    rand = path_state_rng_3D(kg, &rng_state, PRNG_GSPLAT_PEEL);
++    hit = (rand.x < transmittance_before) && (rand.x >= transmittance_before - weight);
++  }
++
++#  ifdef __DENOISING_FEATURES__
++  const bool follow_reflections = (kernel_data.film.denoising_pass_options_flag &
++                                   DENOISING_PASS_FOLLOW_REFLECTIONS) != 0;
++  const bool write_denoising_depth = denoising &&
++                                     kernel_data.film.pass_denoising_depth != PASS_UNUSED &&
++                                     (bounce == 0 || follow_reflections) && weight > 0.0f;
++  const bool write_backward_motion = denoising && bounce == 0 &&
++                                     kernel_data.film.pass_denoising_backward_motion !=
++                                         PASS_UNUSED;
++#  else
++  const bool write_denoising_depth = false;
++  const bool write_backward_motion = false;
++#  endif
++
++  /* The data passes of the splat that makes the composite reach the alpha threshold, as of the
++   * first transparent surface that does (film_write_data_passes): the surfaces behind write none. */
++  const bool write_data = camera_chain && !(path_flag & PATH_RAY_SINGLE_PASS_DONE) &&
++                          ((pass_flag & GSPLAT_PEEL_DATA_PASSES) || write_backward_motion) &&
++                          (1.0f - transmittance_after >= kernel_data.film.pass_alpha_threshold ||
++                           transmittance_after < GSPLAT_PEEL_TRANSMITTANCE_MIN);
++  if (!write_data && !write_denoising_depth && !hit) {
++    return;
++  }
++
++  /* The splat's shading point, as its stochastic hit has it (no closures). */
++  ShaderDataTinyStorage sd_storage;
++  ccl_private ShaderData *sd = AS_SHADER_DATA(&sd_storage);
++  Intersection isect;
++  isect.t = t;
++  isect.u = 0.0f;
++  isect.v = 0.0f;
++  isect.prim = prim;
++  isect.object = object;
++  isect.type = kernel_data_fetch(objects, object).primitive_type;
++  shader_setup_from_ray(kg, sd, ray, &isect);
++
++#  ifdef __DENOISING_FEATURES__
++  if (write_denoising_depth) {
++    /* As film_write_denoising_features_surface() with the splat's part of the path. */
++    const Spectrum feature_throughput = INTEGRATOR_STATE(state, path, denoising_feature_throughput);
++    film_write_pass_float(
++        buffer + kernel_data.film.pass_denoising_depth,
++        denoising_depth_compute(kg, state, sd, feature_throughput * weight, follow_reflections));
++  }
++  if (hit && write_specular_motion) {
++    /* As film_write_denoising_features_surface(), which then writes none behind. shortcut: no
++     * specular hit distance, which DLSS-RR ignores when it has the specular motion (the Hydra
++     * delegate does not ask for it); write it here too if something does. */
++    const float4 specular_motion = primitive_motion_vector_reflection(
++        kg, INTEGRATOR_STATE(state, ray, P), INTEGRATOR_STATE(state, path, mis_origin_n), sd);
++    film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_motion + 0,
++                          specular_motion.x);
++    film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_motion + 1,
++                          specular_motion.y);
++    INTEGRATOR_STATE_WRITE(state, path, flag) |= PATH_RAY_SPECULAR_MOTION_DONE;
++  }
++#  endif
++#  ifdef __AO__
++  if (hit && write_ao) {
++    gsplat_peel_ao(kg, state, sd, make_float2(rand.y, rand.z));
++  }
++#  endif
++
++  if (!write_data) {
++    return;
++  }
++  if (INTEGRATOR_STATE(state, path, sample) == 0) {
++    if (pass_flag & PASSMASK(DEPTH)) {
++      film_overwrite_pass_float(buffer + kernel_data.film.pass_depth, camera_z_depth(kg, sd->P));
++    }
++    if (pass_flag & PASSMASK(OBJECT_ID)) {
++      film_overwrite_pass_float(buffer + kernel_data.film.pass_object_id,
++                                object_pass_id(kg, object));
++    }
++    if (pass_flag & PASSMASK(MATERIAL_ID)) {
++      film_overwrite_pass_float(buffer + kernel_data.film.pass_material_id,
++                                shader_pass_id(kg, sd));
++    }
++    if (pass_flag & PASSMASK(POSITION)) {
++      film_overwrite_pass_float3(buffer + kernel_data.film.pass_position, sd->P);
++    }
++  }
++  if (pass_flag & PASSMASK(NORMAL)) {
++    /* The splat's normal facing the ray (surface_shader_average_normal() without a BSDF). */
++    film_write_pass_float3(buffer + kernel_data.film.pass_normal, sd->N);
++  }
++  if (pass_flag & PASSMASK(ROUGHNESS)) {
++    /* surface_shader_average_roughness() without a BSDF. */
++    film_write_pass_float(buffer + kernel_data.film.pass_roughness, 1.0f);
++  }
++  if (pass_flag & PASSMASK(UV)) {
++    film_write_pass_float3(buffer + kernel_data.film.pass_uv, primitive_uv(kg, sd));
++  }
++  if (pass_flag & PASSMASK(MOTION)) {
++    film_write_pass_float4(buffer + kernel_data.film.pass_motion, primitive_motion_vector(kg, sd));
++    film_write_pass_float(buffer + kernel_data.film.pass_motion_weight, 1.0f);
++  }
++#  ifdef __DENOISING_FEATURES__
++  if (write_backward_motion) {
++    film_write_pass_float3(buffer + kernel_data.film.pass_denoising_backward_motion,
++                           primitive_motion_vector_backward_depth_delta(kg, sd));
++  }
++#  endif
++  INTEGRATOR_STATE_WRITE(state, path, flag) |= PATH_RAY_SINGLE_PASS_DONE;
++}
++
++/* Composite the depth-peeled Gaussian splats in front of t_end, front to back, in the sRGB encoded
++ * space their radiance was optimized in ([3dgs2023] alpha-blends encoded colors, Karma XPU's
++ * default depth peeling does the same). The emission is written to the film and the path
++ * throughput is multiplied by the transmittance of the splats. Returns true when the splats are
++ * opaque and the path ends there. */
++ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
++                                                        IntegratorState state,
++                                                        const ccl_private Ray *ccl_restrict ray,
++                                                        const uint visibility,
++                                                        const float t_end,
++                                                        ccl_global float *ccl_restrict
++                                                            render_buffer)
++{
++  GSplatPeelBuffer buffer;
++  buffer.last_t = ray->tmin;
++  buffer.last_object = OBJECT_NONE;
++  buffer.last_prim = PRIM_NONE;
++
++  Ray peel_ray = *ray;
++  peel_ray.tmax = t_end;
++
++  float3 color = zero_float3();
++  float transmittance = 1.0f;
++  int first_object = OBJECT_NONE;
++  int cached_object = OBJECT_NONE;
++  float3 direction = zero_float3();
++  /* Deep, Cryptomatte, mist and data passes of the splats on the camera chain, denoising depth,
++   * motion and specular motion, AO. */
++  const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
++  const bool write_passes = (((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) ||
++                              kernel_data.film.cryptomatte_passes ||
++                              (kernel_data.film.pass_flag &
++                               (GSPLAT_PEEL_DATA_PASSES | PASSMASK(MIST)))) &&
++                             (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND)) ||
++                            ((path_flag & PATH_RAY_DENOISING_FEATURES) &&
++                             (kernel_data.film.pass_denoising_depth != PASS_UNUSED ||
++                              kernel_data.film.pass_denoising_backward_motion != PASS_UNUSED ||
++                              (kernel_data.film.pass_denoising_specular_motion != PASS_UNUSED &&
++                               (path_flag & PATH_RAY_REFLECT)))) ||
++                            gsplat_peel_write_ao(kg, state);
++
++  /* Depth span of the last full round. A round after a full one only traces to a multiple of it:
++   * the query then meets fewer splats behind the ones it keeps. */
++  float span = 0.0f;
++  while (true) {
++    buffer.num = 0;
++    const float round_start = buffer.last_t;
++    float round_end = (span > 0.0f) ?
++                          fminf(t_end, round_start + GSPLAT_PEEL_ROUND_SPAN * span) :
++                          t_end;
++    /* An interval smaller than one representable float must not stall traversal. */
++    if (!(round_end > round_start)) round_end = t_end;
++    peel_ray.tmin = round_start;
++    peel_ray.tmax = round_end;
++    scene_intersect_gsplat_peel(kg, &peel_ray, visibility, &buffer);
++
++    for (int i = 0; i < buffer.num; i++) {
++      const int object = buffer.object[i];
++      if (object != cached_object) {
++        /* Spherical harmonics are evaluated in the object space, like gsplat_radiance(). */
++        Transform itfm;
++        object_fetch_transform_motion_test(kg, object, ray->time, &itfm);
++        direction = safe_normalize(transform_direction(&itfm, ray->D));
++        cached_object = object;
++        if (first_object == OBJECT_NONE) {
++          first_object = object;
++        }
++      }
++      const float3 c = max(gsplat_radiance_encoded(kg,
++                                                   object,
++                                                   buffer.prim[i],
++                                                   kernel_data_fetch(objects, object).primitive_type,
++                                                   ray->time,
++                                                   direction),
++                           zero_float3());
++      const float alpha = buffer.alpha[i];
++      const float3 color_before = color;
++      const float transmittance_before = transmittance;
++      color += (transmittance * alpha) * c;
++      transmittance *= 1.0f - alpha;
++      /* Decode and clamp cumulative composites before differencing. These telescoping
++       * contributions preserve the beauty while routing each splat to its own light group. */
++      const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
++      Spectrum before = throughput * rgb_to_spectrum(gsplat_peel_decode(
++          kg, color_before, 1.0f - transmittance_before));
++      Spectrum after = throughput * rgb_to_spectrum(gsplat_peel_decode(
++          kg, color, 1.0f - transmittance));
++      const int bounce = INTEGRATOR_STATE(state, path, bounce) - 1;
++      film_clamp_light(kg, &before, bounce);
++      film_clamp_light(kg, &after, bounce);
++      const Spectrum contribution = after - before;
++      ccl_global float *pixel = film_pass_pixel_render_buffer(kg, state, render_buffer);
++      film_write_combined_pass(kg, INTEGRATOR_STATE(state, path, visibility), path_flag,
++                               INTEGRATOR_STATE(state, path, sample), contribution, pixel);
++      /* Primary camera splats get distinct deep slots in peel_passes. Other paths
++       * contribute to their ancestor camera hit, as ordinary surface emission does. */
++      const bool primary_splat_deep = (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND) &&
++          INTEGRATOR_STATE(state, path, bounce) == 0 && !(path_flag & PATH_RAY_LPE_HOLDOUT);
++      if ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) && !primary_splat_deep) {
++        film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag,
++                              contribution, pixel);
++      }
++      const int lightgroup = object_lightgroup(kg, object);
++      film_write_lpe_hit(kg, state, LPE_EVENT_O, lightgroup, contribution, pixel);
++      film_write_emission_or_background_pass(
++          kg, state, contribution, pixel, kernel_data.film.pass_emission, lightgroup);
++      if (write_passes) {
++        integrator_intersect_gsplat_peel_passes(kg,
++                                                state,
++                                                ray,
++                                                buffer.t[i],
++                                                object,
++                                                buffer.prim[i],
++                                                transmittance_before,
++                                                transmittance,
++                                                color_before,
++                                                color,
++                                                render_buffer);
++      }
++      if (transmittance < GSPLAT_PEEL_TRANSMITTANCE_MIN) {
++        break;
++      }
++    }
++
++    if (transmittance < GSPLAT_PEEL_TRANSMITTANCE_MIN) {
++      break;
++    }
++    if (buffer.num < GSPLAT_PEEL_SIZE) {
++      if (!(round_end < t_end)) {
++        break;
++      }
++      /* Every splat up to round_end is composited: go on behind it with a longer span. */
++      span *= 4.0f;
++      buffer.last_t = round_end;
++      buffer.last_object = 0x7fffffff;
++      buffer.last_prim = 0x7fffffff;
++      continue;
++    }
++    span = buffer.t[buffer.num - 1] - round_start;
++    buffer.last_t = buffer.t[buffer.num - 1];
++    buffer.last_object = buffer.object[buffer.num - 1];
++    buffer.last_prim = buffer.prim[buffer.num - 1];
++  }
++
++  if (first_object == OBJECT_NONE) {
++    return false;
++  }
++
++  if (transmittance < GSPLAT_PEEL_TRANSMITTANCE_MIN) {
++    return true;
++  }
++  INTEGRATOR_STATE_WRITE(state, path, throughput) *= transmittance;
++#  ifdef __DENOISING_FEATURES__
++  if (path_flag & PATH_RAY_DENOISING_FEATURES) {
++    /* The splats take the rest of the denoising features with no albedo or normal, as their
++     * stochastic hits do. */
++    const Spectrum feature_throughput = INTEGRATOR_STATE(state, path, denoising_feature_throughput);
++    INTEGRATOR_STATE_WRITE(state, path, denoising_feature_throughput) = feature_throughput *
++                                                                        transmittance;
++  }
++#  endif
++  return false;
++}
++
++#endif
++
++CCL_NAMESPACE_END
+diff --git a/src/kernel/types.h b/src/kernel/types.h
+index ef6a4b05..90d432cb 100644
+--- a/src/kernel/types.h
++++ b/src/kernel/types.h
+@@ -102,6 +102,8 @@ enum PathTraceDimension {
+   /* Not 7: PRNG_VOLUME_SHADE_OFFSET uses it in the same bounce when the ray crossed a volume. */
+   PRNG_SURFACE_LPE = 13,
+   PRNG_SURFACE_LPE_NEE = 14,
++  /* hdCycles: the depth-peeled Gaussian splat a stochastic splat path would hit, and its AO ray. */
++  PRNG_GSPLAT_PEEL = 15,
+ 
+   /* Guiding RIS */
+   PRNG_SURFACE_RIS_GUIDING_0 = 10,
+@@ -196,6 +198,10 @@ enum PathRayVisibilityFlag : uint32_t {
+    * NOTE: SHADOW_CATCHER and OSL macros below assume there are no more than 16 visibility bits. */
+   PATH_RAY_VISIBILITY_OBJECT_ALL = (PATH_RAY_VISIBILITY_ALL | PATH_RAY_VISIBILITY_RAYCAST),
+ 
++  /* Scene intersection only: hit the depth-peeled Gaussian splats like other splats (a ray inside a
++   * volume, whose attenuation the peeled emission would miss). */
++  PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL = (1U << 14U),
++
+   /* Special flag to tag unaligned BVH nodes.
+    * Only set and used in BVH nodes to distinguish how to interpret bounding box information stored
+    * in the node (either it should be intersected as AABB or as OBB). */
+@@ -313,6 +319,7 @@ enum PathRayFlag : uint32_t {
+   PATH_RAY_SPECTRAL = (1U << 27U),
+   /* Camera hit a matte holdout: continue only for holdout LPE passes. */
+   PATH_RAY_LPE_HOLDOUT = (1U << 29U),
++  PATH_RAY_SPECULAR_MOTION_DONE = (1U << 30U),
+ };
+ 
+ // 8bit enum, just in case we need to move more variables in it
+@@ -1134,6 +1141,7 @@ enum ShaderDataObjectFlag : uint {
+   SD_OBJECT_HAS_CORNER_NORMALS = (1u << 12),
+   /* Emission of the object is a light's (USD geometry light), for the visible lights pass. */
+   SD_OBJECT_GEOMETRY_LIGHT = (1u << 13),
++  SD_OBJECT_GSPLAT_PEEL = (1u << 15),
+ 
+   /* object is using caustics */
+   SD_OBJECT_CAUSTICS = (SD_OBJECT_CAUSTICS_CASTER | SD_OBJECT_CAUSTICS_RECEIVER),
+@@ -1143,7 +1151,7 @@ enum ShaderDataObjectFlag : uint {
+                      SD_OBJECT_INTERSECTS_VOLUME | SD_OBJECT_SHADOW_CATCHER |
+                      SD_OBJECT_HAS_VOLUME_ATTRIBUTES | SD_OBJECT_CAUSTICS |
+                      SD_OBJECT_HAS_VOLUME_MOTION | SD_OBJECT_HAS_CORNER_NORMALS |
+-                     SD_OBJECT_GEOMETRY_LIGHT)
++                     SD_OBJECT_GEOMETRY_LIGHT | SD_OBJECT_GSPLAT_PEEL)
+ };
+ 
+ struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
+diff --git a/src/scene/integrator.cpp b/src/scene/integrator.cpp
+index 3bb4be10..cbaefac7 100644
+--- a/src/scene/integrator.cpp
++++ b/src/scene/integrator.cpp
+@@ -88,6 +88,8 @@ NODE_DEFINE(Integrator)
+   SOCKET_BOOLEAN(volume_ray_marching, "Biased", false);
+   SOCKET_INT(volume_max_steps, "Volume Max Steps", 1024);
+   SOCKET_INT(dielectric_default_priority, "Dielectric Default Priority", 0);
++  SOCKET_BOOLEAN(use_gsplat_peeling, "Depth Peel Gaussian Splats", false);
++  SOCKET_FLOAT(gsplat_peel_transmittance_min, "Gaussian Splat Transmittance Cutoff", 1e-4f);
+   SOCKET_FLOAT(volume_step_rate, "Volume Step Rate", 1.0f);
+ 
+   static NodeEnum guiding_distribution_enum;
+@@ -278,6 +280,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
+   kintegrator->volume_ray_marching = volume_ray_marching;
+   kintegrator->volume_max_steps = volume_max_steps;
+   kintegrator->dielectric_default_priority = max(dielectric_default_priority, 0);
++  kintegrator->gsplat_peel_transmittance_min = clamp(gsplat_peel_transmittance_min, 0.0f, 1.0f);
+ 
+   kintegrator->caustics_reflective = caustics_reflective;
+   kintegrator->caustics_refractive = caustics_refractive;
+diff --git a/src/scene/integrator.h b/src/scene/integrator.h
+index 5fcd8952..34b9523a 100644
+--- a/src/scene/integrator.h
++++ b/src/scene/integrator.h
+@@ -8,6 +8,9 @@
+ 
+ #pragma once
+ 
++/* The software BVH2 backend can collect and sort Gaussian splat peel hits. */
++#define CCL_GSPLAT_PEEL_BVH2_VERSION 1
++
+ #include "kernel/types.h"
+ 
+ #include "device/denoise.h" /* For the parameters and type enum. */
+@@ -69,6 +72,8 @@ class Integrator : public Node {
+ 
+   /* Nested dielectric priority of dielectrics without one on their object or shader. */
+   NODE_SOCKET_API(int, dielectric_default_priority)
++  NODE_SOCKET_API(bool, use_gsplat_peeling)
++  NODE_SOCKET_API(float, gsplat_peel_transmittance_min)
+   NODE_SOCKET_API(float, volume_step_rate)
+ 
+   NODE_SOCKET_API(bool, use_guiding);
+diff --git a/src/scene/object.cpp b/src/scene/object.cpp
+index 5fe2e83c..241ce764 100644
+--- a/src/scene/object.cpp
++++ b/src/scene/object.cpp
+@@ -5,6 +5,7 @@
+ 
+ 
+ #include "scene/object.h"
++#include <atomic>
+ 
+ #include "device/device.h"
+ #include "kernel/types.h"
+@@ -64,6 +65,7 @@ struct UpdateObjectTransformState {
+   bool have_curves;
+   bool have_points;
+   bool have_volumes;
++  std::atomic<bool> have_gsplat_peel;
+ 
+   /* ** Scheduling queue. ** */
+   Scene *scene;
+@@ -776,6 +778,17 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
+   if (ob->is_geometry_light) {
+     flag |= SD_OBJECT_GEOMETRY_LIGHT;
+   }
++  /* Only splats of the default shader have an emission to composite, holdouts and shadow
++   * catchers need the hit, so those stay stochastic. */
++  if (scene->integrator->get_use_gsplat_peeling() && geom->is_pointcloud() &&
++      (static_cast<const PointCloud *>(geom)->primitive_type() & PRIMITIVE_GSPLAT) &&
++      geom->get_used_shaders().size() == 1 &&
++      geom->get_used_shaders()[0] == scene->default_gsplat && !ob->use_holdout &&
++      !ob->is_shadow_catcher)
++  {
++    flag |= SD_OBJECT_GSPLAT_PEEL;
++    state->have_gsplat_peel.store(true, std::memory_order_relaxed);
++  }
+   state->object_flag[ob->index] = flag;
+ 
+   /* Have curves. */
+@@ -847,6 +860,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene,
+   state.have_curves = false;
+   state.have_points = false;
+   state.have_volumes = false;
++  state.have_gsplat_peel.store(false, std::memory_order_relaxed);
+   state.scene = scene;
+   state.queue_start_object = 0;
+ 
+@@ -940,6 +954,8 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene,
+   dscene->data.bvh.have_curves = state.have_curves;
+   dscene->data.bvh.have_points = state.have_points;
+   dscene->data.bvh.have_volumes = state.have_volumes;
++  dscene->data.bvh.gsplat_peel_visibility = state.have_gsplat_peel.load(std::memory_order_relaxed) ?
++      (PATH_RAY_VISIBILITY_CAMERA | PATH_RAY_VISIBILITY_GLOSSY | PATH_RAY_VISIBILITY_TRANSMIT) : 0;
+ 
+   dscene->objects.clear_modified();
+   dscene->object_motion_pass.clear_modified();
+@@ -951,6 +967,11 @@ void ObjectManager::device_update(Device *device,
+                                   Scene *scene,
+                                   Progress &progress)
+ {
++  /* Here and not in Integrator::tag_update(): a client may change the socket without calling it,
++   * and the integrator clears its modified state after the objects are written. */
++  if (scene->integrator->use_gsplat_peeling_is_modified()) {
++    update_flags |= GSPLAT_PEEL_MODIFIED;
++  }
+   if (!need_update()) {
+     return;
+   }
+diff --git a/src/scene/object.h b/src/scene/object.h
+index 0e11f08b..3de38fe1 100644
+--- a/src/scene/object.h
++++ b/src/scene/object.h
+@@ -176,6 +176,8 @@ class ObjectManager {
+     HOLDOUT_MODIFIED = (1 << 6),
+     TRANSFORM_MODIFIED = (1 << 7),
+     VISIBILITY_MODIFIED = (1 << 8),
++    /* Integrator::use_gsplat_peeling changed: SD_OBJECT_GSPLAT_PEEL of every splat object. */
++    GSPLAT_PEEL_MODIFIED = (1 << 9),
+ 
+     /* tag everything in the manager for an update */
+     UPDATE_ALL = ~0u,

@@ -1,0 +1,39 @@
+diff --git a/src/device/optix/device_impl.cpp b/src/device/optix/device_impl.cpp
+--- a/src/device/optix/device_impl.cpp
++++ b/src/device/optix/device_impl.cpp
+@@ -551,9 +551,19 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
+                           shader_raytrace_result);
+     }
+ #  ifdef WITH_OSL
++    /* Volume-capable OSL shadow/volume PTX modules inline large closure setup and NanoVDB loops
++     * that cause OptiX 9.0 -O3 JIT compilation to stall; optLevel may vary per module in a
++     * pipeline while keeping debugLevel at NONE and preserving disk-cache reuse. */
++    OptixModuleCompileOptions osl_heavy_module_options = module_options;
++    if (!DebugFlags().optix.use_debug) {
++      osl_heavy_module_options.optLevel = OPTIX_COMPILE_OPTIMIZATION_LEVEL_0;
++    }
+     if (use_osl_shading) {
+-      create_optix_module(
+-          pool, module_options, osl_shadow_ptx_data, osl_shadow_module, osl_shadow_result);
++      create_optix_module(pool,
++                          osl_heavy_module_options,
++                          osl_shadow_ptx_data,
++                          osl_shadow_module,
++                          osl_shadow_result);
+       create_optix_module(pool,
+                           module_options,
+                           osl_shadow_curve_ptx_data,
+@@ -565,8 +575,11 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
+           pool, module_options, osl_camera_ptx_data, osl_camera_module, osl_camera_result);
+     }
+     if (use_osl_volume) {
+-      create_optix_module(
+-          pool, module_options, osl_volume_ptx_data, osl_volume_module, osl_volume_result);
++      create_optix_module(pool,
++                          osl_heavy_module_options,
++                          osl_volume_ptx_data,
++                          osl_volume_module,
++                          osl_volume_result);
+     }
+ #  endif
+     pool.wait_work();

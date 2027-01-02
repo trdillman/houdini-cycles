@@ -193,3 +193,32 @@ def test_audit_package_passes_clean_binary(tmp_path, monkeypatch):
     assert receipt["forbidden_collisions"] == []
     assert receipt["forbidden_imports"] == []
     assert receipt["leaked_exports"] == []
+
+
+def test_inspection_failure_cannot_pass_audit(tmp_path, monkeypatch):
+    (tmp_path / "hdCycles.so").write_bytes(b"not an ELF")
+    def failed(_path):
+        raise ValueError("readelf failed")
+    monkeypatch.setattr(abi, "parse_binary_imports_and_exports", failed)
+    monkeypatch.setattr(abi, "get_git_head", lambda _root: "deadbeef")
+    receipt = abi.audit_package(tmp_path, tmp_path / "hfs", tmp_path)
+    assert receipt["status"] == "fail"
+    assert receipt["inspection_errors"][0]["error"] == "readelf failed"
+
+
+def test_mixed_binary_formats_are_never_silently_omitted(tmp_path):
+    names = ["hdCycles.dll", "sdrCycles.so", "libfoo.so.4", "hdCyclesDiscovery.dylib"]
+    for name in names:
+        (tmp_path / name).write_bytes(b"fixture")
+    assert {p.name for p in abi._collect_stage_binaries(tmp_path)} == set(names)
+
+
+def test_native_sdk_python_and_tbb_import_names():
+    for name in ("python313.dll", "libpython3.13.so.1.0", "libtbb.so.12", "libtbb.12.dylib"):
+        assert abi.is_allowed_hfs_import(name)
+    assert not abi.is_allowed_hfs_import("libpython3.13_hostile.so")
+
+
+def test_native_oiio_collision_is_not_allowed_by_houdini_op_prefix():
+    assert not abi.is_allowed_hfs_import("libOpenImageIO.so.3")
+    assert not abi.is_allowed_hfs_import("@rpath/libOpenImageIO.3.dylib")

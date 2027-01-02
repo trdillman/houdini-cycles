@@ -13,6 +13,32 @@ import math
 import os
 from pathlib import Path
 import shutil
+
+
+def create_cycles_lookdev_lop(kind: str, *, parent=None, input_node=None, **values) -> dict:
+    """Create the same packaged lookdev asset exposed in Solaris's Cycles TAB menu."""
+    import hou
+    from cycles_houdini.hda_registry import ensure_node_type_available
+    from cycles_houdini.package_paths import houdini_root
+    allowed = ("sunsky", "world", "cryptomatte", "water", "brushedmetal", "cameraglass")
+    if kind not in allowed:
+        raise ValueError(f"Unknown lookdev LOP {kind!r}; choose one of {allowed}")
+    parent = parent or hou.node("/stage") or hou.node("/").createNode("lopnet", "stage")
+    type_name = f"cycles::{kind}::1.0"
+    asset = houdini_root() / "otls" / f"lop_cycles_{kind}.hda"
+    ensure_node_type_available(hou, type_name, asset)
+    node = parent.createNode(type_name, f"cycles_{kind}")
+    if input_node is not None:
+        node.setInput(0, input_node)
+    for name, value in values.items():
+        parameter = node.parmTuple(name) if isinstance(value, (tuple, list)) else node.parm(name)
+        if parameter is None:
+            node.destroy()
+            raise ValueError(f"{type_name} has no parameter {name!r}")
+        parameter.set(value)
+    node.moveToGoodPosition()
+    node.setDisplayFlag(True)
+    return {"node": node, "node_path": node.path(), "node_type": type_name}
 import subprocess
 import uuid
 from typing import Any, Iterable
@@ -356,18 +382,27 @@ def open_light_mixer_panel(panel_name: str = "cycles_houdini_light_mixer") -> di
 def _ensure_cycles_render_settings_parms(node) -> None:
     """Attach Cycles-specific USD RenderSettings spare parameters to a Render Settings LOP."""
     import hou  # type: ignore
+    from cycles_houdini.render_settings_bridge import CYCLES_DEVICE_TOKENS
 
     ptg = node.parmTemplateGroup()
     if ptg.findFolder("Cycles") is not None:
+        existing = ptg.find("cycles_device")
+        if existing is not None and tuple(existing.menuItems()) != CYCLES_DEVICE_TOKENS:
+            saved = node.parm("cycles_device").evalAsString()
+            existing.setMenuItems(CYCLES_DEVICE_TOKENS)
+            existing.setMenuLabels(CYCLES_DEVICE_TOKENS)
+            ptg.replace("cycles_device", existing)
+            node.setParmTemplateGroup(ptg)
+            node.parm("cycles_device").set(saved)
         return
 
     folder = hou.FolderParmTemplate("cycles_settings", "Cycles")
     device_menu = hou.MenuParmTemplate(
         "cycles_device",
         "Device",
-        menu_items=("OPTIX", "CUDA", "CPU"),
-        menu_labels=("OptiX (GPU)", "CUDA (GPU)", "CPU"),
-        default_value=0,
+        menu_items=CYCLES_DEVICE_TOKENS,
+        menu_labels=CYCLES_DEVICE_TOKENS,
+        default_value=CYCLES_DEVICE_TOKENS.index("AUTO"),
     )
     folder.addParmTemplate(device_menu)
     folder.addParmTemplate(hou.ToggleParmTemplate("cycles_adaptive_sampling", "Adaptive Sampling", default_value=True))

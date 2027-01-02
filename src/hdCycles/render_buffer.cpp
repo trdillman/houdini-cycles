@@ -427,6 +427,12 @@ void HdCyclesRenderBuffer::SetResource(const VtValue &resource)
   _resource = resource;
 }
 
+HgiTextureHandle HdCyclesRenderBuffer::GetNativeTextureResource() const
+{
+  const std::lock_guard<std::mutex> lock(_resourceMutex);
+  return _textureResource;
+}
+
 std::vector<uint8_t> HdCyclesRenderBuffer::CopyPixels() const
 {
   const std::lock_guard<std::mutex> lock(_dataMutex);

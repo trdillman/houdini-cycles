@@ -19,6 +19,12 @@ import subprocess
 import sys
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/package"))
+from qualification import LEGACY_GATES, aggregate_native_packets, digest, export_native_packet, parity_errors
+from platform_layout import normalize_platform, plugin_paths
+from houdini_runtime import gpu_backend, hfs_root
+from package_provenance import PACKAGE_MANIFEST, require_current_sources, verify_staged_package
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -34,8 +40,28 @@ def git_info(repo_root: Path) -> tuple[str, str]:
     return head, dirty
 
 
-def check_receipt(name: str, data: dict, head: str) -> bool:
-    if data.get("status") != "pass" or data.get("git_head", head) != head:
+def final_package_identity(repo_root: Path, package_dir: Path, manifest_sha: str, plugins: dict[str, str]) -> dict:
+    """Observe the complete payload and external engine again after clean install."""
+    package, _, encoded = verify_staged_package(repo_root, package_dir)
+    actual_manifest = hashlib.sha256(encoded).hexdigest()
+    actual_plugins = {name: digest(package_dir / name) for name in plugins}
+    if actual_manifest.lower() != manifest_sha.lower() or actual_plugins != plugins or len(actual_plugins) != 4:
+        raise ValueError("Final package manifest or renderer identities changed during qualification")
+    if (package_dir / PACKAGE_MANIFEST).read_bytes() != encoded:
+        raise ValueError("Package manifest changed during final verification")
+    require_current_sources(repo_root, package["build"])
+    return {"package_manifest_sha256": actual_manifest, "plugins_sha256": actual_plugins, "build": package["build"]}
+
+
+def _check_receipt(name: str, data: dict, head: str) -> bool:
+    if not isinstance(data, dict):
+        return False
+    if data.get("status") != "pass" or data.get("git_head") != head:
+        return False
+    if name != "gate_parity" and (data.get("git_dirty") is not False or
+            data.get("source_and_artifacts_unchanged") is not True or
+            data.get("build", {}).get("source", {}).get("git_head") != head or
+            not data.get("package_manifest_sha256") or len(data.get("plugins_sha256", {})) != 4):
         return False
     if name == "gate_abi_audit":
         return (
@@ -44,61 +70,21 @@ def check_receipt(name: str, data: dict, head: str) -> bool:
             and data.get("forbidden_imports", []) == []
             and data.get("leaked_exports", []) == []
         )
+    if name == "gate_parity":
+        return not parity_errors(data, head, data.get("package_manifest_sha256", ""), data.get("plugins_sha256", {}))
     checks = data.get("checks", [])
     names = {c.get("name") for c in checks}
-    minimum, required = {
-        "gate_1": (24, {"package_delegate_cache_default", "package_delegate_cache_override", "create_quick_material_node", "create_cycles_vop_quick_material",
-            "create_cycles_material_builder", "classic_tiled_concave_reopen", "classic_environment_direction", "quick_material_sop", "create_cycles_material_builder_node",
-            "create_object_render_setup", "create_render_output", "create_render_target_graph",
-            "create_universal_light", "tx_srgb_pixel"}),
-        "gate_2": (67, {
-            "karma_vs_cycles_mtlx_parity",
-            "dome_centre", "dome_yaw", "dome_pitch", "dome_pole_z",
-            "analytic_shapes",
-            "camera_fisheye_equisolid_stage_scale",
-            "vram_texture_budget",
-            "light_linking_isolation",
-            "light_material_procedural",
-            "lpe_karma_syntax",
-            "openpbr12_haze_emission",
-            "gltf_pbr_ablation",
-            "vex_principled_ablation",
-            "kma_hair_ablation",
-            "multi_instancer_shared_proto",
-            "native_glossy",
-            "native_noise",
-            "artist_emit_tex",
-            "artist_z_mx_emit",
-            "artist_q_red_mtlx_green_preview",
-            "artist_inst_red",
-            "orm_channels",
-            "corner_normal_matches_vertex",
-            "corner_normal_changes_light",
-            "neutral_tangent_map",
-            "subdivision_hole",
-            "varying_width_visible",
-            "varying_width_matches_vertex",
-            "curve_bspline",
-            "curve_catmullRom",
-            "curve_cubic_bases",
-            "packed_r",
-            "packed_g",
-            "scalar_primvar",
-            "mtlx_transmission",
-            "mtlx_mix",
-            "prototype_attribute_isolation", "prototype_width_isolation", "asymmetric_crop",
-            "curve_shutter",
-            "point_shutter",
-            "mtlx_image_float",
-            "mtlx_normalmap",
-            "osl_discovered_identifier",
-            "composition_volume_cryptomatte",
-        }),
-        "gate_3": (9, {"live_copernicus_op_texture", "live_aperture_reset", "live_shutter_edit", "live_depth_only_restore",
-                      "live_classic_timeline", "viewport_hud_overlay", "windowed_viewport_ipr"}),
-    }[name]
+    minimum, required = LEGACY_GATES[name]
+
     return (len(checks) >= minimum and required <= names and len(names) == len(checks) and all(names)
             and data.get("skipped_count") == 0 and all(c.get("status") == "pass" for c in checks))
+
+
+def check_receipt(name: str, data: dict, head: str) -> bool:
+    try:
+        return _check_receipt(name, data, head)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        return False
 
 
 def gpu_info() -> dict:
@@ -124,10 +110,36 @@ def gpu_info() -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--package-dir", type=Path, default=Path(__file__).resolve().parents[2] / "dist" / "h21")
+    parser.add_argument("--hfs", type=Path, help="Native Houdini installation; inherited by every gate")
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--skip-gui", action="store_true")
+    parser.add_argument("--native-build-dir", type=Path, required=True, help="Same native build as the package; GPU CTests must be ON")
+    parser.add_argument("--gallery-assets", type=Path, required=True, help="Complete seven generated production gallery workloads")
+    parser.add_argument("--aces-config", type=Path, required=True, help="Actual OCIO config using ACEScg scene_linear and aces_interchange")
+    parser.add_argument("--materialx-corpus-dir", type=Path, required=True, help="Pinned official ASWF MaterialX corpus with complete native inventory")
+    parser.add_argument("--subdivision-reference", type=Path, required=True, help="Actual independent native Karma subdivision reference receipt and its eighteen retained renders")
+    parser.add_argument("--catalog", type=Path, default=Path(__file__).resolve().parents[2] / "src/hdCycles/resources/cycles_node_catalog.json")
+    parser.add_argument("--backend", choices=["CUDA", "OPTIX", "HIP", "METAL"], default=gpu_backend())
+    parser.add_argument("--native-packet", type=Path, action="append", default=[], help="Transferred qualification packets for the other native workers/backends")
+    parser.add_argument("--qualification-packet-dir", type=Path, help="Fresh output directory for this native packet and its raw evidence")
+    parser.add_argument("--parity-out-dir", type=Path, help="Fresh raw parity output directory; defaults inside the native build")
+    parser.add_argument("--release-dir", type=Path, help="Release ZIP directory; defaults beside the staged package")
+    parser.add_argument("--release-profile", choices=("full", "windows-h21"), default="full",
+                        help="windows-h21 records the user's explicit deferral; all Windows/CPU gates remain mandatory")
+    for field in ("mcp-config", "preference-root", "display-trace", "native-log"):
+        parser.add_argument("--artist-" + field, type=Path, help="Existing leased Phase2 GUI input; the harness never launches a GUI")
+    for field in ("session-id", "agent-id", "run-token"):
+        parser.add_argument("--artist-" + field, help="Exact existing leased Phase2 GUI identity")
     args = parser.parse_args()
     args.package_dir = args.package_dir.resolve()
+    if args.hfs is not None:
+        os.environ["HFS"] = str(args.hfs.resolve())
+        os.environ["HOUDINI_ROOT"] = str(args.hfs.resolve())
+    args.hfs = args.hfs or hfs_root()
+    if args.hfs is None:
+        parser.error("A real native Houdini installation is required (--hfs)")
+    os.environ["HC_TEST_DEVICE"] = args.backend
+    os.environ["CYCLES_DEVICE"] = args.backend
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -143,11 +155,14 @@ def main() -> int:
     # Never reuse a passing receipt left behind by a failed or interrupted subprocess.
     archive = receipts_dir / "previous" / uuid.uuid4().hex
     archive.mkdir(parents=True)
-    for filename in ("gate_abi_audit", "gate_1", "gate_2", "gate_3", "gate_clean_install", "gate_4"):
+    for filename in ("gate_abi_audit", "gate_1", "gate_2", "gate_3", "gate_parity", "gate_clean_install", "gate_4", "qualification"):
         previous = receipts_dir / (filename + ".json")
         if previous.exists():
             previous.replace(archive / previous.name)
     package_sha256 = sha256_file(manifest_path) if manifest_path.is_file() else ""
+    native_platform = normalize_platform(sys.platform)
+    plugins_sha256 = {name: digest(args.package_dir / name) for name in plugin_paths(native_platform).values()
+                      if (args.package_dir / name).is_file()}
     gpu = gpu_info()
 
     gates = [
@@ -155,7 +170,23 @@ def main() -> int:
         ("gate_1", [sys.executable, str(repo_root / "tests" / "e2e_husk" / "gate1_ui_plumbing.py"), "--package-dir", str(args.package_dir), "--receipt", str(receipts_dir / "gate_1.json")]),
         ("gate_2", [sys.executable, str(repo_root / "tests" / "e2e_husk" / "gate2_causal_ablations.py"), "--package-dir", str(args.package_dir), "--receipt", str(receipts_dir / "gate_2.json")]),
         ("gate_3", [sys.executable, str(repo_root / "tests" / "e2e_viewport" / "gate3_viewport_ipr.py"), "--package-dir", str(args.package_dir), "--receipt", str(receipts_dir / "gate_3.json")] + (["--skip-gui"] if args.skip_gui else [])),
+        ("gate_parity", [sys.executable, str(repo_root / "tests/harness/run_parity_gates.py"),
+         "--package-dir", str(args.package_dir), "--native-build-dir", str(args.native_build_dir.resolve()),
+         "--gallery-assets", str(args.gallery_assets.resolve()), "--hfs", str(args.hfs.resolve()),
+         "--aces-config", str(args.aces_config.resolve()),
+         "--materialx-corpus-dir", str(args.materialx_corpus_dir.resolve()),
+         "--subdivision-reference", str(args.subdivision_reference.resolve()),
+         "--catalog", str(args.catalog.resolve()), "--backend", args.backend,
+         "--out-dir", str(args.parity_out_dir or args.native_build_dir.resolve() / "qualification" / uuid.uuid4().hex),
+         "--receipt", str(receipts_dir / "gate_parity.json")]),
     ]
+    if normalize_platform(sys.platform) == "windows":
+        for field in ("mcp_config", "preference_root", "display_trace", "native_log", "session_id", "agent_id", "run_token"):
+            value = getattr(args, "artist_" + field)
+            if not value:
+                parser.error("Windows qualification requires --artist-" + field.replace("_", "-") + " for an explicitly leased GUI")
+            next(command for name, command in gates if name == "gate_parity").extend(
+                ["--artist-" + field.replace("_", "-"), str(value.resolve() if isinstance(value, Path) else value)])
 
     gate_summaries = []
     total_skipped = 0
@@ -165,13 +196,16 @@ def main() -> int:
         print(f"=== Running {name} ===")
         proc = subprocess.run(cmd, cwd=repo_root, check=False)
         receipt_path = receipts_dir / f"{name}.json"
-        data = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else {}
-        skipped = int(data.get("skipped_count", 0))
+        try:
+            data = json.loads(receipt_path.read_text(encoding="utf-8")) if receipt_path.is_file() else {}
+            if not isinstance(data, dict):
+                raise ValueError("receipt must be an object")
+            skipped = int(data.get("skipped_count", 0))
+        except (OSError, ValueError, TypeError) as error:
+            data, skipped = {"status": "fail", "error": str(error)}, 0
         total_skipped += skipped
         passed = proc.returncode == 0 and check_receipt(name, data, head) and skipped == 0
-        if passed:
-            data.update(git_head=head, package_manifest_sha256=package_sha256)
-            receipt_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        passed = passed and data.get("plugins_sha256") == plugins_sha256 and str(data.get("package_manifest_sha256", "")).upper() == package_sha256
         if not passed:
             all_passed = False
         gate_summaries.append({
@@ -192,7 +226,8 @@ def main() -> int:
     print("=== Building versioned release ZIP ===")
     zip_proc = subprocess.run(
         [sys.executable, str(repo_root / "tools" / "package" / "build_release_zip.py"),
-         "--package-dir", str(args.package_dir), "--receipts-dir", str(receipts_dir)],
+         "--package-dir", str(args.package_dir), "--receipts-dir", str(receipts_dir), "--require-qualification",
+         "--out-dir", str(args.release_dir or args.package_dir.parent / "releases")],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -253,28 +288,59 @@ def main() -> int:
     unchanged = (final_head == head and not final_dirty and manifest_path.is_file()
                  and sha256_file(manifest_path) == package_sha256 and bool(zip_path_str)
                  and Path(zip_path_str).is_file() and sha256_file(Path(zip_path_str)) == zip_sha256)
+    unchanged = unchanged and len(plugins_sha256) == 4 and plugins_sha256 == {
+        name: digest(args.package_dir / name) for name in plugins_sha256 if (args.package_dir / name).is_file()}
+    final_identity, final_identity_error = {}, None
+    try:
+        final_identity = final_package_identity(repo_root, args.package_dir, package_sha256, plugins_sha256)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        unchanged = False
+        final_identity_error = str(error)
     gate4 = {
         "gate": "gate_4_commit_receipts",
         "status": "pass" if (all_passed and abi_ok and not dirty and total_skipped == 0 and unchanged and zip_verified) else "fail",
         "git_head": head,
         "git_dirty": bool(dirty or final_dirty),
         "source_and_artifacts_unchanged": unchanged,
+        "final_package_identity": final_identity,
+        "final_package_identity_error": final_identity_error,
         "abi_audit_passed": abi_ok,
         "abi_audit_receipt": str(abi_receipt_path),
         "package_manifest_sha256": package_sha256,
+        "plugins_sha256": plugins_sha256,
         "release_zip_path": zip_path_str,
         "release_zip_sha256": zip_sha256,
         "clean_install_verified": clean_install_ok,
         "zip_receipts_verified": zip_verified,
-        "houdini_version": "21.0.440",
-        "active_backend": "OPTIX" if ci_data.get("optix_active") else "unverified",
+        "houdini_version": ci_data.get("houdini_version", "unverified"),
+        "active_backend": ci_data.get("active_backend", "OPTIX" if ci_data.get("optix_active") else "unverified"),
+        "platform": sys.platform,
+        "hfs": os.environ.get("HFS", os.environ.get("HOUDINI_ROOT", "")),
         "gpu": gpu,
         "skipped_count": total_skipped,
         "gates": gate_summaries,
     }
     (receipts_dir / "gate_4.json").write_text(json.dumps(gate4, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(gate4, indent=2))
-    return 0 if gate4["status"] == "pass" else 1
+    packets = list(args.native_packet)
+    packet_error = None
+    if gate4["status"] == "pass":
+        try:
+            packet_dir = args.qualification_packet_dir or args.native_build_dir.resolve() / "qualification_packets" / uuid.uuid4().hex
+            packets.append(export_native_packet(receipts_dir / "gate_4.json", receipts_dir / "gate_parity.json", packet_dir))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            packet_error = str(error)
+    qualification = aggregate_native_packets(packets, head, args.release_profile)
+    qualification.update(native_gate_4_status=gate4["status"], native_gate_4_sha256=digest(receipts_dir / "gate_4.json"))
+    if packet_error:
+        qualification.update(status="blocked", native_packet_error=packet_error)
+    if gate4["status"] != "pass":
+        qualification["status"] = "fail"
+    (receipts_dir / "qualification.json").write_text(json.dumps(qualification, indent=2) + "\n", encoding="utf-8")
+    (receipts_dir / "qualification_full_matrix.json").write_text(
+        json.dumps(qualification.get("global_matrix", qualification), indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(qualification, indent=2))
+    return 0 if gate4["status"] == "pass" and qualification["status"] == "pass" else 1
 
 
 if __name__ == "__main__":

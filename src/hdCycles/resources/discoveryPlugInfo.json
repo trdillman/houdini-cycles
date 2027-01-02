@@ -6,13 +6,13 @@
                 "Types": {
                     "HdCyclesDisplacementDiscoveryPlugin": {
                         "bases": [
-                            "NdrDiscoveryPlugin"
+                            "@HDCYCLES_DISCOVERY_PLUGIN_BASE@"
                         ],
                         "displayName": "HdCycles controlled displacement discovery"
                     },
                     "HdCyclesDisplacementParserPlugin": {
                         "bases": [
-                            "NdrParserPlugin"
+                            "@HDCYCLES_PARSER_PLUGIN_BASE@"
                         ],
                         "displayName": "HdCycles controlled displacement parser"
                     }

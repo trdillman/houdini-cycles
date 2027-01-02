@@ -215,6 +215,29 @@ def test_light_mixer_pypanel_xml_valid():
     assert "create_light_mixer_widget" in script_text
 
 
+def test_discovery_uses_renderer_group_precedence_and_preserves_muted_base():
+    entry = discover_lights_from_stage(_MockStage([_MockPrim("/key", "RectLight", {
+        "inputs:karma:light:lpetag": "actual", "cycles:lightgroup": "legacy",
+        "inputs:intensity": 0, "cycles:mixer:intensity": 7, "cycles:mute": True,
+    })]))[0]
+    assert entry.lightgroup == "actual"
+    assert entry.intensity == 7
+    assert entry.muted
+
+
+@pytest.mark.parametrize("setter,value", [
+    ("set_intensity", -1), ("set_intensity", float("nan")),
+    ("set_exposure", float("inf")), ("set_exposure", 33),
+    ("set_color", (-1, 0, 0)), ("set_color", (0, float("nan"), 0)),
+])
+def test_invalid_edits_do_not_replace_previous_value(setter, value):
+    state = LightMixerState([LightEntry("/key", "key", "RectLight")])
+    previous = state.apply_to_usd_edit_dict()
+    with pytest.raises(ValueError):
+        getattr(state, setter)("/key", value)
+    assert state.apply_to_usd_edit_dict() == previous
+
+
 def test_open_light_mixer_panel_graceful_without_hou():
     result = open_light_mixer_panel()
     assert isinstance(result, dict)

@@ -1,0 +1,2 @@
+# Keep the generator/verifier provenance hash stable across checkout platforms.
+*.py text eol=lf

@@ -63,7 +63,8 @@ std::string output_path_comparison_key(const std::string &path)
     throw std::invalid_argument("Direct Cycles cannot resolve an output path");
   }
   full.resize(written);
-  return std::filesystem::path(full).generic_u8string();
+  const auto utf8 = std::filesystem::path(full).generic_u8string();
+  return std::string(reinterpret_cast<const char *>(utf8.data()), utf8.size());
 #else
   return std::filesystem::absolute(std::filesystem::path(path)).lexically_normal().generic_string();
 #endif
@@ -297,6 +298,9 @@ void validate_material_input(const MaterialInputSnapshot &input)
   const bool type_matches =
       (input.type == MaterialValueType::Boolean && std::holds_alternative<bool>(input.value)) ||
       (input.type == MaterialValueType::Integer && std::holds_alternative<int>(input.value)) ||
+      (input.type == MaterialValueType::UnsignedInteger && std::holds_alternative<std::uint32_t>(input.value)) ||
+      (input.type == MaterialValueType::IntegerArray && std::holds_alternative<std::vector<int>>(input.value)) ||
+      (input.type == MaterialValueType::Transform && std::holds_alternative<TransformSnapshot>(input.value)) ||
       (input.type == MaterialValueType::Float && std::holds_alternative<float>(input.value)) ||
       ((input.type == MaterialValueType::Color || input.type == MaterialValueType::Vector) &&
        std::holds_alternative<Float3>(input.value)) ||
@@ -304,10 +308,15 @@ void validate_material_input(const MaterialInputSnapshot &input)
        std::holds_alternative<std::string>(input.value)) ||
       (input.type == MaterialValueType::FloatArray &&
        std::holds_alternative<std::vector<float>>(input.value)) ||
-      (input.type == MaterialValueType::ColorArray &&
+      ((input.type == MaterialValueType::ColorArray || input.type == MaterialValueType::VectorArray) &&
        std::holds_alternative<std::vector<Float3>>(input.value));
   if (!type_matches) {
     throw std::invalid_argument("Direct Cycles material input value does not match its type");
+  }
+  if (const auto *matrix = std::get_if<TransformSnapshot>(&input.value)) {
+    if (!std::all_of(matrix->matrix.begin(), matrix->matrix.end(), [](float v) { return std::isfinite(v); })) {
+      throw std::invalid_argument("Direct Cycles material transform must contain finite values");
+    }
   }
   if (const auto *values = std::get_if<std::vector<float>>(&input.value)) {
     if (values->size() != MATERIAL_RAMP_SAMPLES ||

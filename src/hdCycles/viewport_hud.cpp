@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstdio>
 
-HDCYCLES_NAMESPACE_OPEN_SCOPE
+namespace HdCycles {
 
 namespace {
 
@@ -55,6 +55,7 @@ Glyph GetGlyph(const char value)
     case ':': return {0, 12, 12, 0, 12, 12, 0};
     case '/': return {1, 1, 2, 4, 8, 16, 16};
     case '-': return {0, 0, 0, 31, 0, 0, 0};
+    case '_': return {0, 0, 0, 0, 0, 0, 31};
     case '%': return {17, 2, 4, 8, 17, 0, 0};
     case '|': return {4, 4, 4, 4, 4, 4, 4};
     case '(': return {2, 4, 8, 8, 8, 4, 2};
@@ -96,6 +97,27 @@ std::vector<std::string> FormatViewportHudLines(const ViewportHudState &state,
   std::snprintf(buffer, sizeof(buffer), "Cycles memory %.1f MiB",
                 static_cast<double>(state.memory_bytes) / (1024 * 1024));
   lines.emplace_back(buffer);
+  if (state.device_allocations_available) {
+    std::snprintf(buffer, sizeof(buffer), "Cycles GPU allocation %.1f MiB",
+                  static_cast<double>(state.device_allocation_bytes) / (1024 * 1024));
+    lines.emplace_back(buffer);
+  }
+  if (state.mapped_host_available) {
+    std::snprintf(buffer, sizeof(buffer), "Out-of-core mapped host %.1f MiB",
+                  static_cast<double>(state.mapped_host_bytes) / (1024 * 1024));
+    lines.emplace_back(buffer);
+  }
+  else if (state.device_allocations_available) {
+    lines.emplace_back("Out-of-core mapped host unavailable");
+  }
+  if (state.resident_memory_available) {
+    std::snprintf(buffer, sizeof(buffer), "Process GPU resident %.1f MiB",
+                  static_cast<double>(state.process_resident_bytes) / (1024 * 1024));
+    lines.emplace_back(buffer);
+  }
+  else {
+    lines.emplace_back("Process GPU resident unavailable");
+  }
   std::snprintf(buffer, sizeof(buffer), "Process TX cache %llu hit / %llu miss",
                 static_cast<unsigned long long>(state.tx_cache_hits),
                 static_cast<unsigned long long>(state.tx_cache_misses));
@@ -169,4 +191,4 @@ void RasterizeViewportHudRgba8(const std::vector<std::string> &lines,
   }
 }
 
-HDCYCLES_NAMESPACE_CLOSE_SCOPE
+}  // namespace HdCycles

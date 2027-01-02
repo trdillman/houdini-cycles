@@ -1,0 +1,77 @@
+diff --git a/src/kernel/osl/shaders/node_image_texture.osl b/src/kernel/osl/shaders/node_image_texture.osl
+index 196f8b28..0d9b5d5a 100644
+--- a/src/kernel/osl/shaders/node_image_texture.osl
++++ b/src/kernel/osl/shaders/node_image_texture.osl
+@@ -268,10 +268,12 @@ shader node_image_texture(int use_mapping = 0,
+           face /= 3;
+         }
+         else {
+-          /* Triangles of polygon meshes store -(face + 2), see svm_node_tex_ptex. */
+-          face = -2 - face;
++          face = ptex_polygon_face_id(face, 1);
+         }
+       }
++      else if (face < 0) {
++        face = ptex_polygon_face_id(face, 0);
++      }
+     }
+     if (face >= 0 && face < ptex_num_faces) {
+       if (bump_offset == "dx") {
+diff --git a/src/kernel/svm/node_types.h b/src/kernel/svm/node_types.h
+index f3b78754..1bdd19a0 100644
+--- a/src/kernel/svm/node_types.h
++++ b/src/kernel/svm/node_types.h
+@@ -794,8 +794,8 @@ struct SVMNodeTexPtex {
+   NodeBumpOffset bump_offset;
+   SVMStackOffset out_offset;
+   SVMStackOffset alpha_offset;
+-  /* Triangle mesh type file: the face id attribute holds -(face + 2) on polygon meshes (see
+-   * hydra/mesh.cpp) and the sub-face 3 face + corner on subdivided ones, see svm_node_tex_ptex. */
++  /* Triangle file mode; polygon face IDs carry disjoint negative parity tags.
++   * Subdivision IDs remain the nonnegative Ptex subface offsets. */
+   uint8_t triangle;
+   uint8_t filter;
+   uint8_t _pad[2];
+diff --git a/src/kernel/svm/ptex.h b/src/kernel/svm/ptex.h
+index b0830a42..9680cc65 100644
+--- a/src/kernel/svm/ptex.h
++++ b/src/kernel/svm/ptex.h
+@@ -87,11 +87,12 @@ ccl_device_noinline void svm_node_tex_ptex(KernelGlobals kg,
+       face /= 3;
+     }
+     else {
+-      /* Triangles of polygon meshes store -(face + 2); their quad and n-gon faces (-1) read the
+-       * Missing color. */
+-      face = -2 - face;
++      face = ptex_polygon_face_id(face, 1);
+     }
+   }
++  else if (face < 0) {
++    face = ptex_polygon_face_id(face, 0);
++  }
+   if (found && face >= 0 && face < node.num_faces) {
+     /* Bump: same offset as the attribute node. */
+     if (node.bump_offset == NODE_BUMP_OFFSET_DX) {
+diff --git a/src/util/ptex_filter.h b/src/util/ptex_filter.h
+index fa4a90a9..624eb5f5 100644
+--- a/src/util/ptex_filter.h
++++ b/src/util/ptex_filter.h
+@@ -79,6 +79,18 @@ PTEX_FN PtexInfo ptex_info(PTEX_CTX ctx, int arg_face)
+   }
+   return f;
+ }
++/* Polygon IDs are negative: even tags denote triangle-file faces, odd tags
++ * quad-file faces. Nonnegative IDs belong exclusively to diced subdivision. */
++PTEX_FN int ptex_polygon_face_id(int encoded, int triangle)
++{
++  if (encoded >= -1)
++    return -1;
++  int tag = -encoded;
++  if (triangle != 0)
++    return (tag & 1) == 0 ? (tag - 2) / 2 : -1;
++  return (tag & 1) != 0 ? (tag - 3) / 2 : -1;
++}
++
+ PTEX_FN int ptex_log2(int arg_value)
+ {
+   int value = arg_value;

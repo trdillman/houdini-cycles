@@ -312,6 +312,13 @@ def _legacy_public_settings(
         "deterministic_gpu": "cycles_use_deterministic_gpu",
         "adaptive_threshold": "cycles_adaptive_threshold",
         "adaptive_min_samples": "cycles_adaptive_min_samples",
+        "denoising_history_id": "cycles_denoising_history_id",
+        "denoise_aovs": "cycles_denoise_aovs",
+        "denoising_temporal": "cycles_denoising_temporal",
+        "guiding_training_samples": "cycles_guiding_training_samples",
+        "use_guiding": "cycles_use_guiding",
+        "use_gsplat_peeling": "cycles_use_gsplat_peeling",
+        "gsplat_peel_transmittance_min": "cycles_gsplat_peel_transmittance_min",
         "device": "cycles_device",
         "device_id": "cycles_device_id",
         "camera_prim_path": "camera_prim_path",
@@ -332,6 +339,7 @@ def _legacy_public_settings(
     }
     token_fields = {
         "device_id",
+        "denoise_aovs",
         "camera_prim_path",
         "environment_prim_path",
         "environment_texture",
@@ -345,6 +353,9 @@ def _legacy_public_settings(
         "denoise",
         "adaptive_sampling",
         "deterministic_gpu",
+        "denoising_temporal",
+        "use_guiding",
+        "use_gsplat_peeling",
         "use_environment_override",
     }
     for field, parm_name in fields.items():

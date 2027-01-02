@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Advanced rendering</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="advanced-rendering">Advanced rendering</h1>
+<p><a href="index.html">Manual</a> · <a href="rendering.html">Rendering controls</a></p>
+<p>These workflows require the new matching engine/package. Native runtime
+qualification of the integrated additions remains pending; an older package
+can ignore or lack these controls. Test them on a representative shot before
+depending on them for recovery or final delivery.</p>
+<h2 id="render-checkpoints">Render checkpoints</h2>
+<p>Use the repository launcher with the target Houdini's <code>hython</code>. It binds the
+checkpoint to composed USD, frame, selected settings and hashed file dependencies,
+then writes a prepared render layer and input manifest beside the checkpoint.</p>
+<pre><code class="language-powershell">&amp; &quot;$env:HFS/bin/hython.exe&quot; tools/render/checkpoint_husk.py D:/shots/scene.usd --settings /Render/Settings --checkpoint D:/renders/frame1.hccp --frame 1 --interval 60 --max-mb 8192 --time-limit 600 --output D:/renders/frame1.exr
+</code></pre>
+<p>Resume with the <strong>same source, frame, settings and dependencies</strong>, adding
+<code>--resume</code>. Add <code>--dependency D:/shaders/include.h</code> for inputs that USD dependency
+discovery cannot see. <code>--prepare-only</code> writes the layer/manifest without launching
+a renderer. <code>--husk</code> selects an explicit native executable.</p>
+<p>The raw accumulation checkpoint is separate from an EXR or denoised image. Do not
+use an image as a resumable film buffer. A changed dependency, render layout or
+incompatible engine identity must reject restore. Unresolved/live <code>op:</code> assets
+cannot be treated as stable file dependencies by this launcher. Preserve all
+input files, the manifest, prepared layer and matching engine/package until
+recovery is no longer needed. The payload budget is MiB and also limits restore
+allocation; allow sufficient space for all film passes.</p>
+<p>Underlying settings are <code>cycles:checkpoint_file</code>, <code>cycles:checkpoint_identity</code>,
+<code>cycles:checkpoint_resume</code>, <code>cycles:checkpoint_interval</code> and
+<code>cycles:checkpoint_max_mb</code>. Use the launcher instead of inventing an identity.
+IPR is not a durable farm checkpoint workflow.</p>
+<h2 id="cpu-path-guiding">CPU path guiding</h2>
+<p>Guiding requires a CPU device and a build with compatible OpenPGL support.
+Author bool <code>cycles:use_guiding=true</code> and integer
+<code>cycles:guiding_training_samples=128</code> on the active RenderSettings. Start from
+the same samples, seed and scene with guiding disabled, then compare noise and
+elapsed time. A feature flag alone is not a measured speedup.</p>
+<p>The provider recipe is <code>tools/build/bootstrap_openpgl.py</code>; it pins OpenPGL and
+builds against the selected Houdini SDK's oneTBB. Do not add an arbitrary second
+TBB DLL to a Houdini process. Selecting guiding on an unsupported device/build
+must report an error. GPU guiding is not implied by the CPU controls.</p>
+<h2 id="gaussian-splat-depth-peeling">Gaussian splat depth peeling</h2>
+<p>On a standard Render Settings LOP with the Cycles controls installed, open
+<strong>Cycles Gaussian Splats</strong> and enable <strong>Gaussian Splat Depth Peeling</strong>. On the
+dedicated <strong>Cycles Render Settings</strong> HDA, these controls are in <strong>Sampling</strong>.
+They author bool <code>cycles:integrator:use_gsplat_peeling</code> and float
+<code>cycles:integrator:gsplat_peel_transmittance_min</code> (default <code>0.0001</code>, range <code>0..1</code>).
+The cutoff stops collection when remaining transmittance becomes small; zero
+disables that early cutoff. This sorts and composites unlit Gaussian splats.
+It is separate from ordinary stochastic transparent-surface rendering.</p>
+<p>The renderer checks the actual active traversal before dispatch:</p>
+<table>
+<thead>
+<tr>
+<th>Active backend/traversal</th>
+<th>Source support</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CPU with Embree</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>CPU software BVH2</td>
+<td>Requires the matching BVH2 peeling extension</td>
+</tr>
+<tr>
+<td>OptiX</td>
+<td>Supported</td>
+</tr>
+<tr>
+<td>CUDA software BVH2</td>
+<td>Requires the matching BVH2 peeling extension</td>
+</tr>
+<tr>
+<td>HIP software BVH2</td>
+<td>Requires that extension and hardware ray tracing disabled</td>
+</tr>
+<tr>
+<td>HIPRT, Metal, oneAPI</td>
+<td>Rejected for depth peeling</td>
+</tr>
+</tbody>
+</table>
+<p>Every leaf of a selected multi-device configuration must support peeling.
+Unsupported selections report <code>HDCYCLES_GSPLAT_PEEL_UNSUPPORTED</code>; selecting a
+device name cannot enable a missing traversal. The final Windows H21 candidate's
+rendered CPU/GPU qualification is pending; source support on CUDA/HIP does not
+constitute qualification of another platform or package.</p>
+<p>Author overlapping splats with complete settings/products without rendering:</p>
+<pre><code class="language-powershell">&amp; &quot;$env:HFS/bin/hython.exe&quot; docs/manual/examples/create_shader_examples.py --kind peeling --output D:/shots/splats.usda
+</code></pre>
+<p>See <a href="volumes.html">geometry and Gaussian attributes</a> for the asset data, and use
+the <a href="rendering.html">rendering device settings</a> to select the intended backend.</p>
+<h2 id="texture-baking">Texture baking</h2>
+<p>The baking addition (<code>b7b8d45</code>) adds <strong>Add Texture Bake Controls</strong> on a standard
+Render Settings LOP, or <code>cycles_houdini.bake_controls.install(node)</code> in Houdini.
+It needs the matching engine BakeObject layer; source projection also requires
+Embree. It is not a control in older released packages.</p>
+<table>
+<thead>
+<tr>
+<th>RenderSettings attribute</th>
+<th>Type and meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cycles:bake:target</code></td>
+<td>String, exact target mesh prim path</td>
+</tr>
+<tr>
+<td><code>cycles:bake:uv_map</code></td>
+<td>String, UV map name; blank selects the default</td>
+</tr>
+<tr>
+<td><code>cycles:bake:sources</code></td>
+<td>String, space-separated exact source paths; <code>/</code> selects all; blank self-bakes</td>
+</tr>
+<tr>
+<td><code>cycles:bake:cage</code></td>
+<td>String, cage mesh prim path</td>
+</tr>
+<tr>
+<td><code>cycles:bake:instance</code></td>
+<td>Integer instance index, at least zero</td>
+</tr>
+<tr>
+<td><code>cycles:bake:udim</code></td>
+<td>Integer tile number, at least 1001</td>
+</tr>
+<tr>
+<td><code>cycles:bake:cage_extrusion</code></td>
+<td>Nonnegative float, world units</td>
+</tr>
+<tr>
+<td><code>cycles:bake:max_distance</code></td>
+<td>Nonnegative float, zero means unlimited</td>
+</tr>
+<tr>
+<td><code>cycles:bake:normal_space</code></td>
+<td><code>world</code>, <code>object</code>, <code>tangent</code> or <code>tangent_signed</code></td>
+</tr>
+</tbody>
+</table>
+<p>Use a target with valid UV triangles and the desired UDIM. For a normal bake,
+request a RenderVar with <code>sourceName="normal"</code>. First verify a known tilted
+surface in world/object space, then validate tangent orientation and signed
+convention in the consuming application. The tangent path can derive a UV
+triangle basis when Mikk attributes are unavailable; do not assume an untested
+tangent convention matches every downstream tool. Validate projection and cage
+distance on a simple source/target pair before processing a complete asset.</p>
+<h2 id="deep-exr">Deep EXR</h2>
+<p>Deep products require the matching engine's deep sample buffers, a final native
+render and complete output buffers. The frontend recognizes product types such
+as <code>cycles:deep</code>, <code>karma:deep</code>, <code>deepRaster</code> and <code>deep</code>, or the corresponding deep
+storage setting. Render separate executions for separate deep products. Regular
+RGBA/Z output is not equivalent to deep samples.</p>
+<p>For an existing stage with <code>/Render/Settings</code>, author a dedicated product in
+Houdini's Python shell (replace paths for your shot):</p>
+<pre><code class="language-python">from pxr import Sdf, Usd, UsdRender
+stage = Usd.Stage.Open('D:/shots/scene.usda')
+settings = UsdRender.Settings(stage.GetPrimAtPath('/Render/Settings'))
+deep = UsdRender.Product.Define(stage, '/Render/Products/Deep')
+deep.CreateProductTypeAttr('cycles:deep')
+deep.CreateProductNameAttr('D:/renders/deep.exr')
+deep.CreateCameraRel().SetTargets(settings.GetCameraRel().GetTargets())
+deep.CreateResolutionAttr(settings.GetResolutionAttr().Get())
+deep.CreateDataWindowNDCAttr(settings.GetDataWindowNDCAttr().Get())
+deep.GetPrim().CreateAttribute('cycles:deep_slots', Sdf.ValueTypeNames.Int).Set(8)
+deep.GetPrim().CreateAttribute('cycles:deep_z_tolerance', Sdf.ValueTypeNames.Float).Set(.001)
+deep.CreateOrderedVarsRel().SetTargets(['/Render/Vars/Beauty'])
+settings.CreateProductsRel().SetTargets([deep.GetPath()])
+stage.GetRootLayer().Save()
+</code></pre>
+<p>This selects the deep product for that execution. Ensure the referenced Beauty
+RenderVar exists, and use the same camera, resolution and crop as the render.
+<code>cycles:deep_slots</code> is clamped to <code>1..64</code>; more slots increase film memory.
+<code>cycles:deep_z_tolerance</code> must be finite and positive. Optional float
+<code>cycles:deep_world_depth</code> controls the volume range (default <code>3</code>), and bool
+<code>cycles:deep_exclude_holdouts</code> controls holdout exclusion (default false).
+Use engine-matched samples when validating these settings.
+Inspect per-pixel sample counts, depths, opacity and
+holdout behavior in a deep-capable reader before delivery; a valid EXR header or
+flat preview does not prove useful deep data.</p>
+<h2 id="temporal-optix-denoising">Temporal OptiX denoising</h2>
+<p>The temporal addition authors bool <code>cycles:denoising_temporal</code> (default false)
+and nonnegative int <code>cycles:denoising_history_id</code> (default zero). It requires
+<code>cycles:use_denoising=true</code>, an active OptiX denoiser, final rendering, integer
+host frames and motion blur disabled. Change the history ID at a camera cut.</p>
+<p>Adjacent frames in the same process, with matching size/history ID, can reuse
+OptiX history. The first frame, a gap, a cut or a size change resets to spatial
+denoising. Independently launched one-frame <code>husk</code> jobs do not share in-memory
+history. The implementation requests real motion samples and disables auto-tiling
+while using pixel size one; sequence GPU qualification is still pending.</p>
+<p>Source: checkpoint launcher (<code>tools/render/checkpoint_husk.py</code> in the source repository),
+input identity (<code>houdini/python3.11libs/cycles_houdini/checkpoint.py</code> in the source repository),
+delegate capability guards (<code>src/hdCycles/render_delegate.cpp</code> in the source repository),
+session/output integration (<code>src/hdCycles/session.cpp</code> in the source repository).</p></main></body></html>

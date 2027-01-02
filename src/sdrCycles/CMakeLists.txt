@@ -27,10 +27,10 @@ target_link_libraries(sdrCycles
     Houdini
     Houdini::Dep::pxr_arch
     Houdini::Dep::pxr_sdr
-    Houdini::Dep::pxr_ndr
+    $<$<TARGET_EXISTS:Houdini::Dep::pxr_ndr>:Houdini::Dep::pxr_ndr>
     Houdini::Dep::pxr_tf
     Houdini::Dep::pxr_vt
     Houdini::Dep::pxr_gf
     Houdini::Dep::pxr_python
-    Houdini::Dep::python3.11
+    ${HOUDINI_CYCLES_PYTHON_TARGET}
 )

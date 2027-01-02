@@ -1,0 +1,12 @@
+No licenses could be found to run this application.
+	Please check for a valid license server host
+Error:       Unknown operator on load "tasks.def".
+             Unknown operator on load "tasks.parm".
+             Unknown operator on load "tasks.userdata".
+             Unknown operator on load "tasks.net".
+HC_GALLERY_COP_PRELOAD {"pid": 39872, "hip": "H:\\hc-gallery-final-production-20261231\\07_live_cop\\live_cop.hip", "node": "/img/gallery_live_cop/source", "category": "Cop", "resolution": [4096, 4096], "loaded_into_husk_process": true, "cooked": false}
+[20:07:17] Failed to run prerender script:
+ Traceback (most recent call last):
+  File "C:/workspace/hc-parity-gallery/gallery/production/cop_preload.py", line 26, in <module>
+    raise RuntimeError("HC_GALLERY_PRELOAD_PROBE_STOP_BEFORE_RENDER")
+RuntimeError: HC_GALLERY_PRELOAD_PROBE_STOP_BEFORE_RENDER

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cycles for Houdini manual</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="cycles-for-houdini-manual">Cycles for Houdini manual</h1>
+<p>Use Solaris for USD scenes, viewport look development and <code>husk</code> jobs. Use the
+classic Cycles ROP for the separate <code>/obj</code> and SOP workflow. Settings and node
+paths from these two front ends are different.</p>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Read</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Install, upgrade, isolate a render-worker package</td>
+<td><a href="install.html">Installation</a></td>
+</tr>
+<tr>
+<td>Create and render a first USD scene</td>
+<td><a href="quickstart.html">Quickstart</a></td>
+</tr>
+<tr>
+<td>Choose samples, devices, denoising and memory settings</td>
+<td><a href="rendering.html">Rendering</a></td>
+</tr>
+<tr>
+<td>Build and assign MaterialX, OpenPBR or native shaders</td>
+<td><a href="materials.html">Materials</a></td>
+</tr>
+<tr>
+<td>Light a shot, isolate lights and link receivers</td>
+<td><a href="lights.html">Lights and linking</a></td>
+</tr>
+<tr>
+<td>Render instances, hair, smoke and fire</td>
+<td><a href="volumes.html">Geometry and volumes</a></td>
+</tr>
+<tr>
+<td>Compile and use OSL</td>
+<td><a href="osl.html">OSL</a></td>
+</tr>
+<tr>
+<td>Write utility passes, LPEs and Cryptomatte</td>
+<td><a href="aovs.html">AOVs and compositing</a></td>
+</tr>
+<tr>
+<td>Set focus, panorama and motion blur</td>
+<td><a href="cameras.html">Cameras</a></td>
+</tr>
+<tr>
+<td>Render SOP geometry without Solaris</td>
+<td><a href="hdk-rop.html">Classic HDK ROP</a></td>
+</tr>
+<tr>
+<td>Resume a render, bake textures, use guiding or deep output</td>
+<td><a href="advanced.html">Advanced rendering</a></td>
+</tr>
+<tr>
+<td>Diagnose missing renderers, black images and failed jobs</td>
+<td><a href="troubleshooting.html">Troubleshooting</a></td>
+</tr>
+</tbody>
+</table>
+<p>The current native build target is <strong>Windows x64, Houdini 21.0.440 / OpenUSD
+25.05, MSVC 14.39, CUDA 12.9 and OptiX 9.0</strong>. A package for another Houdini build
+must be compiled and qualified against that build. A recognized backend token
+does not mean a particular release includes that backend.</p>
+<p>These recipes cover the <strong>1.0 Windows H21 candidate</strong>, including the source
+version update <code>70d5bf5</code> and its subsequent integration fixes. The engine target
+is Cycles <code>b3f6262640f1a2f2d10b55b6ffccbf310ce0f981</code> with the repository's declared
+patch layers. <strong>Final-package runtime qualification for these new additions is
+pending.</strong> Check your package identity and receipts before relying on an advanced
+feature in production; older releases can lack these controls. The reflected
+shader catalog and generated HDAs must match the final native build. Manual
+authoring checks do not replace renderer or artist-interface qualification.</p>
+<p>The screenshot walkthrough (<code>docs/USER_GUIDE.md</code> in the source repository) remains useful for locating the
+Solaris interface. The production gallery (<code>gallery/production/README.md</code> in the source repository)
+contains seven reproducible 4K workloads and a separate native benchmark runner.</p></main></body></html>

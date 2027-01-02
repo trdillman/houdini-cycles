@@ -1,0 +1,21 @@
+Houdini Cycles LPE engine port
+
+The LPE compiler, event tables, path-state machinery and tests in cycles-lpe.patch
+are adapted from devanshutak25/hcycles-cycles, authored by Devanshu Tak and
+hdCycles contributors, with existing Blender Foundation source retained.
+
+Pinned donor: 8f2b049e38bd703d75c3b214f71c2d7c955f6026
+https://github.com/devanshutak25/hcycles-cycles/tree/8f2b049e38bd703d75c3b214f71c2d7c955f6026
+Donor license: Apache License, Version 2.0
+https://github.com/devanshutak25/hcycles-cycles/blob/8f2b049e38bd703d75c3b214f71c2d7c955f6026/LICENSE
+
+Target base: blender/cycles release/5.3
+b3f6262640f1a2f2d10b55b6ffccbf310ce0f981
+
+Original SPDX copyright and license notices are retained. Modified files carry
+a port notice. The host compiler is split from Film device upload for direct
+contract testing. Official 5.3 lacks the donor's per-light lobe multipliers;
+the conditional multiplier hook returns unity on that base. LPE passes remain
+NOISY until the donor's broader denoise-on-request changes are integrated.
+
+Apache License text is retained in the project LICENSE and the engine LICENSE.

@@ -1,0 +1,188 @@
+diff --git a/src/integrator/denoiser.cpp b/src/integrator/denoiser.cpp
+--- a/src/integrator/denoiser.cpp
++++ b/src/integrator/denoiser.cpp
+@@ -152,12 +152,9 @@
+     }
+   }
+ 
+-  /* An explicit DLSS request must never become spatial OIDN. Keep the requested
+-   * type so every caller sees the rejected algorithm, and use the normal device
+-   * error channel to terminate the render without substituting another denoiser. */
++  /* Preserve explicit DLSS selection. Its recoverable settings error is reported
++   * by the caller, never stored in the physical device's sticky hardware error. */
+   if (params.type == DENOISER_DLSS) {
+-    denoiser_device->set_error(
+-        "Requested DLSS Ray Reconstruction is unsupported by the selected device or this build");
+     return effective_denoise_params;
+   }
+ 
+@@ -169,6 +166,42 @@
+   return effective_denoise_params;
+ }
+ 
++namespace {
++constexpr const char *dlss_selection_error =
++    "Requested DLSS Ray Reconstruction is unsupported by the selected device or this build";
++}
++
++bool report_denoiser_selection_error(Device *selected_device,
++                                     const DenoiseParams &params,
++                                     Progress *progress)
++{
++  if (!params.use || params.type != DENOISER_DLSS ||
++      (selected_device->info.type != DEVICE_CPU && use_dlss_denoiser(selected_device, params)))
++  {
++    return false;
++  }
++  LOG_ERROR << dlss_selection_error;
++  /* Keep independent checkpoint, hardware and artist-cancellation diagnostics. */
++  if (progress) {
++    progress->set_error_if_clear(dlss_selection_error);
++  }
++  return true;
++}
++
++bool recover_denoiser_selection_progress(Device *render_device,
++                                          Device *denoise_device,
++                                          const DenoiseParams &params,
++                                          Progress &progress)
++{
++  if ((params.use && params.type == DENOISER_DLSS) ||
++      (render_device && render_device->have_error()) ||
++      (denoise_device && denoise_device->have_error()))
++  {
++    return false;
++  }
++  return progress.clear_error_if_owned(dlss_selection_error);
++}
++
+ unique_ptr<Denoiser> Denoiser::create(Device *denoiser_device,
+                                       Device *cpu_fallback_device,
+                                       const DenoiseParams &params,
+@@ -179,7 +212,7 @@
+   const DenoiseParams effective_denoiser_params = get_effective_denoise_params(
+       denoiser_device, cpu_fallback_device, params, interop_device, single_denoiser_device);
+ 
+-  if (params.type == DENOISER_DLSS && denoiser_device->have_error()) {
++  if (report_denoiser_selection_error(single_denoiser_device, params, nullptr)) {
+     return nullptr;
+   }
+ 
+diff --git a/src/integrator/denoiser.h b/src/integrator/denoiser.h
+--- a/src/integrator/denoiser.h
++++ b/src/integrator/denoiser.h
+@@ -29,6 +29,17 @@
+ 
+ bool use_dlss_denoiser(Device *denoiser_device, const DenoiseParams &params);
+ 
++#define CCL_DENOISER_SELECTION_RECOVERY_VERSION 1
++/* Report a settings failure without poisoning a reusable hardware device. */
++bool report_denoiser_selection_error(Device *selected_device,
++                                     const DenoiseParams &params,
++                                     Progress *progress);
++/* Caller must have stopped the render thread before retiring owned progress. */
++bool recover_denoiser_selection_progress(Device *render_device,
++                                          Device *denoise_device,
++                                          const DenoiseParams &params,
++                                          Progress &progress);
++
+ DenoiseParams get_effective_denoise_params(Device *denoiser_device,
+                                            Device *cpu_fallback_device,
+                                            const DenoiseParams &params,
+@@ -51,7 +62,7 @@
+    * - The device might be MultiDevice.
+    * - If Denoiser from params is not supported by provided denoise device, then Blender will
+    *   fallback on the OIDN CPU denoising and use provided cpu_fallback_device.
+-   *   Explicit DLSS requests instead set a device error and return nullptr if unsupported.
++   *   Explicit DLSS requests instead report a settings error and return nullptr if unsupported.
+    * - Specifying the graphics interop device helps pick a more efficient denoising device.*/
+   static unique_ptr<Denoiser> create(Device *denoiser_device,
+                                      Device *cpu_fallback_device,
+diff --git a/src/integrator/path_trace.cpp b/src/integrator/path_trace.cpp
+--- a/src/integrator/path_trace.cpp
++++ b/src/integrator/path_trace.cpp
+@@ -689,14 +689,9 @@
+   const DenoiseParams effective_denoise_params = get_effective_denoise_params(
+       denoise_device_, cpu_fallback_device, params, interop_device, effective_denoise_device);
+ 
+-  if (params.type == DENOISER_DLSS && denoise_device_->have_error()) {
++  if (report_denoiser_selection_error(effective_denoise_device, params, progress_)) {
+     /* Do not retain a previous spatial denoiser through the CPU fast path below. */
+     denoiser_.reset();
+-    if (progress_) {
+-      const string error = denoise_device_->error_message();
+-      progress_->set_error(error);
+-      progress_->set_cancel(error);
+-    }
+     return;
+   }
+ 
+diff --git a/src/session/session.cpp b/src/session/session.cpp
+--- a/src/session/session.cpp
++++ b/src/session/session.cpp
+@@ -678,8 +678,15 @@
+   progress.set_time_limit(time_limit);
+ }
+ 
++bool Session::recover_denoiser_selection_error()
++{
++  return recover_denoiser_selection_progress(
++      device.get(), denoise_device_.get(), scene->integrator->get_denoise_params(), progress);
++}
++
+ void Session::reset(const SessionParams &session_params, const BufferParams &buffer_params)
+ {
++  recover_denoiser_selection_error();
+   {
+     const thread_scoped_lock reset_lock(delayed_reset_.mutex);
+     const thread_scoped_lock pause_lock(pause_mutex_);
+diff --git a/src/session/session.h b/src/session/session.h
+--- a/src/session/session.h
++++ b/src/session/session.h
+@@ -152,6 +152,8 @@
+   bool is_session_thread_rendering();
+ 
+   bool ready_to_reset();
++  /* After an idle wait, clear only a corrected denoiser-selection error. */
++  bool recover_denoiser_selection_error();
+   void reset(const SessionParams &session_params, const BufferParams &buffer_params);
+ 
+   void set_pause(bool pause);
+diff --git a/src/util/progress.h b/src/util/progress.h
+--- a/src/util/progress.h
++++ b/src/util/progress.h
+@@ -105,6 +105,34 @@
+     cancel = true;
+   }
+ 
++  bool set_error_if_clear(const string &message)
++  {
++    const thread_scoped_lock lock(progress_mutex);
++    if (error || cancel) {
++      return false;
++    }
++    error = true;
++    error_message = message;
++    cancel = true;
++    cancel_message = message;
++    return true;
++  }
++
++  /* Retire only this error and its automatic cancellation, never a different
++   * error or an independently requested cancellation. Call after rendering stops. */
++  bool clear_error_if_owned(const string &expected)
++  {
++    const thread_scoped_lock lock(progress_mutex);
++    if (!error || !cancel || error_message != expected || cancel_message != expected) {
++      return false;
++    }
++    error = false;
++    error_message.clear();
++    cancel = false;
++    cancel_message.clear();
++    return true;
++  }
++
+   bool get_error() const
+   {
+     return error;

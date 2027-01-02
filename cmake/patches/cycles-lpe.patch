@@ -1,0 +1,3399 @@
+diff --git a/src/kernel/closure/alloc.h b/src/kernel/closure/alloc.h
+index 1f7f32698467a14d04da42e0bb01fc66e844638e..63dabb3ee9758e6d51888bf7d7bf8861b5d8abd3 100644
+--- a/src/kernel/closure/alloc.h
++++ b/src/kernel/closure/alloc.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -23,6 +25,7 @@ ccl_device ccl_private ShaderClosure *closure_alloc(ccl_private ShaderData *sd,
+   ccl_private ShaderClosure *sc = &sd->closure[sd->num_closure];
+ 
+   sc->type = type;
++  sd->lpe_coat_closures &= ~(uint64_t(1) << sd->num_closure);
+   sc->weight = weight;
+ 
+   sd->num_closure++;
+@@ -31,6 +34,13 @@ ccl_device ccl_private ShaderClosure *closure_alloc(ccl_private ShaderData *sd,
+   return sc;
+ }
+ 
++/* Whether closure sc of sd is labelled coat (LpeLabel, light path expressions). */
++ccl_device_inline bool closure_is_lpe_coat(const ccl_private ShaderData *sd,
++                                           const ccl_private ShaderClosure *sc)
++{
++  return (sd->lpe_coat_closures >> (sc - sd->closure)) & 1;
++}
++
+ ccl_device ccl_private void *closure_alloc_extra(ccl_private ShaderData *sd, const int size)
+ {
+   /* Allocate extra space for closure that need more parameters. We allocate
+diff --git a/src/kernel/closure/bsdf_microfacet.h b/src/kernel/closure/bsdf_microfacet.h
+index b9261e4d0d3b4578e0f6f2ffe5647cb3e48e9873..8cb82f69766a9b9c156ed0c5de4ea44eb0761108 100644
+--- a/src/kernel/closure/bsdf_microfacet.h
++++ b/src/kernel/closure/bsdf_microfacet.h
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: BSD-3-Clause
+  *
+  * Adapted code from Open Shading Language. */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -1601,6 +1603,10 @@ ccl_device Spectrum bsdf_coat_setup(KernelGlobals kg,
+       bsdf->alpha_x = bsdf->alpha_y = sqr(coat.roughness);
+ 
+       const int runtime_flag = bsdf_microfacet_ggx_setup(bsdf);
++      if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE) && bsdf != &coat_bsdf) {
++        sd->lpe_coat_closures |= uint64_t(1)
++                                 << ((ccl_private ShaderClosure *)bsdf - sd->closure);
++      }
+       if (bsdf != &coat_bsdf) {
+         /* Add flag only if the closure is actually allocated in `sd->closure`. */
+         sd->runtime_flag |= runtime_flag;
+diff --git a/src/kernel/data_arrays.h b/src/kernel/data_arrays.h
+index 82587f153078aac99ef38c15f94f8222e684e984..3b8694420585e6a6c50c24aed44184b033bf0bbb 100644
+--- a/src/kernel/data_arrays.h
++++ b/src/kernel/data_arrays.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #include "kernel/types.h"
+ 
+@@ -72,6 +74,12 @@ KERNEL_DATA_ARRAY(uint, triangle_to_tree)
+ /* particles */
+ KERNEL_DATA_ARRAY(KernelParticle, particles)
+ 
++/* light path expressions, see LpeEventKind */
++KERNEL_DATA_ARRAY(uint, lpe_transition)
++KERNEL_DATA_ARRAY(uint2, lpe_rule_range)
++KERNEL_DATA_ARRAY(int2, lpe_rule)
++KERNEL_DATA_ARRAY(uint, lpe_tag_class)
++
+ /* shaders */
+ KERNEL_DATA_ARRAY(uint, svm_nodes)
+ KERNEL_DATA_ARRAY(KernelShader, shaders)
+diff --git a/src/kernel/data_template.h b/src/kernel/data_template.h
+index 19e5d4632e9dd3481d6652803a2289ed145f0764..4a7ccf5034e5b3ca5293f430a82a22b33737b7c0 100644
+--- a/src/kernel/data_template.h
++++ b/src/kernel/data_template.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #ifndef KERNEL_STRUCT_BEGIN
+ #  define KERNEL_STRUCT_BEGIN(name, parent)
+@@ -164,6 +165,14 @@ KERNEL_STRUCT_MEMBER(film, int, pass_guiding_probability)
+ KERNEL_STRUCT_MEMBER(film, int, pass_guiding_avg_roughness)
+ /* Padding. */
+ KERNEL_STRUCT_MEMBER(film, float, deep_world_depth)
++/* LPE pass layout and DFA dimensions. */
++KERNEL_STRUCT_MEMBER(film, int, pass_visible_lights)
++KERNEL_STRUCT_MEMBER(film, int, num_lightgroup_passes)
++KERNEL_STRUCT_MEMBER(film, int, lpe_start)
++KERNEL_STRUCT_MEMBER(film, int, lpe_num_tags)
++KERNEL_STRUCT_MEMBER(film, int, lpe_num_labels)
++KERNEL_STRUCT_MEMBER(film, int, lpe_num_classes)
++KERNEL_STRUCT_MEMBER(film, int, pad_lpe1)
+ KERNEL_STRUCT_END(KernelFilm)
+ 
+ /* Integrator. */
+diff --git a/src/kernel/features.h b/src/kernel/features.h
+index ec3c0474f68883dba1fb5b87ceb8ac0c08f29983..3e4a68cc38f38717947b479f544f3734ac21f994 100644
+--- a/src/kernel/features.h
++++ b/src/kernel/features.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+@@ -88,6 +89,9 @@ CCL_NAMESPACE_BEGIN
+ #define KERNEL_FEATURE_GSPLATS (1ULL << 32ULL)
+ 
+ #define KERNEL_FEATURE_DEEP (1ULL << 44ULL)
++#define KERNEL_FEATURE_LPE (1ULL << 37)
++#define KERNEL_FEATURE_LPE_UNOCCLUDED (1ULL << 38)
++#define KERNEL_FEATURE_LPE_HOLDOUT (1ULL << 40)
+ 
+ /* Shader node feature mask, to specialize shader evaluation for kernels. */
+ 
+diff --git a/src/kernel/film/deep_passes.h b/src/kernel/film/deep_passes.h
+index 04130895291bfc9ce391d1e0844ce0ef5517bd17..a77b944b5f53648494d3072711a1efd629f90dfe 100644
+--- a/src/kernel/film/deep_passes.h
++++ b/src/kernel/film/deep_passes.h
+@@ -172,7 +172,7 @@ ccl_device_inline void film_write_deep_light(KernelGlobals kg,
+                                              ccl_global float *ccl_restrict buffer)
+ {
+   /* Paths shaded only for `holdout;` light path expressions write no combined pass either. */
+-  if (slot == DEEP_SLOT_NONE) {
++  if (slot == DEEP_SLOT_NONE || (path_flag & PATH_RAY_LPE_HOLDOUT)) {
+     return;
+   }
+ #ifdef __SHADOW_CATCHER__
+diff --git a/src/kernel/film/light_passes.h b/src/kernel/film/light_passes.h
+index 2d6d086a49809905ac9eb9a381aaa942131fb128..897ad45f705fb813bad38e6cb3709082ced71b20 100644
+--- a/src/kernel/film/light_passes.h
++++ b/src/kernel/film/light_passes.h
+@@ -3,10 +3,12 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+ #include "kernel/film/deep_passes.h"
++#include "kernel/film/lpe.h"
+ #include "kernel/film/write.h"
+ 
+ #include "kernel/integrator/shadow_catcher.h"
+@@ -26,18 +28,23 @@ CCL_NAMESPACE_BEGIN
+  * them separately. */
+ 
+ ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval,
++                                      const ccl_private ShaderData *sd,
+                                       const ccl_private ShaderClosure *sc,
+                                       const float3 wo,
+                                       Spectrum value)
+ {
+   eval->diffuse = zero_spectrum();
+   eval->glossy = zero_spectrum();
++  eval->coat = zero_spectrum();
+ 
+   if (CLOSURE_IS_BSDF_DIFFUSE(sc->type)) {
+     eval->diffuse = value;
+   }
+   else if (CLOSURE_IS_BSDF_GLOSSY(sc->type)) {
+     eval->glossy = value;
++    if (closure_is_lpe_coat(sd, sc)) {
++      eval->coat = value;
++    }
+   }
+   else if (CLOSURE_IS_GLASS(sc->type)) {
+     /* Glass can count as glossy or transmission, depending on which side we end up on. */
+@@ -53,10 +60,12 @@ ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval, Spectrum value
+ {
+   eval->diffuse = zero_spectrum();
+   eval->glossy = zero_spectrum();
++  eval->coat = zero_spectrum();
+   eval->sum = value;
+ }
+ 
+ ccl_device_inline void bsdf_eval_accum(ccl_private BsdfEval *eval,
++                                       const ccl_private ShaderData *sd,
+                                        const ccl_private ShaderClosure *sc,
+                                        const float3 wo,
+                                        Spectrum value)
+@@ -66,6 +75,9 @@ ccl_device_inline void bsdf_eval_accum(ccl_private BsdfEval *eval,
+   }
+   else if (CLOSURE_IS_BSDF_GLOSSY(sc->type)) {
+     eval->glossy += value;
++    if (closure_is_lpe_coat(sd, sc)) {
++      eval->coat += value;
++    }
+   }
+   else if (CLOSURE_IS_GLASS(sc->type)) {
+     if (dot(sc->N, wo) > 0.0f) {
+@@ -90,6 +102,7 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, const float val
+ {
+   eval->diffuse *= value;
+   eval->glossy *= value;
++  eval->coat *= value;
+   eval->sum *= value;
+ }
+ 
+@@ -97,6 +110,7 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, Spectrum value)
+ {
+   eval->diffuse *= value;
+   eval->glossy *= value;
++  eval->coat *= value;
+   eval->sum *= value;
+ }
+ 
+@@ -335,6 +349,11 @@ ccl_device_forceinline void film_write_shadow_catcher_bounce_data(
+   const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
+   film_write_pass_float(buffer + kernel_data.film.pass_shadow_catcher_matte + 3,
+                         average(throughput));
++
++  /* hdCycles: Karma's Background holdouts are shadow catchers. */
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++    film_write_lpe_holdout_coverage(kg, state, buffer);
++  }
+ }
+ 
+ #endif /* __SHADOW_CATCHER__ */
+@@ -351,6 +370,9 @@ ccl_device_inline void film_write_combined_pass(KernelGlobals kg,
+                                                 const Spectrum contribution,
+                                                 ccl_global float *ccl_restrict buffer)
+ {
++  if (film_lpe_holdout_only(kg, path_flag)) {
++    return;
++  }
+ #ifdef __SHADOW_CATCHER__
+   if (film_write_shadow_catcher(kg, path_flag, contribution, buffer)) {
+     return;
+@@ -375,6 +397,9 @@ ccl_device_inline void film_write_combined_transparent_pass(
+     const float transparent,
+     ccl_global float *ccl_restrict buffer)
+ {
++  if (film_lpe_holdout_only(kg, path_flag)) {
++    return;
++  }
+ #ifdef __SHADOW_CATCHER__
+   if (film_write_shadow_catcher_transparent(kg, path_flag, contribution, transparent, buffer)) {
+     return;
+@@ -392,6 +417,15 @@ ccl_device_inline void film_write_combined_transparent_pass(
+   film_write_volume_scattering_guiding_pass(kg, buffer, path_visibility, path_flag, contribution);
+ }
+ 
++/* How directly visible emission goes to the visible lights pass (Karma's CL), when it is used:
++ * lights write it instead of the emission pass, the world in addition to the background pass
++ * (which the shadow catcher reads). */
++enum FilmVisibleLight {
++  FILM_VISIBLE_LIGHT_NONE = 0,
++  FILM_VISIBLE_LIGHT_INSTEAD,
++  FILM_VISIBLE_LIGHT_ALSO,
++};
++
+ /* Write background or emission to appropriate pass. */
+ ccl_device_inline void film_write_emission_or_background_pass(
+     KernelGlobals kg,
+@@ -399,7 +433,8 @@ ccl_device_inline void film_write_emission_or_background_pass(
+     Spectrum contribution,
+     ccl_global float *ccl_restrict buffer,
+     const int pass,
+-    const int lightgroup = LIGHTGROUP_NONE)
++    const int lightgroup = LIGHTGROUP_NONE,
++    const FilmVisibleLight visible_light = FILM_VISIBLE_LIGHT_NONE)
+ {
+   if (!(kernel_data.film.light_pass_flag & PASS_ANY)) {
+     return;
+@@ -408,6 +443,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
+ #ifdef __PASSES__
+   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
+   int pass_offset = PASS_UNUSED;
++  if (film_lpe_holdout_only(kg, path_flag)) {
++    return;
++  }
+ 
+   /* Denoising albedo. */
+ #  ifdef __DENOISING_FEATURES__
+@@ -422,7 +460,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
+ #  endif /* __DENOISING_FEATURES__ */
+ 
+   const bool is_shadowcatcher = (path_flag & PATH_RAY_SHADOW_CATCHER_HIT) != 0;
++  /* hdCycles: ids from num_lightgroup_passes on are tags of light path expressions only. */
+   if (!is_shadowcatcher && lightgroup != LIGHTGROUP_NONE &&
++      lightgroup < kernel_data.film.num_lightgroup_passes &&
+       kernel_data.film.pass_lightgroup != PASS_UNUSED)
+   {
+     film_write_pass_spectrum(buffer + kernel_data.film.pass_lightgroup + 3 * lightgroup,
+@@ -432,6 +472,17 @@ ccl_device_inline void film_write_emission_or_background_pass(
+   if (!(path_flag & PATH_RAY_ANY_PASS)) {
+     /* Directly visible, write to emission or background pass. */
+     pass_offset = pass;
++    if (visible_light != FILM_VISIBLE_LIGHT_NONE &&
++        kernel_data.film.pass_visible_lights != PASS_UNUSED)
++    {
++      if (visible_light == FILM_VISIBLE_LIGHT_INSTEAD) {
++        pass_offset = kernel_data.film.pass_visible_lights;
++      }
++      else if (!(path_flag & PATH_RAY_SHADOW_CATCHER_BACKGROUND)) {
++        /* Not the background filled in behind a shadow catcher, which the camera does not see. */
++        film_write_pass_spectrum(buffer + kernel_data.film.pass_visible_lights, contribution);
++      }
++    }
+   }
+   else if (is_shadowcatcher) {
+     /* Don't write any light passes for shadow catcher, for easier
+@@ -503,6 +554,14 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
+   const uint32_t path_flag = INTEGRATOR_STATE(state, shadow_path, flag);
+   const int sample = INTEGRATOR_STATE(state, shadow_path, sample);
+ 
++  /* hdCycles: a Matte holdout's path writes only the `holdout;` light path expressions. */
++  if (film_lpe_holdout_only(kg, path_flag)) {
++    if (!(path_flag & PATH_RAY_SHADOW_FOR_AO)) {
++      film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_HOLDOUT);
++    }
++    return;
++  }
++
+   /* Ambient occlusion. */
+   if (path_flag & PATH_RAY_SHADOW_FOR_AO) {
+     if ((kernel_data.kernel_features & KERNEL_FEATURE_AO_PASS) &&
+@@ -539,16 +598,28 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
+     /* Don't write any light passes for shadow catcher, for easier
+      * compositing back together of the combined pass. */
+     if (path_flag & PATH_RAY_SHADOW_CATCHER_HIT) {
++      /* hdCycles: except the `holdout;` light path expressions, the lighting of the catcher (see
++       * lpe_rule_mask). */
++      const int rule_mask = lpe_rule_mask(path_flag, LPE_RULE_NORMAL);
++      if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE) && rule_mask) {
++        film_write_lpe_direct_light(kg, state, contribution, buffer, rule_mask);
++      }
+       return;
+     }
+ 
+     /* Write lightgroup pass. LIGHTGROUP_NONE is ~0 so decode from unsigned to signed */
+     const int lightgroup = (int)(INTEGRATOR_STATE(state, shadow_path, lightgroup)) - 1;
+-    if (lightgroup != LIGHTGROUP_NONE && kernel_data.film.pass_lightgroup != PASS_UNUSED) {
++    if (lightgroup != LIGHTGROUP_NONE && lightgroup < kernel_data.film.num_lightgroup_passes &&
++        kernel_data.film.pass_lightgroup != PASS_UNUSED)
++    {
+       film_write_pass_spectrum(buffer + kernel_data.film.pass_lightgroup + 3 * lightgroup,
+                                contribution);
+     }
+ 
++    if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++      film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_NORMAL);
++    }
++
+     if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_PASSES) {
+       int pass_offset = PASS_UNUSED;
+ 
+@@ -602,6 +673,35 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
+ #endif
+ }
+ 
++/* hdCycles: the `unoccluded;` light path expressions of a shadow path, once at its end, before
++ * the shadow color: the light that passed the blockers (MIS weighted, the bounce rays that reach
++ * the light add the rest), and the light they stopped without the MIS weight (bounce rays cannot
++ * reach it). `light` is the throughput before any blocker (integrator_intersect_shadow). */
++ccl_device_inline void film_write_direct_light_unoccluded(KernelGlobals kg,
++                                                          ConstIntegratorShadowState state,
++                                                          ccl_global float *ccl_restrict
++                                                              render_buffer,
++                                                          const bool opaque)
++{
++#ifdef __PASSES__
++  const uint32_t path_flag = INTEGRATOR_STATE(state, shadow_path, flag);
++  const int rule_mask = lpe_rule_mask(path_flag, LPE_RULE_UNOCCLUDED);
++  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) ||
++      (path_flag & PATH_RAY_SHADOW_FOR_AO) || rule_mask == 0)
++  {
++    return;
++  }
++  const Spectrum light = INTEGRATOR_STATE(state, shadow_path, unshadowed_throughput);
++  const Spectrum passed = opaque ? zero_spectrum() :
++                                   Spectrum(INTEGRATOR_STATE(state, shadow_path, throughput));
++  Spectrum contribution = passed + max(light - passed, zero_spectrum()) *
++                                       INTEGRATOR_STATE(state, shadow_path, lpe_unoccluded_weight);
++  film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, shadow_path, bounce));
++  ccl_global float *buffer = film_pass_pixel_render_buffer_shadow(kg, state, render_buffer);
++  film_write_lpe_direct_light(kg, state, contribution, buffer, rule_mask);
++#endif
++}
++
+ /* Write transparency to render buffer.
+  *
+  * Note that we accumulate transparency = 1 - alpha in the render buffer.
+@@ -666,12 +766,14 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
+       film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+     }
+   }
+-  film_write_emission_or_background_pass(kg,
+-                                         state,
+-                                         contribution,
+-                                         buffer,
+-                                         kernel_data.film.pass_background,
+-                                         kernel_data.background.lightgroup);
++  if (!is_transparent_background_ray) {
++    film_write_lpe_hit(kg, state, LPE_EVENT_L, kernel_data.background.lightgroup, contribution, buffer);
++  }
++  film_write_lpe_hit(kg, state, LPE_EVENT_B, LIGHTGROUP_NONE,
++                     INTEGRATOR_STATE(state, path, throughput), buffer);
++  film_write_emission_or_background_pass(kg, state, contribution, buffer,
++      kernel_data.film.pass_background, kernel_data.background.lightgroup,
++      is_transparent_background_ray ? FILM_VISIBLE_LIGHT_NONE : FILM_VISIBLE_LIGHT_ALSO);
+ }
+ 
+ /* Write emission to render buffer. */
+@@ -693,6 +795,7 @@ ccl_device_inline void film_write_volume_emission(KernelGlobals kg,
+   if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+     film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+   }
++  film_write_lpe_hit(kg, state, LPE_EVENT_O, lightgroup, contribution, buffer);
+   film_write_emission_or_background_pass(
+       kg, state, contribution, buffer, kernel_data.film.pass_emission, lightgroup);
+ }
+@@ -702,7 +805,9 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
+                                                    const Spectrum L,
+                                                    const float mis_weight,
+                                                    ccl_global float *ccl_restrict render_buffer,
+-                                                   const int lightgroup = LIGHTGROUP_NONE)
++                                                   const int lightgroup = LIGHTGROUP_NONE,
++                                                   const bool is_light = false,
++                                                   const ccl_global KernelLight *klight = nullptr)
+ {
+   Spectrum contribution = INTEGRATOR_STATE(state, path, throughput) * L * mis_weight;
+   film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, path, bounce) - 1);
+@@ -716,8 +821,11 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
+   if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+     film_write_deep_light(kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+   }
+-  film_write_emission_or_background_pass(
+-      kg, state, contribution, buffer, kernel_data.film.pass_emission, lightgroup);
++  film_write_lpe_hit(kg, state, is_light ? LPE_EVENT_L : LPE_EVENT_O,
++                     lightgroup, contribution, buffer, klight);
++  film_write_emission_or_background_pass(kg, state, contribution, buffer,
++      kernel_data.film.pass_emission, lightgroup,
++      is_light ? FILM_VISIBLE_LIGHT_INSTEAD : FILM_VISIBLE_LIGHT_NONE);
+ }
+ 
+ CCL_NAMESPACE_END
+diff --git a/src/kernel/film/lpe.h b/src/kernel/film/lpe.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..dac600780e6d41313781e1df93634bbad0faab18
+--- /dev/null
++++ b/src/kernel/film/lpe.h
+@@ -0,0 +1,585 @@
++/* SPDX-FileCopyrightText: 2011-2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
++
++/* Light path expressions: the per-path automaton (KERNEL_FEATURE_LPE).
++ *
++ * A path carries one DFA state (path.lpe_state, see LPE_STATE_DEAD in types.h). Every scatter
++ * event moves it, terminal events (light, emission, world) write the rules of the state they
++ * reach. All callers test KERNEL_FEATURE_LPE first. While the host compiled nothing,
++ * film.lpe_start is LPE_STATE_DEAD and the tables are empty, so the state is tested before any
++ * table fetch.
++ *
++ * Cycles evaluates every closure in the sampled direction, so one bounce mixes diffuse, glossy
++ * and transmission. The bounce picks one event class with probability proportional to its part
++ * of the BSDF and corrects path.lpe_weight by (part / sum) / probability: each class stays
++ * unbiased and the beauty is untouched. Next event estimation knows the light, so it keeps one
++ * final state per lobe in the shadow path instead. */
++
++#pragma once
++
++#include "kernel/closure/bsdf.h"
++#include "kernel/film/write.h"
++#include "kernel/geom/object.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* State after one event, LPE_STATE_DEAD stays dead. label is a LpeLabel. */
++ccl_device_inline uint lpe_next(KernelGlobals kg,
++                                const uint s,
++                                const LpeEventKind kind,
++                                const int lightgroup,
++                                const int label = LPE_LABEL_NONE)
++{
++  if (s == LPE_STATE_DEAD) {
++    return LPE_STATE_DEAD;
++  }
++  const uint tag = (lightgroup == LIGHTGROUP_NONE) ? 0 :
++                                                     kernel_data_fetch(lpe_tag_class, lightgroup);
++  const uint num_labels = kernel_data.film.lpe_num_labels;
++  const uint cls = (uint(kind) * kernel_data.film.lpe_num_tags + tag) * num_labels +
++                   ((num_labels > 1) ? uint(label) : 0u);
++  return kernel_data_fetch(lpe_transition, s * kernel_data.film.lpe_num_classes + cls);
++}
++
++/* Lights, the world and geometry lights are L, other emissive triangles O. */
++ccl_device_inline LpeEventKind lpe_light_kind(KernelGlobals kg,
++                                              const int light_type,
++                                              const int object)
++{
++  return (light_type != LIGHT_TRIANGLE ||
++          (kernel_data_fetch(object_flag, object) & SD_OBJECT_GEOMETRY_LIGHT)) ?
++             LPE_EVENT_L :
++             LPE_EVENT_O;
++}
++
++/* Add a contribution to every pass whose expression accepts state s and has a LpeRuleFlag of
++ * rule_mask. */
++ccl_device_inline void film_write_lpe(KernelGlobals kg,
++                                      const uint s,
++                                      const Spectrum contribution,
++                                      ccl_global float *ccl_restrict buffer,
++                                      const int rule_mask)
++{
++  if (s == LPE_STATE_DEAD || is_zero(contribution)) {
++    return;
++  }
++  const uint2 range = kernel_data_fetch(lpe_rule_range, s);
++  for (uint i = range.x; i < range.x + range.y; i++) {
++    const int2 rule = kernel_data_fetch(lpe_rule, i);
++    if (rule.y & rule_mask) {
++      film_write_pass_spectrum(buffer + rule.x, contribution);
++    }
++  }
++}
++
++/* The rules a path writes: paths that hit a shadow catcher write no light passes (see
++ * film_write_emission_or_background_pass), only the `holdout;` ones, and only the path that
++ * shades the catcher, not the one split off behind it (PATH_RAY_SHADOW_CATCHER_PASS). So do the
++ * paths that hit a Matte holdout (PATH_RAY_LPE_HOLDOUT). */
++ccl_device_inline int lpe_rule_mask(const uint32_t path_flag, const int normal_mask)
++{
++  return (path_flag & PATH_RAY_SHADOW_CATCHER_PASS) ? 0 :
++         (path_flag & (PATH_RAY_SHADOW_CATCHER_HIT | PATH_RAY_LPE_HOLDOUT)) ? normal_mask << 2 :
++                                                                               normal_mask;
++}
++
++/* A light hit by the path carries the mix of the light's diffuse and glossy multipliers over the
++ * last bounce's lobes (light_path_multiplier): the factor that turns it into the multiplier of the
++ * class that bounce picked. Path start and volume scatter zero the lobe weights, no change then. */
++ccl_device_inline Spectrum lpe_light_multiplier(KernelGlobals kg,
++                                                ConstIntegratorState state,
++                                                const ccl_global KernelLight *klight)
++{
++#ifdef KERNEL_FEATURE_LIGHT_MULTIPLIERS
++  if (!klight || !(kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS)) {
++    return one_spectrum();
++  }
++  const Spectrum diffuse = INTEGRATOR_STATE(state, path, light_mult_diffuse_weight);
++  const Spectrum glossy = INTEGRATOR_STATE(state, path, light_mult_glossy_weight);
++  const uint kind = INTEGRATOR_STATE(state, path, lpe_kind);
++  float fac = 1.0f;
++  if ((kind == LPE_EVENT_RD || kind == LPE_EVENT_TD) && !is_zero(diffuse)) {
++    fac = klight->diffuse_fac;
++  }
++  else if (kind == LPE_EVENT_RG && !is_zero(glossy)) {
++    fac = klight->glossy_fac;
++  }
++  /* As light_path_multiplier. */
++  const Spectrum mix = max(one_spectrum() + (klight->diffuse_fac - 1.0f) * diffuse +
++                               (klight->glossy_fac - 1.0f) * glossy,
++                           zero_spectrum());
++  return safe_divide(make_spectrum(fac), mix);
++#else
++  /* Official 5.3 has no per-light class multipliers. */
++  return one_spectrum();
++#endif
++}
++
++/* A camera path hit a holdout: its throughput to the holdout coverage passes. */
++ccl_device_inline void film_write_lpe_holdout_coverage(KernelGlobals kg,
++                                                       ConstIntegratorState state,
++                                                       ccl_global float *ccl_restrict buffer)
++{
++  film_write_lpe(kg,
++                 INTEGRATOR_STATE(state, path, lpe_state),
++                 INTEGRATOR_STATE(state, path, throughput),
++                 buffer,
++                 LPE_RULE_HOLDOUT_COVERAGE);
++}
++
++/* A path that writes only the `holdout;` light path expressions (PATH_RAY_LPE_HOLDOUT). */
++ccl_device_inline bool film_lpe_holdout_only(KernelGlobals kg, const uint32_t path_flag)
++{
++  return (kernel_data.kernel_features & KERNEL_FEATURE_LPE_HOLDOUT) &&
++         (path_flag & PATH_RAY_LPE_HOLDOUT);
++}
++
++/* Light, emission or world hit by the path itself, or the background (B, contribution = the
++ * path throughput). klight: the lamp, for its diffuse and glossy multipliers. */
++ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
++                                          ConstIntegratorState state,
++                                          const LpeEventKind kind,
++                                          const int lightgroup,
++                                          const Spectrum contribution,
++                                          ccl_global float *ccl_restrict buffer,
++                                          const ccl_global KernelLight *klight = nullptr)
++{
++  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE)) {
++    return;
++  }
++  /* The path reached the light, nothing blocked it: also the `unoccluded;` passes. Their share
++   * of the light behind blockers comes from the light samples
++   * (film_write_direct_light_unoccluded). */
++  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag),
++                                      LPE_RULE_NORMAL | LPE_RULE_UNOCCLUDED)
++                        << (kind == LPE_EVENT_B ? LPE_RULE_NAMED_SHIFT : 0);
++  if (rule_mask == 0) {
++    return;
++  }
++  const uint s = lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, lightgroup);
++  if (s != LPE_STATE_DEAD) {
++    film_write_lpe(kg,
++                   s,
++                   contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) *
++                       lpe_light_multiplier(kg, state, klight),
++                   buffer,
++                   rule_mask);
++  }
++}
++
++/* The transmission part of a BSDF evaluation, what diffuse and glossy leave. Zero below the
++ * rounding of that subtraction, which would give opaque surfaces a faint TG event. */
++ccl_device_inline Spectrum lpe_transmission(const ccl_private BsdfEval *eval)
++{
++  const Spectrum rest = max(eval->sum - eval->diffuse - eval->glossy, zero_spectrum());
++  return (reduce_add(rest) > 1e-5f * reduce_add(fabs(eval->sum))) ? rest : zero_spectrum();
++}
++
++/* Whether expressions name a BSDF label: only then the coat part of glossy is its own class. */
++ccl_device_inline bool lpe_use_labels(KernelGlobals kg)
++{
++  return kernel_data.film.lpe_num_labels > 1;
++}
++
++/* Surface bounce: pick the event of the sampled direction, see the top of this file. rand is a
++ * uniform number in [0, 1). The diffuse part of a subsurface exit is TD labelled sss. */
++ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
++                                          IntegratorState state,
++                                          const ccl_private BsdfEval *eval,
++                                          const bool diffuse_transmit,
++                                          const bool subsurface_exit,
++                                          const int lightgroup,
++                                          const float rand)
++{
++  const uint s = INTEGRATOR_STATE(state, path, lpe_state);
++  if (s == LPE_STATE_DEAD) {
++    return;
++  }
++
++  const Spectrum transmission = lpe_transmission(eval);
++  const float p_diffuse = reduce_add(fabs(eval->diffuse));
++  const float p_glossy = reduce_add(fabs(eval->glossy));
++  const float p_transmission = reduce_add(transmission);
++  const float p_sum = p_diffuse + p_glossy + p_transmission;
++  if (!(p_sum > 0.0f)) {
++    INTEGRATOR_STATE_WRITE(state, path, lpe_state) = LPE_STATE_DEAD;
++    return;
++  }
++
++  /* The fall-backs keep the picked part non-zero when rand * p_sum rounds up to p_sum. */
++  const float r = rand * p_sum;
++  LpeEventKind kind;
++  int label = LPE_LABEL_NONE;
++  Spectrum part;
++  float p;
++  if (r < p_diffuse || (p_glossy == 0.0f && p_transmission == 0.0f)) {
++    kind = diffuse_transmit ? LPE_EVENT_TD : LPE_EVENT_RD;
++    label = subsurface_exit ? LPE_LABEL_SSS : LPE_LABEL_NONE;
++    part = eval->diffuse;
++    p = p_diffuse;
++  }
++  else if (r < p_diffuse + p_glossy || p_transmission == 0.0f) {
++    kind = LPE_EVENT_RG;
++    part = eval->glossy;
++    p = p_glossy;
++    if (lpe_use_labels(kg) && !is_zero(eval->coat)) {
++      /* The coat part is RG labelled coat, picked within glossy by the same number. */
++      const float p_coat = reduce_add(fabs(eval->coat));
++      const Spectrum plain = max(eval->glossy - eval->coat, zero_spectrum());
++      const float p_plain = reduce_add(plain);
++      if (r - p_diffuse < p_coat || !(p_plain > 0.0f)) {
++        label = LPE_LABEL_COAT;
++        part = eval->coat;
++        p = p_coat;
++      }
++      else {
++        part = plain;
++        p = p_plain;
++      }
++    }
++  }
++  else {
++    kind = LPE_EVENT_TG;
++    part = transmission;
++    p = p_transmission;
++  }
++
++  INTEGRATOR_STATE_WRITE(
++      state, path, lpe_weight) = Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) *
++                                 safe_divide(part, eval->sum) * (p_sum / p);
++  INTEGRATOR_STATE_WRITE(state, path, lpe_state) = lpe_next(kg, s, kind, lightgroup, label);
++  INTEGRATOR_STATE_WRITE(state, path, lpe_kind) = uint8_t(kind);
++}
++
++/* State after a scatter event of the given kind and then an albedo event. */
++ccl_device_inline uint lpe_albedo_state(KernelGlobals kg,
++                                        const uint s,
++                                        const LpeEventKind kind,
++                                        const int lightgroup,
++                                        const int label = LPE_LABEL_NONE)
++{
++  return lpe_next(kg, lpe_next(kg, s, kind, lightgroup, label), LPE_EVENT_A, LIGHTGROUP_NONE);
++}
++
++/* Albedo events (A) of a surface vertex: per event class the albedo of its closures, as the
++ * diffuse, glossy and transmission color passes estimate it (closure_albedo), seen through the
++ * path so far. Translucent and subsurface closures are TD, glass is RG plus TG. A does not end
++ * the path. Its rules follow lpe_rule_mask, as light hits. */
++ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
++                                                     ConstIntegratorState state,
++                                                     const ccl_private ShaderData *sd,
++                                                     ccl_global float *ccl_restrict render_buffer)
++{
++  const uint s = INTEGRATOR_STATE(state, path, lpe_state);
++  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag), LPE_RULE_NORMAL)
++                        << LPE_RULE_NAMED_SHIFT;
++  if (s == LPE_STATE_DEAD || rule_mask == 0) {
++    return;
++  }
++  const int lightgroup = object_lightgroup(kg, sd->object);
++  const uint s_rd = lpe_albedo_state(kg, s, LPE_EVENT_RD, lightgroup);
++  const uint s_rg = lpe_albedo_state(kg, s, LPE_EVENT_RG, lightgroup);
++  const uint s_td = lpe_albedo_state(kg, s, LPE_EVENT_TD, lightgroup);
++  const uint s_tg = lpe_albedo_state(kg, s, LPE_EVENT_TG, lightgroup);
++  /* Labelled closures (coat, subsurface) are their own class while expressions name labels. */
++  const bool labels = lpe_use_labels(kg);
++  const uint s_coat = labels ? lpe_albedo_state(kg, s, LPE_EVENT_RG, lightgroup, LPE_LABEL_COAT) :
++                               LPE_STATE_DEAD;
++  const uint s_sss = labels ? lpe_albedo_state(kg, s, LPE_EVENT_TD, lightgroup, LPE_LABEL_SSS) :
++                              LPE_STATE_DEAD;
++  if (s_rd == LPE_STATE_DEAD && s_rg == LPE_STATE_DEAD && s_td == LPE_STATE_DEAD &&
++      s_tg == LPE_STATE_DEAD && s_coat == LPE_STATE_DEAD && s_sss == LPE_STATE_DEAD)
++  {
++    return;
++  }
++
++  Spectrum albedo_rd = zero_spectrum();
++  Spectrum albedo_rg = zero_spectrum();
++  Spectrum albedo_td = zero_spectrum();
++  Spectrum albedo_tg = zero_spectrum();
++  Spectrum albedo_coat = zero_spectrum();
++  Spectrum albedo_sss = zero_spectrum();
++  for (int i = 0; i < sd->num_closure; i++) {
++    const ccl_private ShaderClosure *sc = &sd->closure[i];
++    if (CLOSURE_IS_BSDF_DIFFUSE(sc->type) || CLOSURE_IS_BSSRDF(sc->type)) {
++      if (sc->type == CLOSURE_BSDF_TRANSLUCENT_ID ||
++          sc->type == CLOSURE_BSDF_ROUGH_TRANSLUCENT_ID || CLOSURE_IS_BSSRDF(sc->type))
++      {
++        if (labels && CLOSURE_IS_BSSRDF(sc->type)) {
++          if (s_sss != LPE_STATE_DEAD) {
++            albedo_sss += closure_albedo(kg, sd, sc, true, true);
++          }
++        }
++        else if (s_td != LPE_STATE_DEAD) {
++          albedo_td += closure_albedo(kg, sd, sc, true, true);
++        }
++      }
++      else if (s_rd != LPE_STATE_DEAD) {
++        albedo_rd += closure_albedo(kg, sd, sc, true, true);
++      }
++    }
++    else if (CLOSURE_IS_BSDF_GLOSSY(sc->type) || CLOSURE_IS_GLASS(sc->type)) {
++      if (labels && closure_is_lpe_coat(sd, sc)) {
++        if (s_coat != LPE_STATE_DEAD) {
++          albedo_coat += closure_albedo(kg, sd, sc, true, false);
++        }
++      }
++      else if (s_rg != LPE_STATE_DEAD) {
++        albedo_rg += closure_albedo(kg, sd, sc, true, false);
++      }
++      if (CLOSURE_IS_GLASS(sc->type) && s_tg != LPE_STATE_DEAD) {
++        albedo_tg += closure_albedo(kg, sd, sc, false, true);
++      }
++    }
++    else if (CLOSURE_IS_BSDF_TRANSMISSION(sc->type) && s_tg != LPE_STATE_DEAD) {
++      albedo_tg += closure_albedo(kg, sd, sc, false, true);
++    }
++  }
++
++  const Spectrum weight = INTEGRATOR_STATE(state, path, throughput) *
++                          Spectrum(INTEGRATOR_STATE(state, path, lpe_weight));
++  ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
++  film_write_lpe(kg, s_rd, weight * albedo_rd, buffer, rule_mask);
++  film_write_lpe(kg, s_rg, weight * albedo_rg, buffer, rule_mask);
++  film_write_lpe(kg, s_td, weight * albedo_td, buffer, rule_mask);
++  film_write_lpe(kg, s_tg, weight * albedo_tg, buffer, rule_mask);
++  film_write_lpe(kg, s_coat, weight * albedo_coat, buffer, rule_mask);
++  film_write_lpe(kg, s_sss, weight * albedo_sss, buffer, rule_mask);
++}
++
++/* Albedo event of a volume scatter vertex, V then A. throughput is the path's at the vertex:
++ * distance sampling already weighs it by the scattering albedo (sigma_s), so the expected value
++ * is the volume's albedo times its coverage, as a surface's albedo times its coverage. */
++ccl_device_inline void film_write_lpe_volume_albedo(KernelGlobals kg,
++                                                    ConstIntegratorState state,
++                                                    const int lightgroup,
++                                                    const Spectrum throughput,
++                                                    ccl_global float *ccl_restrict render_buffer)
++{
++  const uint s = INTEGRATOR_STATE(state, path, lpe_state);
++  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag), LPE_RULE_NORMAL)
++                        << LPE_RULE_NAMED_SHIFT;
++  if (s == LPE_STATE_DEAD || rule_mask == 0) {
++    return;
++  }
++  const uint s_v = lpe_albedo_state(kg, s, LPE_EVENT_V, lightgroup);
++  if (s_v != LPE_STATE_DEAD) {
++    film_write_lpe(kg,
++                   s_v,
++                   throughput * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)),
++                   film_pass_pixel_render_buffer(kg, state, render_buffer),
++                   rule_mask);
++  }
++}
++
++/* Final state of one lobe of a next event estimation: the vertex event, the refractions of an
++ * MNEE caustic path (casters untagged), then the light. */
++ccl_device_inline uint lpe_nee_lobe(KernelGlobals kg,
++                                    const uint s,
++                                    const LpeEventKind kind,
++                                    const int lightgroup,
++                                    const int num_casters,
++                                    const LpeEventKind light_kind,
++                                    const int light_lightgroup,
++                                    const int label = LPE_LABEL_NONE)
++{
++  uint next = lpe_next(kg, s, kind, lightgroup, label);
++  for (int i = 0; i < num_casters; i++) {
++    next = lpe_next(kg, next, LPE_EVENT_TG, LIGHTGROUP_NONE);
++  }
++  return lpe_next(kg, next, light_kind, light_lightgroup);
++}
++
++/* `unoccluded;` passes: one over the MIS weight of a light sample. Bounce rays cannot reach a
++ * light behind a blocker, so a blocked light sample gives the whole light, as shadow colors do
++ * (light_sample_shadow_color_init). MNEE has no MIS weight (1). Emissive objects (O) are no
++ * lights in Karma: only the light that passed, so `unoccluded;C.*O` is `C.*O`. */
++ccl_device_inline void lpe_unoccluded_init(KernelGlobals kg,
++                                           IntegratorShadowState shadow_state,
++                                           const LpeEventKind light_kind,
++                                           const float mis_weight)
++{
++  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED)) {
++    return;
++  }
++  if (light_kind == LPE_EVENT_O) {
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 0.0f;
++  }
++  else if (mis_weight > 0.0f) {
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 1.0f / mis_weight;
++  }
++}
++
++/* Shadow lobe weight to store: the shadow weights are half floats on GPU and the path weight
++ * is unbounded, clamp so it can't overflow to a permanent inf pixel. */
++ccl_device_inline Spectrum lpe_shadow_weight(const Spectrum weight)
++{
++  return min(weight, make_spectrum(65504.0f));
++}
++
++/* Next event estimation from a surface: one final state and weight per lobe, the diffuse one
++ * reflected or transmitted by the side of the light (labelled sss at a subsurface exit). eval is
++ * the final BSDF evaluation. The shadow path has three lobes: when the coat part of glossy
++ * reaches another state than the rest, rand (uniform in [0, 1)) picks one of the two for the
++ * glossy lobe, weighted by one over its probability. */
++ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
++                                       ConstIntegratorState state,
++                                       IntegratorShadowState shadow_state,
++                                       const ccl_private BsdfEval *eval,
++                                       const bool diffuse_transmit,
++                                       const bool subsurface_exit,
++                                       const int lightgroup,
++                                       const int num_casters,
++                                       const LpeEventKind light_kind,
++                                       const int light_lightgroup,
++                                       const float rand)
++{
++  const uint s = INTEGRATOR_STATE(state, path, lpe_state);
++  const Spectrum weight = INTEGRATOR_STATE(state, path, lpe_weight);
++  const Spectrum transmission = lpe_transmission(eval);
++
++  uint s_diffuse = LPE_STATE_DEAD;
++  uint s_glossy = LPE_STATE_DEAD;
++  uint s_transmission = LPE_STATE_DEAD;
++  Spectrum glossy = eval->glossy;
++  if (!is_zero(eval->diffuse)) {
++    s_diffuse = lpe_nee_lobe(kg,
++                             s,
++                             diffuse_transmit ? LPE_EVENT_TD : LPE_EVENT_RD,
++                             lightgroup,
++                             num_casters,
++                             light_kind,
++                             light_lightgroup,
++                             subsurface_exit ? LPE_LABEL_SSS : LPE_LABEL_NONE);
++  }
++  if (!is_zero(eval->glossy)) {
++    s_glossy = lpe_nee_lobe(
++        kg, s, LPE_EVENT_RG, lightgroup, num_casters, light_kind, light_lightgroup);
++    if (lpe_use_labels(kg) && !is_zero(eval->coat)) {
++      const uint s_coat = lpe_nee_lobe(kg,
++                                       s,
++                                       LPE_EVENT_RG,
++                                       lightgroup,
++                                       num_casters,
++                                       light_kind,
++                                       light_lightgroup,
++                                       LPE_LABEL_COAT);
++      if (s_coat != s_glossy) {
++        const Spectrum plain = max(eval->glossy - eval->coat, zero_spectrum());
++        const float p_coat = reduce_add(fabs(eval->coat));
++        const float p_plain = reduce_add(plain);
++        if (rand * (p_coat + p_plain) < p_coat || !(p_plain > 0.0f)) {
++          s_glossy = s_coat;
++          glossy = eval->coat * ((p_coat + p_plain) / p_coat);
++        }
++        else {
++          glossy = plain * ((p_coat + p_plain) / p_plain);
++        }
++      }
++    }
++  }
++  if (!is_zero(transmission)) {
++    s_transmission = lpe_nee_lobe(
++        kg, s, LPE_EVENT_TG, lightgroup, num_casters, light_kind, light_lightgroup);
++  }
++
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_states) = uint64_t(s_diffuse) |
++                                                                  (uint64_t(s_glossy) << 16) |
++                                                                  (uint64_t(s_transmission) << 32);
++  if (s_diffuse != LPE_STATE_DEAD) {
++    INTEGRATOR_STATE_WRITE(shadow_state,
++                           shadow_path,
++                           lpe_diffuse_weight) = lpe_shadow_weight(
++        weight * safe_divide(eval->diffuse, eval->sum));
++  }
++  if (s_glossy != LPE_STATE_DEAD) {
++    INTEGRATOR_STATE_WRITE(shadow_state,
++                           shadow_path,
++                           lpe_glossy_weight) = lpe_shadow_weight(
++        weight * safe_divide(glossy, eval->sum));
++  }
++  if (s_transmission != LPE_STATE_DEAD) {
++    INTEGRATOR_STATE_WRITE(
++        shadow_state, shadow_path, lpe_transmission_weight) = lpe_shadow_weight(
++        weight * safe_divide(transmission, eval->sum));
++  }
++}
++
++/* Shadow path with one final state s (volume scatter, shadow-linking dedicated light), weighted
++ * like the path, times scale. */
++ccl_device_inline void lpe_shadow_single(ConstIntegratorState state,
++                                         IntegratorShadowState shadow_state,
++                                         const uint s,
++                                         const Spectrum scale = one_spectrum())
++{
++  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_states) = uint64_t(s) |
++                                                                  (uint64_t(0xFFFFFFFFu) << 16);
++  if (s != LPE_STATE_DEAD) {
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_diffuse_weight) = lpe_shadow_weight(
++        Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) * scale);
++  }
++}
++
++/* Shadow path that reached its light: every live lobe state writes its share to the passes of
++ * rule_mask. A pass that several lobes reach gets their sum, one atomic add per pass: the rule
++ * lists are walked together by pass offset (the host sorts each list, an unsorted one still
++ * writes every rule once). */
++ccl_device_inline void film_write_lpe_direct_light(KernelGlobals kg,
++                                                   ConstIntegratorShadowState state,
++                                                   const Spectrum contribution,
++                                                   ccl_global float *ccl_restrict buffer,
++                                                   const int rule_mask)
++{
++  const uint64_t states = INTEGRATOR_STATE(state, shadow_path, lpe_states);
++  uint next[3];
++  uint end[3];
++  Spectrum value[3];
++  for (int k = 0; k < 3; k++) {
++    const uint s = uint((states >> (16 * k)) & 0xFFFF);
++    const uint2 range = (s != LPE_STATE_DEAD) ? kernel_data_fetch(lpe_rule_range, s) :
++                                                make_uint2(0, 0);
++    next[k] = range.x;
++    end[k] = range.x + range.y;
++  }
++  value[0] = (next[0] < end[0]) ?
++                 contribution * Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_diffuse_weight)) :
++                 zero_spectrum();
++  value[1] = (next[1] < end[1]) ?
++                 contribution * Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_glossy_weight)) :
++                 zero_spectrum();
++  value[2] = (next[2] < end[2]) ? contribution * Spectrum(INTEGRATOR_STATE(
++                                                     state, shadow_path, lpe_transmission_weight)) :
++                                  zero_spectrum();
++
++  for (;;) {
++    int offset = INT_MAX;
++    for (int k = 0; k < 3; k++) {
++      if (next[k] < end[k]) {
++        offset = min(offset, kernel_data_fetch(lpe_rule, next[k]).x);
++      }
++    }
++    if (offset == INT_MAX) {
++      break;
++    }
++    Spectrum sum = zero_spectrum();
++    for (int k = 0; k < 3; k++) {
++      if (next[k] < end[k]) {
++        const int2 rule = kernel_data_fetch(lpe_rule, next[k]);
++        if (rule.x == offset) {
++          if (rule.y & rule_mask) {
++            sum += value[k];
++          }
++          next[k]++;
++        }
++      }
++    }
++    if (!is_zero(sum)) {
++      film_write_pass_spectrum(buffer + offset, sum);
++    }
++  }
++}
++
++CCL_NAMESPACE_END
+diff --git a/src/kernel/integrator/intersect_shadow.h b/src/kernel/integrator/intersect_shadow.h
+index 42be035b343b2d6409b6bcd989ec1da1465bb2aa..7d8339172ac4bd55af9a7e42ce9d68a94214493e 100644
+--- a/src/kernel/integrator/intersect_shadow.h
++++ b/src/kernel/integrator/intersect_shadow.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -157,6 +159,12 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
+   Ray ray ccl_optional_struct_init;
+   integrator_state_read_shadow_ray(state, &ray);
+   integrator_state_read_shadow_ray_self(state, &ray);
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
++    if (is_zero(INTEGRATOR_STATE(state, shadow_path, unshadowed_throughput))) {
++      INTEGRATOR_STATE_WRITE(state, shadow_path, unshadowed_throughput) =
++          INTEGRATOR_STATE(state, shadow_path, throughput);
++    }
++  }
+   /* Compute visibility. */
+   const uint visibility = integrate_intersect_shadow_visibility(state);
+ 
+@@ -172,7 +180,16 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
+ 
+   if (opaque_hit) {
+     /* Hit an opaque surface, shadow path ends here. */
+-    integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_INTERSECT_SHADOW);
++    if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
++      /* Shade the opaque result too: only the unoccluded expression receives it. */
++      INTEGRATOR_STATE_WRITE(state, shadow_path, throughput) = zero_spectrum();
++      integrator_shadow_path_next(state,
++                                 DEVICE_KERNEL_INTEGRATOR_INTERSECT_SHADOW,
++                                 DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
++    }
++    else {
++      integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_INTERSECT_SHADOW);
++    }
+     return;
+   }
+ 
+diff --git a/src/kernel/integrator/path_state.h b/src/kernel/integrator/path_state.h
+index 13a9c8fc0dee92f69e800452600618000ad9a0a1..0ba9bc70ba44d870ea4e9e84c82ea2299faf4168 100644
+--- a/src/kernel/integrator/path_state.h
++++ b/src/kernel/integrator/path_state.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+@@ -70,6 +71,11 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
+   if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+   }
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++    INTEGRATOR_STATE_WRITE(state, path, lpe_state) = kernel_data.film.lpe_start;
++    INTEGRATOR_STATE_WRITE(state, path, lpe_weight) = one_spectrum();
++    INTEGRATOR_STATE_WRITE(state, path, lpe_kind) = LPE_EVENT_C;
++  }
+   INTEGRATOR_STATE_WRITE(state, path, optical_depth) = 0.0f;
+ #if defined(__PATH_GUIDING__)
+   if ((kernel_data.kernel_features & KERNEL_FEATURE_PATH_GUIDING)) {
+diff --git a/src/kernel/integrator/shade_background.h b/src/kernel/integrator/shade_background.h
+index 5be4c4bbafc13d8338743de63a44049f9bae375e..b972e2a1cbf2b99d499487b4579ffe5d39869d5e 100644
+--- a/src/kernel/integrator/shade_background.h
++++ b/src/kernel/integrator/shade_background.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+@@ -241,8 +242,13 @@ ccl_device_inline ShaderEvalResult integrate_sun_lights(
+ 
+     /* Write to render buffer. */
+     guiding_record_background(kg, state, eval, mis_weight);
+-    film_write_surface_emission(
+-        kg, state, eval, mis_weight, render_buffer, object_lightgroup(kg, klight->object_id));
++    film_write_surface_emission(kg,
++                                state,
++                                eval,
++                                mis_weight,
++                                render_buffer,
++                                object_lightgroup(kg, klight->object_id),
++                                true);
+   }
+ 
+   return SHADER_EVAL_OK;
+diff --git a/src/kernel/integrator/shade_dedicated_light.h b/src/kernel/integrator/shade_dedicated_light.h
+index 695cb2bd097a0ccf3c60776aa925efc712bc8e22..9516e4d10f801f76a75950e32fed3c0a29041e65 100644
+--- a/src/kernel/integrator/shade_dedicated_light.h
++++ b/src/kernel/integrator/shade_dedicated_light.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2023 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -211,6 +213,15 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
+         state, path, pass_glossy_weight);
+   }
+ 
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++    const LpeEventKind kind = (isect.type == PRIMITIVE_LAMP) ? LPE_EVENT_L :
++                                  lpe_light_kind(kg, LIGHT_TRIANGLE, isect.object);
++    lpe_shadow_single(state, shadow_state,
++                      lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, light_group),
++                      lpe_light_multiplier(kg, state,
++                                           (isect.type == PRIMITIVE_LAMP) ?
++                                               &kernel_data_fetch(lights, isect.prim) : nullptr));
++  }
+   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
+       state, path, visibility);
+   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = shadow_flag |
+diff --git a/src/kernel/integrator/shade_light.h b/src/kernel/integrator/shade_light.h
+index a877c1208b8d3c5e5cfadddd14464e985e332c78..5231a8c8fe60a22428b1940f563ccae0405e61c0 100644
+--- a/src/kernel/integrator/shade_light.h
++++ b/src/kernel/integrator/shade_light.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+@@ -86,7 +87,7 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
+   /* Write to render buffer. */
+   guiding_record_surface_emission(kg, state, eval, mis_weight);
+   film_write_surface_emission(
+-      kg, state, eval, mis_weight, render_buffer, object_lightgroup(kg, klight->object_id));
++      kg, state, eval, mis_weight, render_buffer, object_lightgroup(kg, klight->object_id), true, klight);
+   if (deep) {
+     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+   }
+diff --git a/src/kernel/integrator/shade_shadow.h b/src/kernel/integrator/shade_shadow.h
+index 28d16e570ecaea8a1a7352754f19b59b82987093..0d47ea52bb2b96a3a38feea25ccb444b6e71146d 100644
+--- a/src/kernel/integrator/shade_shadow.h
++++ b/src/kernel/integrator/shade_shadow.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -266,6 +268,12 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
+ {
+   PROFILING_INIT(kg, PROFILING_SHADE_SHADOW_SETUP);
+   const uint packed_num_hits = INTEGRATOR_STATE(state, shadow_path, packed_num_hits);
++  if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) &&
++      is_zero(INTEGRATOR_STATE(state, shadow_path, throughput))) {
++    film_write_direct_light_unoccluded(kg, state, render_buffer, true);
++    integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
++    return;
++  }
+ 
+ #ifdef __TRANSPARENT_SHADOWS__
+   /* Evaluate transparent shadows. */
+@@ -276,6 +284,7 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
+     return;
+   }
+   if (result == TRANSPARENT_SHADOW_EVAL_OPAQUE) {
++    film_write_direct_light_unoccluded(kg, state, render_buffer, true);
+     integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
+     return;
+   }
+@@ -290,6 +299,7 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
+     return;
+   }
+ 
++  film_write_direct_light_unoccluded(kg, state, render_buffer, false);
+   guiding_record_direct_light(kg, state);
+   film_write_direct_light(kg, state, render_buffer);
+   integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
+diff --git a/src/kernel/integrator/shade_surface.h b/src/kernel/integrator/shade_surface.h
+index efbdded0c06badb20b11c2f84a626c3a4fefc0b9..94411c87c5d9bba273ae4dcdec7b2a4c593e8888 100644
+--- a/src/kernel/integrator/shade_surface.h
++++ b/src/kernel/integrator/shade_surface.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+@@ -99,7 +100,7 @@ ccl_device_forceinline float3 integrate_surface_ray_offset(KernelGlobals kg,
+ }
+ 
+ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
+-                                                      ConstIntegratorState state,
++                                                      IntegratorState state,
+                                                       ccl_private ShaderData *sd,
+                                                       ccl_global float *ccl_restrict render_buffer)
+ {
+@@ -114,6 +115,18 @@ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
+     const float transparent = average(holdout_weight * throughput);
+     film_write_holdout(kg, state, path_flag, transparent, render_buffer);
+     if (isequal(holdout_weight, one_spectrum())) {
++      /* hdCycles: Karma shades Matte holdouts for the `holdout;` light path expressions. The path
++       * goes on for them only: it leaves the camera's passes (data, denoising) and holdouts. */
++      if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE_HOLDOUT) &&
++          (sd->object_flag & SD_OBJECT_HOLDOUT_MASK))
++      {
++        INTEGRATOR_STATE_WRITE(state, path, flag) = (path_flag | PATH_RAY_LPE_HOLDOUT) &
++                                                    ~(PATH_RAY_TRANSPARENT_BACKGROUND |
++                                                      PATH_RAY_DENOISING_FEATURES);
++        film_write_lpe_holdout_coverage(
++            kg, state, film_pass_pixel_render_buffer(kg, state, render_buffer));
++        return true;
++      }
+       return false;
+     }
+   }
+@@ -131,7 +144,8 @@ ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
+                                                    const ccl_private ShaderData *sd,
+                                                    ccl_global float *ccl_restrict render_buffer)
+ {
+-  if (INTEGRATOR_STATE(state, path, bounce) != 0)
++  if (INTEGRATOR_STATE(state, path, bounce) != 0 ||
++      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_LPE_HOLDOUT))
+   {
+     return;
+   }
+@@ -230,8 +244,13 @@ ccl_device_forceinline void integrate_surface_emission(KernelGlobals kg,
+       kg, state, path_visibility, path_flag, sd);
+ 
+   guiding_record_surface_emission(kg, state, L, mis_weight);
+-  film_write_surface_emission(
+-      kg, state, L, mis_weight, render_buffer, object_lightgroup(kg, sd->object));
++  film_write_surface_emission(kg,
++                              state,
++                              L,
++                              mis_weight,
++                              render_buffer,
++                              object_lightgroup(kg, sd->object),
++                              (sd->object_flag & SD_OBJECT_GEOMETRY_LIGHT) != 0);
+ }
+ 
+ ccl_device int integrate_surface_ray_portal(KernelGlobals kg,
+@@ -406,7 +425,8 @@ ccl_device
+     ShaderEvalResult integrate_surface_direct_light(KernelGlobals kg,
+                                                     IntegratorState state,
+                                                     ccl_private ShaderData *sd,
+-                                                    const ccl_private RNGState *rng_state)
++                                                    const ccl_private RNGState *rng_state,
++                                                    const bool subsurface_exit)
+ {
+   /* Test if there is a light or BSDF that needs direct light. */
+   if (!(kernel_data.integrator.use_direct_light && (sd->runtime_flag & SR_BSDF_HAS_EVAL))) {
+@@ -538,6 +558,9 @@ ccl_device
+       mnee_vertex_count,
+       is_constant_light_shader);
+ 
++  lpe_unoccluded_init(kg, shadow_state, lpe_light_kind(kg, ls.type, ls.object),
++                      mnee_vertex_count > 0 ? 1.0f :
++                          light_sample_mis_weight_nee(kg, ls.pdf, bsdf_pdf));
+   if (is_transmission) {
+ #ifdef __VOLUME__
+     volume_stack_enter_exit<true>(kg, shadow_state, sd);
+@@ -566,6 +589,21 @@ ccl_device
+     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, pass_glossy_weight) = pass_glossy_weight;
+   }
+ 
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++    /* The exit of subsurface scattering is one diffuse transmission with its entry. */
++    lpe_surface_nee(kg,
++                    state,
++                    shadow_state,
++                    &bsdf_eval,
++                    is_transmission || subsurface_exit,
++                    subsurface_exit,
++                    object_lightgroup(kg, sd->object),
++                    mnee_vertex_count,
++                    lpe_light_kind(kg, ls.type, ls.object),
++                    ls.group,
++                    path_state_rng_1D(kg, rng_state, PRNG_SURFACE_LPE_NEE));
++  }
++
+   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
+       state, path, visibility);
+   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = shadow_flag;
+@@ -578,7 +616,8 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
+     KernelGlobals kg,
+     IntegratorState state,
+     ccl_private ShaderData *sd,
+-    const ccl_private RNGState *rng_state)
++    const ccl_private RNGState *rng_state,
++    const bool subsurface_exit)
+ {
+   /* Sample BSDF or BSSRDF. */
+   if (!(sd->runtime_flag & (SR_BSDF | SR_BSSRDF))) {
+@@ -692,6 +731,12 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
+     }
+   }
+ 
++  if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE) && !(label & LABEL_TRANSPARENT)) {
++    lpe_surface_bounce(kg, state, &bsdf_eval,
++                       subsurface_exit || dot(bsdf_wo, sd->N) < 0.0f, subsurface_exit,
++                       object_lightgroup(kg, sd->object),
++                       path_state_rng_1D(kg, rng_state, PRNG_SURFACE_LPE));
++  }
+   /* Update path state */
+   if (!(label & LABEL_TRANSPARENT)) {
+     const float min_ray_pdf = INTEGRATOR_STATE(state, path, min_ray_pdf);
+@@ -929,15 +974,21 @@ ccl_device int integrate_surface(KernelGlobals kg,
+         return LABEL_NONE;
+       }
+ 
+-      /* Write render passes. */
++      /* Write render passes, not on a Matte holdout shaded for light path expressions. */
++      const uint32_t pass_path_flag = (kernel_data.kernel_features & KERNEL_FEATURE_LPE_HOLDOUT) ?
++                                          INTEGRATOR_STATE(state, path, flag) :
++                                          path_flag;
+ #ifdef __PASSES__
+       PROFILING_EVENT(PROFILING_SHADE_SURFACE_PASSES);
+-      film_write_data_passes(kg, state, path_flag, &sd, render_buffer);
++      film_write_data_passes(kg, state, pass_path_flag, &sd, render_buffer);
+ #endif
+ 
+ #ifdef __DENOISING_FEATURES__
+-      film_write_denoising_features_surface(kg, state, path_flag, &sd, render_buffer);
++      film_write_denoising_features_surface(kg, state, pass_path_flag, &sd, render_buffer);
+ #endif
++      if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++        film_write_lpe_surface_albedo(kg, state, &sd, render_buffer);
++      }
+     }
+ 
+     /* Load random number state. */
+@@ -952,8 +1003,9 @@ ccl_device int integrate_surface(KernelGlobals kg,
+ #endif
+     /* Direct light. */
+     PROFILING_EVENT(PROFILING_SHADE_SURFACE_DIRECT_LIGHT);
++    const bool subsurface_exit = (path_flag & PATH_RAY_SUBSURFACE) != 0;
+     const ShaderEvalResult result = integrate_surface_direct_light<node_feature_mask>(
+-        kg, state, &sd, &rng_state);
++        kg, state, &sd, &rng_state, subsurface_exit);
+     if (result == SHADER_EVAL_CACHE_MISS) {
+       return LABEL_CACHE_MISS;
+     }
+@@ -967,7 +1019,8 @@ ccl_device int integrate_surface(KernelGlobals kg,
+ #endif
+ 
+     PROFILING_EVENT(PROFILING_SHADE_SURFACE_INDIRECT_LIGHT);
+-    continue_path_label = integrate_surface_bsdf_bssrdf_bounce(kg, state, &sd, &rng_state);
++    continue_path_label = integrate_surface_bsdf_bssrdf_bounce(
++        kg, state, &sd, &rng_state, subsurface_exit);
+ #ifdef __VOLUME__
+   }
+   else {
+diff --git a/src/kernel/integrator/shade_volume.h b/src/kernel/integrator/shade_volume.h
+index 62641f9b60aca3ad5501f1bfe12594a7df4df9ab..60878dc88b55cfe7064131c38a6c50bdef30e299 100644
+--- a/src/kernel/integrator/shade_volume.h
++++ b/src/kernel/integrator/shade_volume.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+@@ -2789,10 +2790,21 @@ ccl_device_forceinline void integrate_volume_direct_light(
+   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, volume_bounds_bounce) = INTEGRATOR_STATE(
+       state, path, volume_bounds_bounce);
+   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, throughput) = throughput_phase;
++  lpe_unoccluded_init(kg, shadow_state, lpe_light_kind(kg, ls.type, ls.object), mis_weight);
+ 
+   /* Write Light-group, +1 as light-group is int but we need to encode into a uint8_t. */
+   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lightgroup) = ls.group + 1;
+ 
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++    const uint s_scatter = lpe_next(kg,
++                                    INTEGRATOR_STATE(state, path, lpe_state),
++                                    LPE_EVENT_V,
++                                    object_lightgroup(kg, sd->object));
++    lpe_shadow_single(state,
++                      shadow_state,
++                      lpe_next(kg, s_scatter, lpe_light_kind(kg, ls.type, ls.object), ls.group));
++  }
++
+ #  if defined(__PATH_GUIDING__)
+   if ((kernel_data.kernel_features & KERNEL_FEATURE_PATH_GUIDING)) {
+     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unlit_throughput) = unlit_throughput;
+@@ -2900,6 +2912,11 @@ ccl_device_forceinline bool integrate_volume_phase_scatter(
+     }
+   }
+ 
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++    INTEGRATOR_STATE_WRITE(state, path, lpe_state) = lpe_next(
++        kg, INTEGRATOR_STATE(state, path, lpe_state), LPE_EVENT_V, object_lightgroup(kg, sd->object));
++    INTEGRATOR_STATE_WRITE(state, path, lpe_kind) = LPE_EVENT_V;
++  }
+   /* Update path state */
+   INTEGRATOR_STATE_WRITE(state, path, mis_ray_pdf) = phase_pdf;
+   const float3 previous_P = ray->P + ray->D * ray->tmin;
+@@ -3054,6 +3071,10 @@ volume_integrate_event(KernelGlobals kg,
+     if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+       volume_deep_select_bin(kg, state, ray, volume_deep_tmax(ray, result), result.indirect_t, render_buffer);
+     }
++    if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
++      film_write_lpe_volume_albedo(kg, state, object_lightgroup(kg, sd->object),
++                                   result.indirect_throughput, render_buffer);
++    }
+     if (integrate_volume_phase_scatter(kg, state, sd, ray, rng_state, &result.indirect_phases)) {
+       return VOLUME_PATH_SCATTERED;
+     }
+diff --git a/src/kernel/integrator/shadow_state_template.h b/src/kernel/integrator/shadow_state_template.h
+index 55bcb474b5f7e5838adaf0a6106286a99102ba48..a74a198ffc885593ac93b912c8fc740ef39069b8 100644
+--- a/src/kernel/integrator/shadow_state_template.h
++++ b/src/kernel/integrator/shadow_state_template.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ /********************************* Shadow Path State **************************/
+ 
+@@ -43,7 +44,7 @@ KERNEL_STRUCT_MEMBER(shadow_path, PackedSpectrum, throughput, KERNEL_FEATURE_PAT
+ KERNEL_STRUCT_MEMBER(shadow_path,
+                      PackedSpectrum,
+                      unshadowed_throughput,
+-                     KERNEL_FEATURE_AO_ADDITIVE)
++                     KERNEL_FEATURE_AO_ADDITIVE | KERNEL_FEATURE_LPE_UNOCCLUDED)
+ /* Ratio of throughput to distinguish diffuse / glossy / transmission render passes. */
+ KERNEL_STRUCT_MEMBER(shadow_path,
+                      SpectrumCompressedOnGPU,
+@@ -53,6 +54,12 @@ KERNEL_STRUCT_MEMBER(shadow_path,
+                      SpectrumCompressedOnGPU,
+                      pass_glossy_weight,
+                      KERNEL_FEATURE_LIGHT_PASSES)
++/* The final state and relative weight of each next-event lobe. */
++KERNEL_STRUCT_MEMBER(shadow_path, uint64_t, lpe_states, KERNEL_FEATURE_LPE)
++KERNEL_STRUCT_MEMBER(shadow_path, SpectrumCompressedOnGPU, lpe_diffuse_weight, KERNEL_FEATURE_LPE)
++KERNEL_STRUCT_MEMBER(shadow_path, SpectrumCompressedOnGPU, lpe_glossy_weight, KERNEL_FEATURE_LPE)
++KERNEL_STRUCT_MEMBER(shadow_path, SpectrumCompressedOnGPU, lpe_transmission_weight, KERNEL_FEATURE_LPE)
++KERNEL_STRUCT_MEMBER(shadow_path, float, lpe_unoccluded_weight, KERNEL_FEATURE_LPE_UNOCCLUDED)
+ /* Packed number of intersections found by ray-tracing, and on GPU also the resume hit index
+  * and skip_volume flag for cache miss handling.
+  * Note that this is the total number of intersections for the shadow ray.
+diff --git a/src/kernel/integrator/state_flow.h b/src/kernel/integrator/state_flow.h
+index c8939b2a9292bce41f8d9b3b8a170ad4f6b2db67..23678d59289231275e5b747908b9d088ca02c066 100644
+--- a/src/kernel/integrator/state_flow.h
++++ b/src/kernel/integrator/state_flow.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -130,6 +132,10 @@ ccl_device_forceinline IntegratorShadowState integrator_shadow_path_init(
+     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, path_segment) = nullptr;
+   }
+ #  endif
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unshadowed_throughput) = zero_spectrum();
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 1.0f;
++  }
+   return shadow_state;
+ }
+ 
+@@ -273,6 +279,10 @@ integrator_shadow_path_init(ccl_attr_maybe_unused KernelGlobals kg,
+ #  else
+   (void)kg;
+ #  endif
++  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unshadowed_throughput) = zero_spectrum();
++    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 1.0f;
++  }
+   return shadow_state;
+ }
+ 
+diff --git a/src/kernel/integrator/state_template.h b/src/kernel/integrator/state_template.h
+index 81d1a7603c250a049ea225e5efb7443377e7addb..807d6bb6d24fa1ecfb6a5739b35a18ac15f1eac8 100644
+--- a/src/kernel/integrator/state_template.h
++++ b/src/kernel/integrator/state_template.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ /************************************ Path State *****************************/
+ 
+@@ -80,6 +81,10 @@ KERNEL_STRUCT_MEMBER(path,
+                      SpectrumCompressedOnGPU,
+                      pass_glossy_weight,
+                      KERNEL_FEATURE_LIGHT_PASSES)
++/* Light path expression state and unbiased event-class weight. */
++KERNEL_STRUCT_MEMBER(path, uint16_t, lpe_state, KERNEL_FEATURE_LPE)
++KERNEL_STRUCT_MEMBER(path, PackedSpectrum, lpe_weight, KERNEL_FEATURE_LPE)
++KERNEL_STRUCT_MEMBER(path, uint8_t, lpe_kind, KERNEL_FEATURE_LPE)
+ /* Denoising. */
+ KERNEL_STRUCT_MEMBER(path,
+                      SpectrumCompressedOnGPU,
+diff --git a/src/kernel/integrator/surface_shader.h b/src/kernel/integrator/surface_shader.h
+index 43b8662d0669e011cb7da01694099b5d728b45c8..6c384dc8dce303c38658b04f40bb26e99435a00d 100644
+--- a/src/kernel/integrator/surface_shader.h
++++ b/src/kernel/integrator/surface_shader.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ /* Functions to evaluate shaders. */
+ 
+@@ -301,7 +303,7 @@ ccl_device_inline float _surface_shader_bsdf_eval_mis(KernelGlobals kg,
+ 
+         if (bsdf_pdf != 0.0f) {
+           if (!_surface_shader_exclude(sc->type, light_shader_flags)) {
+-            bsdf_eval_accum(result_eval, sc, wo, eval * sc->weight);
++            bsdf_eval_accum(result_eval, sd, sc, wo, eval * sc->weight);
+           }
+ 
+           const float weight = bsdf_pdf * sc->sample_weight;
+@@ -345,7 +347,7 @@ ccl_device_inline float surface_shader_bsdf_eval_pdfs(const KernelGlobals kg,
+         kernel_assert(bsdf_pdf >= 0.0f);
+         if (bsdf_pdf != 0.0f) {
+           if (!_surface_shader_exclude(sc->type, light_shader_flags)) {
+-            bsdf_eval_accum(result_eval, sc, wo, eval * sc->weight);
++            bsdf_eval_accum(result_eval, sd, sc, wo, eval * sc->weight);
+           }
+ 
+           const float weight = bsdf_pdf * sc->sample_weight;
+@@ -609,7 +611,7 @@ ccl_device int surface_shader_bsdf_guided_sample_closure_mis(
+ #  endif
+ 
+     if (*unguided_bsdf_pdf != 0.0f) {
+-      bsdf_eval_init(bsdf_eval, sc, *wo, eval * sc->weight);
++      bsdf_eval_init(bsdf_eval, sd, sc, *wo, eval * sc->weight);
+ 
+       kernel_assert(reduce_min(bsdf_eval_sum(bsdf_eval)) >= 0.0f);
+ 
+@@ -712,7 +714,7 @@ ccl_device int surface_shader_bsdf_guided_sample_closure_ris(
+                                        &ris_samples[0].eta);
+ 
+     bsdf_eval_init(
+-        &ris_samples[0].bsdf_eval, sc, ris_samples[0].wo, ris_samples[0].eval * sc->weight);
++        &ris_samples[0].bsdf_eval, sd, sc, ris_samples[0].wo, ris_samples[0].eval * sc->weight);
+     if (ris_samples[0].bsdf_pdf > 0.0f) {
+       const float roughness_squared = bsdf_get_specular_roughness_squared(sc);
+       if (sd->num_closure > 1) {
+@@ -876,7 +878,7 @@ ccl_device int surface_shader_bsdf_guided_sample_closure_ris(
+ #  endif
+ 
+     if (*unguided_bsdf_pdf != 0.0f) {
+-      bsdf_eval_init(bsdf_eval, sc, *wo, eval * sc->weight);
++      bsdf_eval_init(bsdf_eval, sd, sc, *wo, eval * sc->weight);
+ 
+       kernel_assert(reduce_min(bsdf_eval_sum(bsdf_eval)) >= 0.0f);
+ 
+@@ -996,7 +998,7 @@ ccl_device int surface_shader_bsdf_sample_closure(KernelGlobals kg,
+   label = bsdf_sample(kg, sd, sc, rand_bsdf, &eval, wo, pdf, sampled_roughness, eta);
+ 
+   if (*pdf != 0.0f) {
+-    bsdf_eval_init(bsdf_eval, sc, *wo, eval * sc->weight);
++    bsdf_eval_init(bsdf_eval, sd, sc, *wo, eval * sc->weight);
+ 
+     const float sweight = sc->sample_weight;
+     const float roughness_squared = bsdf_get_specular_roughness_squared(sc);
+diff --git a/src/kernel/types.h b/src/kernel/types.h
+index 8924e9506215adb4a5c87455d18dc3363f593868..9d3978ead78e4d08888a163604ac09b804e96103 100644
+--- a/src/kernel/types.h
++++ b/src/kernel/types.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+@@ -94,6 +95,9 @@ enum PathTraceDimension {
+   PRNG_SURFACE_AO = 4,
+   PRNG_SURFACE_BEVEL = 5,
+   PRNG_SURFACE_BSDF_GUIDING = 6,
++  /* Not 7: PRNG_VOLUME_SHADE_OFFSET uses it in the same bounce when the ray crossed a volume. */
++  PRNG_SURFACE_LPE = 13,
++  PRNG_SURFACE_LPE_NEE = 14,
+ 
+   /* Guiding RIS */
+   PRNG_SURFACE_RIS_GUIDING_0 = 10,
+@@ -303,6 +307,8 @@ enum PathRayFlag : uint32_t {
+ 
+   /* Path has associated wavelength. */
+   PATH_RAY_SPECTRAL = (1U << 27U),
++  /* Camera hit a matte holdout: continue only for holdout LPE passes. */
++  PATH_RAY_LPE_HOLDOUT = (1U << 29U),
+ };
+ 
+ // 8bit enum, just in case we need to move more variables in it
+@@ -395,6 +401,11 @@ enum PassType {
+   PASS_VOLUME_INDIRECT,
+   PASS_VOLUME_SCATTER,
+   PASS_VOLUME_TRANSMIT,
++  /* Lights, geometry lights and the world seen directly by the camera (Karma's CL), which then
++   * are not in the emission pass (Karma's CO). */
++  PASS_VISIBLE_LIGHTS,
++  /* Light path expression (Pass::lpe), written by the LPE automaton. */
++  PASS_LPE,
+   PASS_CATEGORY_LIGHT_END = 31,
+ 
+   /* Data passes */
+@@ -471,6 +482,65 @@ enum PassType {
+ 
+ #define PASS_ANY (~0)  // NOLINT
+ 
++/* Light path expressions (KERNEL_FEATURE_LPE).
++ *
++ * The host compiles all PASS_LPE expressions into one DFA (scene/film_lpe.cpp) and folds every
++ * event into one transition: `next = lpe_transition[state * film.lpe_num_classes + class]`, with
++ * `class = (kind * film.lpe_num_tags + tag) * film.lpe_num_labels + label`. A path starts in
++ * film.lpe_start after its camera event. The tag of an object or light is
++ * `lpe_tag_class[lightgroup]`, 0 for LIGHTGROUP_NONE and for tags no expression names. The
++ * label is the LpeLabel of the scatter event while an expression names a label (lpe_num_labels
++ * is LPE_LABEL_NUM then), else 0. After a terminal event the rules of the state are
++ * `lpe_rule[lpe_rule_range[state].x + i]` for `i < lpe_rule_range[state].y`, each one the
++ * absolute pass offset and LpeRuleFlag. */
++#define LPE_STATE_DEAD 0xFFFFu
++#define LPE_MAX_STATES 0xFFFFu
++#define LPE_MAX_RULES 256
++
++enum LpeEventKind {
++  LPE_EVENT_C = 0, /* Camera. */
++  LPE_EVENT_RD,    /* Reflect diffuse. */
++  LPE_EVENT_RG,    /* Reflect glossy. */
++  LPE_EVENT_TD,    /* Transmit diffuse. */
++  LPE_EVENT_TG,    /* Transmit glossy. */
++  LPE_EVENT_V,     /* Volume scatter. */
++  LPE_EVENT_L,     /* Light, the world and geometry lights. */
++  LPE_EVENT_O,     /* Emissive object. */
++  LPE_EVENT_B,     /* Background: the path left the scene. */
++  LPE_EVENT_A,     /* Albedo. */
++
++  LPE_EVENT_NUM,
++};
++
++/* BSDF labels of light path expressions, Karma's `coat` and `sss`. Coat closures are marked in
++ * ShaderData.lpe_coat_closures, subsurface ones are the BSSRDF closures and the diffuse
++ * transmission at their exit. */
++enum LpeLabel {
++  LPE_LABEL_NONE = 0,
++  LPE_LABEL_COAT, /* Principled and OpenPBR coat, OSL coat closure. */
++  LPE_LABEL_SSS,  /* Subsurface scattering. */
++
++  LPE_LABEL_NUM,
++};
++
++enum LpeRuleFlag {
++  LPE_RULE_NORMAL = (1 << 0),
++  /* `unoccluded;` prefix: the light before shadows. */
++  LPE_RULE_UNOCCLUDED = (1 << 1),
++  /* `holdout;` prefix: the lighting of shadow catchers (Karma's Background holdouts), written
++   * only by the path that shades them (PATH_RAY_SHADOW_CATCHER_HIT): the two flags above shifted
++   * by 2. */
++  LPE_RULE_HOLDOUT = (1 << 2),
++  LPE_RULE_HOLDOUT_UNOCCLUDED = (1 << 3),
++  /* Internal `holdoutcoverage;C`: the throughput of camera paths that hit a holdout, written when
++   * they hit it (the alpha of Karma's `holdout;` render vars). */
++  LPE_RULE_HOLDOUT_COVERAGE = (1 << 4),
++  /* Albedo (A) and background (B) events are written only to expressions that name A or B
++   * (`C<RD>A`, `C.*B`): their flags are also stored shifted by this, and the A and B writes look
++   * there. Others, like `C<RD>.*` or `C.*`, take only light, as in Karma. */
++  LPE_RULE_NAMED_SHIFT = 5,
++};
++
+ enum CryptomatteType {
+   CRYPT_NONE = 0,
+   CRYPT_OBJECT = (1 << 0),
+@@ -483,6 +553,8 @@ struct BsdfEval {
+   Spectrum diffuse;
+   Spectrum glossy;
+   Spectrum sum;
++  /* Part of glossy from LPE_LABEL_COAT closures. */
++  Spectrum coat;
+ };
+ 
+ enum DenoisingPassFlag {
+@@ -1049,6 +1121,8 @@ enum ShaderDataObjectFlag : uint {
+   SD_OBJECT_HAS_VOLUME_MOTION = (1u << 11),
+   /* Geometry has per-corner normals instead of per-vertex. */
+   SD_OBJECT_HAS_CORNER_NORMALS = (1u << 12),
++  /* Emission of the object is a light's (USD geometry light), for the visible lights pass. */
++  SD_OBJECT_GEOMETRY_LIGHT = (1u << 13),
+ 
+   /* object is using caustics */
+   SD_OBJECT_CAUSTICS = (SD_OBJECT_CAUSTICS_CASTER | SD_OBJECT_CAUSTICS_RECEIVER),
+@@ -1057,7 +1131,8 @@ enum ShaderDataObjectFlag : uint {
+                      SD_OBJECT_NEGATIVE_SCALE | SD_OBJECT_HAS_VOLUME |
+                      SD_OBJECT_INTERSECTS_VOLUME | SD_OBJECT_SHADOW_CATCHER |
+                      SD_OBJECT_HAS_VOLUME_ATTRIBUTES | SD_OBJECT_CAUSTICS |
+-                     SD_OBJECT_HAS_VOLUME_MOTION | SD_OBJECT_HAS_CORNER_NORMALS)
++                     SD_OBJECT_HAS_VOLUME_MOTION | SD_OBJECT_HAS_CORNER_NORMALS |
++                     SD_OBJECT_GEOMETRY_LIGHT)
+ };
+ 
+ struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
+@@ -1085,6 +1160,9 @@ struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
+   /* Closure data, we store a fixed array of closures */
+   int num_closure;
+   int num_closure_left;
++  /* Bit i: closure i is a coat (LPE_LABEL_COAT, only while KERNEL_FEATURE_LPE). A separate
++   * mask, because a bitfield in ShaderClosure crashes the OptiX compiler of driver 617. */
++  uint64_t lpe_coat_closures;
+ 
+   /* primitive id if there is one, ~0 otherwise */
+   int prim;
+diff --git a/src/scene/CMakeLists.txt b/src/scene/CMakeLists.txt
+index 5e251908726afbcb80bb00d9a0dc6ea59ff6b333..06d583c0dfa36ec5cc9193b12eb1cb8844cb4268 100644
+--- a/src/scene/CMakeLists.txt
++++ b/src/scene/CMakeLists.txt
+@@ -1,6 +1,8 @@
+ # SPDX-FileCopyrightText: 2011-2021 Blender Foundation
+ #
+ # SPDX-License-Identifier: Apache-2.0
++# Modified for Houdini Cycles: port LPE semantics from hcycles-cycles 8f2b049e38bd.
++
+ 
+ set(INC
+   ..
+@@ -19,6 +21,8 @@ set(SRC
+   constant_fold.cpp
+   devicescene.cpp
+   film.cpp
++  film_lpe.cpp
++  lpe.cpp
+   geometry.cpp
+   geometry_attributes.cpp
+   geometry_bvh.cpp
+diff --git a/src/scene/devicescene.cpp b/src/scene/devicescene.cpp
+index 56a0956b7ba8e8b0907aa73436f9050a8b2ed7a1..d2b7c1f286980eaa764fab2ad7cbe8171a361e6c 100644
+--- a/src/scene/devicescene.cpp
++++ b/src/scene/devicescene.cpp
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #include "scene/devicescene.h"
+ #include "device/device.h"
+@@ -51,6 +53,10 @@ DeviceScene::DeviceScene(Device *device)
+       object_lookup_offset(device, "object_lookup_offset", MEM_GLOBAL),
+       triangle_to_tree(device, "triangle_to_tree", MEM_GLOBAL),
+       particles(device, "particles", MEM_GLOBAL),
++      lpe_transition(device, "lpe_transition", MEM_GLOBAL),
++      lpe_rule_range(device, "lpe_rule_range", MEM_GLOBAL),
++      lpe_rule(device, "lpe_rule", MEM_GLOBAL),
++      lpe_tag_class(device, "lpe_tag_class", MEM_GLOBAL),
+       svm_nodes(device, "svm_nodes", MEM_GLOBAL),
+       shaders(device, "shaders", MEM_GLOBAL),
+       lookup_table(device, "lookup_table", MEM_GLOBAL),
+diff --git a/src/scene/devicescene.h b/src/scene/devicescene.h
+index 0979d0280b9d70281a862574aeef166e2e8c8fe6..a1e2386b69d443c536e20ba625c9aaba00ea455c 100644
+--- a/src/scene/devicescene.h
++++ b/src/scene/devicescene.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -75,6 +77,12 @@ class DeviceScene {
+   /* particles */
+   device_vector<KernelParticle> particles;
+ 
++  /* light path expressions */
++  device_vector<uint> lpe_transition;
++  device_vector<uint2> lpe_rule_range;
++  device_vector<int2> lpe_rule;
++  device_vector<uint> lpe_tag_class;
++
+   /* shaders */
+   device_vector<int> svm_nodes;
+   device_vector<KernelShader> shaders;
+diff --git a/src/scene/film.cpp b/src/scene/film.cpp
+index 02a3282a363d3e1420fa5abf0906d95b2a531cff..4c367e267b0255d836222405b2b4f9a556ed4bea 100644
+--- a/src/scene/film.cpp
++++ b/src/scene/film.cpp
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #include "scene/film.h"
+ #include "device/device.h"
+@@ -19,6 +20,7 @@
+ #include "util/log.h"
+ #include "util/math.h"
+ #include "util/math_cdf.h"
++#include "util/set.h"
+ #include "util/time.h"
+ 
+ CCL_NAMESPACE_BEGIN
+@@ -191,6 +193,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+   kfilm->pass_transmission_color = PASS_UNUSED;
+   kfilm->pass_background = PASS_UNUSED;
+   kfilm->pass_emission = PASS_UNUSED;
++  kfilm->pass_visible_lights = PASS_UNUSED;
+   kfilm->pass_ao = PASS_UNUSED;
+   kfilm->pass_diffuse_direct = PASS_UNUSED;
+   kfilm->pass_diffuse_indirect = PASS_UNUSED;
+@@ -232,6 +235,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+   bool have_aov_color = false;
+   bool have_aov_value = false;
+   bool have_lightgroup = false;
++  vector<std::pair<ustring, int>> lpes;
+ 
+   for (size_t i = 0; i < scene->passes.size(); i++) {
+     const Pass *pass = scene->passes[i];
+@@ -329,6 +333,12 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+       case PASS_BACKGROUND:
+         kfilm->pass_background = kfilm->pass_stride;
+         break;
++      case PASS_VISIBLE_LIGHTS:
++        kfilm->pass_visible_lights = kfilm->pass_stride;
++        break;
++      case PASS_LPE:
++        lpes.emplace_back(pass->get_lpe(), kfilm->pass_stride);
++        break;
+       case PASS_AO:
+         kfilm->pass_ao = kfilm->pass_stride;
+         break;
+@@ -474,6 +484,8 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+     kfilm->pass_stride += pass->get_info().num_components;
+   }
+ 
++  device_update_lpe(dscene, scene, lpes);
++
+   /* update filter table */
+   vector<float> table = filter_table(filter_type, filter_width);
+   scene->lookup_tables->remove_table(&filter_table_offset_);
+@@ -507,9 +519,13 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+   clear_modified();
+ }
+ 
+-void Film::device_free(Device * /*device*/, DeviceScene * /*dscene*/, Scene *scene)
++void Film::device_free(Device * /*device*/, DeviceScene *dscene, Scene *scene)
+ {
+   scene->lookup_tables->remove_table(&filter_table_offset_);
++  dscene->lpe_transition.free();
++  dscene->lpe_rule_range.free();
++  dscene->lpe_rule.free();
++  dscene->lpe_tag_class.free();
+ }
+ 
+ int Film::get_aov_offset(Scene *scene, string name, bool &is_color)
+@@ -551,6 +567,21 @@ bool Film::update_lightgroups(Scene *scene)
+       }
+     }
+   }
++  /* Keep actual output groups contiguous and deterministic before expression-only tags. */
++  int id = 0;
++  for (auto &[name, index] : lightgroups) {
++    index = id++;
++  }
++  num_lightgroup_passes_ = id;
++  for (const Pass *pass : scene->passes) {
++    if (pass->get_type() == PASS_LPE) {
++      for (const ustring &tag : lpe_quoted_tags(pass->get_lpe())) {
++        if (!lightgroups.contains(tag)) {
++          lightgroups[tag] = id++;
++        }
++      }
++    }
++  }
+   if (scene->lightgroups != lightgroups) {
+     scene->lightgroups = lightgroups;
+     return true;
+@@ -772,6 +803,15 @@ static bool compare_pass_order(const Pass *a, const Pass *b)
+     const int is_lightgroup_a = !a->get_lightgroup().empty();
+     const int is_lightgroup_b = !b->get_lightgroup().empty();
+     if (is_lightgroup_a == is_lightgroup_b) {
++      if (Pass::is_keyed(a->get_type(), a->get_lightgroup()) && a->get_type() == b->get_type()) {
++        if (a->get_mode() != b->get_mode()) {
++          return a->get_mode() == PassMode::NOISY;
++        }
++        if (a->get_lpe() != b->get_lpe()) {
++          return a->get_lpe() < b->get_lpe();
++        }
++        return a->get_lightgroup() < b->get_lightgroup();
++      }
+       return (a->get_type() < b->get_type());
+     }
+     return is_lightgroup_b;
+@@ -798,7 +838,9 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
+     bool duplicate_found = false;
+     for (Pass *new_pass : new_passes) {
+       /* If different type or denoising, don't merge. */
+-      if (new_pass->get_type() != pass->get_type() || new_pass->get_mode() != pass->get_mode()) {
++      if (new_pass->get_type() != pass->get_type() || new_pass->get_mode() != pass->get_mode() ||
++          new_pass->get_lightgroup() != pass->get_lightgroup() ||
++          new_pass->get_lpe() != pass->get_lpe()) {
+         continue;
+       }
+ 
+@@ -864,6 +906,17 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
+     if (pass_type == PASS_AO) {
+       kernel_features |= KERNEL_FEATURE_AO_PASS;
+     }
++
++    /* An expression that does not parse leaves its pass black: no LPE kernel code for it. */
++    if (pass_type == PASS_LPE && lpe_is_valid(pass->get_lpe())) {
++      kernel_features |= KERNEL_FEATURE_LPE;
++      if (lpe_is_unoccluded(pass->get_lpe())) {
++        kernel_features |= KERNEL_FEATURE_LPE_UNOCCLUDED;
++      }
++      if (lpe_is_holdout(pass->get_lpe())) {
++        kernel_features |= KERNEL_FEATURE_LPE_HOLDOUT;
++      }
++    }
+   }
+ 
+   return kernel_features;
+diff --git a/src/scene/film.h b/src/scene/film.h
+index 86b0396a1c6913d3b19f8cc80eae9671e4f57dab..5297bc5ed6c5a5044a8ae2bc59289a9505baa53d 100644
+--- a/src/scene/film.h
++++ b/src/scene/film.h
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #pragma once
+ 
+@@ -13,6 +14,7 @@
+ #include "graph/node.h"
+ 
+ #include "util/string.h"
++#include "util/vector.h"
+ 
+ CCL_NAMESPACE_BEGIN
+ 
+@@ -28,6 +30,69 @@ enum FilterType {
+   FILTER_NUM_TYPES,
+ };
+ 
++/* hdCycles: the light path expressions of the PASS_LPE passes compiled into the kernel tables
++ * (film_lpe.cpp), see LpeEventKind in kernel/types.h. */
++struct LpeTables {
++  /* lpe_transition: LPE_STATE_DEAD or the next state, num_classes() per state. */
++  vector<uint> transition;
++  /* lpe_rule_range: the first rule and the number of rules, per state. */
++  vector<uint2> rule_range;
++  /* lpe_rule: the pass offset and LpeRuleFlag. */
++  vector<int2> rule;
++  /* The tag of tag class i + 1. Class 0 is no tag, or one that no expression names. */
++  vector<ustring> tags;
++  /* The state after the camera event. */
++  uint start = LPE_STATE_DEAD;
++  /* LPE_LABEL_NUM while an expression names a label (coat, sss), else 1. */
++  int num_labels = 1;
++  int num_rules = 0;
++
++  int num_tags() const
++  {
++    return int(tags.size()) + 1;
++  }
++  int num_classes() const
++  {
++    return LPE_EVENT_NUM * num_tags() * num_labels;
++  }
++};
++
++/* An expression as authored (Karma's syntax) and the passes that render it. */
++struct LpeReading {
++  /* PASS_LPE, or the pass that holds the light of the expression exactly. NONE: not read. */
++  PassType type = PASS_NONE;
++  /* PASS_LPE: the expression of its pass. A bad one stays here, lpe_errors() says what is wrong.
++   */
++  string lpe;
++  /* `shadow;X`, made of X (in `lpe`) and this `unoccluded;X`, else empty. */
++  string unoccluded;
++  /* `holdout;X`: the alpha is the coverage of the holdouts. */
++  bool holdout = false;
++  /* `!X`: the pass accumulates X, the reader writes 1 - X. */
++  bool negated = false;
++};
++LpeReading lpe_read(const string &authored);
++/* For each expression (as LpeReading holds them) why it renders black, else empty. */
++vector<string> lpe_errors(const vector<string> &lpes);
++/* Why an expression that OSL compiles does not render as written, else empty: `|` joins only the
++ * two elements next to it (lpeparse.cpp parseCat), so `C[LO]|C.[LO]` is C([LO]|C).[LO] (black),
++ * and an expression that starts with a group ends with it, so `(C<RD>L)|(C<RG>L)` is C<RD>L. */
++string lpe_pitfall(const string &lpe);
++
++/* Compile the expressions (Karma syntax) written at the pass offsets. An invalid one is left out
++ * with a warning. `errors` gets one entry per expression: empty when it compiled, else why not. */
++void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
++                 LpeTables &tables,
++                 vector<string> *errors = nullptr);
++/* The quoted tags ('key') of an expression. */
++vector<ustring> lpe_quoted_tags(const ustring &lpe);
++/* Whether a valid prefix of the expression is `unoccluded;` (KERNEL_FEATURE_LPE_UNOCCLUDED). */
++bool lpe_is_unoccluded(const ustring &lpe);
++/* Whether the expression parses, i.e. turns on the LPE kernel features. */
++bool lpe_is_valid(const ustring &lpe);
++/* Whether a valid prefix of the expression is `holdout;` (KERNEL_FEATURE_LPE_HOLDOUT). */
++bool lpe_is_holdout(const ustring &lpe);
++
+ class Film : public Node {
+  public:
+   NODE_DECLARE
+@@ -71,6 +136,8 @@ class Film : public Node {
+   bool prev_have_uv_pass = false;
+   bool prev_have_motion_pass = false;
+   bool prev_have_ao_pass = false;
++  /* hdCycles: light groups with a pass, numbered before the tags of light path expressions. */
++  int num_lightgroup_passes_ = 0;
+ 
+  public:
+   Film();
+@@ -96,6 +163,10 @@ class Film : public Node {
+   void add_auto_pass(Scene *scene, PassType type, PassMode mode, const char *name = nullptr);
+   void remove_auto_passes(Scene *scene);
+   void finalize_passes(Scene *scene, const bool use_denoise);
++  /* hdCycles: upload the light path expressions of the noisy PASS_LPE passes (film_lpe.cpp). */
++  void device_update_lpe(DeviceScene *dscene,
++                         const Scene *scene,
++                         const vector<std::pair<ustring, int>> &lpes);
+ };
+ 
+ CCL_NAMESPACE_END
+diff --git a/src/scene/film_lpe.cpp b/src/scene/film_lpe.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..f9c07531a53e8a74949fe024c3b6070d6645fe20
+--- /dev/null
++++ b/src/scene/film_lpe.cpp
+@@ -0,0 +1,59 @@
++/* SPDX-FileCopyrightText: 2026 hdCycles contributors
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++/* Modified for Houdini Cycles: host compiler moved to lpe.cpp for direct testing. */
++#include "scene/devicescene.h"
++#include "scene/film.h"
++#include "scene/scene.h"
++#include "util/log.h"
++#include <algorithm>
++
++CCL_NAMESPACE_BEGIN
++
++void Film::device_update_lpe(DeviceScene *dscene,
++                             const Scene *scene,
++                             const vector<std::pair<ustring, int>> &lpes)
++{
++  KernelFilm *kfilm = &dscene->data.film;
++
++  LpeTables tables;
++  if (!lpes.empty()) {
++    lpe_compile(lpes, tables);
++    LOG_INFO << "Light path expressions: " << tables.num_rules << " of " << lpes.size()
++             << " compiled, " << tables.rule_range.size() << " states, " << tables.num_tags()
++             << " tag classes";
++  }
++
++  kfilm->num_lightgroup_passes = num_lightgroup_passes_;
++  kfilm->lpe_start = int(tables.start);
++  kfilm->lpe_num_tags = tables.num_tags();
++  kfilm->lpe_num_labels = tables.num_labels;
++  kfilm->lpe_num_classes = tables.num_classes();
++
++  if (tables.start == LPE_STATE_DEAD) {
++    return;
++  }
++
++  auto upload = [](auto &device_vector, const auto &values) {
++    auto *data = device_vector.alloc(values.size());
++    std::copy(values.begin(), values.end(), data);
++    device_vector.copy_to_device();
++  };
++  upload(dscene->lpe_transition, tables.transition);
++  upload(dscene->lpe_rule_range, tables.rule_range);
++  upload(dscene->lpe_rule, tables.rule);
++
++  /* The tag class of each light group id. */
++  vector<uint> tag_class(1, 0);
++  for (const auto &[lightgroup, id] : scene->lightgroups) {
++    if (size_t(id) >= tag_class.size()) {
++      tag_class.resize(id + 1, 0);
++    }
++    const auto it = std::find(tables.tags.begin(), tables.tags.end(), lightgroup);
++    tag_class[id] = (it == tables.tags.end()) ? 0 : uint(it - tables.tags.begin()) + 1;
++  }
++  upload(dscene->lpe_tag_class, tag_class);
++}
++
++CCL_NAMESPACE_END
+diff --git a/src/scene/light.cpp b/src/scene/light.cpp
+index 8ebfb7afeddd9a9998c159aef058795823651415..bee140760b471b0ce3e5557379692b6ae36d507a 100644
+--- a/src/scene/light.cpp
++++ b/src/scene/light.cpp
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #include "device/device.h"
+ 
+@@ -545,7 +547,8 @@ void LightManager::test_enabled_lights(Scene *scene)
+      */
+     Shader *shader = scene->background->get_shader(scene);
+     for (BackgroundLight *light : background_lights) {
+-      light->is_enabled = has_portal || (light->use_mis && shader->has_surface_spatial_varying);
++      light->is_enabled = has_portal || (light->use_mis && (shader->has_surface_spatial_varying ||
++          (scene->dscene.data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED)));
+       if (light->is_enabled) {
+         background_enabled = true;
+         background_resolution = light->get_map_resolution();
+diff --git a/src/scene/lpe.cpp b/src/scene/lpe.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..85f0d6743d48e8e2ec0819d9322be321867c659c
+--- /dev/null
++++ b/src/scene/lpe.cpp
+@@ -0,0 +1,534 @@
++/* SPDX-FileCopyrightText: 2026 hdCycles contributors
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++/* Modified for Houdini Cycles: split the host compiler from device upload for direct tests.
++ * Ported from devanshutak25/hcycles-cycles 8f2b049e38bd703d75c3b214f71c2d7c955f6026. */
++
++/* hdCycles: light path expressions (PASS_LPE).
++ *
++ * All expressions are compiled by OSL into one DFA. The kernel does not feed it symbols: every
++ * event is folded into one transition per DFA state and event class, see LpeEventKind. Only the
++ * states between events are kept, numbered from the start state by a breadth-first walk. */
++
++#include "scene/film.h"
++
++#include "util/log.h"
++#include "util/map.h"
++
++#ifdef WITH_OSL
++#  include <OSL/accum.h>
++#  include <OSL/oslclosure.h>
++#endif
++
++#include <algorithm>
++
++CCL_NAMESPACE_BEGIN
++
++/* Karma's BSDF labels, by LpeLabel. */
++static const char *const lpe_label_names[LPE_LABEL_NUM] = {"", "coat", "sss"};
++
++static int lpe_label_index(const string &name)
++{
++  for (int i = 1; i < LPE_LABEL_NUM; i++) {
++    if (name == lpe_label_names[i]) {
++      return i;
++    }
++  }
++  return LPE_LABEL_NONE;
++}
++
++vector<ustring> lpe_quoted_tags(const ustring &lpe)
++{
++  vector<ustring> tags;
++  const string &s = lpe.string();
++  for (size_t begin = s.find('\''); begin != string::npos; begin = s.find('\'', begin + 1)) {
++    const size_t end = s.find('\'', begin + 1);
++    if (end == string::npos) {
++      break;
++    }
++    /* shortcut: a quoted label name is never a tag, so `<..'coat'>` cannot match an object tagged
++     * coat. Find the slot of each name if a scene needs such a tag. */
++    const string name = s.substr(begin + 1, end - begin - 1);
++    if (lpe_label_index(name) == LPE_LABEL_NONE) {
++      tags.push_back(ustring(name));
++    }
++    begin = end;
++  }
++  return tags;
++}
++
++/* What OSL's parser accepts but its compiler crashes on (nothing at all, an empty group, an event
++ * repeated 0 times, groups nested so deep that the stack overflows) or needs minutes and gigabytes
++ * for. Empty when neither.
++ * shortcut: only single repetitions are limited. Nested ones and `C.*D.{14}L`, which needs a state
++ * per combination, still take minutes in OSL. Limit its states if a scene needs such a one. */
++static string lpe_osl_unsafe(const string &expr)
++{
++  /* No path has more bounces (Blender's limit). */
++  const int max_repeat = 1024;
++  const int max_groups = 256;
++  if (expr.empty()) {
++    return "empty expression";
++  }
++  bool quoted = false;
++  int groups = 0;
++  for (size_t i = 0; i < expr.size(); i++) {
++    quoted ^= expr[i] == '\'';
++    if (quoted) {
++      continue;
++    }
++    /* All of them, not only nested ones: inside `<...>` OSL takes a closing bracket for a symbol.
++     */
++    if ((expr[i] == '(' || expr[i] == '[') && ++groups > max_groups) {
++      return "more than " + std::to_string(max_groups) + " groups";
++    }
++    if (expr.compare(i, 2, "()") == 0) {
++      return "the group () is empty";
++    }
++    if (expr[i] == '{') {
++      /* {n}, {n,} or {n,m}, the last number is the most repetitions. */
++      int count = -1;
++      for (i++; i < expr.size() && (isdigit(uchar(expr[i])) || expr[i] == ','); i++) {
++        if (expr[i] == ',') {
++          count = -1;
++          continue;
++        }
++        count = max(count, 0) * 10 + (expr[i] - '0');
++        if (count > max_repeat) {
++          return "more than " + std::to_string(max_repeat) + " repetitions";
++        }
++      }
++      if (count == 0) {
++        return "an event is repeated 0 times";
++      }
++      i--;
++    }
++  }
++  return string();
++}
++
++/* Split the prefixes off. Only `unoccluded;` and `holdout;` (Karma's alias `holdouts;`) are known
++ * to the kernel. lpe_read() turns `shadow;X` into X and `unoccluded;X`. */
++static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string &error)
++{
++  bool unoccluded = false;
++  bool holdout = false;
++  /* Internal, Hydra's alpha of `holdout;` render vars: `holdoutcoverage;C`. */
++  bool coverage = false;
++  size_t begin = 0;
++  for (size_t end = lpe.find(';'); end != string::npos; end = lpe.find(';', begin)) {
++    const string prefix = lpe.substr(begin, end - begin);
++    if (prefix == "unoccluded") {
++      unoccluded = true;
++    }
++    else if (prefix == "holdout" || prefix == "holdouts") {
++      holdout = true;
++    }
++    else if (prefix == "holdoutcoverage") {
++      coverage = true;
++    }
++    else {
++      error = "the prefix " + prefix + "; is not supported";
++      return false;
++    }
++    begin = end + 1;
++  }
++  /* `!X` (Karma's alpha form) accumulates X, the caller writes 1 - X (hydra/output_driver.cpp). */
++  expr = lpe.substr((begin < lpe.size() && lpe[begin] == '!') ? begin + 1 : begin);
++  error = lpe_osl_unsafe(expr);
++  if (!error.empty()) {
++    return false;
++  }
++  flags = coverage ? LPE_RULE_HOLDOUT_COVERAGE :
++                     (unoccluded ? LPE_RULE_UNOCCLUDED : LPE_RULE_NORMAL) << (holdout ? 2 : 0);
++  return true;
++}
++
++/* The expression names the albedo or background event, A or B (outside quoted tags and labels). */
++static bool lpe_names_a_or_b(const string &expr)
++{
++  bool quoted = false;
++  for (const char c : expr) {
++    if (c == '\'' || c == '"') {
++      quoted = !quoted;
++    }
++    else if ((c == 'A' || c == 'B') && !quoted) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool lpe_is_unoccluded(const ustring &lpe)
++{
++  string expr;
++  string error;
++  int flags;
++  return lpe_split_prefix(lpe.string(), expr, flags, error) &&
++         (flags & (LPE_RULE_UNOCCLUDED | LPE_RULE_HOLDOUT_UNOCCLUDED));
++}
++
++bool lpe_is_valid(const ustring &lpe)
++{
++  string expr;
++  string error;
++  int flags;
++  if (!lpe_split_prefix(lpe.string(), expr, flags, error)) {
++    return false;
++  }
++#ifdef WITH_OSL
++  /* shortcut: a parse check, an expression that only fails the state limit at compile time still
++   * counts. */
++  OSL::AccumAutomata dfa;
++  dfa.addEventType(ustring("A"));
++  return dfa.addRule(expr.c_str(), 0) != nullptr;
++#else
++  return false;
++#endif
++}
++
++bool lpe_is_holdout(const ustring &lpe)
++{
++  string expr;
++  string error;
++  int flags;
++  return lpe_split_prefix(lpe.string(), expr, flags, error) &&
++         (flags & (LPE_RULE_HOLDOUT | LPE_RULE_HOLDOUT_UNOCCLUDED));
++}
++
++LpeReading lpe_read(const string &authored)
++{
++  /* Without spaces, but in quoted tags, which keep them (tag "key light"): one pass per distinct
++   * expression. */
++  string lpe;
++  bool quoted = false;
++  for (const char c : authored) {
++    quoted ^= c == '\'';
++    if (c != ' ' || quoted) {
++      lpe += c;
++    }
++  }
++
++  LpeReading reading;
++  /* The expressions of Karma's AOVs that a Cycles pass holds exactly. Seen directly are lights,
++   * geometry lights and the dome (visible lights pass), and the other emissive objects (emission
++   * pass, without the lights then). */
++  static const map<string, PassType> passes = {
++      {"C.*[LO]", PASS_COMBINED},
++      {"CL", PASS_VISIBLE_LIGHTS},
++      {"C<L>", PASS_VISIBLE_LIGHTS},
++      {"CO", PASS_EMISSION},
++      {"C<O>", PASS_EMISSION},
++  };
++  const auto pass = passes.find(lpe);
++  if (pass != passes.end()) {
++    reading.type = pass->second;
++    return reading;
++  }
++
++  reading.type = PASS_LPE;
++  reading.lpe = lpe;
++  /* `shadow;X`, `holdout;shadow;X` or `holdouts;shadow;X`. */
++  const string shadow = "shadow;";
++  const size_t at = lpe.find(shadow);
++  if (at != string::npos) {
++    const string prefix = lpe.substr(0, at);
++    const string expr = lpe.substr(at + shadow.size());
++    if (prefix.empty() || prefix == "holdout;" || prefix == "holdouts;") {
++      reading.lpe = prefix + expr;
++      reading.unoccluded = prefix + "unoccluded;" + expr;
++    }
++  }
++  size_t begin = 0;
++  for (size_t end; (end = reading.lpe.find(';', begin)) != string::npos; begin = end + 1) {
++    const string prefix = reading.lpe.substr(begin, end - begin);
++    reading.holdout |= prefix == "holdout" || prefix == "holdouts";
++  }
++  reading.negated = reading.lpe.compare(begin, 1, "!") == 0;
++  return reading;
++}
++
++vector<string> lpe_errors(const vector<string> &lpes)
++{
++  /* One compile: the engine logs each dropped expression once (KNOWN_ISSUES #131). */
++  vector<std::pair<ustring, int>> all;
++  for (const string &lpe : lpes) {
++    all.emplace_back(ustring(lpe), int(all.size()));
++  }
++  LpeTables tables;
++  vector<string> errors;
++  lpe_compile(all, tables, &errors);
++  vector<bool> written(lpes.size(), false);
++  for (const int2 &rule : tables.rule) {
++    written[rule.x] = true;
++  }
++  /* Parse errors, prefixes, the rule and state limits come from the compile; an expression that
++   * compiled but is in no state's rules can never match. */
++  for (size_t i = 0; i < lpes.size(); i++) {
++    if (!written[i] && errors[i].empty()) {
++      errors[i] = "it can never match a light path";
++    }
++  }
++  return errors;
++}
++
++string lpe_pitfall(const string &lpe)
++{
++  string expr = lpe.substr(lpe.rfind(';') == string::npos ? 0 : lpe.rfind(';') + 1);
++  if (!expr.empty() && expr[0] == '!') {
++    expr.erase(0, 1);
++  }
++  const string joins =
++      "'|' joins only the two events next to it, not the sequences around it; write a choice "
++      "of single events in a group, C(<RD>|<RG>)L, or a repetition, C.{0,1}[LO] for "
++      "C[LO]|C.[LO]";
++  struct Group {
++    int elements = 0;
++    int ors = 0;
++  };
++  vector<Group> groups(1);
++  /* End of the leading group when the expression starts with one. */
++  size_t leading_end = string::npos;
++  for (size_t i = 0; i < expr.size(); i++) {
++    const char c = expr[i];
++    if (c == '(') {
++      groups.emplace_back();
++      continue;
++    }
++    if (c == ')') {
++      if (groups.size() < 2) {
++        /* Unbalanced: the parser reports it. */
++        return string();
++      }
++      const Group group = groups.back();
++      groups.pop_back();
++      if (group.ors && group.elements > group.ors + 1) {
++        return joins;
++      }
++      groups.back().elements++;
++      if (groups.size() == 1 && expr[0] == '(' && leading_end == string::npos) {
++        leading_end = i;
++      }
++      continue;
++    }
++    if (c == '|') {
++      groups.back().ors++;
++      continue;
++    }
++    if (leading_end != string::npos) {
++      return "only the leading group " + expr.substr(0, leading_end + 1) +
++             " is read, the rest is ignored";
++    }
++    if (c == '*' || c == '+' || c == '?' || c == '{') {
++      if (c == '{') {
++        i = std::min(expr.find('}', i), expr.size());
++      }
++      /* Modifiers of the element before. */
++      continue;
++    }
++    /* An element: an event <...>, a list [...] (holding events), a quoted label or a symbol. */
++    if (c == '<' || c == '[' || c == '\'') {
++      const char close = c == '<' ? '>' : c == '[' ? ']' : '\'';
++      bool quoted = false;
++      int events = 0;
++      for (i++; i < expr.size(); i++) {
++        if (expr[i] == '\'') {
++          if (close == '\'') {
++            break;
++          }
++          quoted = !quoted;
++        }
++        else if (quoted) {
++        }
++        else if (close == ']' && expr[i] == '<') {
++          events++;
++        }
++        else if (close == ']' && expr[i] == '>') {
++          events--;
++        }
++        else if (expr[i] == close && (close != ']' || events == 0)) {
++          break;
++        }
++      }
++    }
++    groups.back().elements++;
++  }
++  const Group &top = groups[0];
++  return groups.size() == 1 && top.ors && top.elements > top.ors + 1 ? joins : string();
++}
++
++void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
++                 LpeTables &tables,
++                 vector<string> *errors)
++{
++  tables = LpeTables();
++
++  if (errors) {
++    errors->assign(lpes.size(), string());
++  }
++  auto fail = [&](const size_t i, const string &error) {
++    LOG_WARNING << "Light path expression " << lpes[i].first << " ignored: " << error;
++    if (errors) {
++      (*errors)[i] = error;
++    }
++  };
++
++#ifdef WITH_OSL
++  /* shortcut: OSL parses the expressions, all our builds have it. Write a parser if a build
++   * without OSL ships. */
++  OSL::AccumAutomata dfa;
++  const ustring event_a("A");
++  dfa.addEventType(event_a);
++
++  vector<int2> rules;
++  /* The expression of each rule. */
++  vector<size_t> rule_lpe;
++  /* The expressions above the cap, in one warning. */
++  string over_cap;
++  for (size_t i = 0; i < lpes.size(); i++) {
++    const auto &[lpe, offset] = lpes[i];
++    string expr;
++    string error;
++    int flags;
++    if (!lpe_split_prefix(lpe.string(), expr, flags, error)) {
++      fail(i, error);
++      continue;
++    }
++    if (rules.size() >= LPE_MAX_RULES) {
++      if (errors) {
++        (*errors)[i] = "more than " + std::to_string(LPE_MAX_RULES) + " expressions";
++      }
++      over_cap += (over_cap.empty() ? "" : ", ") + lpe.string();
++      continue;
++    }
++    if (dfa.addRule(expr.c_str(), int(rules.size())) == nullptr) {
++      fail(i, "parse error");
++      continue;
++    }
++    rules.push_back(make_int2(
++        offset, lpe_names_a_or_b(expr) ? flags | (flags << LPE_RULE_NAMED_SHIFT) : flags));
++    rule_lpe.push_back(i);
++
++    for (const ustring &tag : lpe_quoted_tags(lpe)) {
++      if (std::find(tables.tags.begin(), tables.tags.end(), tag) == tables.tags.end()) {
++        tables.tags.push_back(tag);
++      }
++    }
++    for (int label = 1; label < LPE_LABEL_NUM; label++) {
++      if (lpe.string().find(string("'") + lpe_label_names[label] + "'") != string::npos) {
++        tables.num_labels = LPE_LABEL_NUM;
++      }
++    }
++  }
++  if (!over_cap.empty()) {
++    LOG_WARNING << "Light path expressions above the limit of " << LPE_MAX_RULES
++                << " ignored: " << over_cap;
++  }
++  if (rules.empty()) {
++    return;
++  }
++  dfa.compile();
++
++  /* Event type and scattering of each LpeEventKind. */
++  using OSL::Labels;
++  const ustring kind_symbols[LPE_EVENT_NUM][2] = {
++      {Labels::CAMERA, Labels::NONE},
++      {Labels::REFLECT, Labels::DIFFUSE},
++      {Labels::REFLECT, Labels::GLOSSY},
++      {Labels::TRANSMIT, Labels::DIFFUSE},
++      {Labels::TRANSMIT, Labels::GLOSSY},
++      {Labels::VOLUME, Labels::NONE},
++      {Labels::LIGHT, Labels::NONE},
++      {Labels::OBJECT, Labels::NONE},
++      {Labels::BACKGROUND, Labels::NONE},
++      {event_a, Labels::NONE},
++  };
++  /* The tag slot is always fed, so a label (`<...'coat'>`, `<RG.'coat'>`) is found in the slot
++   * after it, as in Karma. The label slot only while an expression names a label. */
++  const ustring no_tag("__");
++  ustring label_symbols[LPE_LABEL_NUM];
++  for (int label = 0; label < LPE_LABEL_NUM; label++) {
++    label_symbols[label] = label ? ustring(lpe_label_names[label]) : no_tag;
++  }
++  const int num_tags = tables.num_tags();
++  const int num_labels = tables.num_labels;
++  const int num_classes = tables.num_classes();
++
++  /* One event: type, scattering, tag, label, stop. Returns -1 when no expression can match. */
++  auto feed = [&](int state, const int cls) {
++    const int label = cls % num_labels;
++    const int tag = (cls / num_labels) % num_tags;
++    const int kind = cls / (num_labels * num_tags);
++    const ustring symbols[5] = {kind_symbols[kind][0],
++                                kind_symbols[kind][1],
++                                tag ? tables.tags[tag - 1] : no_tag,
++                                label_symbols[label],
++                                Labels::STOP};
++    for (int i = 0; i < 5 && state >= 0; i++) {
++      if (i == 3 && num_labels == 1) {
++        continue;
++      }
++      state = dfa.getTransition(state, symbols[i]);
++    }
++    return state;
++  };
++
++  /* Number the states reachable after the camera event. */
++  map<int, uint> state_index;
++  vector<int> states;
++  auto index_of = [&](const int state) -> uint {
++    if (state < 0) {
++      return LPE_STATE_DEAD;
++    }
++    auto [it, inserted] = state_index.emplace(state, uint(states.size()));
++    if (inserted) {
++      states.push_back(state);
++    }
++    return it->second;
++  };
++
++  const uint start = index_of(feed(0, LPE_EVENT_C * num_tags * num_labels));
++  if (start == LPE_STATE_DEAD) {
++    return;
++  }
++  for (size_t i = 0; i < states.size(); i++) {
++    for (int cls = 0; cls < num_classes; cls++) {
++      tables.transition.push_back(index_of(feed(states[i], cls)));
++      /* Index LPE_STATE_DEAD and above do not fit: stop before the table grows any further. */
++      if (states.size() > LPE_MAX_STATES) {
++        for (const size_t lpe : rule_lpe) {
++          fail(lpe, "more than " + std::to_string(LPE_MAX_STATES) + " states");
++        }
++        tables = LpeTables();
++        return;
++      }
++    }
++  }
++
++  for (const int state : states) {
++    int count = 0;
++    void *const *state_rules = dfa.getRulesInState(state, count);
++    tables.rule_range.push_back(make_uint2(uint(tables.rule.size()), uint(count)));
++    for (int i = 0; i < count; i++) {
++      const int index = static_cast<const OSL::AccumRule *>(state_rules[i])->getOutputIndex();
++      tables.rule.push_back(rules[index]);
++    }
++    /* By pass offset: the kernel merges the lists of several lobes per pass
++     * (film_write_lpe_direct_light). */
++    std::sort(tables.rule.end() - count, tables.rule.end(), [](const int2 &a, const int2 &b) {
++      return a.x < b.x;
++    });
++  }
++
++  tables.start = start;
++  tables.num_rules = int(rules.size());
++#else
++  for (size_t i = 0; i < lpes.size(); i++) {
++    fail(i, "Cycles was built without OSL");
++  }
++#endif
++}
++
++
++CCL_NAMESPACE_END
+diff --git a/src/scene/object.cpp b/src/scene/object.cpp
+index 399000d22791a2e262f8a241ab546f09011e0e47..7931fbc20dbfefada652426a0a16874d5779a67a 100644
+--- a/src/scene/object.cpp
++++ b/src/scene/object.cpp
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #include "scene/object.h"
+ 
+@@ -99,6 +101,8 @@ NODE_DEFINE(Object)
+ 
+   SOCKET_BOOLEAN(is_bake_target, "Bake Target", false);
+ 
++  SOCKET_BOOLEAN(is_geometry_light, "Geometry Light", false);
++
+   SOCKET_NODE(particle_system, "Particle System", ParticleSystem::get_node_type());
+   SOCKET_INT(particle_index, "Particle Index", 0);
+ 
+@@ -752,6 +756,9 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
+   if (ob->use_holdout) {
+     flag |= SD_OBJECT_HOLDOUT_MASK;
+   }
++  if (ob->is_geometry_light) {
++    flag |= SD_OBJECT_GEOMETRY_LIGHT;
++  }
+   state->object_flag[ob->index] = flag;
+ 
+   /* Have curves. */
+diff --git a/src/scene/object.h b/src/scene/object.h
+index 62e4776d9a0ad272fe73baa955bf0005b98b44e0..89cf5a15563610c095b46cd39bbb0622a754e940 100644
+--- a/src/scene/object.h
++++ b/src/scene/object.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -61,6 +63,9 @@ class Object : public Node {
+ 
+   NODE_SOCKET_API(bool, is_bake_target)
+ 
++  /* The emission is a light's: the visible lights pass gets it instead of the emission pass. */
++  NODE_SOCKET_API(bool, is_geometry_light)
++
+   NODE_SOCKET_API(float3, dupli_generated)
+   NODE_SOCKET_API(float2, dupli_uv)
+ 
+diff --git a/src/scene/pass.cpp b/src/scene/pass.cpp
+index 528fe329409056661c195beefa78ab13c5f81ad2..9c31785cb6a37370ea766d21f83d7acc4219dc15 100644
+--- a/src/scene/pass.cpp
++++ b/src/scene/pass.cpp
+@@ -3,6 +3,7 @@
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
+ 
+ #include "scene/pass.h"
+ 
+@@ -69,6 +70,8 @@ const NodeEnum *Pass::get_type_enum()
+     pass_type_enum.insert("volume_indirect", PASS_VOLUME_INDIRECT);
+     pass_type_enum.insert("volume_scatter", PASS_VOLUME_SCATTER);
+     pass_type_enum.insert("volume_transmit", PASS_VOLUME_TRANSMIT);
++    pass_type_enum.insert("visible_lights", PASS_VISIBLE_LIGHTS);
++    pass_type_enum.insert("lpe", PASS_LPE);
+ 
+     /* Data passes. */
+     pass_type_enum.insert("depth", PASS_DEPTH);
+@@ -144,6 +147,7 @@ NODE_DEFINE(Pass)
+   SOCKET_STRING(name, "Name", ustring());
+   SOCKET_BOOLEAN(include_albedo, "Include Albedo", false);
+   SOCKET_STRING(lightgroup, "Light Group", ustring());
++  SOCKET_STRING(lpe, "LPE", ustring());
+ 
+   return type;
+ }
+@@ -217,6 +221,8 @@ PassInfo Pass::get_info(const PassType type,
+ 
+     case PASS_EMISSION:
+     case PASS_BACKGROUND:
++    case PASS_VISIBLE_LIGHTS:
++    case PASS_LPE:
+       pass_info.num_components = 3;
+       pass_info.use_exposure = true;
+       break;
+@@ -432,11 +438,12 @@ const Pass *Pass::find(const unique_ptr_vector<Pass> &passes, const string &name
+ const Pass *Pass::find(const unique_ptr_vector<Pass> &passes,
+                        PassType type,
+                        PassMode mode,
+-                       const ustring &lightgroup)
++                       const ustring &lightgroup,
++                       const ustring &lpe)
+ {
+   for (const Pass *pass : passes) {
+     if (pass->get_type() != type || pass->get_mode() != mode ||
+-        pass->get_lightgroup() != lightgroup)
++        pass->get_lightgroup() != lightgroup || pass->get_lpe() != lpe)
+     {
+       continue;
+     }
+diff --git a/src/scene/pass.h b/src/scene/pass.h
+index 46f0a1169d0e44d6c3267d40558b18ce2e653dda..b40462e065c5b78f2927b0971f8cfb916073e3b8 100644
+--- a/src/scene/pass.h
++++ b/src/scene/pass.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -56,6 +58,8 @@ class Pass : public Node {
+   NODE_SOCKET_API(ustring, name)
+   NODE_SOCKET_API(bool, include_albedo)
+   NODE_SOCKET_API(ustring, lightgroup)
++  /* hdCycles: the light path expression of a PASS_LPE pass (Karma syntax, with prefixes). */
++  NODE_SOCKET_API(ustring, lpe)
+ 
+   Pass();
+ 
+@@ -82,12 +86,17 @@ class Pass : public Node {
+ 
+   static bool contains(const unique_ptr_vector<Pass> &passes, PassType type);
+ 
++  static bool is_keyed(PassType type, const ustring &lightgroup)
++  {
++    return !lightgroup.empty() || type == PASS_LPE;
++  }
+   /* Returns nullptr if there is no pass with the given name or type+mode. */
+   static const Pass *find(const unique_ptr_vector<Pass> &passes, const string &name);
+   static const Pass *find(const unique_ptr_vector<Pass> &passes,
+                           PassType type,
+                           PassMode mode = PassMode::NOISY,
+-                          const ustring &lightgroup = ustring());
++                          const ustring &lightgroup = ustring(),
++                          const ustring &lpe = ustring());
+ 
+   /* Returns PASS_UNUSED if there is no corresponding pass. */
+   static int get_offset(const unique_ptr_vector<Pass> &passes, const Pass *pass);
+diff --git a/src/scene/scene.cpp b/src/scene/scene.cpp
+index fe56ce4fec4e91089fd9ff403733cb3fd56bac38..8c6ed49426f9d868a07fbd7f41dc8c40e5e8bf9e 100644
+--- a/src/scene/scene.cpp
++++ b/src/scene/scene.cpp
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #include <cstdlib>
+ 
+@@ -630,6 +632,12 @@ void Scene::update_kernel_features()
+   kernel_features |= integrator->get_kernel_features();
+   kernel_features |= camera->get_kernel_features();
+ 
++  /* hdCycles: `unoccluded;` light path expressions need light sampling of a uniform world
++   * (LightManager::test_enabled_lights). */
++  if ((kernel_features ^ dscene.data.kernel_features) & KERNEL_FEATURE_LPE_UNOCCLUDED) {
++    light_manager->tag_update(this, LightManager::LIGHT_MODIFIED);
++  }
++
+   dscene.data.kernel_features = kernel_features;
+ 
+   /* Currently viewport render is faster with higher max_closures, needs
+diff --git a/src/session/buffers.cpp b/src/session/buffers.cpp
+index f0e26584e4062cedeb5efa01a6f7ea0ca7c53a76..95c47c65f78ab7c1f3415c342020de2d14ec1851 100644
+--- a/src/session/buffers.cpp
++++ b/src/session/buffers.cpp
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #include <cstdlib>
+ 
+@@ -48,6 +50,7 @@ NODE_DEFINE(BufferPass)
+   SOCKET_STRING(name, "Name", ustring());
+   SOCKET_BOOLEAN(include_albedo, "Include Albedo", false);
+   SOCKET_STRING(lightgroup, "Light Group", ustring());
++  SOCKET_STRING(lpe, "LPE", ustring());
+ 
+   SOCKET_INT(offset, "Offset", -1);
+ 
+@@ -62,7 +65,8 @@ BufferPass::BufferPass(const Pass *scene_pass)
+       mode(scene_pass->get_mode()),
+       name(scene_pass->get_name()),
+       include_albedo(scene_pass->get_include_albedo()),
+-      lightgroup(scene_pass->get_lightgroup())
++      lightgroup(scene_pass->get_lightgroup()),
++      lpe(scene_pass->get_lpe())
+ {
+ }
+ 
+@@ -123,7 +127,7 @@ void BufferParams::update_passes()
+   for (const BufferPass &pass : passes) {
+     if (pass.offset != PASS_UNUSED) {
+       const int index = pass_to_index(pass);
+-      if (pass_offset_[index] == PASS_UNUSED) {
++      if (!Pass::is_keyed(pass.type, pass.lightgroup) && pass_offset_[index] == PASS_UNUSED) {
+         pass_offset_[index] = pass_stride;
+       }
+ 
+@@ -182,10 +186,21 @@ const BufferPass *BufferParams::find_pass(string_view name) const
+   return nullptr;
+ }
+ 
++const BufferPass *BufferParams::find_pass(PassType type, PassMode mode,
++                                          const ustring &lightgroup, const ustring &lpe) const
++{
++  for (const BufferPass &pass : passes) {
++    if (pass.type == type && pass.mode == mode && pass.lightgroup == lightgroup && pass.lpe == lpe) {
++      return &pass;
++    }
++  }
++  return nullptr;
++}
++
+ const BufferPass *BufferParams::find_pass(PassType type, PassMode mode) const
+ {
+   for (const BufferPass &pass : passes) {
+-    if (pass.type == type && pass.mode == mode) {
++    if (pass.type == type && pass.mode == mode && !Pass::is_keyed(type, pass.lightgroup)) {
+       return &pass;
+     }
+   }
+diff --git a/src/session/buffers.h b/src/session/buffers.h
+index 39b71d1e754275a81d2284be4567be0763d1053a..72082ad923da7de41574d7b02290846e44ae7d70 100644
+--- a/src/session/buffers.h
++++ b/src/session/buffers.h
+@@ -1,6 +1,8 @@
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
+ 
+ #pragma once
+ 
+@@ -30,6 +32,7 @@ class BufferPass : public Node {
+   ustring name;
+   bool include_albedo = false;
+   ustring lightgroup;
++  ustring lpe;
+ 
+   int offset = -1;
+ 
+@@ -49,7 +52,7 @@ class BufferPass : public Node {
+   bool operator==(const BufferPass &other) const
+   {
+     return type == other.type && mode == other.mode && name == other.name &&
+-           include_albedo == other.include_albedo && lightgroup == other.lightgroup &&
++           include_albedo == other.include_albedo && lightgroup == other.lightgroup && lpe == other.lpe &&
+            offset == other.offset;
+   }
+   bool operator!=(const BufferPass &other) const
+@@ -125,6 +128,8 @@ class BufferParams : public Node {
+   /* Returns nullptr if pass with given name does not exist. */
+   const BufferPass *find_pass(string_view name) const;
+   const BufferPass *find_pass(PassType type, PassMode mode = PassMode::NOISY) const;
++  const BufferPass *find_pass(PassType type, PassMode mode,
++                              const ustring &lightgroup, const ustring &lpe = ustring()) const;
+ 
+   /* Get display pass from its name.
+    * Will do special logic to replace combined pass with shadow catcher matte. */
+diff --git a/src/test/CMakeLists.txt b/src/test/CMakeLists.txt
+index def93abc82a86eb3db99ad95fcbd2b405e6c8b1f..2458ebfb37dbaafc1ccee37a75313ad66e638b27 100644
+--- a/src/test/CMakeLists.txt
++++ b/src/test/CMakeLists.txt
+@@ -1,6 +1,8 @@
+ # SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+ #
+ # SPDX-License-Identifier: Apache-2.0
++# Modified for Houdini Cycles: port LPE semantics from hcycles-cycles 8f2b049e38bd.
++
+ 
+ if(WITH_GTESTS)
+   # Otherwise we get warnings here that we can't fix in external projects
+@@ -63,6 +65,10 @@ if(WITH_CYCLES_PTEX)
+   list(APPEND LIB ${PTEX_LIBRARY})
+ endif()
+ 
++if(WITH_CYCLES_OSL)
++  list(APPEND SRC scene_lpe_test.cpp)
++endif()
++
+ # Disable AVX tests on macOS. Rosetta has problems running them, and other
+ # platforms should be enough to verify AVX operations are implemented correctly.
+ if(NOT APPLE)
+diff --git a/src/test/scene_lpe_test.cpp b/src/test/scene_lpe_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c7fe0cea6d3471902227ea221aa8907bd1778fd5
+--- /dev/null
++++ b/src/test/scene_lpe_test.cpp
+@@ -0,0 +1,365 @@
++/* SPDX-FileCopyrightText: 2026 hdCycles contributors
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++/* Modified for Houdini Cycles: LPE port from hcycles-cycles 8f2b049e38bd. */
++
++
++#include <gtest/gtest.h>
++
++#include "scene/film.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* One event, the way the kernel takes it. */
++static uint lpe_walk(const LpeTables &tables, const uint state, const int kind, const int tag = 0)
++{
++  if (state == LPE_STATE_DEAD) {
++    return state;
++  }
++  const int cls = (kind * tables.num_tags() + tag) * tables.num_labels;
++  return tables.transition[state * tables.num_classes() + cls];
++}
++
++/* The pass offsets written in a state. */
++static vector<int> lpe_offsets(const LpeTables &tables, const uint state)
++{
++  vector<int> offsets;
++  if (state != LPE_STATE_DEAD) {
++    const uint2 range = tables.rule_range[state];
++    for (uint i = range.x; i < range.x + range.y; i++) {
++      offsets.push_back(tables.rule[i].x);
++    }
++    std::sort(offsets.begin(), offsets.end());
++  }
++  return offsets;
++}
++
++TEST(scene_lpe, fold)
++{
++  LpeTables tables;
++  lpe_compile({{ustring("C<RD>L"), 10},
++               {ustring("C<RD>.+L"), 20},
++               {ustring("C.*<L.'key'>"), 30},
++               {ustring("CDL"), 40},
++               {ustring("C.*O"), 50}},
++              tables);
++  ASSERT_NE(tables.start, LPE_STATE_DEAD);
++  EXPECT_EQ(tables.num_rules, 5);
++  ASSERT_EQ(tables.tags.size(), 1);
++  EXPECT_EQ(tables.tags[0], ustring("key"));
++  EXPECT_EQ(tables.num_classes(), LPE_EVENT_NUM * 2);
++  const int key = 1;
++
++  const uint rd = lpe_walk(tables, tables.start, LPE_EVENT_RD);
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, rd, LPE_EVENT_L, key)),
++            vector<int>({10, 30, 40}));
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, rd, LPE_EVENT_L)), vector<int>({10, 40}));
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, rd, LPE_EVENT_O)), vector<int>({50}));
++
++  /* D is RD or TD, not RG. */
++  const uint td = lpe_walk(tables, tables.start, LPE_EVENT_TD);
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, td, LPE_EVENT_L)), vector<int>({40}));
++  const uint rg = lpe_walk(tables, tables.start, LPE_EVENT_RG);
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, rg, LPE_EVENT_L)), vector<int>());
++
++  /* Indirect. */
++  const uint rd_rg = lpe_walk(tables, rd, LPE_EVENT_RG);
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, rd_rg, LPE_EVENT_L, key)), vector<int>({20, 30}));
++  const uint rd_v = lpe_walk(tables, rd, LPE_EVENT_V);
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, rd_v, LPE_EVENT_L)), vector<int>({20}));
++
++  /* A path no expression can match any more is dead, and stays dead. */
++  LpeTables direct;
++  lpe_compile({{ustring("C<RD>L"), 0}}, direct);
++  const uint dead = lpe_walk(direct, direct.start, LPE_EVENT_RG);
++  EXPECT_EQ(dead, LPE_STATE_DEAD);
++  EXPECT_EQ(lpe_walk(direct, dead, LPE_EVENT_L), LPE_STATE_DEAD);
++}
++
++TEST(scene_lpe, prefix)
++{
++  LpeTables tables;
++  lpe_compile({{ustring("unoccluded;C<RD>L"), 4}, {ustring("C<RD>L"), 8}}, tables);
++  ASSERT_EQ(tables.num_rules, 2);
++  const uint state = lpe_walk(tables, lpe_walk(tables, tables.start, LPE_EVENT_RD), LPE_EVENT_L);
++  const uint2 range = tables.rule_range[state];
++  ASSERT_EQ(range.y, 2);
++  int flags = 0;
++  for (uint i = range.x; i < range.x + range.y; i++) {
++    flags |= (tables.rule[i].x == 4) ? tables.rule[i].y : 0;
++  }
++  EXPECT_EQ(flags, LPE_RULE_UNOCCLUDED);
++
++  /* `holdout;` (or `holdouts;`) shifts the flags. */
++  LpeTables holdout;
++  lpe_compile({{ustring("holdout;C.*[LO]"), 4}, {ustring("holdouts;unoccluded;CDL"), 8}},
++              holdout);
++  ASSERT_EQ(holdout.num_rules, 2);
++  const uint lit = lpe_walk(holdout, lpe_walk(holdout, holdout.start, LPE_EVENT_RD), LPE_EVENT_L);
++  const uint2 lit_range = holdout.rule_range[lit];
++  ASSERT_EQ(lit_range.y, 2);
++  flags = 0;
++  for (uint i = lit_range.x; i < lit_range.x + lit_range.y; i++) {
++    flags |= holdout.rule[i].y << (holdout.rule[i].x == 8 ? 4 : 0);
++  }
++  EXPECT_EQ(flags, LPE_RULE_HOLDOUT | (LPE_RULE_HOLDOUT_UNOCCLUDED << 4));
++  EXPECT_TRUE(lpe_is_unoccluded(ustring("holdout;unoccluded;CDL")));
++  EXPECT_FALSE(lpe_is_unoccluded(ustring("holdout;CDL")));
++  EXPECT_TRUE(lpe_is_holdout(ustring("holdouts;unoccluded;CDL")));
++  EXPECT_FALSE(lpe_is_holdout(ustring("unoccluded;CDL")));
++
++  /* The holdout coverage rule is in the state after the camera event. */
++  LpeTables coverage;
++  lpe_compile({{ustring("holdoutcoverage;C"), 4}, {ustring("holdout;C.*[LO]"), 8}}, coverage);
++  ASSERT_EQ(coverage.num_rules, 2);
++  const uint2 start_range = coverage.rule_range[coverage.start];
++  ASSERT_EQ(start_range.y, 1);
++  EXPECT_EQ(coverage.rule[start_range.x].x, 4);
++  EXPECT_EQ(coverage.rule[start_range.x].y, LPE_RULE_HOLDOUT_COVERAGE);
++}
++
++/* Albedo and background events reach only the expressions that name A or B (s60: `C<RD>.*` took
++ * the albedos and the background coverage too; Karma's does not). */
++TEST(scene_lpe, named_a_b)
++{
++  LpeTables tables;
++  lpe_compile({{ustring("C<RD>.*"), 4},
++               {ustring("C<RD>A"), 8},
++               {ustring("C<RD>'A'L"), 12},
++               {ustring("C.*B"), 16}},
++              tables);
++  ASSERT_EQ(tables.num_rules, 4);
++  /* The pass offsets an A or B write reaches after RD (the kernel's shifted rule mask). */
++  const auto named = [&](const int kind) {
++    const uint state = lpe_walk(tables, lpe_walk(tables, tables.start, LPE_EVENT_RD), kind);
++    const uint2 range = tables.rule_range[state];
++    int offsets = 0;
++    for (uint i = range.x; i < range.x + range.y; i++) {
++      if (tables.rule[i].y & (LPE_RULE_NORMAL << LPE_RULE_NAMED_SHIFT)) {
++        offsets |= 1 << (tables.rule[i].x / 4);
++      }
++    }
++    return offsets;
++  };
++  EXPECT_EQ(named(LPE_EVENT_A), 1 << 2);
++  EXPECT_EQ(named(LPE_EVENT_B), 1 << 4);
++  for (const int2 &rule : tables.rule) {
++    EXPECT_TRUE(rule.y & LPE_RULE_NORMAL);
++  }
++}
++
++TEST(scene_lpe, errors)
++{
++  LpeTables tables;
++  vector<string> errors;
++  lpe_compile({{ustring("C<RD"), 0},
++               {ustring("shadow;C.*L"), 3},
++               {ustring("!C<TG>*B"), 6},
++               {ustring("CL"), 9}},
++              tables,
++              &errors);
++  /* One entry per expression, empty when it compiled. */
++  ASSERT_EQ(errors.size(), 4);
++  EXPECT_FALSE(errors[0].empty());
++  EXPECT_FALSE(errors[1].empty());
++  EXPECT_TRUE(errors[2].empty());
++  EXPECT_TRUE(errors[3].empty());
++  EXPECT_EQ(tables.num_rules, 2);
++  /* `!X` is accumulated as X. */
++  const uint tg = lpe_walk(tables, tables.start, LPE_EVENT_TG);
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, lpe_walk(tables, tg, LPE_EVENT_TG), LPE_EVENT_B)),
++            vector<int>({6}));
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, tables.start, LPE_EVENT_B)), vector<int>({6}));
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, tg, LPE_EVENT_L)), vector<int>());
++  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, tables.start, LPE_EVENT_L)), vector<int>({9}));
++
++  /* Nothing valid: no tables, the path starts dead. */
++  lpe_compile({{ustring("C<RD"), 0}}, tables);
++  EXPECT_EQ(tables.start, LPE_STATE_DEAD);
++  EXPECT_TRUE(tables.transition.empty());
++}
++
++/* Expressions with nothing in them, which OSL's compiler crashes on: each has its error. */
++TEST(scene_lpe, unusable)
++{
++  vector<string> lpes = {"C()L",
++                         "(())",
++                         "()",
++                         "C(<RD>|())L",
++                         "C.{0}L",
++                         "C.{0,0}L",
++                         "C.{00}[LO]",
++                         "C.{9999}L",
++                         "C.{0,99999999999}L",
++                         "C.{99999999999,}L",
++                         "C(",
++                         "C[",
++                         "C<",
++                         "C'",
++                         "C{",
++                         "C|",
++                         "C.{",
++                         "C.{}",
++                         "C.{,}",
++                         "|",
++                         "*",
++                         "foo;CDL",
++                         ";",
++                         ";CDL",
++                         "shadow;CDL",
++                         "!!CDL",
++                         "C" + string(20000, '(') + "L" + string(20000, ')'),
++                         string(20000, '['),
++                         "C<" + string(20000, ')') + string(20000, '('),
++                         "C" + string(20000, '[')};
++  /* Closing brackets inside `<...>` close nothing. */
++  string hidden = "C";
++  for (int i = 0; i < 100; i++) {
++    hidden += string(200, '(') + "<" + string(200, ')') + ">";
++  }
++  lpes.push_back(hidden);
++  /* Prefixes with nothing after them. */
++  for (const char *a : {"", "unoccluded;", "holdout;", "holdouts;", "shadow;", "foo;"}) {
++    for (const char *b : {"", "unoccluded;", "holdout;", "shadow;", "!"}) {
++      lpes.push_back(string(a) + b);
++      lpes.push_back(string(a) + b + "()");
++    }
++  }
++  vector<std::pair<ustring, int>> all;
++  for (const string &lpe : lpes) {
++    SCOPED_TRACE(lpe);
++    LpeTables tables;
++    vector<string> errors;
++    lpe_compile({{ustring(lpe), 0}, {ustring("CDL"), 3}}, tables, &errors);
++    EXPECT_FALSE(errors[0].empty());
++    EXPECT_TRUE(errors[1].empty());
++    EXPECT_EQ(tables.num_rules, 1);
++    EXPECT_FALSE(lpe_is_valid(ustring(lpe)));
++    all.emplace_back(ustring(lpe), int(all.size()));
++  }
++  /* All in one compile, as Film does it. */
++  LpeTables tables;
++  lpe_compile(all, tables);
++  EXPECT_EQ(tables.num_rules, 0);
++
++  /* Every short string of these characters: no crash. */
++  const string chars = "CD<>[]()|*+{}!';.^0,";
++  size_t num = 1;
++  for (size_t length = 1; length <= 3; length++) {
++    num *= chars.size();
++    for (size_t n = 0; n < num; n++) {
++      string lpe;
++      for (size_t i = 0, digits = n; i < length; i++, digits /= chars.size()) {
++        lpe += chars[digits % chars.size()];
++      }
++      for (const string &expr : {lpe, "C" + lpe + "L"}) {
++        lpe_compile({{ustring(expr), 0}}, tables);
++      }
++    }
++  }
++}
++
++/* What looks like them but is fine. */
++TEST(scene_lpe, repetitions)
++{
++  LpeTables tables;
++  lpe_compile({{ustring("C.{0,1}L"), 0},
++               {ustring("C.{0,}L"), 3},
++               {ustring("CD{10}L"), 6},
++               {ustring("C.*<L.'()'>"), 9},
++               {ustring("C.*<L.'{0}'>"), 12}},
++              tables);
++  EXPECT_EQ(tables.num_rules, 5);
++}
++
++/* Karma's prefixes and the passes that render them. */
++TEST(scene_lpe, read)
++{
++  struct Case {
++    const char *authored;
++    PassType type;
++    const char *lpe;
++    const char *unoccluded;
++    bool holdout;
++    bool negated;
++  };
++  const Case cases[] = {
++      {"C.*[LO]", PASS_COMBINED, "", "", false, false},
++      {" C . * [LO] ", PASS_COMBINED, "", "", false, false},
++      {"C<L>", PASS_VISIBLE_LIGHTS, "", "", false, false},
++      {"CO", PASS_EMISSION, "", "", false, false},
++      {"C <RD> L", PASS_LPE, "C<RD>L", "", false, false},
++      {"C.*<L. 'key light'>", PASS_LPE, "C.*<L.'key light'>", "", false, false},
++      {"!C.*[LO]", PASS_LPE, "!C.*[LO]", "", false, true},
++      {"holdout;!CDL", PASS_LPE, "holdout;!CDL", "", true, true},
++      {"unoccluded;CDL", PASS_LPE, "unoccluded;CDL", "", false, false},
++      {"holdouts;CDL", PASS_LPE, "holdouts;CDL", "", true, false},
++      {"holdout;C.*[LO]", PASS_LPE, "holdout;C.*[LO]", "", true, false},
++      {"shadow;C.*[LO]", PASS_LPE, "C.*[LO]", "unoccluded;C.*[LO]", false, false},
++      {"shadow; !CDL", PASS_LPE, "!CDL", "unoccluded;!CDL", false, true},
++      {"holdouts;shadow;CDL", PASS_LPE, "holdouts;CDL", "holdouts;unoccluded;CDL", true, false},
++      {"shadow;holdout;CDL", PASS_LPE, "holdout;CDL", "unoccluded;holdout;CDL", true, false},
++      /* Bad ones stay as they are. */
++      {"foo;shadow;CDL", PASS_LPE, "foo;shadow;CDL", "", false, false},
++      {"shadow;", PASS_LPE, "", "unoccluded;", false, false},
++      {"", PASS_LPE, "", "", false, false},
++      {"  ", PASS_LPE, "", "", false, false},
++  };
++  for (const Case &c : cases) {
++    SCOPED_TRACE(c.authored);
++    const LpeReading reading = lpe_read(c.authored);
++    EXPECT_EQ(reading.type, c.type);
++    EXPECT_EQ(reading.lpe, c.lpe);
++    EXPECT_EQ(reading.unoccluded, c.unoccluded);
++    EXPECT_EQ(reading.holdout, c.holdout);
++    EXPECT_EQ(reading.negated, c.negated);
++  }
++}
++
++TEST(scene_lpe, never_matches)
++{
++  const vector<string> errors = lpe_errors({"C(", "CDL", "L", "unoccluded;"});
++  ASSERT_EQ(errors.size(), 4);
++  EXPECT_FALSE(errors[0].empty());
++  EXPECT_TRUE(errors[1].empty());
++  EXPECT_FALSE(errors[2].empty());
++  EXPECT_FALSE(errors[3].empty());
++}
++
++/* What OSL reads differently from how it is written, next to the spelling that works. */
++TEST(scene_lpe, pitfall)
++{
++  for (const char *lpe : {"C[LO]|C.[LO]", "(C<RD>L)|(C<RG>L)", "C(<RD>L|<RG>L)", "!C[LO]|C.[LO]"})
++  {
++    EXPECT_FALSE(lpe_pitfall(lpe).empty()) << lpe;
++  }
++  for (const char *lpe : {"C.{0,1}[LO]", "C(<RD>|<RG>)L", "C[<L.'a'><L.'b'>]", "C<RD>'wall'.*L"}) {
++    EXPECT_TRUE(lpe_pitfall(lpe).empty()) << lpe;
++  }
++}
++
++/* Above the cap: left out, one error each. */
++TEST(scene_lpe, cap)
++{
++  vector<std::pair<ustring, int>> lpes;
++  for (int i = 0; i <= LPE_MAX_RULES; i++) {
++    lpes.emplace_back(ustring("C<RD>L"), 3 * i);
++  }
++  LpeTables tables;
++  vector<string> errors;
++  lpe_compile(lpes, tables, &errors);
++  EXPECT_EQ(tables.num_rules, LPE_MAX_RULES);
++  ASSERT_EQ(errors.size(), LPE_MAX_RULES + 1);
++  EXPECT_TRUE(errors[LPE_MAX_RULES - 1].empty());
++  EXPECT_FALSE(errors[LPE_MAX_RULES].empty());
++}
++
++TEST(scene_lpe, quoted_tags)
++{
++  EXPECT_EQ(lpe_quoted_tags(ustring("C<RD>'wall'.*<L.'key light'>")),
++            vector<ustring>({ustring("wall"), ustring("key light")}));
++  EXPECT_EQ(lpe_quoted_tags(ustring("C.*L")), vector<ustring>());
++  EXPECT_EQ(lpe_quoted_tags(ustring("C.*<L.'open")), vector<ustring>());
++}
++
++CCL_NAMESPACE_END

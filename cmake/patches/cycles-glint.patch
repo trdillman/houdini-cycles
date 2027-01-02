@@ -1,0 +1,874 @@
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index 22472e779782038c65eb534ad9a7ff5f5d42f612..7cf89ea4bc9e6a9425b07a241f48e6212f8760cb 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -28,6 +28,7 @@ set(SRC_KERNEL_CLOSURE_HEADERS
+   closure/bsdf_diffuse.h
+   closure/bsdf_diffuse_ramp.h
+   closure/bsdf_microfacet.h
++  closure/bsdf_microfacet_glint.h
+   closure/bsdf_oren_nayar.h
+   closure/bsdf_phong_ramp.h
+   closure/bsdf_ray_portal.h
+diff --git a/src/kernel/closure/bsdf.h b/src/kernel/closure/bsdf.h
+index b8d72a5a575048397470c7a51cb6fbf12bed9d69..da7ff6ce0aff901d2d31306b98fb3748e3fd1cf4 100644
+--- a/src/kernel/closure/bsdf.h
++++ b/src/kernel/closure/bsdf.h
+@@ -11,6 +11,7 @@
+ #include "kernel/closure/bsdf_phong_ramp.h"
+ #include "kernel/closure/bsdf_diffuse_ramp.h"
+ #include "kernel/closure/bsdf_microfacet.h"
++#include "kernel/closure/bsdf_microfacet_glint.h"
+ #include "kernel/closure/bsdf_burley.h"
+ #include "kernel/closure/bsdf_sheen.h"
+ #include "kernel/closure/bsdf_transparent.h"
+@@ -239,6 +240,10 @@ ccl_device_inline int bsdf_sample(KernelGlobals kg,
+       label = bsdf_microfacet_ggx_sample(
+           kg, sc, Ng, sd->wi, rand, eval, wo, pdf, sampled_roughness, eta);
+       break;
++    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID:
++      label = bsdf_microfacet_glint_sample(
++          kg, sc, Ng, sd->wi, rand, eval, wo, pdf, sampled_roughness, eta);
++      break;
+     case CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID:
+       label = bsdf_thin_glass_transmission_sample(
+           kg, sc, Ng, sd->wi, rand, eval, wo, pdf, sampled_roughness, eta);
+@@ -373,6 +378,7 @@ ccl_device_inline void bsdf_roughness_eta(const ccl_private ShaderClosure *sc,
+       *roughness = zero_float2();
+       *eta = 1.0f;
+       break;
++    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID:
+     case CLOSURE_BSDF_MICROFACET_GGX_ID:
+     case CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID:
+     case CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID:
+@@ -479,6 +485,7 @@ ccl_device_inline int bsdf_label(const KernelGlobals kg,
+     case CLOSURE_BSDF_RAY_PORTAL_ID:
+       label = LABEL_TRANSMIT | LABEL_RAY_PORTAL;
+       break;
++    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID:
+     case CLOSURE_BSDF_MICROFACET_GGX_ID:
+     case CLOSURE_BSDF_MICROFACET_BECKMANN_ID:
+     case CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID:
+@@ -601,6 +608,9 @@ ccl_device_inline
+     case CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID:
+       eval = bsdf_microfacet_ggx_eval(kg, sc, sd->wi, wo, pdf);
+       break;
++    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID:
++      eval = bsdf_microfacet_glint_eval(kg, sc, sd->wi, wo, pdf);
++      break;
+     case CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID:
+       eval = bsdf_thin_glass_transmission_eval(kg, sc, sd->wi, wo, pdf);
+       break;
+@@ -677,6 +687,11 @@ ccl_device void bsdf_blur(ccl_private ShaderClosure *sc, const float roughness)
+       /* TODO: Recompute energy preservation after blur? */
+       bsdf_microfacet_blur(sc, roughness);
+       break;
++    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID:
++      /* Filter Glossy: blurred glints are the smooth distribution. */
++      sc->type = CLOSURE_BSDF_MICROFACET_GGX_ID;
++      bsdf_microfacet_blur(sc, roughness);
++      break;
+     case CLOSURE_BSDF_ASHIKHMIN_SHIRLEY_ID:
+       bsdf_ashikhmin_shirley_blur(sc, roughness);
+       break;
+diff --git a/src/kernel/closure/bsdf_microfacet.h b/src/kernel/closure/bsdf_microfacet.h
+index 8cb82f69766a9b9c156ed0c5de4ea44eb0761108..f8ba24f462eee02a1a7fa36002e8eb60098b08a2 100644
+--- a/src/kernel/closure/bsdf_microfacet.h
++++ b/src/kernel/closure/bsdf_microfacet.h
+@@ -555,6 +555,7 @@ ccl_device_inline void microfacet_ggx_preserve_energy(KernelGlobals kg,
+   float E;
+   float E_avg;
+   if (bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_ID ||
++      bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID ||
+       bsdf->type == CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID)
+   {
+     E = lookup_table_read_2D(
+diff --git a/src/kernel/closure/bsdf_microfacet_glint.h b/src/kernel/closure/bsdf_microfacet_glint.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..17efc413b3a0155461da4e87af8d1761d751e102
+--- /dev/null
++++ b/src/kernel/closure/bsdf_microfacet_glint.h
+@@ -0,0 +1,214 @@
++/* SPDX-FileCopyrightText: 2026 Blender Authors
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Ported from Devanshu Tak / hcycles-cycles to official Cycles 5.3. */
++
++/* Glinty GGX: the smooth GGX distribution replaced by the distribution of a finite number of
++ * microfacets inside the pixel footprint, following the counting method of
++ *
++ * Real-Time Rendering of Glinty Appearances using Distributed Binomial Laws on Anisotropic Grids
++ * X. Deliot and L. Belcour, Computer Graphics Forum 42(8), 2023
++ *
++ * The footprint is split over the cells of a virtual grid in texture space (two levels of detail,
++ * bilinear weights), the projected hemisphere of microfacet normals over a grid of angular cells.
++ * Every (spatial cell, angular cell) pair draws the number of its microfacets that face the half
++ * vector from a binomial law, approximated by a gated Gaussian with the exact conditional mean
++ * and variance. The expected value of the glinty distribution is the smooth GGX distribution, so
++ * sampling, MIS and energy compensation stay those of GGX: only the evaluation is scaled. */
++
++#pragma once
++
++#include "kernel/closure/bsdf_microfacet.h"
++
++#include "util/hash.h"
++#include "util/math_fast.h"
++
++CCL_NAMESPACE_BEGIN
++
++struct MicrofacetGlint {
++  /* Texture coordinate and its screen space derivatives. */
++  float2 uv, duv_dx, duv_dy;
++  /* Expected number of microfacets per unit area of texture space. */
++  float density;
++  /* Side of an angular cell on the projected hemisphere of normals. */
++  float cell_size;
++  /* Random variation of the microfacet count from cell to cell, 0..1. */
++  float randomness;
++};
++
++/* One extra closure slot, see ShaderGraph::get_num_closures(). */
++static_assert(sizeof(MicrofacetGlint) <= sizeof(ShaderClosure), "MicrofacetGlint is too large!");
++
++/* Number of successes of a binomial law with `n` (fractional) trials of probability `p`,
++ * from two uniform random numbers. */
++ccl_device_forceinline float microfacet_glint_binomial(const float n,
++                                                       const float p,
++                                                       const float u_gate,
++                                                       const float u_count)
++{
++  const float mean = n * p;
++  /* Probability of at least one success, 1 - (1 - p)^n, with series for small p and n * p where
++   * the direct form loses all precision. */
++  float p_any = 1.0f;
++  if (p < 1.0f) {
++    const float x = n * ((p < 1e-3f) ? -p * (1.0f + 0.5f * p) : logf(1.0f - p));
++    p_any = (x > -1e-3f) ? -x * (1.0f + 0.5f * x) : 1.0f - expf(x);
++  }
++  if (mean <= p_any) {
++    /* Fewer than one success on average: zero or one, with the right mean. */
++    return (u_gate < mean) ? 1.0f : 0.0f;
++  }
++  if (u_gate >= p_any) {
++    return 0.0f;
++  }
++  /* Gaussian with the mean and variance of the count conditioned on at least one success. */
++  const float cond_mean = mean / p_any;
++  const float cond_var = fmaxf((mean * (1.0f - p) + sqr(mean)) / p_any - sqr(cond_mean), 0.0f);
++  const float gauss = M_SQRT2_F * fast_ierff(clamp(2.0f * u_count - 1.0f, -0.99999f, 0.99999f));
++  return fmaxf(cond_mean + sqrtf(cond_var) * gauss, 0.0f);
++}
++
++/* Ratio of the glinty distribution to the smooth one for the half vector `local_H` (in the
++ * shading frame), with `D` the smooth GGX distribution at it. */
++ccl_device float microfacet_glint_ratio(const ccl_private MicrofacetGlint *glint,
++                                        const float3 local_H,
++                                        const float D)
++{
++  const float cell_area_angular = sqr(glint->cell_size);
++  /* Probability of a microfacet normal to fall in the angular cell around H. */
++  const float p = D * cell_area_angular;
++  if (!(p > 0.0f)) {
++    return 0.0f;
++  }
++  if (p >= 1.0f) {
++    return 1.0f;
++  }
++
++  /* Footprint area in texture space, at least the area of one microfacet. */
++  const float footprint = fabsf(glint->duv_dx.x * glint->duv_dy.y -
++                                glint->duv_dx.y * glint->duv_dy.x);
++  const float area = fmaxf(footprint, 1.0f / glint->density);
++  const float n_total = glint->density * area;
++
++  /* Two levels of the virtual grid, with cells as large as the footprint between them.
++   * shortcut: isotropic grid sized by the footprint area, no anisotropic grids of the paper;
++   * upgrade if glints smear at grazing angles. */
++  const float lod = 0.5f * log2f(area);
++  const float lod_lo = floorf(lod);
++  const float size_lo = exp2f(lod_lo);
++  const float w_hi = exp2f(lod - lod_lo) - 1.0f;
++
++  /* Angular cells of the projected hemisphere around H, bilinear weights. */
++  const float2 a = make_float2(local_H.x, local_H.y) / glint->cell_size - make_float2(0.5f, 0.5f);
++  const float2 a_floor = floor(a);
++  const float2 a_frac = a - a_floor;
++  const int ax = int(a_floor.x);
++  const int ay = int(a_floor.y);
++
++  float count = 0.0f;
++  for (int level = 0; level < 2; level++) {
++    const float size = level ? 2.0f * size_lo : size_lo;
++    const float w_level = level ? w_hi : 1.0f - w_hi;
++    if (w_level <= 0.0f) {
++      continue;
++    }
++    const uint level_id = uint(int(lod_lo) + level + 256);
++
++    const float2 c = glint->uv / size - make_float2(0.5f, 0.5f);
++    const float2 c_floor = floor(c);
++    const float2 c_frac = c - c_floor;
++    const int cx = int(c_floor.x);
++    const int cy = int(c_floor.y);
++
++    for (int i = 0; i < 4; i++) {
++      const int dx = i & 1;
++      const int dy = i >> 1;
++      const float w_cell = (dx ? c_frac.x : 1.0f - c_frac.x) * (dy ? c_frac.y : 1.0f - c_frac.y);
++      float n = w_level * w_cell * n_total;
++      if (n <= 0.0f) {
++        continue;
++      }
++      const uint cell_hash = hash_uint3(uint(cx + dx), uint(cy + dy), level_id);
++      if (glint->randomness > 0.0f) {
++        n *= 1.0f + glint->randomness * (2.0f * hash_uint_to_float(cell_hash) - 1.0f);
++      }
++
++      for (int j = 0; j < 4; j++) {
++        const int ex = j & 1;
++        const int ey = j >> 1;
++        const float w_angle = (ex ? a_frac.x : 1.0f - a_frac.x) *
++                              (ey ? a_frac.y : 1.0f - a_frac.y);
++        const uint h = hash_uint3(cell_hash, uint(ax + ex), uint(ay + ey));
++        count += w_angle *
++                 microfacet_glint_binomial(n, p, uint_to_float_excl(h), hash_uint_to_float(h));
++      }
++    }
++  }
++
++  return count / (n_total * p);
++}
++
++ccl_device_inline float bsdf_microfacet_glint_ratio(const ccl_private MicrofacetBsdf *bsdf,
++                                                    const float3 wi,
++                                                    const float3 wo)
++{
++  const float3 H = safe_normalize(wi + wo);
++  float3 X;
++  float3 Y;
++  if (is_zero(bsdf->T)) {
++    make_orthonormals(bsdf->N, &X, &Y);
++  }
++  else {
++    make_orthonormals_tangent(bsdf->N, bsdf->T, &X, &Y);
++  }
++  const float3 local_H = make_float3(dot(X, H), dot(Y, H), dot(bsdf->N, H));
++  const float D = bsdf_aniso_D<MicrofacetType::GGX>(bsdf->alpha_x, bsdf->alpha_y, local_H);
++  return microfacet_glint_ratio((const ccl_private MicrofacetGlint *)bsdf->fresnel, local_H, D);
++}
++
++ccl_device Spectrum bsdf_microfacet_glint_eval(KernelGlobals kg,
++                                               const ccl_private ShaderClosure *sc,
++                                               const float3 wi,
++                                               const float3 wo,
++                                               ccl_private float *pdf)
++{
++  const Spectrum eval = bsdf_microfacet_ggx_eval(kg, sc, wi, wo, pdf);
++  if (is_zero(eval)) {
++    return eval;
++  }
++  return eval * bsdf_microfacet_glint_ratio((const ccl_private MicrofacetBsdf *)sc, wi, wo);
++}
++
++ccl_device int bsdf_microfacet_glint_sample(KernelGlobals kg,
++                                            const ccl_private ShaderClosure *sc,
++                                            const float3 Ng,
++                                            const float3 wi,
++                                            const float3 rand,
++                                            ccl_private Spectrum *eval,
++                                            ccl_private float3 *wo,
++                                            ccl_private float *pdf,
++                                            ccl_private float2 *sampled_roughness,
++                                            ccl_private float *eta)
++{
++  const int label = bsdf_microfacet_ggx_sample(
++      kg, sc, Ng, wi, rand, eval, wo, pdf, sampled_roughness, eta);
++  if (label & LABEL_GLOSSY) {
++    *eval *= bsdf_microfacet_glint_ratio((const ccl_private MicrofacetBsdf *)sc, wi, *wo);
++  }
++  return label;
++}
++
++/* Turn a GGX closure set up by bsdf_microfacet_ggx_setup() into GGX with glints, before its
++ * Fresnel setup. The glint data takes the place of the Fresnel data: the closure has a constant
++ * Fresnel (color in the weight), so the Fresnel pointer is free. Retroreflection is not
++ * supported: the glints are looked up with the half vector of the actual directions. */
++ccl_device void bsdf_microfacet_glint_setup(ccl_private MicrofacetBsdf *bsdf,
++                                            ccl_private MicrofacetGlint *glint)
++{
++  kernel_assert(bsdf->fresnel_type == MicrofacetFresnel::NONE);
++  bsdf->type = CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID;
++  bsdf->fresnel = glint;
++}
++
++CCL_NAMESPACE_END
+diff --git a/src/kernel/osl/closures_setup.h b/src/kernel/osl/closures_setup.h
+index 785b5fab3796f3416d1489ae2f2903fa12d7e35e..9c3991bf2f4ab7306f405ddf02e18d76f3c92ad7 100644
+--- a/src/kernel/osl/closures_setup.h
++++ b/src/kernel/osl/closures_setup.h
+@@ -790,6 +790,55 @@ ccl_device void osl_closure_microfacet_multi_ggx_aniso_setup(
+   }
+ }
+ 
++/* GGX with glints, the closure of the Glint BSDF node. */
++
++ccl_device void osl_closure_microfacet_ggx_glint_setup(
++    KernelGlobals kg,
++    ccl_private ShaderData *sd,
++    const PathRayVisibility path_visibility,
++    const uint32_t /*path_flag*/,
++    const float3 weight,
++    const ccl_private MicrofacetGGXGlintClosure *closure,
++    float3 *layer_albedo)
++{
++  osl_zero_albedo(layer_albedo);
++
++  if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY | LABEL_REFLECT)) {
++    return;
++  }
++
++  ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
++      sd, sizeof(MicrofacetBsdf), rgb_to_spectrum(weight));
++  if (!bsdf) {
++    return;
++  }
++  ccl_private MicrofacetGlint *glint = (ccl_private MicrofacetGlint *)closure_alloc_extra(
++      sd, sizeof(MicrofacetGlint));
++  if (!glint) {
++    return;
++  }
++  glint->uv = make_float2(closure->uv.x, closure->uv.y);
++  glint->duv_dx = make_float2(closure->duv_dx.x, closure->duv_dx.y);
++  glint->duv_dy = make_float2(closure->duv_dy.x, closure->duv_dy.y);
++  glint->density = fmaxf(closure->density, 1.0f);
++  glint->cell_size = clamp(closure->cell_size, 1e-3f, 1.0f);
++  glint->randomness = saturatef(closure->randomness);
++
++  bsdf->N = maybe_ensure_valid_specular_reflection(sd, safe_normalize_fallback(closure->N, sd->N));
++  bsdf->alpha_x = closure->alpha_x;
++  bsdf->alpha_y = closure->alpha_y;
++  bsdf->ior = 1.0f;
++  bsdf->T = closure->T;
++
++  sd->runtime_flag |= bsdf_microfacet_ggx_setup(bsdf);
++  bsdf_microfacet_glint_setup(bsdf, glint);
++  bsdf_microfacet_setup_fresnel_constant(kg, bsdf, sd->wi, rgb_to_spectrum(closure->color));
++
++  if (layer_albedo != nullptr) {
++    *layer_albedo = closure_layer_albedo(kg, sd, (ccl_private ShaderClosure *)bsdf);
++  }
++}
++
+ /* Ashikhmin Velvet */
+ 
+ ccl_device void osl_closure_ashikhmin_velvet_setup(
+diff --git a/src/kernel/osl/closures_template.h b/src/kernel/osl/closures_template.h
+index bdd15db6f8842d6b035001eec2e44cd0dae4dd2f..51c15045fd66f6b69378554f4ea7e9298ddcb0a8 100644
+--- a/src/kernel/osl/closures_template.h
++++ b/src/kernel/osl/closures_template.h
+@@ -169,6 +169,20 @@ OSL_CLOSURE_STRUCT_BEGIN(MicrofacetMultiGGX, microfacet_multi_ggx_aniso)
+   OSL_CLOSURE_STRUCT_MEMBER(MicrofacetMultiGGX, VECTOR, packed_float3, color, nullptr)
+ OSL_CLOSURE_STRUCT_END(MicrofacetMultiGGX, microfacet_multi_ggx_aniso)
+ 
++OSL_CLOSURE_STRUCT_BEGIN(MicrofacetGGXGlint, microfacet_ggx_glint)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, VECTOR, packed_float3, N, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, VECTOR, packed_float3, T, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, FLOAT, float, alpha_x, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, FLOAT, float, alpha_y, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, VECTOR, packed_float3, color, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, VECTOR, packed_float3, uv, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, VECTOR, packed_float3, duv_dx, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, VECTOR, packed_float3, duv_dy, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, FLOAT, float, density, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, FLOAT, float, cell_size, nullptr)
++  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetGGXGlint, FLOAT, float, randomness, nullptr)
++OSL_CLOSURE_STRUCT_END(MicrofacetGGXGlint, microfacet_ggx_glint)
++
+ OSL_CLOSURE_STRUCT_BEGIN(AshikhminVelvet, ashikhmin_velvet)
+   OSL_CLOSURE_STRUCT_MEMBER(AshikhminVelvet, VECTOR, packed_float3, N, nullptr)
+   OSL_CLOSURE_STRUCT_MEMBER(AshikhminVelvet, FLOAT, float, sigma, nullptr)
+diff --git a/src/kernel/osl/shaders/CMakeLists.txt b/src/kernel/osl/shaders/CMakeLists.txt
+index 93499ab724774cfb8082f27f96695063bab2e9e3..ef792ec55235a91b791c48372d5d56f166905e13 100644
+--- a/src/kernel/osl/shaders/CMakeLists.txt
++++ b/src/kernel/osl/shaders/CMakeLists.txt
+@@ -51,6 +51,7 @@ set(SRC_OSL
+   node_ies_light.osl
+   node_image_texture.osl
+   node_invert.osl
++  node_glint_bsdf.osl
+   node_layer_weight.osl
+   node_light_falloff.osl
+   node_light_path.osl
+diff --git a/src/kernel/osl/shaders/node_glint_bsdf.osl b/src/kernel/osl/shaders/node_glint_bsdf.osl
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a25d08efc81af9ebe97954fc718c9f96df444ba
+--- /dev/null
++++ b/src/kernel/osl/shaders/node_glint_bsdf.osl
+@@ -0,0 +1,62 @@
++/* SPDX-FileCopyrightText: 2026 Blender Authors
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Ported from Devanshu Tak / hcycles-cycles to official Cycles 5.3. */
++
++#include "node_math.h"
++#include "stdcycles.h"
++
++shader node_glint_bsdf(color Color = 0.8,
++                       float Roughness = 0.3,
++                       float Anisotropy = 0.0,
++                       float Rotation = 0.0,
++                       point Vector = point(u, v, 0.0),
++                       float Density = 8.0,
++                       float GlintRoughness = 0.2,
++                       float Randomness = 0.0,
++                       normal Normal = N,
++                       normal Tangent = 0.0,
++                       output closure color BSDF = 0)
++{
++  /* Same roughness and anisotropy as node_glossy_bsdf. */
++  color base_color = max(Color, color(0.0));
++  float alpha = sqr(clamp(Roughness, 0.0, 1.0));
++  float alpha_x = alpha;
++  float alpha_y = alpha;
++  float aniso = clamp(Anisotropy, -0.99, 0.99);
++  vector T = Tangent;
++
++  if (abs(aniso) > 1e-4) {
++    if (Rotation != 0.0)
++      T = rotate(T, Rotation * M_2PI, point(0.0, 0.0, 0.0), Normal);
++
++    if (aniso < 0.0) {
++      alpha_x = alpha / (1.0 + aniso);
++      alpha_y = alpha * (1.0 + aniso);
++    }
++    else {
++      alpha_x = alpha * (1.0 - aniso);
++      alpha_y = alpha / (1.0 - aniso);
++    }
++  }
++  else {
++    T = vector(0.0);
++  }
++
++  /* Same parameter mapping as the SVM node: Density is log10 of the microfacets per unit area. */
++  float density = pow(10.0, clamp(Density, 0.0, 16.0));
++  float cell_size = max(sqr(clamp(GlintRoughness, 0.0, 1.0)), 1e-3);
++
++  BSDF = base_color * microfacet_ggx_glint(Normal,
++                                           T,
++                                           alpha_x,
++                                           alpha_y,
++                                           base_color,
++                                           vector(Vector),
++                                           vector(Dx(Vector)),
++                                           vector(Dy(Vector)),
++                                           density,
++                                           cell_size,
++                                           clamp(Randomness, 0.0, 1.0));
++}
+diff --git a/src/kernel/osl/shaders/stdcycles.h b/src/kernel/osl/shaders/stdcycles.h
+index 7679d975bb607854cd502d715b69fc4207583fcc..1dbda46744090481e99e054f14e09ecb7a11fcc0 100644
+--- a/src/kernel/osl/shaders/stdcycles.h
++++ b/src/kernel/osl/shaders/stdcycles.h
+@@ -34,6 +34,17 @@ closure color microfacet_f82_tint(
+  * otherwise could be replaced by microfacet() */
+ closure color microfacet_multi_ggx_glass(normal N, float ag, float eta, color C) BUILTIN;
+ closure color microfacet_multi_ggx_aniso(normal N, vector T, float ax, float ay, color C) BUILTIN;
++closure color microfacet_ggx_glint(normal N,
++                                   vector T,
++                                   float ax,
++                                   float ay,
++                                   color C,
++                                   vector uv,
++                                   vector duv_dx,
++                                   vector duv_dy,
++                                   float density,
++                                   float cell_size,
++                                   float randomness) BUILTIN;
+ closure color thin_glass(normal N,
+                          vector T,
+                          color reflection,
+diff --git a/src/kernel/svm/closure.h b/src/kernel/svm/closure.h
+index 81d7283c845e279dbd379c38c8a89deb58b0b0d6..1e747d73728643a85756d2adda03adb048e24e82 100644
+--- a/src/kernel/svm/closure.h
++++ b/src/kernel/svm/closure.h
+@@ -60,6 +60,9 @@ ccl_device_inline int svm_node_closure_bsdf_skip(int offset, const uint type)
+     case CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID:
+       offset += sizeof(SVMNodeGlossyBsdfData) / sizeof(uint);
+       break;
++    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID:
++      offset += (sizeof(SVMNodeGlossyBsdfData) + sizeof(SVMNodeGlintBsdfData)) / sizeof(uint);
++      break;
+     case CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID:
+     case CLOSURE_BSDF_MICROFACET_BECKMANN_REFRACTION_ID:
+       offset += sizeof(SVMNodeRefractionBsdfData) / sizeof(uint);
+@@ -90,6 +93,24 @@ ccl_device_inline int svm_node_closure_bsdf_skip(int offset, const uint type)
+   return offset;
+ }
+ 
++/* Glint parameters of the Glint BSDF. The texture coordinate input carries its screen space
++ * derivatives: the node asks for them (GlintBsdfNode::is_texture_node_and_needs_derivatives). */
++ccl_device_inline void svm_node_glint_data(const ccl_private ShaderData *sd,
++                                           const ccl_private float *ccl_restrict stack,
++                                           const ccl_global SVMNodeGlintBsdfData &data,
++                                           ccl_private MicrofacetGlint *glint)
++{
++  const dual3 co = stack_valid(data.vector_offset) ? stack_load<dual3>(stack, data.vector_offset) :
++                                                     dual3(make_float3(sd->u, sd->v, 0.0f));
++  glint->uv = make_float2(co.val.x, co.val.y);
++  glint->duv_dx = make_float2(co.dx.x, co.dx.y);
++  glint->duv_dy = make_float2(co.dy.x, co.dy.y);
++  /* Density is log10 of the microfacets per unit of texture area. */
++  glint->density = exp2f(3.3219281f * clamp(stack_load(stack, data.density), 0.0f, 16.0f));
++  glint->cell_size = fmaxf(sqr(saturatef(stack_load(stack, data.glint_roughness))), 1e-3f);
++  glint->randomness = saturatef(stack_load(stack, data.randomness));
++}
++
+ /* Compute emission attenuated by coat and sheen for Principled BSDF, and return the weight of the
+  * layers after emission. */
+ ccl_device_inline Spectrum
+@@ -596,9 +617,14 @@ ccl_device
+     case CLOSURE_BSDF_MICROFACET_GGX_ID:
+     case CLOSURE_BSDF_MICROFACET_BECKMANN_ID:
+     case CLOSURE_BSDF_ASHIKHMIN_SHIRLEY_ID:
+-    case CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID: {
++    case CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID:
++    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID: {
+       const ccl_global SVMNodeGlossyBsdfData &bsdf_data = svm_node_get<SVMNodeGlossyBsdfData>(
+           kg, &offset);
++      const ccl_global SVMNodeGlintBsdfData *glint_data = nullptr;
++      if (type == CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID) {
++        glint_data = &svm_node_get<SVMNodeGlintBsdfData>(kg, &offset);
++      }
+ 
+ #ifdef __CAUSTICS_TRICKS__
+       if (!kernel_data.integrator.caustics_reflective &&
+@@ -618,6 +644,15 @@ ccl_device
+         break;
+       }
+ 
++      ccl_private MicrofacetGlint *glint = nullptr;
++      if (glint_data) {
++        glint = (ccl_private MicrofacetGlint *)closure_alloc_extra(sd, sizeof(MicrofacetGlint));
++        if (!glint) {
++          break;
++        }
++        svm_node_glint_data(sd, stack, *glint_data, glint);
++      }
++
+       const float roughness = sqr(saturatef(stack_load(stack, bsdf_data.roughness)));
+ 
+       bsdf->N = maybe_ensure_valid_specular_reflection(sd, N);
+@@ -659,7 +694,10 @@ ccl_device
+       }
+       else {
+         sd->runtime_flag |= bsdf_microfacet_ggx_setup(bsdf);
+-        if (type == CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID) {
++        if (glint) {
++          bsdf_microfacet_glint_setup(bsdf, glint);
++        }
++        if (type == CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID || glint) {
+           const Spectrum color = max(rgb_to_spectrum(stack_load(stack, bsdf_data.color)), black);
+           bsdf_microfacet_setup_fresnel_constant(kg, bsdf, sd->wi, color);
+         }
+diff --git a/src/kernel/svm/node_types.h b/src/kernel/svm/node_types.h
+index d2cc13f88b761b73d6f77945ce45c3ef6107d3cc..6affc09b974ea86f30a4eb600bf8409a3f885ca3 100644
+--- a/src/kernel/svm/node_types.h
++++ b/src/kernel/svm/node_types.h
+@@ -1117,6 +1117,17 @@ struct SVMNodeGlossyBsdfData {
+ static_assert(alignof(SVMNodeGlossyBsdfData) <= alignof(uint));
+ static_assert(sizeof(SVMNodeGlossyBsdfData) % sizeof(uint) == 0);
+ 
++/* Glint BSDF: follows the Glossy BSDF data. */
++struct SVMNodeGlintBsdfData {
++  SVMInputFloat density;
++  SVMInputFloat glint_roughness;
++  SVMInputFloat randomness;
++  SVMStackOffset vector_offset;
++  uint8_t _pad[3];
++};
++static_assert(alignof(SVMNodeGlintBsdfData) <= alignof(uint));
++static_assert(sizeof(SVMNodeGlintBsdfData) % sizeof(uint) == 0);
++
+ /* Refraction BSDF. */
+ struct SVMNodeRefractionBsdfData {
+   SVMInputFloat roughness;
+diff --git a/src/kernel/svm/types.h b/src/kernel/svm/types.h
+index f2f38f7bab1efd3f66a777892cd128dde7810f9b..18a716f9e1523a86fe7ef780f651bb43f10d18a9 100644
+--- a/src/kernel/svm/types.h
++++ b/src/kernel/svm/types.h
+@@ -518,6 +518,7 @@ enum ClosureType : uint {
+   CLOSURE_BSDF_MICROFACET_GGX_ID,
+   CLOSURE_BSDF_MICROFACET_BECKMANN_ID,
+   CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID, /* virtual closure */
++  CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID,
+   CLOSURE_BSDF_ASHIKHMIN_SHIRLEY_ID,
+   CLOSURE_BSDF_ASHIKHMIN_VELVET_ID,
+   CLOSURE_BSDF_PHONG_RAMP_ID,
+diff --git a/src/scene/shader_graph.cpp b/src/scene/shader_graph.cpp
+index c8004cdc6d0db1225cc139a7f11056de56667cd1..360aac301546b72fae378f2e616e5e66c1f6026e 100644
+--- a/src/scene/shader_graph.cpp
++++ b/src/scene/shader_graph.cpp
+@@ -1214,6 +1214,7 @@ int ShaderGraph::get_num_closures()
+              closure_type == CLOSURE_BSDF_F82_CONDUCTOR ||
+              closure_type == CLOSURE_BSDF_MICROFACET_BECKMANN_GLASS_ID ||
+              closure_type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID ||
++             closure_type == CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID ||
+              closure_type == CLOSURE_BSDF_HAIR_CHIANG_ID ||
+              closure_type == CLOSURE_BSDF_HAIR_HUANG_ID)
+     {
+diff --git a/src/scene/shader_nodes.cpp b/src/scene/shader_nodes.cpp
+index afabb3c984bcd8a17c1eefdfce0b59c9c9cd07fc..83df0422b7c68027aa838730e7fbcacab2b90bd8 100644
+--- a/src/scene/shader_nodes.cpp
++++ b/src/scene/shader_nodes.cpp
+@@ -2528,6 +2528,78 @@ void GlossyBsdfNode::compile(OSLCompiler &compiler)
+   compiler.add(this, "node_glossy_bsdf");
+ }
+ 
++/* Glint BSDF Closure */
++
++NODE_DEFINE(GlintBsdfNode)
++{
++  NodeType *type = NodeType::add("glint_bsdf", create, NodeType::SHADER);
++
++  SOCKET_IN_COLOR(color, "Color", make_float3(0.8f, 0.8f, 0.8f));
++  SOCKET_IN_NORMAL(normal, "Normal", zero_float3(), SocketType::LINK_NORMAL);
++  SOCKET_IN_FLOAT(surface_mix_weight, "SurfaceMixWeight", 0.0f, SocketType::SVM_INTERNAL);
++  SOCKET_IN_VECTOR(tangent, "Tangent", zero_float3(), SocketType::LINK_TANGENT);
++
++  SOCKET_IN_FLOAT(roughness, "Roughness", 0.3f);
++  SOCKET_IN_FLOAT(anisotropy, "Anisotropy", 0.0f);
++  SOCKET_IN_FLOAT(rotation, "Rotation", 0.0f);
++
++  /* Texture space of the microfacets. */
++  SOCKET_IN_POINT(vector, "Vector", zero_float3(), SocketType::LINK_TEXTURE_UV);
++  /* log10 of the number of microfacets per unit of texture area. */
++  SOCKET_IN_FLOAT(density, "Density", 8.0f);
++  /* Angular size of one glint, as a roughness. */
++  SOCKET_IN_FLOAT(glint_roughness, "Glint Roughness", 0.2f);
++  /* Random variation of the density from place to place. */
++  SOCKET_IN_FLOAT(randomness, "Randomness", 0.0f);
++
++  SOCKET_OUT_CLOSURE(BSDF, "BSDF");
++
++  return type;
++}
++
++GlintBsdfNode::GlintBsdfNode() : BsdfNode(get_node_type())
++{
++  closure = CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID;
++}
++
++void GlintBsdfNode::attributes(Shader *shader, AttributeRequestSet *attributes)
++{
++  if (shader->has_surface_link()) {
++    if (!input("Tangent")->link && (input("Anisotropy")->link || fabsf(anisotropy) > 1e-4f)) {
++      attributes->add(ATTR_STD_GENERATED);
++    }
++  }
++
++  ShaderNode::attributes(shader, attributes);
++}
++
++void GlintBsdfNode::compile(SVMCompiler &compiler)
++{
++  /* Resolve the inputs before the node is added: the glint data follows the Glossy data. */
++  const SVMNodeGlintBsdfData glint_data{
++      .density = compiler.input_float("Density"),
++      .glint_roughness = compiler.input_float("Glint Roughness"),
++      .randomness = compiler.input_float("Randomness"),
++      .vector_offset = compiler.input_link("Vector"),
++  };
++  BsdfNode::compile(compiler,
++                    SVMNodeGlossyBsdfData{
++                        .color = compiler.input_float3("Color"),
++                        .roughness = compiler.input_float("Roughness"),
++                        .anisotropy = compiler.input_float("Anisotropy"),
++                        .rotation = compiler.input_float("Rotation"),
++                        .retroreflectivity = SVMInputFloat{},
++                        .normal_offset = compiler.input_link("Normal"),
++                        .tangent_offset = compiler.input_link("Tangent"),
++                    });
++  compiler.add_node_data(glint_data);
++}
++
++void GlintBsdfNode::compile(OSLCompiler &compiler)
++{
++  compiler.add(this, "node_glint_bsdf");
++}
++
+ /* Glass BSDF Closure */
+ 
+ NODE_DEFINE(GlassBsdfNode)
+diff --git a/src/scene/shader_nodes.h b/src/scene/shader_nodes.h
+index f0fb04ee283ab4b1f9595318b04b909804b4a366..c5a7e0a32f9b3edb69f7ad091e636e6fa00872bd 100644
+--- a/src/scene/shader_nodes.h
++++ b/src/scene/shader_nodes.h
+@@ -712,6 +712,34 @@ class GlossyBsdfNode : public BsdfNode {
+   bool is_isotropic();
+ };
+ 
++/* GGX with glints: the Glossy BSDF with the smooth distribution replaced by a finite number of
++ * microfacets in the pixel footprint, which sparkle. */
++class GlintBsdfNode : public BsdfNode {
++ public:
++  SHADER_NODE_CLASS(GlintBsdfNode)
++
++  /* The footprint of the glints comes from the derivatives of the texture coordinate. */
++  bool is_texture_node_and_needs_derivatives(const SVMCompiler & /*compiler*/) override
++  {
++    return true;
++  }
++
++  NODE_SOCKET_API(float3, tangent)
++  NODE_SOCKET_API(float, roughness)
++  NODE_SOCKET_API(float, anisotropy)
++  NODE_SOCKET_API(float, rotation)
++  NODE_SOCKET_API(float3, vector)
++  NODE_SOCKET_API(float, density)
++  NODE_SOCKET_API(float, glint_roughness)
++  NODE_SOCKET_API(float, randomness)
++
++  void attributes(Shader *shader, AttributeRequestSet *attributes) override;
++  bool has_attribute_dependency() override
++  {
++    return true;
++  }
++};
++
+ class GlassBsdfNode : public BsdfNode {
+  public:
+   SHADER_NODE_CLASS(GlassBsdfNode)
+diff --git a/src/test/CMakeLists.txt b/src/test/CMakeLists.txt
+index 2458ebfb37dbaafc1ccee37a75313ad66e638b27..79aa50f7e30635d67b80162625b175c6dcb05d97 100644
+--- a/src/test/CMakeLists.txt
++++ b/src/test/CMakeLists.txt
+@@ -33,6 +33,7 @@ set(SRC
+   integrator_render_scheduler_test.cpp
+   integrator_tile_test.cpp
+   kernel_camera_projection_test.cpp
++  kernel_microfacet_glint_test.cpp
+   kernel_deep_passes_test.cpp
+   render_graph_finalize_test.cpp
+   util_aligned_malloc_test.cpp
+diff --git a/src/test/kernel_microfacet_glint_test.cpp b/src/test/kernel_microfacet_glint_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..90327053fdfd81f735999d38804c5d1cb9000b00
+--- /dev/null
++++ b/src/test/kernel_microfacet_glint_test.cpp
+@@ -0,0 +1,113 @@
++/* SPDX-FileCopyrightText: 2026 hdCycles contributors
++ *
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Ported from Devanshu Tak / hcycles-cycles to official Cycles 5.3. */
++
++#include <gtest/gtest.h>
++
++#include "kernel/device/cpu/compat.h"
++#include "kernel/device/cpu/globals.h"
++
++#include "kernel/closure/bsdf_microfacet_glint.h"
++
++#include "util/hash.h"
++
++CCL_NAMESPACE_BEGIN
++
++namespace {
++
++/* Mean of the glint ratio over many footprints at random places of texture space, for one half
++ * vector. The glinty distribution averages to the smooth one, so the mean is one. */
++double glint_mean_ratio(const float density,
++                        const float footprint_side,
++                        const float cell_size,
++                        const float randomness,
++                        const float3 local_H,
++                        const float D,
++                        const int count)
++{
++  MicrofacetGlint glint;
++  glint.duv_dx = make_float2(footprint_side, 0.0f);
++  glint.duv_dy = make_float2(0.0f, footprint_side);
++  glint.density = density;
++  glint.cell_size = cell_size;
++  glint.randomness = randomness;
++
++  double sum = 0.0;
++  for (int i = 0; i < count; i++) {
++    glint.uv = make_float2(hash_uint2_to_float(i, 1), hash_uint2_to_float(i, 2)) * 1000.0f;
++    sum += microfacet_glint_ratio(&glint, local_H, D);
++  }
++  return sum / count;
++}
++
++}  // namespace
++
++/* The binomial approximation keeps the mean count n * p, from less than one trial to many. */
++TEST(KernelMicrofacetGlint, binomial_mean)
++{
++  const float trials[] = {0.3f, 1.0f, 2.0f, 3.0f, 10.0f, 100.0f, 1e5f};
++  const float probabilities[] = {1e-4f, 0.01f, 0.3f, 0.9f};
++  const int count = 200000;
++  for (const float n : trials) {
++    for (const float p : probabilities) {
++      double sum = 0.0;
++      for (int i = 0; i < count; i++) {
++        sum += microfacet_glint_binomial(
++            n, p, hash_uint2_to_float(i, 3), hash_uint2_to_float(i, 4));
++      }
++      const double mean = sum / count;
++      const double expected = double(n) * p;
++      /* Five standard deviations of the estimate, plus 2 % for the Gaussian tail clamp. */
++      const double sigma = sqrt(expected * (1.0 - p) / count + sqr(expected) / count);
++      EXPECT_NEAR(mean, expected, 5.0 * sigma + 0.02 * expected) << "n " << n << " p " << p;
++    }
++  }
++}
++
++/* Sparse glints (less than one microfacet per footprint) up to dense ones: mean one. */
++TEST(KernelMicrofacetGlint, ratio_mean_is_one)
++{
++  const float alpha = 0.3f;
++  const float3 H_normal = make_float3(0.0f, 0.0f, 1.0f);
++  const float3 H_tilted = normalize(make_float3(0.2f, -0.1f, 1.0f));
++  for (const float3 H : {H_normal, H_tilted}) {
++    const float D = bsdf_aniso_D<MicrofacetType::GGX>(alpha, alpha, H);
++    for (const float density : {1e4f, 1e6f, 1e8f}) {
++      for (const float randomness : {0.0f, 1.0f}) {
++        const double mean = glint_mean_ratio(density, 1e-3f, 0.04f, randomness, H, D, 400000);
++        EXPECT_NEAR(mean, 1.0, 0.05) << "density " << density << " randomness " << randomness;
++      }
++    }
++  }
++}
++
++/* A footprint between two grid levels blends them and keeps the mean. */
++TEST(KernelMicrofacetGlint, ratio_mean_between_levels)
++{
++  const float alpha = 0.2f;
++  const float3 H = normalize(make_float3(0.05f, 0.1f, 1.0f));
++  const float D = bsdf_aniso_D<MicrofacetType::GGX>(alpha, alpha, H);
++  for (const float side : {1.4e-3f, 2.9e-3f, 5e-3f}) {
++    EXPECT_NEAR(glint_mean_ratio(1e7f, side, 0.02f, 0.0f, H, D, 400000), 1.0, 0.05)
++        << "side " << side;
++  }
++}
++
++/* Dense microfacets in a large footprint converge to the smooth distribution in every pixel. */
++TEST(KernelMicrofacetGlint, dense_is_smooth)
++{
++  MicrofacetGlint glint;
++  glint.uv = make_float2(0.3f, 0.7f);
++  glint.duv_dx = make_float2(0.01f, 0.0f);
++  glint.duv_dy = make_float2(0.0f, 0.01f);
++  glint.density = 1e12f;
++  glint.cell_size = 0.05f;
++  glint.randomness = 0.0f;
++  const float3 H = normalize(make_float3(0.1f, 0.0f, 1.0f));
++  const float D = bsdf_aniso_D<MicrofacetType::GGX>(0.3f, 0.3f, H);
++  EXPECT_NEAR(microfacet_glint_ratio(&glint, H, D), 1.0f, 0.01f);
++}
++
++CCL_NAMESPACE_END

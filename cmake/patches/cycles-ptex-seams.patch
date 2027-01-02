@@ -1,0 +1,173 @@
+diff --git a/src/scene/image_ptex.cpp b/src/scene/image_ptex.cpp
+index e6f41fad..fc3d23b9 100644
+--- a/src/scene/image_ptex.cpp
++++ b/src/scene/image_ptex.cpp
+@@ -32,7 +32,7 @@ struct PtexTextureRelease {
+ };
+ using PtexTexturePtr = unique_ptr<Ptex::PtexTexture, PtexTextureRelease>;
+ 
+-/* Tile of one face in the atlas, border included. Constant faces are one texel, no border. */
++/* Tile of one face in the atlas, border included. Uniform neighborhoods need only one texel. */
+ struct PtexAtlasRect {
+   int x = 0, y = 0, w = 0, h = 0;
+   bool constant = false;
+@@ -77,7 +77,9 @@ bool ptex_atlas_layout(Ptex::PtexTexture *texture,
+   for (int f = 0; f < num_faces; f++) {
+     const Ptex::FaceInfo &info = texture->getFaceInfo(f);
+     PtexAtlasRect &rect = layout.rects[f];
+-    rect.constant = info.isConstant();
++    // A constant face next to varying neighbors still needs its logical
++    // resolution and borders so filtering can cross the face boundary.
++    rect.constant = info.isNeighborhoodConstant();
+     const int scale = texture->meshType() == Ptex::mt_triangle ? 2 : 1;
+     rect.w = rect.constant ? 1 : scale * info.res.u() + 2 * border;
+     rect.h = rect.constant ? 1 : scale * info.res.v() + 2 * border;
+@@ -180,58 +182,103 @@ void ptex_fill_borders(Ptex::PtexTexture *texture,
+       if (nf < 0 || nf >= num_faces) {
+         continue;
+       }
+-      /* shortcut: a quad next to an n-gon sub-face shares only half its edge; that border
+-       * stays replicated, upgrade if seams show there. */
+-      const Ptex::FaceInfo &ninfo = texture->getFaceInfo(nf);
+-      if (ninfo.isSubface() != info.isSubface()) {
+-        continue;
+-      }
+-      const int nedge = info.adjedge(edge);
+-      const PtexAtlasRect &nrect = layout.rects[nf];
+-      const int nw = nrect.constant ? 1 : nrect.w - 2 * border;
+-      const int nh = nrect.constant ? 1 : nrect.h - 2 * border;
++      const Ptex::FaceInfo &first_neighbor = texture->getFaceInfo(nf);
++      const int first_edge = info.adjedge(edge);
+       const int len = (edge % 2 == 0) ? w : h;
+-      const int nlen = (nedge % 2 == 0) ? nw : nh;
+       const int rows = (edge % 2 == 0) ? h : w;
+-      const int nrows = (nedge % 2 == 0) ? nh : nw;
+-      auto neighbor = [&](const int i, const int d, const int c) {
+-        return util_image_cast_to_float(
+-            texel(nrect, ptex_edge_texel(nedge, i, nw, nh, d, triangle))[c]);
+-      };
+-
+-      /* Triangle diagonals (edge 1): row `depth` is centered depth / res from the edge (row 0
+-       * on it) and shifts half a texel along the edge per row. */
+-      const bool diag = triangle && edge == 1;
+-      const bool ndiag = triangle && nedge == 1;
+ 
+       for (int d = 0; d < border; d++) {
+-        /* Border row d lies as deep in the neighbor as it is from the edge, in face units. */
+-        float dpos = (float(d) + 0.5f) / float(rows) * float(nrows) - 0.5f;
+-        if (triangle) {
+-          dpos = (diag ? float(d + 1) : float(d) + 0.5f) / float(rows) * float(nrows) -
+-                 (ndiag ? 0.0f : 0.5f);
+-        }
+-        dpos = std::clamp(dpos, 0.0f, float(nrows - 1));
+-        const int d0 = int(dpos);
+-        const int d1 = std::min(d0 + 1, nrows - 1);
+-        const float s = dpos - float(d0);
+         for (int i = 0; i < len; i++) {
+-          /* The shared edge runs the other way in the neighbor; resample to its resolution. */
+-          float pos = (1.0f - (float(i) + 0.5f) / float(len)) * float(nlen) - 0.5f;
+-          if (triangle) {
+-            const float along = diag ? (float(i) - 0.5f * float(d)) / float(len) :
+-                                       (float(i) + 0.5f) / float(len);
+-            pos = (1.0f - along) * float(nlen) - (ndiag ? 0.5f * (1.0f + dpos) : 0.5f);
++          const float along = (float(i) + 0.5f) / float(len);
++          int target_face = nf;
++          int target_edge = first_edge;
++          float target_along = 1.0f - along;
++          float depth_scale = 1.0f;
++          if (!triangle && info.isSubface() != first_neighbor.isSubface()) {
++            if (first_neighbor.isSubface()) {
++              // A main edge meets two n-gon sub-faces. The main face points
++              // at the primary half. Follow the preceding sub-face edge for
++              // the secondary half, then select its preceding boundary edge.
++              target_along = 1.0f - 2.0f * (along < 0.5f ? along : along - 0.5f);
++              depth_scale = 2.0f;
++              if (along >= 0.5f) {
++                const int crossing_edge = (first_edge + 3) % 4;
++                target_face = first_neighbor.adjface(crossing_edge);
++                target_edge = (first_neighbor.adjedge(crossing_edge) + 3) % 4;
++              }
++            }
++            else {
++              // Map the sub-face back to the corresponding half of the main
++              // edge. Ptex's main-face adjacency identifies the primary half.
++              const bool primary = first_neighbor.adjface(first_edge) == f;
++              target_along = primary ? 0.5f * (1.0f - along) : 1.0f - 0.5f * along;
++              depth_scale = 0.5f;
++            }
+           }
+-          pos = std::clamp(pos, 0.0f, float(nlen - 1));
+-          const int i0 = int(pos);
+-          const int i1 = std::min(i0 + 1, nlen - 1);
+-          const float t = pos - float(i0);
++          if (target_face < 0 || target_face >= num_faces) {
++            continue;
++          }
++          const PtexAtlasRect &nrect = layout.rects[target_face];
++          const int nw = nrect.constant ? 1 : nrect.w - 2 * border;
++          const int nh = nrect.constant ? 1 : nrect.h - 2 * border;
++          const int nlen = (target_edge % 2 == 0) ? nw : nh;
++          const int nrows = (target_edge % 2 == 0) ? nh : nw;
+           StorageType *dst = texel(rect, ptex_edge_texel(edge, i, w, h, -1 - d, triangle));
+-          for (int c = 0; c < channels; c++) {
+-            const float v0 = (1.0f - t) * neighbor(i0, d0, c) + t * neighbor(i1, d0, c);
+-            const float v1 = (1.0f - t) * neighbor(i0, d1, c) + t * neighbor(i1, d1, c);
+-            dst[c] = util_image_cast_from_float<StorageType>((1.0f - s) * v0 + s * v1);
++          if (!triangle) {
++            // Ptex reduces the adjacent face to the requesting face's filter
++            // resolution. When the neighbor is coarser it replicates samples;
++            // interpolating its full-resolution texels here changes the filter.
++            const int sample_len = std::min(nlen, std::max(1, int(float(len) / depth_scale)));
++            const int sample_rows = std::min(nrows, std::max(1, int(float(rows) / depth_scale)));
++            const int sample_i = std::clamp(int(target_along * sample_len), 0, sample_len - 1);
++            const int sample_d = std::clamp(
++                int((float(d) + 0.5f) / float(rows) * sample_rows * depth_scale),
++                0,
++                sample_rows - 1);
++            const int reduction_i = nlen / sample_len;
++            const int reduction_d = nrows / sample_rows;
++            for (int c = 0; c < channels; c++) {
++              float sum = 0.0f;
++              for (int nd = 0; nd < reduction_d; nd++) {
++                for (int ni = 0; ni < reduction_i; ni++) {
++                  sum += util_image_cast_to_float(
++                      texel(nrect,
++                            ptex_edge_texel(target_edge,
++                                            sample_i * reduction_i + ni,
++                                            nw,
++                                            nh,
++                                            sample_d * reduction_d + nd,
++                                            false))[c]);
++                }
++              }
++              dst[c] = util_image_cast_from_float<StorageType>(
++                  sum / float(reduction_i * reduction_d));
++            }
++          }
++          else {
++            // Triangle diagonal rows are centered on, rather than half a
++            // texel inside, the diagonal. Preserve that coordinate convention.
++            const bool diag = edge == 1;
++            const bool ndiag = target_edge == 1;
++            float dpos = (diag ? float(d + 1) : float(d) + 0.5f) / float(rows) * float(nrows) -
++                         (ndiag ? 0.0f : 0.5f);
++            const float edge_along = diag ? (float(i) - 0.5f * float(d)) / float(len) : along;
++            float pos = (1.0f - edge_along) * float(nlen) -
++                        (ndiag ? 0.5f * (1.0f + dpos) : 0.5f);
++            dpos = std::clamp(dpos, 0.0f, float(nrows - 1));
++            pos = std::clamp(pos, 0.0f, float(nlen - 1));
++            const int d0 = int(dpos), d1 = std::min(d0 + 1, nrows - 1);
++            const int i0 = int(pos), i1 = std::min(i0 + 1, nlen - 1);
++            const float ds = dpos - float(d0), t = pos - float(i0);
++            auto neighbor = [&](const int index, const int depth, const int channel) {
++              return util_image_cast_to_float(
++                  texel(nrect, ptex_edge_texel(target_edge, index, nw, nh, depth, true))[channel]);
++            };
++            for (int c = 0; c < channels; c++) {
++              const float v0 = (1.0f - t) * neighbor(i0, d0, c) + t * neighbor(i1, d0, c);
++              const float v1 = (1.0f - t) * neighbor(i0, d1, c) + t * neighbor(i1, d1, c);
++              dst[c] = util_image_cast_from_float<StorageType>((1.0f - ds) * v0 + ds * v1);
++            }
+           }
+         }
+       }

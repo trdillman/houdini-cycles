@@ -1,0 +1,295 @@
+diff --git a/src/device/cuda/device_impl.cpp b/src/device/cuda/device_impl.cpp
+index 2ea02c9..7b286b9 100644
+--- a/src/device/cuda/device_impl.cpp
++++ b/src/device/cuda/device_impl.cpp
+@@ -19,6 +19,7 @@
+ 
+ #  include "util/debug.h"
+ #  include "util/log.h"
++#  include "util/startup_diagnostics.h"
+ #  include "util/md5.h"
+ #  include "util/path.h"
+ #  include "util/string.h"
+@@ -483,6 +484,7 @@ string CUDADevice::compile_kernel(const string &common_cflags, const char *name,
+ 
+ bool CUDADevice::load_kernels(const uint64_t kernel_features)
+ {
++  StartupDiagnosticPhase load_phase("cuda.load_kernels", kernel_features);
+   /* TODO(sergey): Support kernels re-load for CUDA devices adaptive compile.
+    *
+    * Currently re-loading kernel will invalidate memory pointers,
+@@ -508,7 +510,11 @@ bool CUDADevice::load_kernels(const uint64_t kernel_features)
+   /* get kernel */
+   const char *kernel_name = "kernel";
+   string cflags = compile_kernel_get_common_cflags(kernel_features);
+-  string cubin = compile_kernel(cflags, kernel_name);
++  string cubin;
++  {
++    StartupDiagnosticPhase phase("cuda.compile_kernel");
++    cubin = compile_kernel(cflags, kernel_name);
++  }
+   if (cubin.empty()) {
+     return false;
+   }
+@@ -520,6 +526,7 @@ bool CUDADevice::load_kernels(const uint64_t kernel_features)
+   CUresult result;
+ 
+   if (path_read_compressed_text(cubin, cubin_data)) {
++    StartupDiagnosticPhase phase("cuda.module_load", cubin_data.size());
+     result = cuModuleLoadData(&cuModule, cubin_data.c_str());
+   }
+   else {
+@@ -533,6 +540,7 @@ bool CUDADevice::load_kernels(const uint64_t kernel_features)
+ 
+   if (result == CUDA_SUCCESS) {
+     kernels.load(this);
++    StartupDiagnosticPhase phase("cuda.reserve_local_memory", kernel_features);
+     reserve_local_memory(kernel_features);
+   }
+ 
+diff --git a/src/device/optix/device_impl.cpp b/src/device/optix/device_impl.cpp
+index 3787f5e..08a1928 100644
+--- a/src/device/optix/device_impl.cpp
++++ b/src/device/optix/device_impl.cpp
+@@ -20,6 +20,7 @@
+ #  include "util/algorithm.h"
+ #  include "util/debug.h"
+ #  include "util/log.h"
++#  include "util/startup_diagnostics.h"
+ #  include "util/path.h"
+ #  include "util/progress.h"
+ #  include "util/task.h"
+@@ -66,7 +67,12 @@ OptiXDevice::OptiXDevice(const DeviceInfo &info, Stats &stats, Profiler &profile
+   /* Create OptiX context for this device. */
+   OptixDeviceContextOptions options = {};
+   options.logCallbackLevel = 4; /* Fatal = 1, Error = 2, Warning = 3, Print = 4. */
+-  options.logCallbackFunction = [](unsigned int level, const char *, const char *message, void *) {
++  options.logCallbackFunction = [](unsigned int level, const char *tag, const char *message, void *) {
++    if (startup_diagnostics_enabled()) {
++      std::fprintf(stderr, "CYCLES_STARTUP_DIAG phase=optix.driver_log event=message level=%u tag=%s message=%s\n",
++                   level, tag ? tag : "", message ? message : "");
++      std::fflush(stderr);
++    }
+     switch (level) {
+       case 1:
+         LOG_FATAL << message;
+@@ -92,6 +98,16 @@ OptiXDevice::OptiXDevice(const DeviceInfo &info, Stats &stats, Profiler &profile
+   optix_assert(optixDeviceContextSetLogCallback(
+       context, options.logCallbackFunction, options.logCallbackData, options.logCallbackLevel));
+ 
++  if (startup_diagnostics_enabled()) {
++    char location[4096] = {};
++    int enabled = 0;
++    const OptixResult location_result = optixDeviceContextGetCacheLocation(context, location, sizeof(location));
++    const OptixResult enabled_result = optixDeviceContextGetCacheEnabled(context, &enabled);
++    std::fprintf(stderr, "CYCLES_STARTUP_DIAG phase=optix.cache event=state enabled=%d enabled_result=%d location_result=%d path=%s\n",
++                 enabled, int(enabled_result), int(location_result), location);
++    std::fflush(stderr);
++  }
++
+   unsigned int rtcore_version = 0;
+   optix_assert(optixDeviceContextGetProperty(
+       context, OPTIX_DEVICE_PROPERTY_RTCORE_VERSION, &rtcore_version, sizeof(rtcore_version)));
+@@ -219,6 +235,7 @@ void OptiXDevice::create_optix_module(TaskPool &pool,
+                                       OptixModule &module,
+                                       OptixResult &result)
+ {
++  StartupDiagnosticPhase phase("optix.module_create", ptx_data.size());
+   OptixTask task = nullptr;
+   result = optixModuleCreateWithTasks(context,
+                                       &module_options,
+@@ -266,6 +283,7 @@ static unsigned int hit_program_continuation_stack_size(const OptixStackSizes *s
+ 
+ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
+ {
++  StartupDiagnosticPhase load_phase("optix.load_kernels", kernel_features);
+   if (have_error()) {
+     /* Abort early if context creation failed already. */
+     return false;
+@@ -518,6 +536,7 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
+     OptixResult osl_volume_result = OPTIX_SUCCESS;
+ #  endif
+ 
++    StartupDiagnosticPhase compile_phase("optix.base_modules_compile");
+     const scoped_timer load_module_timer;
+     LOG_INFO << "OptiX: Creating modules.";
+     create_optix_module(pool, module_options, base_ptx_data, optix_module, base_result);
+@@ -903,6 +922,7 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
+   }
+ 
+   { /* Create intersection-only pipeline. */
++    StartupDiagnosticPhase phase("optix.intersection_pipeline_link");
+     vector<OptixProgramGroup> pipeline_groups;
+     pipeline_groups.reserve(NUM_PROGRAM_GROUPS);
+     pipeline_groups.push_back(groups[PG_RGEN_INTERSECT_CLOSEST]);
+@@ -966,6 +986,7 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
+ 
+ bool OptiXDevice::load_osl_kernels()
+ {
++  StartupDiagnosticPhase load_phase("optix.load_osl_kernels");
+ #  ifdef WITH_OSL
+   if (have_error()) {
+     return false;
+@@ -1086,6 +1107,7 @@ bool OptiXDevice::load_osl_kernels()
+     TaskPool pool;
+     OptixResult services_result, shadeops_result;
+     {
++      StartupDiagnosticPhase phase("optix.osl_services_modules_compile");
+       const scoped_timer timer;
+       LOG_INFO << "OptiX: Creating OSL services and shaderops modules.";
+       create_optix_module(
+@@ -1143,6 +1165,7 @@ bool OptiXDevice::load_osl_kernels()
+   vector<OptixResult> results(osl_kernels.size(), OPTIX_SUCCESS);
+ 
+   {
++    StartupDiagnosticPhase phase("optix.osl_shader_modules_compile", osl_kernels.size());
+     const scoped_timer timer;
+     LOG_INFO << "OptiX: Creating OSL kernel modules.";
+     for (size_t i = 0; i < osl_kernels.size(); ++i) {
+@@ -1200,6 +1223,7 @@ bool OptiXDevice::load_osl_kernels()
+   link_options.maxTraceDepth = 0;
+ 
+   {
++    StartupDiagnosticPhase phase("optix.osl_pipeline_link");
+     vector<OptixProgramGroup> pipeline_groups;
+     pipeline_groups.reserve(NUM_PROGRAM_GROUPS);
+     pipeline_groups.push_back(groups[PG_RGEN_SHADE_BACKGROUND]);
+diff --git a/src/scene/osl.cpp b/src/scene/osl.cpp
+index d2b136e..bace56f 100644
+--- a/src/scene/osl.cpp
++++ b/src/scene/osl.cpp
+@@ -21,6 +21,7 @@
+ 
+ #  include "util/aligned_malloc.h"
+ #  include "util/log.h"
++#  include "util/startup_diagnostics.h"
+ #  include "util/md5.h"
+ #  include "util/path.h"
+ #  include "util/progress.h"
+@@ -222,6 +223,7 @@ void OSLManager::device_update_post(Device *device,
+                                     Progress &progress,
+                                     const bool reload_kernels)
+ {
++  StartupDiagnosticPhase phase("osl.device_update_post");
+   /* Create the camera shader. */
+   if (need_update() && !scene->camera->script_name.empty()) {
+     if (progress.get_cancel()) {
+diff --git a/src/scene/scene.cpp b/src/scene/scene.cpp
+index 176a186..e66ba93 100644
+--- a/src/scene/scene.cpp
++++ b/src/scene/scene.cpp
+@@ -36,6 +36,7 @@
+ 
+ #include "util/guarded_allocator.h"
+ #include "util/log.h"
++#include "util/startup_diagnostics.h"
+ #include "util/progress.h"
+ 
+ CCL_NAMESPACE_BEGIN
+@@ -213,8 +214,11 @@ void Scene::device_update(Device *device_, Progress &progress)
+ 
+     /* Compile shaders and get information about features they used. */
+     progress.set_status("Updating Shaders");
+-    osl_manager->device_update_pre(device, this);
+-    shader_manager->device_update_pre(device, &dscene, this, progress);
++    {
++      StartupDiagnosticPhase phase("scene.shaders_pre");
++      osl_manager->device_update_pre(device, this);
++      shader_manager->device_update_pre(device, &dscene, this, progress);
++    }
+ 
+     if (progress.get_cancel() || device->have_error()) {
+       return;
+@@ -239,7 +243,10 @@ void Scene::device_update(Device *device_, Progress &progress)
+     scene_updated_while_loading_kernels = false;
+     if (!kernels_loaded || loaded_kernel_features != kernel_features) {
+       mutex.unlock();
+-      kernels_reloaded |= load_kernels(progress);
++      {
++        StartupDiagnosticPhase phase("scene.load_kernels", kernel_features);
++        kernels_reloaded |= load_kernels(progress);
++      }
+       mutex.lock();
+     }
+ 
+@@ -253,8 +260,14 @@ void Scene::device_update(Device *device_, Progress &progress)
+   }
+ 
+   /* Upload shaders to GPU and compile OSL kernels, after kernels have been loaded. */
+-  shader_manager->device_update_post(device, &dscene, this, progress);
+-  osl_manager->device_update_post(device, this, progress, kernels_reloaded);
++  {
++    StartupDiagnosticPhase phase("scene.shaders_post");
++    shader_manager->device_update_post(device, &dscene, this, progress);
++  }
++  {
++    StartupDiagnosticPhase phase("scene.osl_post");
++    osl_manager->device_update_post(device, this, progress, kernels_reloaded);
++  }
+ 
+   if (progress.get_cancel() || device->have_error()) {
+     return;
+diff --git a/src/util/startup_diagnostics.h b/src/util/startup_diagnostics.h
+new file mode 100644
+index 0000000..6119eca
+--- /dev/null
++++ b/src/util/startup_diagnostics.h
+@@ -0,0 +1,58 @@
++/* SPDX-FileCopyrightText: 2026 Houdini Cycles contributors
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++#include "util/defines.h"
++
++CCL_NAMESPACE_BEGIN
++
++inline bool startup_diagnostics_enabled()
++{
++  const char *value = std::getenv("CYCLES_STARTUP_DIAGNOSTICS");
++  if (value == nullptr) {
++    value = std::getenv("HDCYCLES_GPU_DIAGNOSTICS");
++  }
++  return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
++}
++
++/* No driver operations or logging unless explicitly enabled. Every begun
++ * phase ends on normal return, including an early error return. A missing end
++ * identifies the outstanding call; its duration alone does not imply a hang. */
++class StartupDiagnosticPhase {
++ public:
++  explicit StartupDiagnosticPhase(const char *phase, unsigned long long detail = 0)
++      : phase_(phase), enabled_(startup_diagnostics_enabled()), start_(Clock::now())
++  {
++    if (enabled_) {
++      std::fprintf(stderr, "CYCLES_STARTUP_DIAG phase=%s event=begin detail=%llu\n", phase_, detail);
++      std::fflush(stderr);
++    }
++  }
++
++  ~StartupDiagnosticPhase()
++  {
++    if (enabled_) {
++      const double elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start_).count();
++      std::fprintf(stderr, "CYCLES_STARTUP_DIAG phase=%s event=end elapsed_ms=%.3f\n", phase_, elapsed);
++      std::fflush(stderr);
++    }
++  }
++
++  StartupDiagnosticPhase(const StartupDiagnosticPhase &) = delete;
++  StartupDiagnosticPhase &operator=(const StartupDiagnosticPhase &) = delete;
++
++ private:
++  using Clock = std::chrono::steady_clock;
++  const char *phase_;
++  bool enabled_;
++  Clock::time_point start_;
++};
++
++CCL_NAMESPACE_END

@@ -7,7 +7,7 @@
 #####################################################################
 
 set(INC
-  "${PROJECT_SOURCE_DIR}/third_party/cycles/src"
+  "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 set(INC_SYS
@@ -26,22 +26,50 @@ cycles_external_libraries_append(LIB)
 
 set(SRC_HD_CYCLES_HEADERS
   attribute.h
+  bake.h
   camera.h
   config.h
   curves.h
+  deep.h
+  deep_output.h
+  deep_samples.h
+  deep_products.h
+  dielectric_priority_setting.h
   field.h
   file_reader.h
   geometry.h
+  gaussian_splat.h
+  houdini_image.h
   geometry.inl
+  geometry_light.h
+  geometry_light_scene_index.h
   instancer.h
   instancer_transform.h
   light.h
+  light_controls.h
+  light_filter.h
+  light_color_space.h
+  light_graph_support.h
+  light_graph_util.h
+  light_link_registry.h
+  light_materialx.h
+  light_normal_map.h
+  light_triangulate.h
   material.h
+  houdini_shader_builder.h
+  material_override.h
   mesh.h
+  mesh_face_values.h
   node_util.h
   output_driver.h
+  graph_util.h
+  outline.h
+  parallax_occlusion.h
   pointcloud.h
   render_buffer.h
+  viewport_resolution.h
+  viewport_wireframe.h
+  viewport_overlay.h
   render_delegate.h
   render_pass.h
   scene_index_filters.h
@@ -53,23 +81,46 @@ set(SRC_HD_CYCLES_HEADERS
 
 set(SRC_HD_CYCLES
   attribute.cpp
+  bake.cpp
   curves.cpp
+  deep_output.cpp
+  deep_products.cpp
   camera.cpp
   field.cpp
   file_reader.cpp
   geometry.cpp
+  gaussian_splat.cpp
+  houdini_image.cpp
+  geometry_light.cpp
+  geometry_light_scene_index.cpp
   instancer.cpp
   light.cpp
+  light_filter.cpp
+  light_color_space.cpp
+  light_graph_support.cpp
+  light_link_registry.cpp
+  light_materialx.cpp
+  light_normal_map.cpp
   material.cpp
+  houdini_shader_builder.cpp
+  material_override.cpp
   mesh.cpp
+  mesh_face_values.cpp
+  mesh_wireframe.cpp
+  viewport_overlay.cpp
   node_util.cpp
   output_driver.cpp
+  outline.cpp
+  dome_texture.cpp
+  dome_texture.h
+  parallax_occlusion.cpp
   pointcloud.cpp
   render_buffer.cpp
   render_delegate.cpp
   render_pass.cpp
   session.cpp
   viewport_hud.cpp
+  viewport_memory.cpp
   volume.cpp
 )
 
@@ -77,19 +128,20 @@ set(SRC_HD_CYCLES
 if(EXISTS "${HOUDINI_USD_INCLUDE_DIR}/pxr/imaging/hgiGL" OR EXISTS "${USD_INCLUDE_DIR}/pxr/imaging/hgiGL")
   add_definitions(-DWITH_HYDRA_DISPLAY_DRIVER)
   list(APPEND SRC_HD_CYCLES display_driver.cpp)
-  list(APPEND SRC_HD_CYCLES_HEADERS display_driver.h)
+  list(APPEND SRC_HD_CYCLES viewport_wireframe_gl.cpp)
+  list(APPEND SRC_HD_CYCLES_HEADERS display_driver.h viewport_wireframe_gl.h)
   find_path(HDCYCLES_EPOXY_INCLUDE_DIR
     NAMES epoxy/gl.h
     PATHS
       "${CYCLES_PRECOMPILED_LIBRARIES_DIR}/epoxy/include"
-      "${PROJECT_SOURCE_DIR}/third_party/cycles/lib/legacy/windows_x64/epoxy/include"
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/lib/legacy/windows_x64/epoxy/include"
     NO_DEFAULT_PATH
   )
   find_library(HDCYCLES_EPOXY_LIBRARY
     NAMES epoxy libepoxy
     PATHS
       "${CYCLES_PRECOMPILED_LIBRARIES_DIR}/epoxy/lib"
-      "${PROJECT_SOURCE_DIR}/third_party/cycles/lib/legacy/windows_x64/epoxy/lib"
+      "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/lib/legacy/windows_x64/epoxy/lib"
     NO_DEFAULT_PATH
   )
   if(HDCYCLES_EPOXY_INCLUDE_DIR)
@@ -110,7 +162,7 @@ find_library(HDCYCLES_USD_AR_LIBRARY
   NAMES pxr_ar ar
   HINTS
     ${USD_LIBRARY_DIR}
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -136,7 +188,7 @@ find_library(HDCYCLES_USD_JS_LIBRARY
   NAMES pxr_js js
   HINTS
     ${USD_LIBRARY_DIR}
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -148,7 +200,7 @@ endif()
 find_library(HDCYCLES_HOUDINI_FS_LIBRARY
   NAMES libFS FS
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -164,7 +216,7 @@ endif()
 find_library(HDCYCLES_HOUDINI_UT_LIBRARY
   NAMES libUT UT
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -184,7 +236,7 @@ endif()
 find_library(HDCYCLES_HOUDINI_IMG_LIBRARY
   NAMES libIMG IMG
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -193,7 +245,7 @@ find_library(HDCYCLES_HOUDINI_IMG_LIBRARY
 find_library(HDCYCLES_HOUDINI_PXL_LIBRARY
   NAMES libPXL PXL
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -202,7 +254,7 @@ find_library(HDCYCLES_HOUDINI_PXL_LIBRARY
 find_library(HDCYCLES_HOUDINI_TIL_LIBRARY
   NAMES libTIL TIL
   HINTS
-    ${HOUDINI_ROOT}/custom/houdini/dsolib
+    ${HOUDINI_DSOLIB_DIR}
     ${HOUDINI_ROOT}/dsolib
     ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries
   NO_DEFAULT_PATH
@@ -224,6 +276,25 @@ add_library(cycles_hydra STATIC
   ${SRC_HD_CYCLES}
   ${SRC_HD_CYCLES_HEADERS}
 )
+set(HDCYCLES_LIGHT_MATERIALX_LIBRARIES)
+foreach(_light_mtlx_component pxr_hdMtlx MaterialXCore MaterialXFormat)
+  find_library(HDCYCLES_LIGHT_${_light_mtlx_component}_LIBRARY
+    NAMES ${_light_mtlx_component} lib${_light_mtlx_component}
+    PATHS
+      "${HOUDINI_ROOT}/custom/houdini/dsolib"
+      "${HOUDINI_ROOT}/dsolib"
+      "${HOUDINI_ROOT}/lib"
+      "${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries"
+    NO_DEFAULT_PATH
+  )
+  if(NOT HDCYCLES_LIGHT_${_light_mtlx_component}_LIBRARY)
+    message(FATAL_ERROR "Houdini SDK ${_light_mtlx_component} is required for connected light filters")
+  endif()
+  list(APPEND HDCYCLES_LIGHT_MATERIALX_LIBRARIES
+    "${HDCYCLES_LIGHT_${_light_mtlx_component}_LIBRARY}")
+endforeach()
+target_compile_definitions(cycles_hydra PRIVATE WITH_HYDRA_MATERIALX)
+target_link_libraries(cycles_hydra PUBLIC ${HDCYCLES_LIGHT_MATERIALX_LIBRARIES})
 set_property(TARGET cycles_hydra PROPERTY CXX_STANDARD 20)
 
 target_compile_options(cycles_hydra
@@ -236,6 +307,7 @@ target_compile_definitions(cycles_hydra
   PRIVATE
   GLOG_NO_ABBREVIATED_SEVERITIES=1
   $<$<BOOL:${WITH_CYCLES_OSL}>:WITH_OSL>
+  $<$<BOOL:${WITH_CYCLES_OPENCOLORIO}>:WITH_OCIO>
   $<$<BOOL:${WITH_CYCLES_OPENIMAGEDENOISE}>:WITH_OPENIMAGEDENOISE>
   $<$<BOOL:${WITH_CYCLES_EMBREE}>:WITH_EMBREE>
   OSL_DEBUG=$<CONFIG:DEBUG>
@@ -250,17 +322,17 @@ target_compile_options(cycles_hydra
 
 find_library(HOUDINI_PXR_HGI_LIBRARY
   NAMES libpxr_hgi pxr_hgi hgi
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
 )
 find_library(HOUDINI_PXR_HGIGL_LIBRARY
   NAMES libpxr_hgiGL pxr_hgiGL hgiGL
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
 )
 find_library(HOUDINI_PXR_HGIINTEROP_LIBRARY
   NAMES libpxr_hgiInterop pxr_hgiInterop hgiInterop
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
 )
 
@@ -295,7 +367,7 @@ target_link_libraries(cycles_hydra
   Houdini::Dep::pxr_usdVol
   Houdini::Dep::pxr_usdMtlx
   Houdini::Dep::pxr_python
-  Houdini::Dep::python3.11
+  ${HOUDINI_CYCLES_PYTHON_TARGET}
   ${HOUDINI_CYCLES_TBB_TARGET}
   ${HDCYCLES_USD_AR_LINK_LIBRARIES}
   ${HDCYCLES_HOUDINI_FS_LINK_LIBRARIES}
@@ -428,13 +500,13 @@ if(HOUDINI_CYCLES_BUILD_HYDRA)
     Houdini::Dep::pxr_arch
     Houdini::Dep::pxr_gf
     Houdini::Dep::pxr_js
-    Houdini::Dep::pxr_ndr
+    $<$<TARGET_EXISTS:Houdini::Dep::pxr_ndr>:Houdini::Dep::pxr_ndr>
     Houdini::Dep::pxr_plug
     Houdini::Dep::pxr_sdr
     Houdini::Dep::pxr_tf
     Houdini::Dep::pxr_vt
     Houdini::Dep::pxr_python
-    Houdini::Dep::python3.11
+    ${HOUDINI_CYCLES_PYTHON_TARGET}
   )
 
   set_target_properties(${HdCyclesDiscoveryPluginName}

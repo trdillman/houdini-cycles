@@ -1,0 +1,211 @@
+{
+  "scenes": [
+    {
+      "scene": "01_forest",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "instances": 2000000,
+      "hair_strands": 0,
+      "curve_points": 0,
+      "mesh_faces": 262176,
+      "shader_models": [
+        "ND_standard_surface_surfaceshader"
+      ],
+      "vdb_fields": [],
+      "vdb_active_voxels": {},
+      "assets": [
+        {
+          "path": "scene.usdc",
+          "sha256": "6fb7bd89bb2698db327d33929bcd80b5c78438567ce9e33f4730f8be4facc934",
+          "bytes": 51169514
+        }
+      ],
+      "generator_sha256": "3f3e0dea928d1b2cb3844b928d6d33298f560b510154a16c15265276c49bd087",
+      "verdict": "native_scene_generation_pass",
+      "rendered": false
+    },
+    {
+      "scene": "02_hair",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "instances": 0,
+      "hair_strands": 1050000,
+      "curve_points": 8400000,
+      "mesh_faces": 0,
+      "shader_models": [
+        "ND_standard_surface_surfaceshader",
+        "kma_hair"
+      ],
+      "vdb_fields": [],
+      "vdb_active_voxels": {},
+      "assets": [
+        {
+          "path": "scene.usdc",
+          "sha256": "d52bbec7fc04223c286cfbedf8f4c11c9fa8da6f204d2861f591d6ed9aa2e498",
+          "bytes": 100804088
+        }
+      ],
+      "generator_sha256": "3f3e0dea928d1b2cb3844b928d6d33298f560b510154a16c15265276c49bd087",
+      "verdict": "native_scene_generation_pass",
+      "rendered": false
+    },
+    {
+      "scene": "03_fire_smoke",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "instances": 0,
+      "hair_strands": 0,
+      "curve_points": 0,
+      "mesh_faces": 0,
+      "shader_models": [
+        "ND_standard_surface_surfaceshader",
+        "ND_standard_volume_surfaceshader"
+      ],
+      "vdb_fields": [
+        "density",
+        "temperature",
+        "flame"
+      ],
+      "vdb_active_voxels": {
+        "density": 5479199,
+        "temperature": 766970,
+        "flame": 12544544
+      },
+      "assets": [
+        {
+          "path": "fire_smoke.vdb",
+          "sha256": "196b0ca9197f1f39d0ad0d269b04b0cf0e5f568825bf9a984e5c245673da375d",
+          "bytes": 65685280
+        },
+        {
+          "path": "scene.usdc",
+          "sha256": "55566749320947e20fe056383e577eac1d875fbecddeb0d08c6d39a33c5c5ba0",
+          "bytes": 3508
+        }
+      ],
+      "generator_sha256": "3f3e0dea928d1b2cb3844b928d6d33298f560b510154a16c15265276c49bd087",
+      "verdict": "native_scene_generation_pass",
+      "rendered": false
+    },
+    {
+      "scene": "04_openpbr",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "instances": 0,
+      "hair_strands": 0,
+      "curve_points": 0,
+      "mesh_faces": 0,
+      "shader_models": [
+        "ND_open_pbr_surface_surfaceshader",
+        "ND_standard_surface_surfaceshader"
+      ],
+      "vdb_fields": [],
+      "vdb_active_voxels": {},
+      "assets": [
+        {
+          "path": "scene.usdc",
+          "sha256": "e6909b07de76ca8c4bc6be458f2fcd106b9ceb165c942d5db2e89b994364014d",
+          "bytes": 10551
+        }
+      ],
+      "generator_sha256": "3f3e0dea928d1b2cb3844b928d6d33298f560b510154a16c15265276c49bd087",
+      "verdict": "native_scene_generation_pass",
+      "rendered": false
+    },
+    {
+      "scene": "05_glass_caustics",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "instances": 0,
+      "hair_strands": 0,
+      "curve_points": 0,
+      "mesh_faces": 0,
+      "shader_models": [
+        "ND_standard_surface_surfaceshader"
+      ],
+      "vdb_fields": [],
+      "vdb_active_voxels": {},
+      "assets": [
+        {
+          "path": "scene.usdc",
+          "sha256": "8af6f94e8ee80004cc73a144dcc53972396318fad5171f29654910117eb4cccf",
+          "bytes": 20024
+        }
+      ],
+      "generator_sha256": "3f3e0dea928d1b2cb3844b928d6d33298f560b510154a16c15265276c49bd087",
+      "verdict": "native_scene_generation_pass",
+      "rendered": false
+    },
+    {
+      "scene": "06_concert_hall",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "instances": 240000,
+      "hair_strands": 0,
+      "curve_points": 0,
+      "mesh_faces": 0,
+      "shader_models": [
+        "ND_standard_surface_surfaceshader"
+      ],
+      "vdb_fields": [],
+      "vdb_active_voxels": {},
+      "assets": [
+        {
+          "path": "scene.usdc",
+          "sha256": "677a12fc704cf022b4582ebbf17ff8db8f05ae787aba435311896f32a207c589",
+          "bytes": 2909581
+        }
+      ],
+      "generator_sha256": "3f3e0dea928d1b2cb3844b928d6d33298f560b510154a16c15265276c49bd087",
+      "verdict": "native_scene_generation_pass",
+      "rendered": false
+    },
+    {
+      "scene": "07_live_cop",
+      "resolution": [
+        3840,
+        2160
+      ],
+      "instances": 60000,
+      "hair_strands": 0,
+      "curve_points": 0,
+      "mesh_faces": 1,
+      "shader_models": [
+        "ND_image_color3",
+        "ND_standard_surface_surfaceshader"
+      ],
+      "vdb_fields": [],
+      "vdb_active_voxels": {},
+      "assets": [
+        {
+          "path": "live_cop.hip",
+          "sha256": "20fc69b092d066a0c77d35ee3683e333bf27ca38ac1d890e58d33b799f4e83ad",
+          "bytes": 16072
+        },
+        {
+          "path": "scene.usdc",
+          "sha256": "691cd5985a76f38b9fc7104b8a22270974eb62204998f3a7a6df57791a820965",
+          "bytes": 723599
+        }
+      ],
+      "generator_sha256": "3f3e0dea928d1b2cb3844b928d6d33298f560b510154a16c15265276c49bd087",
+      "verdict": "native_scene_generation_pass",
+      "rendered": false
+    }
+  ],
+  "hfs_version": "21.0.440",
+  "verifier_sha256": "74b9969e9e9fea7a30b442ae485b51a3b37f87448b1d1924038167c4881c9946",
+  "render_qualification": "not run"
+}

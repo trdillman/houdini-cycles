@@ -12,6 +12,11 @@ namespace ccl::houdini {
 enum class DirectDeviceType {
   CUDA,
   OPTIX,
+  HIP,
+  HIPRT,
+  METAL,
+  ONEAPI,
+  CPU,
 };
 
 struct DirectDeviceSelection {
@@ -26,6 +31,7 @@ struct AvailableDevice {
 };
 
 const char *direct_device_type_name(DirectDeviceType type);
+DirectDeviceType direct_device_type_from_menu_index(int index);
 AvailableDevice select_exact_device(const DirectDeviceSelection &requested,
                                     const std::vector<AvailableDevice> &available);
 

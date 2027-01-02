@@ -17,6 +17,12 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 uint64_t GetHdCyclesTxCacheHits();
 uint64_t GetHdCyclesTxCacheMisses();
 bool RefreshHdCyclesOpTextures(CCL_NS::Scene *scene);
+// Finalize actual image/environment nodes before assigning a graph to a shader.
+// Keeps authored wrapping/color semantics; COP data is loaded lazily on the image thread.
+void FinalizeHdCyclesShaderTextures(CCL_NS::Scene *scene,
+                                    CCL_NS::ShaderGraph *graph,
+                                    const PXR_NS::SdfPath &materialId);
+
 
 class HdCyclesMaterial final : public PXR_NS::HdMaterial {
  public:
@@ -54,8 +60,8 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
                         const std::map<PXR_NS::TfToken, PXR_NS::VtValue> &parameters,
                         const PXR_NS::SdfPath &nodePath);
 
-  void UpdateParameters(const PXR_NS::HdMaterialNetwork &network);
-  void UpdateParameters(const PXR_NS::HdMaterialNetwork2 &network);
+  bool UpdateParameters(const PXR_NS::HdMaterialNetwork &network);
+  bool UpdateParameters(const PXR_NS::HdMaterialNetwork2 &network);
 
   bool UpdateConnections(NodeDesc &nodeDesc,
                          const PXR_NS::HdMaterialNode2 &matNode,

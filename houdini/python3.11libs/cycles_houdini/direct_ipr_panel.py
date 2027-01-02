@@ -450,10 +450,10 @@ def create_direct_ipr_panel_widget() -> Any:
             device_group = QtWidgets.QGroupBox("Renderer")
             device_layout = QtWidgets.QFormLayout(device_group)
             self._backend = QtWidgets.QComboBox()
-            self._backend.addItems(("OptiX", "CUDA"))
+            self._backend.addItems(("OptiX", "CUDA", "HIP RT", "HIP", "Metal", "oneAPI", "CPU"))
             use_gpu = QtWidgets.QPushButton("Apply GPU")
             use_gpu.clicked.connect(lambda _checked=False: self._apply_device())
-            device_layout.addRow("GPU API", self._backend)
+            device_layout.addRow("Device API", self._backend)
             device_layout.addRow(use_gpu)
             device_layout.addRow("Active", self._device)
             self._aov = QtWidgets.QComboBox()
@@ -681,13 +681,9 @@ def create_direct_ipr_panel_widget() -> Any:
 
                 hou = _hou(None)
                 setup = hou.node(self._snapshot.setup_path)
-                if self._backend.currentText().upper() == "CUDA" and self._denoise.isChecked():
-                    target = hou.node(self._snapshot.target_path)
-                    _set_parm(target, "cycles_use_denoise", False)
-                    self._denoise.setChecked(False)
                 direct_hdas.select_best_gpu(
                     setup,
-                    backend=self._backend.currentText(),
+                    backend=self._backend.currentText().replace(" ", ""),
                     hou_module=hou,
                     link_output=True,
                 )
@@ -779,7 +775,8 @@ def create_direct_ipr_panel_widget() -> Any:
             self._syncing = True
             try:
                 backend = snapshot.requested_device.backend if snapshot.requested_device else "OPTIX"
-                self._backend.setCurrentText("OptiX" if backend == "OPTIX" else "CUDA")
+                labels = {"OPTIX": "OptiX", "HIPRT": "HIP RT", "METAL": "Metal", "ONEAPI": "oneAPI"}
+                self._backend.setCurrentText(labels.get(backend, backend))
                 values = {
                     "cycles_samples": snapshot.samples,
                     "cycles_max_bounce": snapshot.max_bounces,
@@ -813,7 +810,7 @@ def create_direct_ipr_panel_widget() -> Any:
                     self._fstop.setValue(snapshot.fstop)
                 if not self._denoise.hasFocus():
                     self._denoise.setChecked(snapshot.use_denoise)
-                self._denoise.setEnabled(backend == "OPTIX")
+                self._denoise.setEnabled(True)
                 if not self._exposure.hasFocus():
                     self._exposure.setValue(snapshot.exposure)
                 if not self._transparent.hasFocus():

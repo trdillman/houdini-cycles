@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<materialx version="1.39">
+  <nodedef name="ND_hdcycles_material_output" node="hdcycles_material_output" nodegroup="material">
+    <input name="color" type="color3" value="0.264575, 1.0, 0.0" />
+    <output name="out" type="material" />
+  </nodedef>
+  <nodegraph name="NG_hdcycles_material_output" nodedef="ND_hdcycles_material_output">
+    <standard_surface name="surface" type="surfaceshader">
+      <input name="base_color" type="color3" interfacename="color" />
+    </standard_surface>
+    <surfacematerial name="material" type="material">
+      <input name="surfaceshader" type="surfaceshader" nodename="surface" />
+    </surfacematerial>
+    <output name="out" type="material" nodename="material" />
+  </nodegraph>
+</materialx>

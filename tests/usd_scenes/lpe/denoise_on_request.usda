@@ -1,0 +1,85 @@
+#usda 1.0
+(
+    subLayers = [@arbitrary_tagged_paths.usda@]
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+
+over "Render"
+{
+    over "Vars"
+    {
+        def RenderVar "diffuse_noisy"
+        {
+            token dataType = "color3f"
+            string sourceName = "C<RD>.*L"
+            token sourceType = "lpe"
+            custom bool driver:parameters:aov:cycles:denoise = false
+        }
+        def RenderVar "diffuse_alias"
+        {
+            token dataType = "color3f"
+            string sourceName = "C<RD>.*L"
+            token sourceType = "lpe"
+            custom bool driver:parameters:aov:cycles:denoise = false
+        }
+        def RenderVar "diffuse_denoised"
+        {
+            token dataType = "color3f"
+            string sourceName = "C<RD>.*L"
+            token sourceType = "lpe"
+            custom bool driver:parameters:aov:cycles:denoise = true
+        }
+        def RenderVar "glossy_denoised"
+        {
+            token dataType = "color3f"
+            string sourceName = "C<RG>.*L"
+            token sourceType = "lpe"
+            custom bool driver:parameters:aov:cycles:denoise = true
+        }
+        def RenderVar "diffuse_list"
+        {
+            token dataType = "color3f"
+            string sourceName = "C<RD>.*L"
+            token sourceType = "lpe"
+        }
+        def RenderVar "direct_denoised"
+        {
+            token dataType = "color3f"
+            string sourceName = "C<RD>L"
+            token sourceType = "lpe"
+            custom bool driver:parameters:aov:cycles:denoise = true
+        }
+        def RenderVar "unoccluded_denoised"
+        {
+            token dataType = "color3f"
+            string sourceName = "unoccluded;C<RD>L"
+            token sourceType = "lpe"
+            custom bool driver:parameters:aov:cycles:denoise = true
+        }
+        def RenderVar "shadow_denoised"
+        {
+            token dataType = "color3f"
+            string sourceName = "shadow;C<RD>L"
+            token sourceType = "lpe"
+            custom bool driver:parameters:aov:cycles:denoise = true
+        }
+        def RenderVar "color_denoise"
+        {
+            token dataType = "color3f"
+            string sourceName = "color"
+            token sourceType = "raw"
+        }
+    }
+    over "product"
+    {
+        uniform token productName = "denoise_on_request.exr"
+        rel orderedVars = [</Render/Vars/color>, </Render/Vars/color_denoise>, </Render/Vars/diffuse_noisy>, </Render/Vars/diffuse_alias>, </Render/Vars/diffuse_denoised>, </Render/Vars/glossy_denoised>, </Render/Vars/diffuse_list>, </Render/Vars/direct_denoised>, </Render/Vars/unoccluded_denoised>, </Render/Vars/shadow_denoised>]
+    }
+    over "rendersettings"
+    {
+        custom int cycles:samples = 8
+        custom bool cycles:use_denoising = true
+        custom token cycles:denoiser = "OPTIX"
+        custom string karma:global:imagefilter = "[[\"denoise\",{\"aovs\":[\"diffuse_noisy\",\"diffuse_list\",\"color_denoise\"]}]]"
+    }
+}

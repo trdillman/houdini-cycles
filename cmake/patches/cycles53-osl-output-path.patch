@@ -1,0 +1,14 @@
+diff --git a/src/kernel/osl/shaders/CMakeLists.txt b/src/kernel/osl/shaders/CMakeLists.txt
+--- a/src/kernel/osl/shaders/CMakeLists.txt
++++ b/src/kernel/osl/shaders/CMakeLists.txt
+@@ -192,8 +192,8 @@
+ foreach(_file ${SRC_OSL})
+   set(_OSL_FILE ${CMAKE_CURRENT_SOURCE_DIR}/${_file})
+   set_source_files_properties(${_file} PROPERTIES HEADER_FILE_ONLY TRUE)
+-  string(REPLACE ".osl" ".oso" _OSO_FILE ${_OSL_FILE})
+-  string(REPLACE ${CMAKE_SOURCE_DIR} ${CMAKE_BINARY_DIR} _OSO_FILE ${_OSO_FILE})
++  get_filename_component(_OSL_NAME "${_file}" NAME_WE)
++  set(_OSO_FILE "${CMAKE_CURRENT_BINARY_DIR}/${_OSL_NAME}.oso")
+   add_custom_command(
+     OUTPUT ${_OSO_FILE}
+     COMMAND

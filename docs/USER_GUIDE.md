@@ -1,5 +1,8 @@
 # Cycles for Houdini — User Guide & Quick Start (`v0.2.0`)
 
+For current controls and package requirements, use the [structured manual](manual/index.md).
+This page preserves the original screenshot walkthrough.
+
 **Cycles for Houdini** integrates the open-source **Blender Cycles** path tracer directly into **Houdini 21.0 Solaris (USD Hydra 2)** and `husk`, delivering interactive NVIDIA OptiX GPU viewport rendering, MaterialX/Karma compatibility, production AOVs, Cryptomatte, and headless farm rendering.
 
 > **Version & Platform:** `v0.2.0` supports **Windows 10/11 (x64)**, **Houdini `21.0.440`**, and **NVIDIA RTX GPUs** (CUDA `12.9` / OptiX `9.0`).

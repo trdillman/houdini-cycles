@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!-- SPDX-FileCopyrightText: 2026 Houdini Cycles contributors
+     SPDX-License-Identifier: Apache-2.0 -->
+<materialx version="1.39">
+  <nodedef name="ND_hdcycles_trace_test_color3" node="hdcycles_trace_test">
+    <input name="in" type="color3" value="1, 1, 1" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodegraph name="NG_hdcycles_trace_test" nodedef="ND_hdcycles_trace_test_color3">
+    <multiply name="times_half" type="color3">
+      <input name="in1" type="color3" interfacename="in" />
+      <input name="in2" type="color3" value="0.5, 0.5, 0.5" />
+    </multiply>
+    <output name="out" type="color3" nodename="times_half" />
+  </nodegraph>
+</materialx>

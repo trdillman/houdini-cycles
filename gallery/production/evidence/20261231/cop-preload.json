@@ -1,0 +1,12 @@
+{
+  "pid": 39872,
+  "hip": "H:\\hc-gallery-final-production-20261231\\07_live_cop\\live_cop.hip",
+  "node": "/img/gallery_live_cop/source",
+  "category": "Cop",
+  "resolution": [
+    4096,
+    4096
+  ],
+  "loaded_into_husk_process": true,
+  "cooked": false
+}

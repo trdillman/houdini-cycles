@@ -4,15 +4,21 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "output_driver.h"
+#include "deep_output.h"
 #include "render_buffer.h"
 #include "session.h"
+#include "lpe_output.h"
 
 #include "integrator/path_trace_tile.h"
+#include "session/session.h"
+#include "scene/scene.h"
+#include "scene/film.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
 #include <array>
+#include <sstream>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -171,16 +177,20 @@ bool GetCryptomattePixels(const OutputDriver::Tile &tile,
   return true;
 }
 
-bool GetAlphaPixels(const OutputDriver::Tile &tile,
+bool GetAlphaPixels(const HdCyclesSession *renderParam,
+                    const OutputDriver::Tile &tile,
                     const TfToken &aovName,
                     float *pixels)
 {
   const size_t pixelCount = size_t(tile.size.x) * size_t(tile.size.y);
   std::vector<float> rgba(4 * pixelCount);
-  bool found = false;
-  if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
-    found = pathTraceTile->get_pass_pixels(
-        PASS_COMBINED, PassMode::DENOISED, 4, rgba.data());
+  bool found = tile.get_pass_pixels(renderParam->GetAovPassName(aovName.GetString()),
+                                    4, rgba.data());
+  if (!found) {
+    if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
+      found = pathTraceTile->get_pass_pixels(
+          PASS_COMBINED, PassMode::DENOISED, 4, rgba.data());
+    }
   }
   if (!found) {
     found = tile.get_pass_pixels(HdAovTokens->color.GetString(), 4, rgba.data());
@@ -198,70 +208,98 @@ bool GetAlphaPixels(const OutputDriver::Tile &tile,
   return true;
 }
 
-bool GetAovPixels(const OutputDriver::Tile &tile,
+// Read by exact pass identity; arbitrary expressions must never fall back by type.
+bool GetLpePixels(const HdCyclesSession *renderParam, const OutputDriver::Tile &tile,
+                  const HdRenderPassAovBinding &binding,
+                  const CyclesPassMapping &mapping,
+                  const size_t channels,
+                  float *pixels)
+{
+  if (channels < 1 || channels > 4) {
+    return false;
+  }
+  const size_t count = size_t(tile.size.x) * size_t(tile.size.y);
+  const size_t readChannels = std::max(channels, size_t(Pass::get_info(
+      mapping.type, mapping.mode, mapping.includeAlbedo, mapping.isLightgroup).num_components));
+  if (DenoiseDiagnosticsEnabled()) {
+    std::fprintf(stderr,
+                 "HDCYCLES_AOV_SOURCE authored=%s source=%s unoccluded=%s coverage=%s samples=%d\n",
+                 binding.aovName.GetText(),
+                 renderParam->GetAovPassName(binding.aovName.GetString()).c_str(),
+                 mapping.unoccluded.empty() ? "-" : renderParam->GetAovPassName(
+                     LpeUnoccludedPassName(binding.aovName.GetString())).c_str(),
+                 mapping.lpeHoldout ? renderParam->GetAovPassName(kLpeHoldoutCoveragePass).c_str() : "-",
+                 tile.get_num_samples());
+    std::fflush(stderr);
+  }
+  std::vector<float> light(count * readChannels);
+  if (!tile.get_pass_pixels(renderParam->GetAovPassName(binding.aovName.GetString()),
+                            int(readChannels), light.data())) {
+    return false;
+  }
+  std::vector<float> unoccluded;
+  if (!mapping.unoccluded.empty()) {
+    unoccluded.resize(light.size());
+    if (!tile.get_pass_pixels(renderParam->GetAovPassName(LpeUnoccludedPassName(binding.aovName.GetString())),
+                              int(readChannels), unoccluded.data())) {
+      return false;
+    }
+  }
+  std::vector<float> coverage;
+  if (mapping.lpeHoldout && channels == 4) {
+    coverage.resize(count * 3);
+    if (!tile.get_pass_pixels(renderParam->GetAovPassName(kLpeHoldoutCoveragePass), 3, coverage.data())) {
+      return false;
+    }
+  }
+  hdcycles::TransformLpePixels(light.data(), unoccluded.empty() ? nullptr : unoccluded.data(),
+                             coverage.empty() ? nullptr : coverage.data(), count, readChannels,
+                             channels, mapping.lpeNegated, pixels);
+  return true;
+}
+
+bool GetAovPixels(const HdCyclesSession *renderParam, const OutputDriver::Tile &tile,
                   const HdRenderPassAovBinding &aovBinding,
                   const size_t channels,
                   float *pixels)
 {
   const TfToken &aovName = aovBinding.aovName;
+  CyclesPassMapping lpeMapping;
+  if (ResolveAovBindingPassMapping(aovBinding, lpeMapping) &&
+      (lpeMapping.isLpe || lpeMapping.isLightgroup)) {
+    return GetLpePixels(renderParam, tile, aovBinding, lpeMapping, channels, pixels);
+  }
   if (aovName == kAlphaAov && channels == 1) {
-    return GetAlphaPixels(tile, aovName, pixels);
+    return GetAlphaPixels(renderParam, tile, aovName, pixels);
   }
 
   WriteDenoiseRequestDiagnostic(aovName, channels);
-  // HdCycles requests denoised passes, but Film can leave the named Hydra `color` pass noisy while
-  // storing the completed denoiser output in the unnamed Combined/DENOISED pass. Select that
-  // buffer explicitly for beauty and retain the named pass as the no-denoiser fallback.
-  bool guidingAlbedo = false;
-  bool guidingNormal = false;
-  if (aovName == HdAovTokens->color) {
-    if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
+  // The named pass carries its own requested mode; a noisy beauty and its denoised
+  // copy must not both read the unnamed Combined/DENOISED buffer.
+  if (ResolveAovBindingPassMapping(aovBinding, lpeMapping) && lpeMapping.type != PASS_CRYPTOMATTE) {
+    const bool read = GetLpePixels(renderParam, tile, aovBinding, lpeMapping, channels, pixels);
+    if (read && aovName == HdAovTokens->color) {
+      bool guidingAlbedo = false, guidingNormal = false;
       if (DenoiseDiagnosticsEnabled()) {
-        const size_t pixelCount = size_t(tile.size.x) * size_t(tile.size.y);
-        std::vector<float> guidingPixels(3 * pixelCount);
-        guidingAlbedo = pathTraceTile->get_pass_pixels(
-            PASS_DENOISING_ALBEDO, PassMode::NOISY, 3, guidingPixels.data());
-        guidingNormal = pathTraceTile->get_pass_pixels(
-            PASS_DENOISING_NORMAL, PassMode::NOISY, 3, guidingPixels.data());
+        if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
+          std::vector<float> guides(3 * size_t(tile.size.x) * size_t(tile.size.y));
+          guidingAlbedo = pathTraceTile->get_pass_pixels(
+              PASS_DENOISING_ALBEDO, PassMode::NOISY, 3, guides.data());
+          guidingNormal = pathTraceTile->get_pass_pixels(
+              PASS_DENOISING_NORMAL, PassMode::NOISY, 3, guides.data());
+        }
       }
-      if (pathTraceTile->get_pass_pixels(PASS_COMBINED,
-                                         PassMode::DENOISED,
-                                         static_cast<int>(channels),
-                                         pixels))
-      {
-        WriteDenoiseSelectionDiagnostic(
-            "combined_denoised", guidingAlbedo, guidingNormal);
-        return true;
-      }
+      WriteDenoiseSelectionDiagnostic("named_aov", guidingAlbedo, guidingNormal);
     }
-  }
-
-  if (aovName == HdAovTokens->color) {
-    WriteDenoiseSelectionDiagnostic(
-        "named_color_fallback", guidingAlbedo, guidingNormal);
+    return read;
   }
   if (channels == 4 && GetCryptomattePixels(tile, aovName, pixels)) {
     return true;
   }
-  if (tile.get_pass_pixels(aovName.GetString(), static_cast<int>(channels), pixels)) {
+  if (tile.get_pass_pixels(renderParam->GetAovPassName(aovName.GetString()), static_cast<int>(channels), pixels)) {
     return true;
   }
 
-  // Fallback for non-lightgroup Karma LPE RenderVars when Cycles normalizes the pass name.
-  CyclesPassMapping mapping;
-  if (ResolveAovBindingPassMapping(aovBinding, mapping) && mapping.isLpe && !mapping.isLightgroup) {
-    if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
-      if (pathTraceTile->get_pass_pixels(
-              mapping.type, mapping.mode, static_cast<int>(channels), pixels))
-      {
-        return true;
-      }
-      if (mapping.mode == PassMode::DENOISED) {
-        return pathTraceTile->get_pass_pixels(
-            mapping.type, PassMode::NOISY, static_cast<int>(channels), pixels);
-      }
-    }
-  }
   return false;
 }
 
@@ -295,27 +333,6 @@ void WriteInspectionPixelRange(const TfToken &aovName,
   }
 }
 
-void PrepareViewportInspectionPixels(const TfToken &aovName,
-                                     const size_t channels,
-                                     const size_t pixelCount,
-                                     float *pixels)
-{
-  if (aovName != HdAovTokens->normal || channels < 3) {
-    return;
-  }
-
-  // Cycles normal passes retain signed [-1, 1] vectors for compositing. A
-  // Scene Viewer display texture clamps negative components, so remap only the
-  // selected viewport copy into [0, 1]. Raw EXR and non-display AOV buffers
-  // remain untouched.
-  for (size_t pixel = 0; pixel < pixelCount; ++pixel) {
-    for (size_t channel = 0; channel < 3; ++channel) {
-      const size_t index = pixel * channels + channel;
-      pixels[index] = pixels[index] * 0.5f + 0.5f;
-    }
-  }
-}
-
 bool ShouldUseHgiBeautyOutput(const HdCyclesSession *renderParam,
                               const HdCyclesRenderBuffer *renderBuffer,
                               const TfToken &aovName)
@@ -332,9 +349,71 @@ HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
 {
 }
 
+bool HdCyclesOutputDriver::read_render_tile(const Tile &tile)
+{
+  const BakeSettings bake = _renderParam->GetBakeSettings();
+  if (bake.object.empty()) return false;
+  Scene *scene = _renderParam->session->scene.get();
+  std::unique_lock sceneLock(scene->mutex, std::try_to_lock);
+  if (!sceneLock.owns_lock()) {
+    _renderParam->session->progress.set_error("Cycles bake scene is unavailable for snapshot");
+    return false;
+  }
+  const uint64_t sceneVersion = _renderParam->GetSceneContentVersion();
+  {
+    std::vector<std::string> sources;
+    std::istringstream input(bake.sources);
+    for (std::string path; input >> path;) sources.push_back(path);
+    std::shared_ptr<const BakeSources> previous;
+    {
+      const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
+      previous = _bakeMesh.sources;
+    }
+    BakeMesh snapshot = SnapshotBakeMesh(scene, bake, sources, unsigned(sceneVersion), previous);
+    const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
+    _bakeMesh = std::move(snapshot);
+    _bakeMeshSettings = bake;
+    _bakeSceneVersion = sceneVersion;
+  }
+  const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
+  if (!(_bakeMeshSettings == bake) || _bakeSceneVersion != sceneVersion ||
+      !_bakeMesh.valid() || !BakeMeshCurrent(_bakeMesh, scene)) {
+    _renderParam->session->progress.set_error("Cycles bake target or UV snapshot is unavailable");
+    return false;
+  }
+  sceneLock.unlock();
+  if (!FillBakeTile(_bakeMesh, tile)) {
+    _renderParam->session->progress.set_error("Cycles could not initialize bake input passes");
+    return false;
+  }
+  return true;
+}
+
 void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 {
   update_render_tile(tile);
+
+  const DeepOutput deep = _renderParam->GetDeepOutput();
+  if (deep.slots > 0) {
+    const DeepRasterWindow window = _renderParam->GetDeepRasterWindow();
+    // A partial tile must never replace a previously written part of the image.
+    // Deep products disable automatic tiling and preserve the USD crop window.
+    if (tile.offset.x != 0 || tile.offset.y != 0 ||
+        tile.size.x != window.width || tile.size.y != window.height) {
+      _renderParam->session->progress.set_error("Cycles deep output requires a complete final render buffer");
+      return;
+    }
+    if (!WriteDeepOutput(tile, deep.slots, _renderParam->GetDeepSampleCountPass(),
+                         _renderParam->GetDeepBeautyPass(),
+                         _renderParam->session->scene->film->get_exposure(),
+                         make_int2(window.x, window.y),
+                         make_int2(window.full_width, window.full_height),
+                         deep.colorOpacity, deep.sourceColorSpace, deep.outputColorSpace, deep.path,
+                         window.pixel_aspect_ratio)) {
+      _renderParam->session->progress.set_error("Cycles could not write the deep EXR render product");
+      return;
+    }
+  }
 
   // Update convergence state of all render buffers
   for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
@@ -393,15 +472,21 @@ bool HdCyclesOutputDriver::update_render_tile(const Tile &tile)
       // GPU readback can include kernel work and device synchronization. Do it
       // before Map() so Houdini readers never wait behind that work on the
       // render buffer's data mutex. Map only for the bounded CPU publication.
-      if (!GetAovPixels(tile, aovBinding, channels, pixels.data())) {
+      if (!GetAovPixels(_renderParam, tile, aovBinding, channels, pixels.data())) {
         TF_RUNTIME_ERROR("Could not find pass for AOV '%s'", aovBinding.aovName.GetText());
         continue;
       }
+      const BakeSettings bake = _renderParam->GetBakeSettings();
+      CyclesPassMapping bakeMapping;
+      if (!bake.object.empty() && ResolveAovBindingPassMapping(aovBinding, bakeMapping) &&
+          bakeMapping.type == PASS_NORMAL) {
+        const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
+        if (_bakeMeshSettings == bake && _bakeMesh.valid()) {
+          ConvertBakeNormals(_bakeMesh, tile, pixels.data(), int(channels),
+                             BakeNormalSpace(_renderParam->bakeNormalSpace.load()));
+        }
+      }
       if (hasViewportDisplay && isSelectedViewportAov) {
-        PrepareViewportInspectionPixels(aovBinding.aovName,
-                                        channels,
-                                        size_t(tile.size.x) * size_t(tile.size.y),
-                                        pixels.data());
         WriteInspectionPixelRange(aovBinding.aovName, pixels.size(), pixels.data());
       }
 

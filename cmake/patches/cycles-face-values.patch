@@ -1,0 +1,63 @@
+diff --git a/src/subd/dice.cpp b/src/subd/dice.cpp
+index 2e3528e6..47530f46 100644
+--- a/src/subd/dice.cpp
++++ b/src/subd/dice.cpp
+@@ -46,6 +46,11 @@ EdgeDice::EdgeDice(const SubdParams &params_,
+     mesh_ptex_face_id = attr_ptex_face_id->data_for_write<float>();
+     mesh_ptex_uv = attr_ptex_uv->data_for_write<float2>();
+   }
++  if (Attribute *hit_uv = mesh->attributes.find(ustring("hdcycles:hituv"));
++      hit_uv && hit_uv->type == TypeFloat2 && hit_uv->element == ATTR_ELEMENT_CORNER)
++  {
++    mesh_hit_uv = hit_uv->data_for_write<float2>();
++  }
+ }
+ 
+ float3 EdgeDice::eval_projected(const SubPatch &sub, const float2 uv)
+@@ -143,7 +148,8 @@ void EdgeDice::set_triangle(const SubPatch &sub,
+                    params.mesh->get_subd_ptex_offset()[sub.face_index];
+     }
+     if (reversed && patch->from_ngon) {
+-      /* Sub-face `corner` of the reversed face is sub-face (n - corner) % n of the authored one. */
++      /* Sub-face `corner` of the reversed face is sub-face (n - corner) % n of the authored one.
++       */
+       const int n = params.mesh->get_subd_num_corners()[sub.face_index];
+       ptex_face += (n - sub.corner) % n - sub.corner;
+     }
+@@ -161,6 +167,24 @@ void EdgeDice::set_triangle(const SubPatch &sub,
+   for (const SubdAttribute &attr : interpolation.triangle_attributes) {
+     attr.interp(sub.patch->patch_index, sub.face_index, sub.corner, &triangle_index, uv, 1);
+   }
++  if (mesh_hit_uv) {
++    const int count = params.mesh->get_subd_num_corners()[sub.face_index];
++    const int corner = reversed ? (count - sub.corner) % count : sub.corner;
++    for (int i = 0; i < 3; ++i) {
++      const float2 st = reversed ? make_float2(uv[i].y, uv[i].x) : uv[i];
++      float2 result = st;
++      if (count == 3) {
++        // A triangle is diced as three corner quads. Return the authored
++        // triangle's barycentric coordinates, not those of its corner patch.
++        const float2 p = make_float2(float(corner == 1), float(corner == 2));
++        const float2 a = make_float2(float(corner == 0), float(corner == 1)) - p;
++        const float2 b = make_float2(float(corner == 2), float(corner == 0)) - p;
++        result = p + 0.5f * (st.x * a + st.y * b) - st.x * st.y * (a + b) / 6.0f;
++      }
++      // Quads and n-gon corner patches expose their actual dicing domain.
++      mesh_hit_uv[triangle_index * 3 + i] = result;
++    }
++  }
+ }
+ 
+ void EdgeDice::add_grid_triangles_and_stitch(const SubPatch &sub, const int Mu, const int Mv)
+diff --git a/src/subd/dice.h b/src/subd/dice.h
+index 1d3dda96..122acd50 100644
+--- a/src/subd/dice.h
++++ b/src/subd/dice.h
+@@ -47,6 +47,7 @@ class EdgeDice {
+   packed_normal *mesh_N = nullptr;
+   float *mesh_ptex_face_id = nullptr;
+   float2 *mesh_ptex_uv = nullptr;
++  float2 *mesh_hit_uv = nullptr;
+ 
+   explicit EdgeDice(const SubdParams &params,
+                     const int num_verts,

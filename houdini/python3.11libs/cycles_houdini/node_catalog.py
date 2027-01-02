@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 from typing import Any
@@ -23,6 +24,7 @@ AUTHORABLE_SOCKET_TYPES = {
     "float_array",
     "int",
     "int_array",
+    "uint",
     "normal",
     "point",
     "string",
@@ -90,6 +92,11 @@ class OperatorSpec:
 @dataclass(frozen=True)
 class UiSocketAnnotation:
     widget: str
+    minimum: float | None = None
+    maximum: float | None = None
+    strict_minimum: bool = False
+    strict_maximum: bool = False
+    help: str = ""
 
 
 @dataclass(frozen=True)
@@ -220,7 +227,7 @@ def load_ui_annotations(
             f"UI annotations in {annotation_path} do not match catalog {catalog.catalog_sha256}"
         )
     known_inputs = {
-        (node.id, socket.name)
+        (node.id, socket.name): socket
         for node in catalog.exposed_nodes
         for socket in node.inputs
     }
@@ -232,6 +239,8 @@ def load_ui_annotations(
         "integer_array",
         "transform",
         "vector_curve",
+        "scalar",
+        "color",
     }
     sockets: dict[tuple[str, str], UiSocketAnnotation] = {}
     raw_sockets = payload.get("sockets")
@@ -246,17 +255,48 @@ def load_ui_annotations(
             raise CatalogError(f"UI annotation references unknown input {qualified_name}")
         if not isinstance(raw_annotation, dict) or raw_annotation.get("widget") not in allowed_widgets:
             raise CatalogError(f"invalid UI annotation for {qualified_name}")
-        sockets[key] = UiSocketAnnotation(widget=raw_annotation["widget"])
+        widget = raw_annotation["widget"]
+        if widget == "scalar" and known_inputs[key].type not in {"float", "int"}:
+            raise CatalogError(f"scalar UI annotation requires a numeric input: {qualified_name}")
+        if widget == "color" and known_inputs[key].type != "color":
+            raise CatalogError(f"color UI annotation requires a color input: {qualified_name}")
+        minimum, maximum = raw_annotation.get("minimum"), raw_annotation.get("maximum")
+        if (minimum is None) != (maximum is None):
+            raise CatalogError(f"UI range needs both endpoints: {qualified_name}")
+        if minimum is not None:
+            if known_inputs[key].type not in {"float", "int", "color", "vector", "normal", "point"}:
+                raise CatalogError(f"UI range requires a numeric input: {qualified_name}")
+            if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                   for value in (minimum, maximum)) or minimum > maximum:
+                raise CatalogError(f"invalid UI range for {qualified_name}")
+        strict_minimum = raw_annotation.get("strict_minimum", False)
+        strict_maximum = raw_annotation.get("strict_maximum", False)
+        help_text = raw_annotation.get("help", "")
+        if not isinstance(strict_minimum, bool) or not isinstance(strict_maximum, bool) or not isinstance(help_text, str):
+            raise CatalogError(f"invalid UI range flags or help for {qualified_name}")
+        if (strict_minimum or strict_maximum) and minimum is None:
+            raise CatalogError(f"strict UI limits require a range: {qualified_name}")
+        sockets[key] = UiSocketAnnotation(widget=widget, minimum=minimum, maximum=maximum,
+            strict_minimum=strict_minimum, strict_maximum=strict_maximum, help=help_text)
     return UiAnnotations(catalog_sha256=catalog.catalog_sha256, sockets=sockets)
 
 
 def catalog_payload_sha256(payload: dict[str, Any]) -> str:
-    bound_payload = {key: value for key, value in payload.items() if key != "catalog_sha256"}
+    excluded = {"catalog_sha256"}
+    identity_schema = payload.get("catalog_identity_schema")
+    if identity_schema == "cycles_houdini.node_catalog_identity.v2":
+        excluded.add("generation_audit")
+    elif identity_schema is not None:
+        raise CatalogError("unsupported catalog identity schema: " + str(identity_schema))
+    # Legacy catalogs remain readable while bootstrapping the new exporter.
+    # Final native qualification separately requires the semantic v2 identity.
+    bound_payload = {key: value for key, value in payload.items() if key not in excluded}
     canonical = json.dumps(
         bound_payload,
         ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,
+        allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 

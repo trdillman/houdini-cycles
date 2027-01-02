@@ -31,7 +31,8 @@
         "WITH_CYCLES_USD": "ON",
         "HOUDINI_CYCLES_BUILD_HYDRA": "ON",
         "HOUDINI_CYCLES_BUILD_HDK": "ON",
-        "HOUDINI_CYCLES_BUILD_TESTS": "ON"
+        "HOUDINI_CYCLES_BUILD_TESTS": "ON",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
       }
     },
     {
@@ -46,6 +47,196 @@
         "HOUDINI_CYCLES_BUILD_HDK": "OFF",
         "HOUDINI_CYCLES_BUILD_TESTS": "ON"
       }
+    },
+    {
+      "name": "linux-h21-cuda",
+      "displayName": "Native Linux Houdini 21 CUDA (qualification required)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-h21-cuda",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HOUDINI_ROOT": "$env{HOUDINI_ROOT}",
+        "HOUDINI_CYCLES_PRODUCTION_PRESET": "ON",
+        "CYCLES_PRECOMPILED_LIBRARIES_DIR": "$env{CYCLES_PRECOMPILED_LIBRARIES_DIR}",
+        "HOUDINI_CYCLES_SHADER_DEPS_DIR": "$env{HOUDINI_CYCLES_SHADER_DEPS_DIR}",
+        "HOUDINI_CYCLES_RUNTIME_BIN_DIR": "$env{HOUDINI_CYCLES_RUNTIME_BIN_DIR}",
+        "WITH_CYCLES_DEVICE_CUDA": "ON",
+        "WITH_CYCLES_DEVICE_OPTIX": "ON",
+        "WITH_CYCLES_DEVICE_HIP": "OFF",
+        "WITH_CYCLES_DEVICE_METAL": "OFF",
+        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "21",
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
+      }
+    },
+    {
+      "name": "linux-h22-cuda",
+      "displayName": "Native Linux Houdini 22 CUDA (qualification required)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-h22-cuda",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HOUDINI_ROOT": "$env{HOUDINI_ROOT}",
+        "HOUDINI_CYCLES_PRODUCTION_PRESET": "ON",
+        "CYCLES_PRECOMPILED_LIBRARIES_DIR": "$env{CYCLES_PRECOMPILED_LIBRARIES_DIR}",
+        "HOUDINI_CYCLES_SHADER_DEPS_DIR": "$env{HOUDINI_CYCLES_SHADER_DEPS_DIR}",
+        "HOUDINI_CYCLES_RUNTIME_BIN_DIR": "$env{HOUDINI_CYCLES_RUNTIME_BIN_DIR}",
+        "WITH_CYCLES_DEVICE_CUDA": "ON",
+        "WITH_CYCLES_DEVICE_OPTIX": "ON",
+        "WITH_CYCLES_DEVICE_HIP": "OFF",
+        "WITH_CYCLES_DEVICE_METAL": "OFF",
+        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22",
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
+      }
+    },
+    {
+      "name": "linux-h21-hip",
+      "displayName": "Native Linux Houdini 21 HIP (qualification required)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-h21-hip",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HOUDINI_ROOT": "$env{HOUDINI_ROOT}",
+        "HOUDINI_CYCLES_PRODUCTION_PRESET": "ON",
+        "CYCLES_PRECOMPILED_LIBRARIES_DIR": "$env{CYCLES_PRECOMPILED_LIBRARIES_DIR}",
+        "HOUDINI_CYCLES_SHADER_DEPS_DIR": "$env{HOUDINI_CYCLES_SHADER_DEPS_DIR}",
+        "HOUDINI_CYCLES_RUNTIME_BIN_DIR": "$env{HOUDINI_CYCLES_RUNTIME_BIN_DIR}",
+        "WITH_CYCLES_DEVICE_CUDA": "OFF",
+        "WITH_CYCLES_DEVICE_OPTIX": "OFF",
+        "WITH_CYCLES_DEVICE_HIP": "ON",
+        "WITH_CYCLES_DEVICE_METAL": "OFF",
+        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "21",
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
+      }
+    },
+    {
+      "name": "linux-h22-hip",
+      "displayName": "Native Linux Houdini 22 HIP (qualification required)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-h22-hip",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HOUDINI_ROOT": "$env{HOUDINI_ROOT}",
+        "HOUDINI_CYCLES_PRODUCTION_PRESET": "ON",
+        "CYCLES_PRECOMPILED_LIBRARIES_DIR": "$env{CYCLES_PRECOMPILED_LIBRARIES_DIR}",
+        "HOUDINI_CYCLES_SHADER_DEPS_DIR": "$env{HOUDINI_CYCLES_SHADER_DEPS_DIR}",
+        "HOUDINI_CYCLES_RUNTIME_BIN_DIR": "$env{HOUDINI_CYCLES_RUNTIME_BIN_DIR}",
+        "WITH_CYCLES_DEVICE_CUDA": "OFF",
+        "WITH_CYCLES_DEVICE_OPTIX": "OFF",
+        "WITH_CYCLES_DEVICE_HIP": "ON",
+        "WITH_CYCLES_DEVICE_METAL": "OFF",
+        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22",
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
+      }
+    },
+    {
+      "name": "macos-h21-metal",
+      "displayName": "Native Darwin Houdini 21 METAL (qualification required)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/macos-h21-metal",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HOUDINI_ROOT": "$env{HOUDINI_ROOT}",
+        "HOUDINI_CYCLES_PRODUCTION_PRESET": "ON",
+        "CYCLES_PRECOMPILED_LIBRARIES_DIR": "$env{CYCLES_PRECOMPILED_LIBRARIES_DIR}",
+        "HOUDINI_CYCLES_SHADER_DEPS_DIR": "$env{HOUDINI_CYCLES_SHADER_DEPS_DIR}",
+        "HOUDINI_CYCLES_RUNTIME_BIN_DIR": "$env{HOUDINI_CYCLES_RUNTIME_BIN_DIR}",
+        "WITH_CYCLES_DEVICE_CUDA": "OFF",
+        "WITH_CYCLES_DEVICE_OPTIX": "OFF",
+        "WITH_CYCLES_DEVICE_HIP": "OFF",
+        "WITH_CYCLES_DEVICE_METAL": "ON",
+        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "21",
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
+      }
+    },
+    {
+      "name": "macos-h22-metal",
+      "displayName": "Native Darwin Houdini 22 METAL (qualification required)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/macos-h22-metal",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "HOUDINI_ROOT": "$env{HOUDINI_ROOT}",
+        "HOUDINI_CYCLES_PRODUCTION_PRESET": "ON",
+        "CYCLES_PRECOMPILED_LIBRARIES_DIR": "$env{CYCLES_PRECOMPILED_LIBRARIES_DIR}",
+        "HOUDINI_CYCLES_SHADER_DEPS_DIR": "$env{HOUDINI_CYCLES_SHADER_DEPS_DIR}",
+        "HOUDINI_CYCLES_RUNTIME_BIN_DIR": "$env{HOUDINI_CYCLES_RUNTIME_BIN_DIR}",
+        "WITH_CYCLES_DEVICE_CUDA": "OFF",
+        "WITH_CYCLES_DEVICE_OPTIX": "OFF",
+        "WITH_CYCLES_DEVICE_HIP": "OFF",
+        "WITH_CYCLES_DEVICE_METAL": "ON",
+        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22",
+        "WITH_CYCLES_EMBREE": "OFF",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
+      }
+    },
+    {
+      "name": "linux-host-tests",
+      "inherits": "win-host-tests",
+      "displayName": "Linux Host-Only Unit Tests",
+      "binaryDir": "${sourceDir}/build/linux-host-tests",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "macos-host-tests",
+      "inherits": "win-host-tests",
+      "displayName": "Darwin Host-Only Unit Tests",
+      "binaryDir": "${sourceDir}/build/macos-host-tests",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
+      "name": "win-h22-optix",
+      "inherits": "win-h21-optix",
+      "displayName": "Windows Houdini 22 OptiX (qualification required)",
+      "binaryDir": "${sourceDir}/build/win-h22-optix",
+      "cacheVariables": {
+        "HOUDINI_CYCLES_H21_OPTIX_PRESET": "OFF",
+        "HOUDINI_CYCLES_PRODUCTION_PRESET": "ON",
+        "HOUDINI_CYCLES_EXPECT_HOUDINI_MAJOR": "22",
+        "WITH_CYCLES_PATH_GUIDING": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -56,13 +247,107 @@
     {
       "name": "win-host-tests",
       "configurePreset": "win-host-tests"
+    },
+    {
+      "name": "linux-h21-cuda",
+      "configurePreset": "linux-h21-cuda"
+    },
+    {
+      "name": "linux-h22-cuda",
+      "configurePreset": "linux-h22-cuda"
+    },
+    {
+      "name": "linux-h21-hip",
+      "configurePreset": "linux-h21-hip"
+    },
+    {
+      "name": "linux-h22-hip",
+      "configurePreset": "linux-h22-hip"
+    },
+    {
+      "name": "macos-h21-metal",
+      "configurePreset": "macos-h21-metal"
+    },
+    {
+      "name": "macos-h22-metal",
+      "configurePreset": "macos-h22-metal"
+    },
+    {
+      "name": "linux-host-tests",
+      "configurePreset": "linux-host-tests"
+    },
+    {
+      "name": "macos-host-tests",
+      "configurePreset": "macos-host-tests"
+    },
+    {
+      "name": "win-h22-optix",
+      "configurePreset": "win-h22-optix"
     }
   ],
   "testPresets": [
     {
       "name": "win-host-tests",
       "configurePreset": "win-host-tests",
-      "output": { "outputOnFailure": true }
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-h21-cuda",
+      "configurePreset": "linux-h21-cuda",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-h22-cuda",
+      "configurePreset": "linux-h22-cuda",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-h21-hip",
+      "configurePreset": "linux-h21-hip",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-h22-hip",
+      "configurePreset": "linux-h22-hip",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-h21-metal",
+      "configurePreset": "macos-h21-metal",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-h22-metal",
+      "configurePreset": "macos-h22-metal",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-host-tests",
+      "configurePreset": "linux-host-tests",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-host-tests",
+      "configurePreset": "macos-host-tests",
+      "output": {
+        "outputOnFailure": true
+      }
     }
   ]
 }

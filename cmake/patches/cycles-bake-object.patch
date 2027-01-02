@@ -1,0 +1,207 @@
+diff --git a/src/kernel/data_template.h b/src/kernel/data_template.h
+index 4a7ccf5034e5b3ca5293f430a82a22b33737b7c0..8599533c2455c4b16ede83f0f6ce0018a819c13c 100644
+--- a/src/kernel/data_template.h
++++ b/src/kernel/data_template.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Per-pixel source object baking port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2026 Devanshu Tak
+  * Modified for Houdini Cycles: port of deep output to upstream Cycles 5.3.
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -172,7 +176,8 @@ KERNEL_STRUCT_MEMBER(film, int, lpe_start)
+ KERNEL_STRUCT_MEMBER(film, int, lpe_num_tags)
+ KERNEL_STRUCT_MEMBER(film, int, lpe_num_labels)
+ KERNEL_STRUCT_MEMBER(film, int, lpe_num_classes)
+-KERNEL_STRUCT_MEMBER(film, int, pad_lpe1)
++/* Application-authored source object per bake pixel. */
++KERNEL_STRUCT_MEMBER(film, int, pass_bake_object)
+ KERNEL_STRUCT_END(KernelFilm)
+ 
+ /* Integrator. */
+diff --git a/src/kernel/integrator/init_from_bake.h b/src/kernel/integrator/init_from_bake.h
+index 4e19dc0f2fcb1e3da290a640642e4868ea73c177..99fd37ba4f68c719d02f9e2a74a6a61ed1ce26af 100644
+--- a/src/kernel/integrator/init_from_bake.h
++++ b/src/kernel/integrator/init_from_bake.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Per-pixel source object baking port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -132,7 +136,29 @@ ccl_device bool integrator_init_from_bake(KernelGlobals kg,
+     return true;
+   }
+ 
+-  prim += kernel_data.bake.tri_offset;
++  /* The object of the pixel when the bake object pass has one (bakes from other objects than the
++   * target, like Selected to Active), else the bake target. */
++  int object = kernel_data.bake.object_index;
++  if (kernel_data.film.pass_bake_object != PASS_UNUSED) {
++    /* The pass may be written for another scene than the one rendered (an application snapshot
++     * taken before the scene changed): skip objects and triangles that do not exist. */
++    object = __float_as_uint(buffer[kernel_data.film.pass_bake_object]);
++    if (uint(object) >= uint(kernel_data.bake.num_objects)) {
++      film_write_transparent(kg, 0, 1.0f, buffer);
++      return true;
++    }
++    const uint offset = uint(kernel_data_fetch(object_prim_offset, object));
++    const uint triangle_count = uint(kernel_data.bake.num_triangles);
++    // Check before adding to avoid signed overflow for stale application input.
++    if (offset >= triangle_count || uint(prim) >= triangle_count - offset) {
++      film_write_transparent(kg, 0, 1.0f, buffer);
++      return true;
++    }
++    prim = int(uint(prim) + offset);
++  }
++  else {
++    prim += kernel_data.bake.tri_offset;
++  }
+ 
+   /* Random number generator. */
+   uint rng_pixel = 0;
+@@ -161,7 +187,7 @@ ccl_device bool integrator_init_from_bake(KernelGlobals kg,
+ 
+   /* Exactly at vertex? Nudge inwards to avoid self-intersection. */
+   if ((u == 0.0f || u == 1.0f) && (v == 0.0f || v == 1.0f)) {
+-    const float2 uv = bake_offset_towards_center(kg, kernel_data.bake.object_index, prim, u, v);
++    const float2 uv = bake_offset_towards_center(kg, object, prim, u, v);
+     u = uv.x;
+     v = uv.y;
+   }
+@@ -182,7 +208,6 @@ ccl_device bool integrator_init_from_bake(KernelGlobals kg,
+   dvdy = -tmpdy - dvdy;
+ 
+   /* Position and normal on triangle. */
+-  const int object = kernel_data.bake.object_index;
+   float3 P;
+   float3 Ng;
+   int shader;
+@@ -308,7 +333,7 @@ ccl_device bool integrator_init_from_bake(KernelGlobals kg,
+ 
+     /* Setup and write intersection. */
+     Intersection isect ccl_optional_struct_init;
+-    isect.object = kernel_data.bake.object_index;
++    isect.object = object;
+     isect.prim = prim;
+     isect.u = u;
+     isect.v = v;
+diff --git a/src/kernel/types.h b/src/kernel/types.h
+index 9d3978ead78e4d08888a163604ac09b804e96103..8b9c8d6f994380c905c213cb5200e563975c07fa 100644
+--- a/src/kernel/types.h
++++ b/src/kernel/types.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Per-pixel source object baking port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2026 Devanshu Tak
+  * Modified for Houdini Cycles: port of deep output to upstream Cycles 5.3.
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -473,6 +477,7 @@ enum PassType {
+   PASS_BAKE_PRIMITIVE,
+   PASS_BAKE_SEED,
+   PASS_BAKE_DIFFERENTIAL,
++  PASS_BAKE_OBJECT,
+   PASS_CATEGORY_BAKE_END = 127,
+ 
+   PASS_DENOISING_PREVIOUS,
+@@ -1480,6 +1485,12 @@ struct KernelBake {
+   int object_index;
+   int tri_offset;
+   int use_camera;
++  /* Sizes of the object and triangle arrays, to validate the objects and triangles of the bake
++   * object pass, which the application writes. */
++  int num_objects;
++  int num_triangles;
++  int pad1;
++  int pad2;
+ };
+ static_assert_align(KernelBake, 16);
+ 
+diff --git a/src/scene/bake.cpp b/src/scene/bake.cpp
+index dc380c7de2cecbe7e690d7a3755612961f3faffc..d2691ef4d47c834f83cdc1de0edc3ffca30c7186 100644
+--- a/src/scene/bake.cpp
++++ b/src/scene/bake.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Per-pixel source object baking port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -63,6 +67,8 @@ void BakeManager::device_update(Device * /*device*/,
+   memset(kbake, 0, sizeof(*kbake));
+ 
+   kbake->use_camera = use_camera_;
++  kbake->num_objects = int(dscene->objects.size());
++  kbake->num_triangles = int(dscene->tri_vindex.size());
+ 
+   if (use_baking_) {
+     const scoped_callback_timer timer([scene](double time) {
+diff --git a/src/scene/film.cpp b/src/scene/film.cpp
+index 4c367e267b0255d836222405b2b4f9a556ed4bea..c6bb628dfb8afaf548dd81b06d4b75565953060d 100644
+--- a/src/scene/film.cpp
++++ b/src/scene/film.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Per-pixel source object baking port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2026 Devanshu Tak
+  * Modified for Houdini Cycles: port of deep output to upstream Cycles 5.3.
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -209,6 +213,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+   kfilm->pass_volume_transmit_denoised = PASS_UNUSED;
+   kfilm->pass_volume_majorant = PASS_UNUSED;
+   kfilm->pass_lightgroup = PASS_UNUSED;
++  kfilm->pass_bake_object = PASS_UNUSED;
+   kfilm->pass_deep = PASS_UNUSED;
+   kfilm->deep_slots = 0;
+ 
+@@ -398,6 +403,9 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
+       case PASS_BAKE_DIFFERENTIAL:
+         kfilm->pass_bake_differential = kfilm->pass_stride;
+         break;
++      case PASS_BAKE_OBJECT:
++        kfilm->pass_bake_object = kfilm->pass_stride;
++        break;
+ 
+       case PASS_CRYPTOMATTE:
+         kfilm->pass_cryptomatte = have_cryptomatte ?
+diff --git a/src/scene/pass.cpp b/src/scene/pass.cpp
+index 9c31785cb6a37370ea766d21f83d7acc4219dc15..5137f007b00c984c0987785c70c30ab7fdee21ee 100644
+--- a/src/scene/pass.cpp
++++ b/src/scene/pass.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * Per-pixel source object baking port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2026 Devanshu Tak
+  * Modified for Houdini Cycles: port of deep output to upstream Cycles 5.3.
+  * SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+@@ -112,6 +116,7 @@ const NodeEnum *Pass::get_type_enum()
+     pass_type_enum.insert("bake_primitive", PASS_BAKE_PRIMITIVE);
+     pass_type_enum.insert("bake_seed", PASS_BAKE_SEED);
+     pass_type_enum.insert("bake_differential", PASS_BAKE_DIFFERENTIAL);
++    pass_type_enum.insert("bake_object", PASS_BAKE_OBJECT);
+ 
+ #ifdef WITH_CYCLES_DEBUG
+     pass_type_enum.insert("guiding_color", PASS_GUIDING_COLOR);
+@@ -391,6 +396,11 @@ PassInfo Pass::get_info(const PassType type,
+       pass_info.use_exposure = false;
+       pass_info.use_filter = false;
+       break;
++    case PASS_BAKE_OBJECT:
++      pass_info.num_components = 1;
++      pass_info.use_exposure = false;
++      pass_info.use_filter = false;
++      break;
+ 
+     case PASS_GUIDING_COLOR:
+       pass_info.num_components = 3;

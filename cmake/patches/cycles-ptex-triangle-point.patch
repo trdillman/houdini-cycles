@@ -1,0 +1,170 @@
+diff --git a/src/kernel/osl/shaders/node_image_texture.osl b/src/kernel/osl/shaders/node_image_texture.osl
+index f72cb8b6..0ca1e920 100644
+--- a/src/kernel/osl/shaders/node_image_texture.osl
++++ b/src/kernel/osl/shaders/node_image_texture.osl
+@@ -105,6 +105,8 @@ shader node_image_texture(int use_mapping = 0,
+                           int ptex_table_width = 1,
+                           int ptex_num_faces = 0,
+                           int ptex_triangle = 0,
++                          int ptex_atlas_width = 1,
++                          int ptex_atlas_height = 1,
+                           string bump_offset = "center",
+                           float bump_filter_width = BUMP_FILTER_WIDTH,
+                           output color Color = 0.0,
+@@ -283,6 +285,18 @@ shader node_image_texture(int use_mapping = 0,
+                                   (float(face / ptex_table_width) + 0.5) / float(table_height),
+                                   "alpha",
+                                   rect_h);
++      if (ptex_triangle && interpolation == "closest" && rect[2] > 0.0 && rect_h > 0.0) {
++        /* Same analytic point selection as util/ptex.h in SVM. */
++        float r = max(1.0, round(rect[2] * ptex_atlas_width * 0.5));
++        float s = max(1.0, round(rect_h * ptex_atlas_height * 0.5));
++        float pu = clamp(uv[0], 0.0, 1.0) * r;
++        float pv = clamp(uv[1], 0.0, 1.0) * s;
++        int i = min(int(pu), int(r) - 1);
++        int j = min(int(pv), int(s) - 1);
++        float inverted = (pu - i + pv - j > 1.0) ? 1.0 : 0.0;
++        uv[0] = (2.0 * i + inverted + 0.5) / (2.0 * r);
++        uv[1] = (2.0 * j + inverted + 0.5) / (2.0 * s);
++      }
+       Color = image_texture_lookup(filename,
+                                    rect[0] + clamp(uv[0], 0.0, 1.0) * rect[2],
+                                    rect[1] + clamp(uv[1], 0.0, 1.0) * rect_h,
+diff --git a/src/kernel/svm/node_types.h b/src/kernel/svm/node_types.h
+index 1e459447..d2cc13f8 100644
+--- a/src/kernel/svm/node_types.h
++++ b/src/kernel/svm/node_types.h
+@@ -781,6 +781,8 @@ static_assert(sizeof(SVMNodeTexImageBox) % sizeof(uint) == 0);
+ /* NODE_TEX_PTEX */
+ struct SVMNodeTexPtex {
+   int atlas_id;
++  int atlas_width;
++  int atlas_height;
+   int table_id;
+   int table_width;
+   int num_faces;
+@@ -794,7 +796,8 @@ struct SVMNodeTexPtex {
+   /* Triangle mesh type file: the face id attribute holds -(face + 2) on polygon meshes (see
+    * hydra/mesh.cpp) and the sub-face 3 face + corner on subdivided ones, see svm_node_tex_ptex. */
+   uint8_t triangle;
+-  uint8_t _pad[3];
++  uint8_t closest;
++  uint8_t _pad[2];
+ };
+ static_assert(alignof(SVMNodeTexPtex) <= alignof(uint));
+ static_assert(sizeof(SVMNodeTexPtex) % sizeof(uint) == 0);
+diff --git a/src/kernel/svm/ptex.h b/src/kernel/svm/ptex.h
+index 32484179..e3e0293d 100644
+--- a/src/kernel/svm/ptex.h
++++ b/src/kernel/svm/ptex.h
+@@ -10,6 +10,8 @@
+ #include "kernel/svm/node_types.h"
+ #include "kernel/svm/util.h"
+ 
++#include "util/ptex.h"
++
+ CCL_NAMESPACE_BEGIN
+ 
+ /* Sub-face `corner` of a subdivided triangle (the quad from that corner, u towards the next corner's
+@@ -70,8 +72,14 @@ ccl_device_noinline void svm_node_tex_ptex(KernelGlobals kg,
+         (float(face / node.table_width) + 0.5f) / float(table_height));
+     const float4 rect = kernel_image_interp(kg, sd, node.table_id, dual2(table_uv), zero_float4());
+ 
+-    const float2 atlas_uv = make_float2(rect.x + saturatef(uv.val.x) * rect.z,
+-                                        rect.y + saturatef(uv.val.y) * rect.w);
++    float2 face_uv = uv.val;
++    if (node.triangle && node.closest && rect.z > 0.0f && rect.w > 0.0f) {
++      const float2 resolution = make_float2(max(1.0f, roundf(rect.z * node.atlas_width * 0.5f)),
++                                             max(1.0f, roundf(rect.w * node.atlas_height * 0.5f)));
++      face_uv = ptex_triangle_point_uv(face_uv, resolution);
++    }
++    const float2 atlas_uv = make_float2(rect.x + saturatef(face_uv.x) * rect.z,
++                                        rect.y + saturatef(face_uv.y) * rect.w);
+     f = svm_image_texture(kg, sd, node.atlas_id, dual2(atlas_uv), node.flags, f);
+   }
+ 
+diff --git a/src/scene/image_ptex.cpp b/src/scene/image_ptex.cpp
+index fc3d23b9..acdf5426 100644
+--- a/src/scene/image_ptex.cpp
++++ b/src/scene/image_ptex.cpp
+@@ -316,7 +316,7 @@ void ptex_triangle_to_square(vector<float> &texels, const int r, const int chann
+       const int mx = inside ? x : width - 1 - y;
+       const int my = inside ? y : width - 1 - x;
+       const int i = mx / 2, j = my / 2;
+-      const bool inverted = i + j < r - 1 && (mx & 1) != 0;
++      const bool inverted = i + j < r - 1 && (mx & 1) != 0 && (my & 1) != 0;
+       const int sx = inverted ? r - 1 - j : i;
+       const int sy = inverted ? r - 1 - i : j;
+       const float *src = &packed[(size_t(sy) * r + sx) * channels];
+diff --git a/src/scene/shader_nodes.cpp b/src/scene/shader_nodes.cpp
+index 0a757270..afabb3c9 100644
+--- a/src/scene/shader_nodes.cpp
++++ b/src/scene/shader_nodes.cpp
+@@ -513,6 +513,8 @@ void ImageTextureNode::compile(SVMCompiler &compiler)
+                       NODE_TEX_PTEX,
+                       SVMNodeTexPtex{
+                           .atlas_id = handle.kernel_id(),
++                          .atlas_width = int(metadata.width),
++                          .atlas_height = int(metadata.height),
+                           .table_id = ptex_table_handle.kernel_id(),
+                           .table_width = std::max(int(table.width), 1),
+                           .num_faces = table.ptex_num_faces,
+@@ -524,6 +526,7 @@ void ImageTextureNode::compile(SVMCompiler &compiler)
+                           .out_offset = compiler.output("Color"),
+                           .alpha_offset = compiler.output("Alpha"),
+                           .triangle = uint8_t(table.ptex_triangle),
++                          .closest = uint8_t(interpolation == INTERPOLATION_CLOSEST),
+                       });
+     return;
+   }
+@@ -592,6 +595,9 @@ void ImageTextureNode::compile(OSLCompiler &compiler)
+     /* A table that failed to load gives 0 faces: the Missing color everywhere. */
+     compiler.parameter("ptex_num_faces", table.ptex_num_faces);
+     compiler.parameter("ptex_triangle", int(table.ptex_triangle));
++    const ImageMetaData atlas = handle.metadata(*compiler.progress);
++    compiler.parameter("ptex_atlas_width", int(atlas.width));
++    compiler.parameter("ptex_atlas_height", int(atlas.height));
+     compiler.parameter("bump_offset",
+                        (bump == SHADER_BUMP_DX) ? "dx" :
+                        (bump == SHADER_BUMP_DY) ? "dy" :
+diff --git a/src/util/CMakeLists.txt b/src/util/CMakeLists.txt
+index 8a9ed254..236a255b 100644
+--- a/src/util/CMakeLists.txt
++++ b/src/util/CMakeLists.txt
+@@ -82,6 +82,7 @@ set(SRC_HEADERS
+   math_fast.h
+   math_intersect.h
+   math_float2.h
++  ptex.h
+   math_float3.h
+   math_float4.h
+   math_float8.h
+diff --git a/src/util/ptex.h b/src/util/ptex.h
+new file mode 100644
+index 00000000..0886cc47
+--- /dev/null
++++ b/src/util/ptex.h
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include "util/math.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* Exact native Ptex point selection in the expanded triangle atlas. Upright
++ * and inverted texels occupy distinct cells. Choose them analytically so the
++ * triangle's diagonal does not become a staircase in nearest interpolation. */
++ccl_device_inline float2 ptex_triangle_point_uv(const float2 uv, const float2 resolution)
++{
++  const float2 p = make_float2(saturatef(uv.x) * resolution.x,
++                               saturatef(uv.y) * resolution.y);
++  const int i = min(int(p.x), int(resolution.x) - 1);
++  const int j = min(int(p.y), int(resolution.y) - 1);
++  const float inverted = (p.x - float(i) + p.y - float(j) > 1.0f) ? 1.0f : 0.0f;
++  return make_float2((2.0f * float(i) + inverted + 0.5f) / (2.0f * resolution.x),
++                    (2.0f * float(j) + inverted + 0.5f) / (2.0f * resolution.y));
++}
++
++CCL_NAMESPACE_END

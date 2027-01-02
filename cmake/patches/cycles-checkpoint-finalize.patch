@@ -1,0 +1,43 @@
+diff --git a/src/integrator/render_scheduler.cpp b/src/integrator/render_scheduler.cpp
+index d83b60268828cf847d2ac7f3a0c066bd68dae7fc..df9fd5a3f1a2ff3cddd4f7e226cd5c1a94377314 100644
+--- a/src/integrator/render_scheduler.cpp
++++ b/src/integrator/render_scheduler.cpp
+@@ -193,6 +193,12 @@ void RenderScheduler::reset_for_next_tile()
+   reset(buffer_params_);
+ }
+ 
++bool RenderScheduler::checkpoint_needs_final_write() const
++{
++  return done() || (time_limit_ > 0.0 && state_.start_render_time > 0.0 &&
++                    time_dt() - state_.start_render_time >= time_limit_);
++}
++
+ void RenderScheduler::checkpoint_state(SessionCheckpoint &checkpoint) const
+ {
+   checkpoint.rendered_samples = state_.num_rendered_samples;
+diff --git a/src/integrator/render_scheduler.h b/src/integrator/render_scheduler.h
+index 2ce76db9a8bb61db43616ffe5ae43f3745c7b533..c4c9f9c4b69a77a1e89dec4287eb7bf2f8894228 100644
+--- a/src/integrator/render_scheduler.h
++++ b/src/integrator/render_scheduler.h
+@@ -182,6 +182,7 @@ class RenderScheduler {
+   void reset_for_next_tile();
+ 
+   void checkpoint_state(SessionCheckpoint &checkpoint) const;
++  bool checkpoint_needs_final_write() const;
+   void checkpoint_resume(const SessionCheckpoint &checkpoint);
+ 
+   /* Reschedule adaptive sampling work when all pixels did converge.
+diff --git a/src/session/session.cpp b/src/session/session.cpp
+index 0f2eaa9d873f8ba35656c2368a8b004998ddd84d..ebe15e05392690f3ce9cbb033a37d7b11d7348f0 100644
+--- a/src/session/session.cpp
++++ b/src/session/session.cpp
+@@ -747,7 +747,8 @@ void Session::write_checkpoint_if_needed(const RenderWork &render_work)
+   if (!checkpoint_written_cb || checkpoint_interval <= 0.0 || progress.get_cancel() ||
+       !params.background || params.pixel_size != 1 || tile_manager_.has_multiple_tiles() ||
+       scene->integrator->get_use_guiding() || render_work.resolution_divider != 1.0f ||
+-      time_dt() - checkpoint_time_ < checkpoint_interval)
++      (time_dt() - checkpoint_time_ < checkpoint_interval &&
++       !render_scheduler_.checkpoint_needs_final_write()))
+   {
+     return;
+   }

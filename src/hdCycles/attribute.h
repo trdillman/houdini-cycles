@@ -13,6 +13,9 @@
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
+// Hydra represents constant primvars as either a scalar or a one-element array.
+PXR_NS::VtValue NormalizeConstantPrimvar(const PXR_NS::VtValue &value);
+
 void ApplyPrimvars(CCL_NS::AttributeSet &attributes,
                    const CCL_NS::ustring &name,
                    PXR_NS::VtValue value,

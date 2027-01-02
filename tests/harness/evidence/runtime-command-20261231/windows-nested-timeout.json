@@ -1,0 +1,59 @@
+{
+  "platform": "win32",
+  "python": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+  "command": [
+    "C:\\Python314\\python.exe",
+    "-u",
+    "C:\\Users\\Tyler\\AppData\\Local\\Temp\\pytest-of-Tyler\\pytest-539\\test_windows_timeout_kills_nes0\\owned_tree.py",
+    "root",
+    "C:\\Users\\Tyler\\AppData\\Local\\Temp\\pytest-of-Tyler\\pytest-539\\test_windows_timeout_kills_nes0"
+  ],
+  "pid": 44168,
+  "returncode": 1,
+  "log_path": "C:\\Users\\Tyler\\AppData\\Local\\Temp\\pytest-of-Tyler\\pytest-539\\test_windows_timeout_kills_nes0\\nested.log",
+  "timeout_seconds": 4,
+  "timed_out": true,
+  "elapsed_seconds": 5.5229485999989265,
+  "cleanup": {
+    "attempted": true,
+    "method": "SystemRoot/System32/taskkill.exe /PID owned_pid /T /F",
+    "returncode": 0,
+    "errors": []
+  },
+  "fixture_records": {
+    "root": {
+      "child": 41552,
+      "inherited_pipe": true,
+      "pid": 44168,
+      "parent": 23184,
+      "role": "root"
+    },
+    "middle": {
+      "child": 60748,
+      "inherits_stdout_pipe": true,
+      "pid": 41552,
+      "parent": 44168,
+      "role": "middle"
+    },
+    "leaf": {
+      "inherits_stdout_pipe": true,
+      "pid": 60748,
+      "parent": 41552,
+      "role": "leaf"
+    }
+  },
+  "all_owned_handles_signaled": {
+    "root": true,
+    "middle": true,
+    "leaf": true
+  },
+  "unrelated_pid": 11504,
+  "unrelated_process_survived": true,
+  "helper_sha256": "655c1ffe59c6d08c18a634ef4d31a50e0106ec2fc47f27bed319f4c72920b5ca",
+  "gpu_launched": false,
+  "gui_launched": false,
+  "verdict": "pass",
+  "source_base": "ff058c88ad263934da54c3f075b5be3697a15de2",
+  "test_sha256": "383dc8cdbbe542bfe9ebbd0744dcf89f746e845714e0c5967e0a46f24b207e51",
+  "pytest_result": "8 passed in 6.25s"
+}

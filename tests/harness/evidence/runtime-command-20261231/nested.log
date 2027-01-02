@@ -1,0 +1,14 @@
+root stdout before timeout
+root stderr before timeout
+middle stdout before timeout
+middle stderr before timeout
+leaf stdout before timeout
+leaf stderr before timeout
+
+RUNTIME_COMMAND_TIMEOUT pid=44168 seconds=4
+SUCCESS: The process with PID 22700 (child process of PID 60748) has been terminated.
+SUCCESS: The process with PID 48808 (child process of PID 41552) has been terminated.
+SUCCESS: The process with PID 60748 (child process of PID 41552) has been terminated.
+SUCCESS: The process with PID 27736 (child process of PID 44168) has been terminated.
+SUCCESS: The process with PID 41552 (child process of PID 44168) has been terminated.
+SUCCESS: The process with PID 44168 (child process of PID 23184) has been terminated.

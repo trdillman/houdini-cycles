@@ -6,7 +6,9 @@
 #include "geometry.h"
 #include "instancer.h"
 #include "material.h"
+#include "light_graph_support.h"
 #include "session.h"
+#include "lpe_tags.h"
 #include "scene/film.h"
 #include "scene/geometry.h"
 #include "scene/object.h"
@@ -17,6 +19,7 @@
 #include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/basisCurves.h>
 #include <pxr/imaging/hd/mesh.h>
+#include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/points.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/timeSampleArray.h>
@@ -320,6 +323,11 @@ std::string HdCyclesGeometry<Base, CyclesBase>::ComputeSharedPrototypeKey(
   if (instancerId.IsEmpty()) {
     return std::string();
   }
+  // Light state changes independently of topology and bound materials. Keep
+  // geometry-light emission graphs private to each authored prototype.
+  if (HdLightSchema::GetFromParent(GetLightPrim(sceneDelegate, id).dataSource)) {
+    return {};
+  }
 
   const std::string explicitKey = ReadExplicitPrototypeKey(sceneDelegate, id);
   std::string baseKey;
@@ -600,6 +608,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     static_cast<HdCyclesSession *>(renderParam)->TagSceneContentChanged();
   }
 
+  if (!_isSharedPrototypeReused) {
+    static_cast<HdCyclesSession *>(renderParam)->materialOverride.RestoreGeometryShaders(
+        lock.scene, _geom);
+  }
   if (materialDirty || forcePopulate) {
     for (size_t shaderIndex = 0; shaderIndex < usedShaders.size(); ++shaderIndex) {
       Shader *shader = static_cast<Shader *>(usedShaders[shaderIndex]);
@@ -927,12 +939,31 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
   // Apply this after storage recovery so newly-created instances receive the
   // correct ID and the empty-instancer placeholder can never become visible.
+  const VtValue lpeTags = GeometryLpeTagValue(sceneDelegate, id);
+  for (size_t i = 0; i < _instances.size(); ++i) {
+    _instances[i]->set_lightgroup(ustring(LpeTagString(lpeTags, i)));
+  }
+  const auto traceNames = [&](const char *name) {
+    VtValue value = sceneDelegate->Get(id, TfToken(name));
+    if (value.IsEmpty()) {
+      value = sceneDelegate->Get(id, TfToken(std::string("primvars:") + name));
+    }
+    return value;
+  };
+  const unsigned int sssTraceSet = KarmaTraceSetBits(traceNames("karma:object:sss_traceset"));
+  const unsigned int traceSets = sssTraceSet |
+      KarmaTraceSetBits(traceNames("karma:object:custom_tracesets")) |
+      KarmaTraceSetBits(traceNames("karma:object:tracesets"));
   for (Object *instance : _instances) {
     instance->set_pass_id(_objectPassId > 0 ? _objectPassId : Base::GetPrimId() + 1);
     instance->set_receiver_light_set(_receiverLightSet);
     instance->set_blocker_shadow_set(_blockerShadowSet);
     instance->set_light_set_membership(_lightSetMembership);
     instance->set_shadow_set_membership(_shadowSetMembership);
+    // The shader and object share the same trace-name allocator. Always clear
+    // removed names, including the SSS set's implicit object membership.
+    instance->set_trace_set_membership(traceSets);
+    instance->set_sss_trace_set(sssTraceSet);
   }
 
   if (HdChangeTracker::IsVisibilityDirty(*dirtyBits, id) ||
@@ -974,33 +1005,66 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
     const bool isShadowCatcher = readBoolAttr("cycles:object:is_shadow_catcher", "cycles_is_shadow_catcher", false);
     const bool isHoldout = readBoolAttr("cycles:object:is_holdout", "cycles_is_holdout", false);
-    const bool visCamera = readBoolAttr("cycles:object:visibility:camera", "cycles_vis_camera", true);
-    const bool visDiffuse = readBoolAttr("cycles:object:visibility:diffuse", "cycles_vis_diffuse", true);
-    const bool visGlossy = readBoolAttr("cycles:object:visibility:glossy", "cycles_vis_glossy", true);
-    const bool visTransmission = readBoolAttr("cycles:object:visibility:transmission", "cycles_vis_transmission", true);
-    const bool visShadow = readBoolAttr("cycles:object:visibility:shadow", "cycles_vis_shadow", true);
+    const bool hideOnMaterialOverride = readBoolAttr(
+        "cycles:object:hide_on_material_override", "cycles_hide_on_material_override", false);
+    const bool isGeometryLight = readBoolAttr("cycles:object:is_geometry_light", "cycles_is_geometry_light", false);
+    VtValue priorityValue = sceneDelegate->Get(id, TfToken("cycles:object:dielectric_priority"));
+    if (priorityValue.IsEmpty()) {
+      priorityValue = sceneDelegate->Get(id, TfToken("cycles_dielectric_priority"));
+    }
+    if (priorityValue.IsEmpty()) {
+      priorityValue = sceneDelegate->Get(id, TfToken("primvars:cycles:object:dielectric_priority"));
+    }
+    const int dielectricPriority = priorityValue.IsHolding<int>() ?
+                                       priorityValue.UncheckedGet<int>() : -1;
+    auto readRayVisibility = [&](const char *ray, const char *legacyRay) -> bool {
+      const std::string canonical = std::string("cycles:object:visibility:") + ray;
+      const std::string shortName = std::string("cycles_vis_") + ray;
+      const std::string legacy = std::string("cycles:object:visible_") + legacyRay;
+      return readBoolAttr(canonical.c_str(), shortName.c_str(),
+                          readBoolAttr(legacy.c_str(), legacy.c_str(), true));
+    };
+    const bool visCamera = readRayVisibility("camera", "camera");
+    const bool visDiffuse = readRayVisibility("diffuse", "diffuse");
+    const bool visGlossy = readRayVisibility("glossy", "glossy");
+    const bool visTransmission = readRayVisibility("transmission", "transmission");
+    const bool visShadow = readRayVisibility("shadow", "shadow");
+    const bool visVolumeScatter = readRayVisibility("volume_scatter", "volume_scatter");
+    const bool visRaycast = readRayVisibility("raycast", "raycast");
 
-    uint32_t visMask = PATH_RAY_ALL_VISIBILITY;
+    // Cycles 5.3 keeps path classification separate from ray visibility.
+    // Include the Raycast node class too, so camera panes can opt out of it.
+    uint32_t visMask = PATH_RAY_VISIBILITY_OBJECT_ALL;
     if (!visCamera) {
-      visMask &= ~PATH_RAY_CAMERA;
+      visMask &= ~PATH_RAY_VISIBILITY_CAMERA;
     }
     if (!visDiffuse) {
-      visMask &= ~PATH_RAY_DIFFUSE;
+      visMask &= ~PATH_RAY_VISIBILITY_DIFFUSE;
     }
     if (!visGlossy) {
-      visMask &= ~PATH_RAY_GLOSSY;
+      visMask &= ~PATH_RAY_VISIBILITY_GLOSSY;
     }
     if (!visTransmission) {
-      visMask &= ~PATH_RAY_TRANSMIT;
+      visMask &= ~PATH_RAY_VISIBILITY_TRANSMIT;
     }
     if (!visShadow) {
-      visMask &= ~PATH_RAY_SHADOW;
+      visMask &= ~PATH_RAY_VISIBILITY_SHADOW;
+    }
+    if (!visVolumeScatter) {
+      visMask &= ~PATH_RAY_VISIBILITY_VOLUME_SCATTER;
+    }
+    if (!visRaycast) {
+      visMask &= ~PATH_RAY_VISIBILITY_RAYCAST;
     }
 
     for (Object *instance : _instances) {
       instance->set_is_shadow_catcher(isShadowCatcher);
       instance->set_use_holdout(isHoldout);
+      instance->set_is_geometry_light(isGeometryLight);
+      instance->set_dielectric_priority(dielectricPriority);
       instance->set_visibility(Base::IsVisible() && _instanceCount > 0 ? visMask : 0);
+      static_cast<HdCyclesSession *>(renderParam)->materialOverride.SetObjectVisibility(
+          lock.scene, instance, instance->get_visibility(), hideOnMaterialOverride);
     }
     if (isShadowCatcher) {
       lock.scene->film->set_use_approximate_shadow_catcher(true);
@@ -1042,6 +1106,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const HdDirtyBits populateDirtyBits =
         forcePopulate ? (*dirtyBits | HdChangeTracker::AllDirty) : *dirtyBits;
     Populate(sceneDelegate, renderParam, populateDirtyBits, rebuild);
+    // Mesh Populate adds face-subset material slots. Capture after that step,
+    // with the source bindings restored before any topology or material edit.
+    static_cast<HdCyclesSession *>(renderParam)->materialOverride.SetGeometryShaders(
+        lock.scene, _geom, _geom->get_used_shaders());
 
     _geom->set_use_motion_blur(_useMotionBlur && _geom->get_motion_steps() > 1);
 
@@ -1050,7 +1118,21 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
   }
 
-  for (Object *instance : _instances) {
+  _geometryLight.Sync(static_cast<HdCyclesSession *>(renderParam), lock.scene,
+      sceneDelegate, id, GetLightPrim(sceneDelegate, id).dataSource, _geom, _instances);
+
+  const auto objectCategories = sceneDelegate->GetCategories(id);
+  const auto instanceCategories = ComputeLightInstanceCategories(
+      sceneDelegate, Base::GetInstancerId(), id);
+  for (size_t i = 0; i < _instances.size(); ++i) {
+    Object *instance = _instances[i];
+    VtArray<TfToken> categories = objectCategories;
+    if (i < instanceCategories.size()) {
+      for (const TfToken &category : instanceCategories[i]) categories.push_back(category);
+    }
+    static_cast<HdCyclesSession *>(renderParam)->lightLinks.SetObjectCategories(
+        lock.scene, instance, categories, _receiverLightSet, _blockerShadowSet,
+        _lightSetMembership, _shadowSetMembership);
     instance->tag_update(lock.scene);
   }
 
@@ -1066,6 +1148,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Finalize(HdRenderParam *renderParam)
 
   const SceneLock lock(renderParam);
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
+  _geometryLight.Finalize(static_cast<HdCyclesSession *>(renderParam), lock.scene, Base::GetId());
 
   if (_geom) {
     bool shouldDeleteGeom = !keep_nodes;

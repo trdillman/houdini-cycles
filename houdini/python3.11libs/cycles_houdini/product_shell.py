@@ -698,7 +698,7 @@ def create_direct_product(*, hou_module: Any | None = None) -> Any:
 
         binding = direct_ipr.resolve_direct_ipr_rop(hou, output.path())
         selected_device = None
-        for backend in ("OPTIX", "CUDA"):
+        for backend in direct_product_graph.GPU_BACKEND_PREFERENCE:
             try:
                 devices = direct_ipr.list_available_devices(binding, backend)
             except direct_ipr.DirectIprError:
@@ -709,7 +709,7 @@ def create_direct_product(*, hou_module: Any | None = None) -> Any:
         if selected_device is None:
             setup.setUserData(
                 "cycles_direct_setup_warning",
-                "No CUDA or OptiX device is currently reported; choose a device before rendering.",
+                "No compatible GPU is currently reported; choose a renderer-discovered device before rendering.",
             )
         else:
             direct_hdas.apply_target_settings_to_rop(target, output)

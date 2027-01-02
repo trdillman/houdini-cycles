@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Instances, hair and volumes</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="instances-hair-and-volumes">Instances, hair and volumes</h1>
+<p><a href="index.html">Manual</a> · <a href="materials.html">Materials</a> · <a href="cameras.html">Cameras and motion</a></p>
+<p>Use USD PointInstancer prototypes for repeated geometry. Keep the prototypes
+shared instead of expanding every copy to a unique mesh. Provide equal-length
+<code>positions</code> and <code>protoIndices</code> arrays, valid prototype indices and matching
+per-instance data. Export and reopen the stage before measuring memory; a
+viewport proxy count does not establish the number of rendered instances.</p>
+<p>For hair, author BasisCurves with valid <code>curveVertexCounts</code>, points and widths.
+The point count must equal the sum of the curve counts. Width is a diameter;
+check scene scale and interpolation before increasing samples to solve an
+unexpectedly thick or sparse groom. The renderer supports the <code>kma_hair</code>
+translation described in <a href="materials.html">materials</a>.</p>
+<p>For smoke/fire:</p>
+<ol>
+<li>Export actual OpenVDB grids from SOPs, or load a VDB asset in Solaris.</li>
+<li>Make a USD Volume with OpenVDBAsset field prims. Each field needs a resolvable
+   <code>filePath</code>, a <code>fieldName</code> matching a real grid, and a relationship from the Volume.</li>
+<li>Bind a volume material through its volume output. Keep density/color and
+   emission separate while diagnosing the result.</li>
+<li>Set a useful camera, lighting and volume bounce budget. Inspect both density
+   and emission contributions before grading the beauty.</li>
+</ol>
+<p>The production example authors <code>density</code>, <code>temperature</code> and <code>flame</code> grids and
+binds <code>ND_standard_volume_surfaceshader</code>. Its <code>density_attribute="density"</code> and
+<code>temperature_attribute="temperature"</code> explicitly select the grids. Density
+scales extinction; blackbody intensity enables temperature-driven emission. If
+the temperature grid stores Kelvin values, avoid applying another large
+temperature multiplier. Attribute names and units must match your field producer.</p>
+<p>A grid named <code>flame</code> does not automatically prove it drives emission: inspect
+the volume shader's actual connections. Velocity blur similarly requires a
+supported velocity field, correct units and shutter settings; the field's
+existence alone does not prove moving samples are used. Diagnose a still frame
+first, then compare a moving reference with blur disabled/enabled.</p>
+<p>The production gallery (<code>gallery/production/README.md</code> in the source repository) provides 2M tree
+instances, 1.05M eight-point hair strands, and a real 256×384×256 source-domain
+VDB workload. Its plume is analytically generated rendering data, not a fluid
+simulation. Native authoring receipts establish the actual arrays/grids; beauty,
+memory, performance and feature effects require the final-package render.</p>
+<p>Source: volume translation (<code>src/hdCycles/volume.cpp</code> in the source repository),
+curve translation (<code>src/hdCycles/curves.cpp</code> in the source repository),
+production authoring (<code>gallery/production/build_scenes.py</code> in the source repository).</p></main></body></html>

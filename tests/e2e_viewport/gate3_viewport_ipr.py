@@ -22,13 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from vram_tracker import sample_pid_tree  # noqa: E402
 
 
-HOUDINI_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\houdini.exe"
-HUSK_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\husk.exe"
-OIIO_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hoiiotool.exe"
-DEFAULT_OCIO_CONFIG = (
-    r"C:\Program Files\Side Effects Software\Houdini 21.0.440"
-    r"\packages\ocio\houdini-config-v2.1.0_aces-v1.3_ocio-v2.3.ocio"
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from houdini_runtime import executable_name, gpu_backend, houdini_executable, houdini_major_minor, ocio_config
+
+HOUDINI_EXE = houdini_executable("houdini")
+HUSK_EXE = houdini_executable("husk")
+OIIO_EXE = houdini_executable("hoiiotool")
+DEFAULT_OCIO_CONFIG = ocio_config()
 
 
 def oiio_image_size(path: Path) -> tuple[int, int]:
@@ -105,11 +105,11 @@ def oiio_rms(a: Path, b: Path) -> float:
 
 
 def make_clean_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
-    (tmp_root / "houdini21.0").mkdir(parents=True, exist_ok=True)
+    (tmp_root / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
     env["HOUDINI_PACKAGE_DIR"] = str(package_dir.resolve())
-    env["CYCLES_DEVICE"] = "OPTIX"
+    env["CYCLES_DEVICE"] = gpu_backend()
     env.pop("PXR_PLUGINPATH_NAME", None)
     return env
 
@@ -126,7 +126,7 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
         cmd = [
             HUSK_EXE,
             "-R", "HdCyclesPlugin",
-            "--gpu",
+            "--restart-delegate", "0",
             "-r", "512", "288",
             "-p", "16",
             "-f", "1",
@@ -135,14 +135,16 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
             str(scene_path),
         ]
         t0 = time.perf_counter()
-        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        log_path = vram_dir / "husk_vram.log"
+        log_f = open(log_path, "w", encoding="utf-8", errors="replace")
+        proc = subprocess.Popen(cmd, env=env, stdout=log_f, stderr=subprocess.STDOUT, text=True)
         checkpoints: list[dict] = []
         frame_10_sample: dict | None = None
         frame_48_sample: dict | None = None
         while proc.poll() is None:
             rendered_now = len(list(vram_dir.glob("frame.*.exr")))
             sample = sample_pid_tree(proc.pid, checkpoint=f"frame_{rendered_now}_inflight")
-            if sample["dedicated_mb"] >= 200.0:
+            if sample.get("available", False) and sample["dedicated_mb"] >= 200.0:
                 if frame_10_sample is None and 10 <= rendered_now <= 25:
                     sample_copy = dict(sample)
                     sample_copy["checkpoint"] = "frame_10_inflight"
@@ -158,7 +160,10 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
                 proc.kill()
                 break
             time.sleep(0.05)
-        stdout, stderr = proc.communicate()
+        proc.wait()
+        log_f.close()
+        stderr = log_path.read_text(encoding="utf-8", errors="replace")
+        stdout = ""
         elapsed_s = round(time.perf_counter() - t0, 2)
         rendered = len(list(vram_dir.glob("frame.*.exr")))
         if frame_48_sample is not None:
@@ -182,12 +187,12 @@ def run_50_frame_vram_check(package_dir: Path, scene_path: Path, out_dir: Path, 
             and drift_mb is not None
             and drift_mb <= 32.0
         )
-        teardown_ok = teardown_mb < 50.0
+        teardown_ok = teardown_sample.get("available", False) and teardown_mb < 50.0
         passed = proc.returncode == 0 and rendered == frames and inflight_ok and teardown_ok
         return {
             "name": "husk_50_frame_vram",
             "status": "pass" if passed else "fail",
-            "source": "pdh_wddm",
+            "source": frame_10_sample["source"] if frame_10_sample else "unavailable",
             "frames_requested": frames,
             "frames_rendered": rendered,
             "elapsed_s": elapsed_s,
@@ -252,6 +257,8 @@ def read_display_trace(offset: int) -> str:
 def snap_vram(label: str) -> float:
     s = sample_pid_tree(os.getpid(), checkpoint=label)
     state["vram_checkpoints"].append(s)
+    if not s.get("available", False):
+        raise RuntimeError("Per-process GPU memory telemetry is unavailable: " + str(s))
     return float(s["dedicated_mb"])
 
 def grab_viewport(label: str) -> str:
@@ -489,20 +496,40 @@ def start_cop_op_check():
         # Verify the intentional ABI import resolves to Houdini's own library,
         # rather than a second copy shipped in the plug-in package.
         import ctypes
-        from ctypes import wintypes
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
-        kernel.GetModuleHandleW.restype = wintypes.HMODULE
-        kernel.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
-        kernel.GetModuleFileNameW.restype = wintypes.DWORD
-        til = kernel.GetModuleHandleW("libTIL.dll")
-        resolved = ctypes.create_unicode_buffer(32768)
-        if not til or not kernel.GetModuleFileNameW(til, resolved, len(resolved)):
-            raise RuntimeError("Houdini's TIL resolver library is not loaded")
-        expected = os.path.join(hou.expandString("$HFS"), "bin", "libTIL.dll")
-        if not os.path.samefile(resolved.value, expected):
-            raise RuntimeError("TIL resolver loaded outside Houdini: " + resolved.value)
-        state["cop_resolver_library"] = resolved.value
+        if sys.platform == "win32":
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+            kernel.GetModuleHandleW.restype = wintypes.HMODULE
+            kernel.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+            kernel.GetModuleFileNameW.restype = wintypes.DWORD
+            til = kernel.GetModuleHandleW("libTIL.dll")
+            resolved = ctypes.create_unicode_buffer(32768)
+            if not til or not kernel.GetModuleFileNameW(til, resolved, len(resolved)):
+                raise RuntimeError("Houdini's TIL resolver library is not loaded")
+            expected = os.path.join(hou.expandString("$HFS"), "bin", "libTIL.dll")
+            if not os.path.samefile(resolved.value, expected):
+                raise RuntimeError("TIL resolver loaded outside Houdini: " + resolved.value)
+            resolved_library = resolved.value
+        else:
+            loaded = []
+            if sys.platform.startswith("linux"):
+                for line in Path("/proc/self/maps").read_text().splitlines():
+                    fields = line.split(None, 5)
+                    if len(fields) == 6 and fields[5].startswith("/"):
+                        loaded.append(fields[5].removesuffix(" (deleted)"))
+            elif sys.platform == "darwin":
+                dyld = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+                dyld._dyld_image_count.restype = ctypes.c_uint32
+                dyld._dyld_get_image_name.argtypes = [ctypes.c_uint32]
+                dyld._dyld_get_image_name.restype = ctypes.c_char_p
+                loaded = [os.fsdecode(dyld._dyld_get_image_name(index)) for index in range(dyld._dyld_image_count())]
+            candidates = {os.path.realpath(path) for path in loaded if Path(path).name.startswith(("libTIL.so", "libTIL.dylib", "libTIL."))}
+            sdk = Path(hou.expandString("$HFS")).resolve()
+            if len(candidates) != 1 or not all(Path(path).is_relative_to(sdk) for path in candidates):
+                raise RuntimeError("TIL resolver is absent, duplicated, or outside Houdini: " + str(candidates))
+            resolved_library = next(iter(candidates))
+        state["cop_resolver_library"] = resolved_library
         chk.cook(force=True)
         state["cop_node_path"] = chk.path()
         state["cop_op_path"] = f"op:{chk.path()}"
@@ -1141,7 +1168,7 @@ def run_gui_ipr_and_ocio(package_dir: Path, scene_path: Path, ocio_scene: Path, 
         )
         data.update({
             "name": "windowed_viewport_ipr",
-            "source": "pdh_wddm",
+            "source": next((sample.get("source", "unavailable") for sample in data.get("vram_checkpoints", []) if sample.get("available")), "unavailable"),
             "returncode": proc.returncode,
             "display_trace": str(trace_path),
             "elapsed_s": elapsed_s,
@@ -1300,4 +1327,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from gate_identity import run_identified_gate
+    raise SystemExit(run_identified_gate(main, "gate_3.json"))

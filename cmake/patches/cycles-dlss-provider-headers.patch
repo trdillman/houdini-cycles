@@ -1,0 +1,28 @@
+diff --git a/src/cmake/Modules/FindDLSS.cmake b/src/cmake/Modules/FindDLSS.cmake
+index 08ceea5054e6990f253b04f9da27b6fe2a1799ac..d6ff4ad0e95cc2bc885dcc66914e9e65df33fb59 100644
+--- a/src/cmake/Modules/FindDLSS.cmake
++++ b/src/cmake/Modules/FindDLSS.cmake
+@@ -4,7 +4,9 @@
+ find_path(DLSS_INCLUDE_DIR nvsdk_ngx.h
+   HINTS "${CYCLES_DLSS_ROOT_DIR}/include" NO_DEFAULT_PATH)
+ set(_dlss_headers_valid TRUE)
+-foreach(_dlss_header nvsdk_ngx.h nvsdk_ngx_defs.h nvsdk_ngx_defs_dlssd.h)
++foreach(_dlss_header nvsdk_ngx.h nvsdk_ngx_defs.h nvsdk_ngx_defs_dlssd.h
++    nvsdk_ngx_params.h nvsdk_ngx_loader.h nvsdk_ngx_standalone_cuda.h
++    nvsdk_ngx_standalone_common.h)
+   if(NOT EXISTS "${DLSS_INCLUDE_DIR}/${_dlss_header}")
+     set(_dlss_headers_valid FALSE)
+   endif()
+diff --git a/src/integrator/CMakeLists.txt b/src/integrator/CMakeLists.txt
+index 94101097f02426cd8bf2e28978cb0e2d899de6d5..59eaf6242c662f9a1c442eb95649474a95e83fa5 100644
+--- a/src/integrator/CMakeLists.txt
++++ b/src/integrator/CMakeLists.txt
+@@ -82,3 +82,8 @@ include_directories(${INC})
+ include_directories(SYSTEM ${INC_SYS})
+ 
+ cycles_add_library(cycles_integrator "${LIB}" ${SRC} ${SRC_HEADERS})
++
++if(WITH_DLSS AND MSVC)
++  # The official header-only NGX loader uses conforming variadic macro expansion.
++  target_compile_options(cycles_integrator PRIVATE /Zc:preprocessor)
++endif()

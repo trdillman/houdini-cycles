@@ -1,0 +1,97 @@
+diff --git a/src/kernel/osl/osl.h b/src/kernel/osl/osl.h
+--- a/src/kernel/osl/osl.h
++++ b/src/kernel/osl/osl.h
+@@ -195,6 +195,79 @@
+ 
+ #else
+ 
++/* Volume shaders only produce volume and emission closures; keep surface BSDF setups out of
++ * volume and shadow-volume OptiX kernels to prevent PTX/JIT inlining blowup. */
++ccl_device_inline void flatten_volume_closure_tree(KernelGlobals kg,
++                                                   ccl_private ShaderData *sd,
++                                                   const PathRayVisibility ray_visibility,
++                                                   const uint32_t path_flag,
++                                                   const ccl_private OSLClosure *closure)
++{
++  int stack_size = 0;
++  float3 weight = one_float3();
++  float3 weight_stack[16];
++  const ccl_private OSLClosure *closure_stack[16];
++
++  while (true) {
++    switch (closure->id) {
++      case OSL_CLOSURE_MUL_ID: {
++        const ccl_private OSLClosureMul *mul = static_cast<const ccl_private OSLClosureMul *>(
++            closure);
++        weight *= mul->weight;
++        closure = mul->closure;
++        continue;
++      }
++      case OSL_CLOSURE_ADD_ID: {
++        if (stack_size >= 16) {
++          kernel_assert(!"Exhausted OSL closure stack");
++          break;
++        }
++        const ccl_private OSLClosureAdd *add = static_cast<const ccl_private OSLClosureAdd *>(
++            closure);
++        closure = add->closureA;
++        weight_stack[stack_size] = weight;
++        closure_stack[stack_size++] = add->closureB;
++        continue;
++      }
++#  define OSL_VOLUME_CLOSURE_CASE(Upper, lower) \
++    case OSL_CLOSURE_##Upper##_ID: { \
++      ccl_private const OSLClosureComponent *comp = \
++          static_cast<ccl_private const OSLClosureComponent *>(closure); \
++      osl_closure_##lower##_setup(kg, \
++                                  sd, \
++                                  ray_visibility, \
++                                  path_flag, \
++                                  weight * comp->weight, \
++                                  reinterpret_cast<ccl_private const Upper##Closure *>(comp + 1), \
++                                  nullptr); \
++      break; \
++    }
++      OSL_VOLUME_CLOSURE_CASE(GenericEmissive, emission)
++      OSL_VOLUME_CLOSURE_CASE(UniformEDF, uniform_edf)
++      OSL_VOLUME_CLOSURE_CASE(VolumeAbsorption, absorption)
++      OSL_VOLUME_CLOSURE_CASE(VolumeHenyeyGreenstein, henyey_greenstein)
++      OSL_VOLUME_CLOSURE_CASE(VolumeFournierForand, fournier_forand)
++      OSL_VOLUME_CLOSURE_CASE(VolumeDraine, draine)
++      OSL_VOLUME_CLOSURE_CASE(VolumeRayleigh, rayleigh)
++      OSL_VOLUME_CLOSURE_CASE(AnisotropicVDF, anisotropic_vdf)
++#  undef OSL_VOLUME_CLOSURE_CASE
++
++      default:
++        break;
++    }
++
++    /* Pop the next closure from the stack (or return if we are done). */
++    do {
++      if (stack_size == 0) {
++        return;
++      }
++
++      weight = weight_stack[--stack_size];
++      closure = closure_stack[stack_size];
++    } while (closure == nullptr);
++  }
++}
++
+ template<ShaderType type, typename ConstIntegratorGenericState>
+ ccl_device_inline void osl_eval_nodes(KernelGlobals kg,
+                                       ConstIntegratorGenericState state,
+@@ -291,7 +364,12 @@
+     sd->P = globals.P;
+   }
+   else if (globals.Ci) {
+-    flatten_closure_tree(kg, sd, path_visibility, path_flag, globals.Ci);
++    if constexpr (type == SHADER_TYPE_VOLUME) {
++      flatten_volume_closure_tree(kg, sd, path_visibility, path_flag, globals.Ci);
++    }
++    else {
++      flatten_closure_tree(kg, sd, path_visibility, path_flag, globals.Ci);
++    }
+   }
+ }
+ 

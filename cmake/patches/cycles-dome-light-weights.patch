@@ -1,0 +1,187 @@
+diff --git a/src/kernel/data_template.h b/src/kernel/data_template.h
+index 285e2979..83c7788a 100644
+--- a/src/kernel/data_template.h
++++ b/src/kernel/data_template.h
+@@ -49,8 +49,8 @@ KERNEL_STRUCT_MEMBER(background, int, use_mis)
+ KERNEL_STRUCT_MEMBER(background, int, lightgroup)
+ /* Object Index. */
+ KERNEL_STRUCT_MEMBER(background, int, object_index)
+-/* Padding. */
+-KERNEL_STRUCT_MEMBER(background, int, pad1)
++/* Enabled world light's kernel index, -1 when absent (uses former padding). */
++KERNEL_STRUCT_MEMBER(background, int, light_index)
+ KERNEL_STRUCT_END(KernelBackground)
+ 
+ /* BVH: own BVH2 if no native device acceleration struct used. */
+diff --git a/src/kernel/film/light_passes.h b/src/kernel/film/light_passes.h
+index b9851ed6..7d8b8216 100644
+--- a/src/kernel/film/light_passes.h
++++ b/src/kernel/film/light_passes.h
+@@ -809,13 +809,20 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
+     }
+   }
+   if (!is_transparent_background_ray) {
+-    film_write_lpe_hit(kg, state, LPE_EVENT_L, kernel_data.background.lightgroup, contribution, buffer);
++    const int index = kernel_data.background.light_index;
++    const ccl_global KernelLight *light = index >= 0 ? &kernel_data_fetch(lights, index) : nullptr;
++    film_write_lpe_hit(kg, state, LPE_EVENT_L, kernel_data.background.lightgroup,
++                       contribution, buffer, light);
+   }
+   film_write_lpe_hit(kg, state, LPE_EVENT_B, LIGHTGROUP_NONE,
+                      INTEGRATOR_STATE(state, path, throughput), buffer);
++  const int background_light_index = kernel_data.background.light_index;
++  const ccl_global KernelLight *background_light = background_light_index >= 0 ?
++      &kernel_data_fetch(lights, background_light_index) : nullptr;
+   film_write_emission_or_background_pass(kg, state, contribution, buffer,
+       kernel_data.film.pass_background, kernel_data.background.lightgroup,
+-      is_transparent_background_ray ? FILM_VISIBLE_LIGHT_NONE : FILM_VISIBLE_LIGHT_ALSO);
++      is_transparent_background_ray ? FILM_VISIBLE_LIGHT_NONE : FILM_VISIBLE_LIGHT_ALSO,
++      background_light);
+ }
+ 
+ /* Write emission to render buffer. */
+diff --git a/src/kernel/film/lpe.h b/src/kernel/film/lpe.h
+index a6583d37..6cbc9068 100644
+--- a/src/kernel/film/lpe.h
++++ b/src/kernel/film/lpe.h
+@@ -23,6 +23,7 @@
+ #include "kernel/closure/bsdf.h"
+ #include "kernel/film/write.h"
+ #include "kernel/geom/object.h"
++#include "kernel/light/multipliers.h"
+ 
+ CCL_NAMESPACE_BEGIN
+ 
+@@ -110,9 +111,7 @@ ccl_device_inline Spectrum lpe_light_multiplier(KernelGlobals kg,
+     fac = factors.y;
+   }
+   /* As light_path_multiplier. */
+-  const Spectrum mix = max(one_spectrum() + (factors.x - 1.0f) * diffuse +
+-                               (factors.y - 1.0f) * glossy,
+-                           zero_spectrum());
++  const Spectrum mix = light_lobe_multiplier(diffuse, glossy, factors.x, factors.y);
+   return safe_divide(make_spectrum(fac), mix);
+ #else
+   /* Official 5.3 has no per-light class multipliers. */
+diff --git a/src/kernel/integrator/shade_background.h b/src/kernel/integrator/shade_background.h
+index bba92393..e26c2639 100644
+--- a/src/kernel/integrator/shade_background.h
++++ b/src/kernel/integrator/shade_background.h
+@@ -103,6 +103,9 @@ ccl_device_inline ShaderEvalResult integrate_background(
+ 
+   const PathRayVisibility path_visibility = INTEGRATOR_STATE(state, path, visibility);
+   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
++  const int background_light_index = kernel_data.background.light_index;
++  const ccl_global KernelLight *background_light = background_light_index >= 0 ?
++      &kernel_data_fetch(lights, background_light_index) : nullptr;
+   const bool is_transparent_background_ray = kernel_data.background.transparent &&
+                                              (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND);
+ 
+@@ -160,6 +163,7 @@ ccl_device_inline ShaderEvalResult integrate_background(
+                                                                kernel_data.integrator.num_lights);
+       return SHADER_EVAL_CACHE_MISS;
+     }
++    L *= light_path_multiplier(kg, state, background_light);
+ 
+     /* When using the ao bounces approximation, adjust background
+      * shader intensity with ao factor. */
+diff --git a/src/kernel/light/light.h b/src/kernel/light/light.h
+index cc7ad432..9ab37e27 100644
+--- a/src/kernel/light/light.h
++++ b/src/kernel/light/light.h
+@@ -15,6 +15,7 @@
+ #include "kernel/light/spot.h"
+ #include "kernel/light/sun.h"
+ #include "kernel/light/triangle.h"
++#include "kernel/light/multipliers.h"
+ #include "kernel/sample/lcg.h"
+ #include "kernel/types.h"
+ 
+@@ -44,10 +45,7 @@ ccl_device_inline Spectrum light_path_multiplier(KernelGlobals kg,
+   const Spectrum diffuse = INTEGRATOR_STATE(state, path, light_mult_diffuse_weight);
+   const Spectrum glossy = INTEGRATOR_STATE(state, path, light_mult_glossy_weight);
+   const float2 factors = light_emission_factors(kg, klight, object);
+-  /* max: rounding of the split must not go negative with a multiplier of 0. */
+-  return max(one_spectrum() + (factors.x - 1.0f) * diffuse +
+-                 (factors.y - 1.0f) * glossy,
+-             zero_spectrum());
++  return light_lobe_multiplier(diffuse, glossy, factors.x, factors.y);
+ }
+ 
+ /* Light linking. */
+diff --git a/src/kernel/light/multipliers.h b/src/kernel/light/multipliers.h
+new file mode 100644
+index 00000000..2213ccaf
+--- /dev/null
++++ b/src/kernel/light/multipliers.h
+@@ -0,0 +1,24 @@
++/* SPDX-FileCopyrightText: 2026 Houdini Cycles contributors
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include "util/math.h"
++#include "util/types_spectrum.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* The full BSDF evaluation contains diffuse, glossy and the unscaled remainder
++ * (transmission/volume). Use the same spectral split for every emitter and for
++ * the LPE correction of a sampled event. A camera path has zero lobe weights. */
++ccl_device_inline Spectrum light_lobe_multiplier(const Spectrum diffuse_weight,
++                                                 const Spectrum glossy_weight,
++                                                 const float diffuse_factor,
++                                                 const float glossy_factor)
++{
++  return max(one_spectrum() + (diffuse_factor - 1.0f) * diffuse_weight +
++                 (glossy_factor - 1.0f) * glossy_weight,
++             zero_spectrum());
++}
++
++CCL_NAMESPACE_END
+diff --git a/src/scene/light.cpp b/src/scene/light.cpp
+index 38ad56b6..0cf07181 100644
+--- a/src/scene/light.cpp
++++ b/src/scene/light.cpp
+@@ -369,9 +369,6 @@ void BackgroundLight::copy_to_kernel(KernelLight *klight,
+     shader_flags |= SHADER_EXCLUDE_SCATTER;
+   }
+   Light::copy_to_kernel(klight, scene, object, shader_flags);
+-  /* The world's forward hits have no diffuse and glossy factors: keep light sampling equal. */
+-  klight->diffuse_fac = 1.0f;
+-  klight->glossy_fac = 1.0f;
+ }
+ 
+ void Light::tag_update(Scene *scene)
+@@ -1447,6 +1444,7 @@ void LightManager::device_update_lights(DeviceScene *dscene, Scene *scene)
+ 
+   int light_index = 0;
+   int portal_index = kintegrator->num_lights;
++  dscene->data.background.light_index = -1;
+ 
+   for (const Object *object : scene->objects) {
+     if (!object->get_geometry()->is_light()) {
+@@ -1460,6 +1458,9 @@ void LightManager::device_update_lights(DeviceScene *dscene, Scene *scene)
+     }
+     else if (light->is_enabled) {
+       light->copy_to_kernel(klights + light_index, scene, object);
++      if (light->is_background_light()) {
++        dscene->data.background.light_index = light_index;
++      }
+       light_index++;
+     }
+   }
+diff --git a/src/scene/scene.cpp b/src/scene/scene.cpp
+index 3b260af2..07cac1ef 100644
+--- a/src/scene/scene.cpp
++++ b/src/scene/scene.cpp
+@@ -616,8 +616,7 @@ void Scene::update_kernel_features()
+       if (light->get_use_caustics()) {
+         has_caustics_light = true;
+       }
+-      if (!light->is_background_light() &&
+-          (light->get_diffuse_factor() != 1.0f || light->get_specular_factor() != 1.0f))
++      if (light->get_diffuse_factor() != 1.0f || light->get_specular_factor() != 1.0f)
+       {
+         kernel_features |= KERNEL_FEATURE_LIGHT_MULTIPLIERS;
+       }

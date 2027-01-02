@@ -1,0 +1,15 @@
+{
+  "identity": "85633692a32c1da73777eac5638c79cf5e7e62de153283bbe3fd9c470de054e0",
+  "input": "H:\\hc-gallery-evidence-20261231\\manual-final-quickstart.usda",
+  "render_layer": "H:\\hc-gallery-evidence-20261231\\manual-prepared.hccp.render.usda",
+  "settings": "/Render/Settings",
+  "checkpoint": "H:\\hc-gallery-evidence-20261231\\manual-prepared.hccp",
+  "resume": false,
+  "manifest": {
+    "schema": 1,
+    "frame": "1",
+    "settings": "/Render/Settings",
+    "composed_usd_sha256": "6d1f67826d7e0a21869c5d46a2e8c9fb02966844202b07359e277510989a92c1",
+    "dependencies": []
+  }
+}

@@ -1,3 +1,4 @@
+#include "checkpoint_film_layout.h"
 /* SPDX-FileCopyrightText: 2022 NVIDIA Corporation
  * SPDX-FileCopyrightText: 2022 Blender Foundation
  *
@@ -7,10 +8,17 @@
 #include "instancer.h"
 #include "material.h"
 #include "output_driver.h"
+#include "aov_denoise.h"
+#include "aov_pass_cache.h"
+#include "deep_output.h"
+#include "temporal_denoise.h"
+#include "cycles_houdini/render_checkpoint.h"
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
 #  include "display_driver.h"
 #endif
 #include "scene/object.h"
+#include "scene/film.h"
+#include "scene/integrator.h"
 #include "scene/shader.h"
 // Have to include shader.h before background.h so that 'set_shader' uses the correct 'set'
 // overload taking a 'Node *', rather than the one taking a 'bool'
@@ -19,17 +27,30 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "session/session.h"
+#include "session/checkpoint.h"
+#include "kernel/types.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
+
+extern "C" const char HoudiniCyclesBuildIdentity[];
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
+
+// Allocation identity, rather than a pointer which an allocator can reuse.
+std::atomic<uint64_t> nextOwnedSessionGeneration{1};
 
 const TfToken kEmissionAov("emission");
 const TfToken kPositionAov("position");
@@ -103,167 +124,18 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {HdAovTokens->elementId, PASS_AOV_VALUE},
 };
 
-std::string StripWhitespace(const std::string &input)
-{
-  std::string out;
-  out.reserve(input.size());
-  for (const char ch : input) {
-    if (!std::isspace(static_cast<unsigned char>(ch))) {
-      out.push_back(ch);
-    }
-  }
-  return out;
-}
-
-bool ExtractLightgroupFromLpe(const std::string &expr, std::string &groupOut)
-{
-  // Match Karma/OSL lightgroup LPE syntax such as:
-  //   C.*<L.'group'>
-  //   C<.*>.*<L.'group'>
-  //   C.*<L."group">
-  size_t pos = expr.find("<L.'");
-  char quote = '\'';
-  if (pos == std::string::npos) {
-    pos = expr.find("<L.\"");
-    quote = '"';
-  }
-  if (pos == std::string::npos) {
-    return false;
-  }
-  const size_t nameStart = pos + 4;
-  const size_t nameEnd = expr.find(quote, nameStart);
-  if (nameEnd == std::string::npos || nameEnd == nameStart) {
-    return false;
-  }
-  if (nameEnd + 1 >= expr.size() || expr[nameEnd + 1] != '>') {
-    return false;
-  }
-  groupOut = expr.substr(nameStart, nameEnd - nameStart);
-  return true;
-}
-
 bool ParseKarmaLpe(const std::string &rawExpr, CyclesPassMapping &out)
 {
-  const std::string expr = StripWhitespace(rawExpr);
-  if (expr.empty()) {
-    return false;
-  }
-
+  const LpeReading reading = lpe_read(rawExpr);
   out = CyclesPassMapping{};
   out.isLpe = true;
-
-  std::string lightgroup;
-  if (ExtractLightgroupFromLpe(expr, lightgroup)) {
-    out.type = PASS_COMBINED;
-    out.mode = PassMode::NOISY;
-    out.isLightgroup = true;
-    out.lightgroup = std::move(lightgroup);
-    return true;
-  }
-
-  // Beauty / full path
-  if (expr == "C.*" || expr == "C.*<LO>" || expr == "C.*L" || expr == "C[DSV]*[LO]" ||
-      expr == "C[DSV]*<LO>")
-  {
-    out.type = PASS_COMBINED;
-    out.mode = PassMode::DENOISED;
-    return true;
-  }
-
-  // Emission / Background
-  if (expr == "C<O>" || expr == "CO" || expr == "C<E>" || expr == "CE" || expr == "C<L>") {
-    out.type = PASS_EMISSION;
-    return true;
-  }
-  if (expr == "C<B>" || expr == "CB") {
-    out.type = PASS_BACKGROUND;
-    return true;
-  }
-
-  // Diffuse
-  if (expr == "C<RD>.*" || expr == "C<RD>.*L" || expr == "C<RD>.*<LO>" || expr == "C<RD>[LO]*" ||
-      expr == "CD.*" || expr == "CD.*L" || expr == "CD.*<LO>" || expr == "C<D>.*")
-  {
-    out.type = PASS_DIFFUSE;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<RD>[LO]" || expr == "C<RD><LO>" || expr == "C<RD>L" || expr == "C<RD><L>" ||
-      expr == "CD[LO]" || expr == "CDL")
-  {
-    out.type = PASS_DIFFUSE_DIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<RD>.+[LO]" || expr == "C<RD>.+<LO>" || expr == "C<RD>.+L" ||
-      expr == "C<RD>.*[^C].*" || expr == "CD.+[LO]" || expr == "CD.+L")
-  {
-    out.type = PASS_DIFFUSE_INDIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-
-  // Glossy / Specular reflection
-  if (expr == "C<RS>.*" || expr == "C<RS>.*L" || expr == "C<RS>.*<LO>" || expr == "C<RG>.*" ||
-      expr == "C<RG>.*L" || expr == "C<RG>.*<LO>" || expr == "CG.*" || expr == "CG.*L" ||
-      expr == "CS.*" || expr == "CS.*L")
-  {
-    out.type = PASS_GLOSSY;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<RS>[LO]" || expr == "C<RS><LO>" || expr == "C<RS>L" || expr == "C<RS><L>" ||
-      expr == "C<RG>[LO]" || expr == "C<RG><LO>" || expr == "C<RG>L" || expr == "CG[LO]" ||
-      expr == "CS[LO]")
-  {
-    out.type = PASS_GLOSSY_DIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<RS>.+[LO]" || expr == "C<RS>.+<LO>" || expr == "C<RS>.+L" ||
-      expr == "C<RG>.+[LO]" || expr == "C<RG>.+<LO>" || expr == "C<RG>.+L" ||
-      expr == "CG.+[LO]" || expr == "CS.+[LO]")
-  {
-    out.type = PASS_GLOSSY_INDIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-
-  // Transmission
-  if (expr == "C<T>.*" || expr == "C<TS>.*" || expr == "C<TD>.*" || expr == "CT.*") {
-    out.type = PASS_TRANSMISSION;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<T>[LO]" || expr == "C<TS>[LO]" || expr == "C<TD>[LO]" || expr == "CT[LO]" ||
-      expr == "C<T>L" || expr == "C<TS>L" || expr == "C<TD>L")
-  {
-    out.type = PASS_TRANSMISSION_DIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-  if (expr == "C<T>.+[LO]" || expr == "C<TS>.+[LO]" || expr == "C<TD>.+[LO]" || expr == "CT.+[LO]")
-  {
-    out.type = PASS_TRANSMISSION_INDIRECT;
-    out.includeAlbedo = true;
-    return true;
-  }
-
-  // Volume
-  if (expr == "C<V>.*" || expr == "CV.*") {
-    out.type = PASS_VOLUME;
-    return true;
-  }
-  if (expr == "C<V>[LO]" || expr == "C<V>L" || expr == "CV[LO]" || expr == "CVL") {
-    out.type = PASS_VOLUME_DIRECT;
-    return true;
-  }
-  if (expr == "C<V>.+[LO]" || expr == "C<V>.+L" || expr == "CV.+[LO]") {
-    out.type = PASS_VOLUME_INDIRECT;
-    return true;
-  }
-
-  return false;
+  out.type = reading.type;
+  out.mode = PassMode::NOISY;
+  out.lpe = reading.lpe;
+  out.unoccluded = reading.unoccluded;
+  out.lpeHoldout = reading.holdout;
+  out.lpeNegated = reading.negated;
+  return true;
 }
 
 bool DeviceContainsGpu(const DeviceInfo &info)
@@ -308,6 +180,18 @@ bool ResolveCyclesPassMapping(const TfToken &aovName, CyclesPassMapping &out)
   if (nameStr.rfind("lpe:", 0) == 0) {
     return ParseKarmaLpe(nameStr.substr(4), out);
   }
+  constexpr size_t lightgroupPrefixSize = sizeof("lightgroup:") - 1;
+  if (nameStr.size() >= lightgroupPrefixSize &&
+      std::equal(nameStr.begin(), nameStr.begin() + lightgroupPrefixSize, "lightgroup:",
+                 [](unsigned char actual, char expected) { return std::tolower(actual) == expected; })) {
+    out = CyclesPassMapping{};
+    out.type = PASS_COMBINED;
+    out.mode = PassMode::NOISY;
+    out.isLightgroup = true;
+    // Labels are case-sensitive, and may contain spaces or punctuation.
+    out.lightgroup = nameStr.substr(lightgroupPrefixSize);
+    return true;
+  }
 
   const auto it = kAovToPass.find(aovName);
   if (it == kAovToPass.end()) {
@@ -327,38 +211,56 @@ bool ResolveCyclesPassMapping(const TfToken &aovName, CyclesPassMapping &out)
 bool ResolveAovBindingPassMapping(const HdRenderPassAovBinding &aovBinding,
                                   CyclesPassMapping &out)
 {
-  if (ResolveCyclesPassMapping(aovBinding.aovName, out)) {
-    return true;
-  }
-
-  auto extractString = [](const VtValue &val, std::string &dst) -> bool {
-    if (val.IsHolding<std::string>()) {
-      dst = val.UncheckedGet<std::string>();
-      return !dst.empty();
+  const auto extractString = [](const VtValue &value, std::string &text) {
+    if (value.IsHolding<std::string>()) {
+      text = value.UncheckedGet<std::string>();
+      return true;
     }
-    if (val.IsHolding<TfToken>()) {
-      dst = val.UncheckedGet<TfToken>().GetString();
-      return !dst.empty();
+    if (value.IsHolding<TfToken>()) {
+      text = value.UncheckedGet<TfToken>().GetString();
+      return true;
     }
     return false;
   };
-
-  std::string sourceName;
-  const auto srcIt = aovBinding.aovSettings.find(TfToken("sourceName"));
-  if (srcIt == aovBinding.aovSettings.end() || !extractString(srcIt->second, sourceName)) {
-    return false;
+  std::string sourceName, sourceType;
+  const auto source = aovBinding.aovSettings.find(TfToken("sourceName"));
+  const auto type = aovBinding.aovSettings.find(TfToken("sourceType"));
+  if (type != aovBinding.aovSettings.end()) {
+    extractString(type->second, sourceType);
   }
-
-  std::string sourceType;
-  const auto typeIt = aovBinding.aovSettings.find(TfToken("sourceType"));
-  if (typeIt != aovBinding.aovSettings.end()) {
-    extractString(typeIt->second, sourceType);
+  // Authored sources take precedence, including a RenderVar named "color" or "alpha".
+  if (source != aovBinding.aovSettings.end() && extractString(source->second, sourceName)) {
+    if (sourceType == "lpe") {
+      return ParseKarmaLpe(sourceName.rfind("lpe:", 0) == 0 ? sourceName.substr(4) : sourceName, out);
+    }
+    return ResolveCyclesPassMapping(TfToken(sourceName), out);
   }
-  if (sourceType == "lpe" && sourceName.rfind("lpe:", 0) != 0) {
-    sourceName = "lpe:" + sourceName;
+  if (sourceType == "lpe") {
+    return ParseKarmaLpe("", out);  // Validation reports the missing expression.
   }
+  return ResolveCyclesPassMapping(aovBinding.aovName, out);
+}
 
-  return ResolveCyclesPassMapping(TfToken(sourceName), out);
+bool HdCyclesSession::SetDenoiseAovs(std::vector<std::string> names)
+{
+  const thread_scoped_lock lock(_aovSourcesMutex);
+  if (_denoiseAovs == names) return false;
+  _denoiseAovs = std::move(names);
+  denoiseAovsChanged = true;
+  return true;
+}
+
+std::vector<std::string> HdCyclesSession::GetDenoiseAovs() const
+{
+  const thread_scoped_lock lock(_aovSourcesMutex);
+  return _denoiseAovs;
+}
+
+std::string HdCyclesSession::GetAovPassName(const std::string &name) const
+{
+  const thread_scoped_lock lock(_aovSourcesMutex);
+  const auto it = _aovPassNames.find(name);
+  return it == _aovPassNames.end() ? name : it->second;
 }
 
 SceneLock::SceneLock(const HdRenderParam *renderParam)
@@ -455,6 +357,7 @@ HdCyclesSession::HdCyclesSession(const SessionParams &params,
       _allowSceneDeviceReplacement(allowSceneDeviceReplacement),
       _sampleTarget(params.samples)
 {
+  _sessionGeneration.store(nextOwnedSessionGeneration.fetch_add(1));
   Scene *const scene = session->scene.get();
 
   // Create background with ambient light
@@ -553,8 +456,14 @@ bool HdCyclesSession::ReplaceOwnedSession(const SessionParams &params, std::stri
     HdCyclesSession replacement(params);
     replacement.session->scene->params.texture_limit = session->scene->params.texture_limit;
     std::swap(session, replacement.session);
+    const uint64_t previousGeneration = _sessionGeneration.exchange(
+        replacement._sessionGeneration.load());
+    replacement._sessionGeneration.store(previousGeneration);
   }
   _sampleTarget.store(params.samples, std::memory_order_relaxed);
+  _checkpointConfiguration.clear();
+  materialOverride.Reset();
+  lightLinks.Reset();
   InstallRenderDrivers();
   _sessionReplaced = true;
   reason.clear();
@@ -581,7 +490,7 @@ void HdCyclesSession::InstallRenderDrivers()
 
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
   if (_displaySupported) {
-    session->set_display_driver(make_unique<HdCyclesDisplayDriver>(this, _hgi));
+    session->set_display_driver(make_unique<HdCyclesDisplayDriver>(this, _hgi, _viewportWireframe));
   }
   else {
     session->set_display_driver(nullptr);
@@ -639,6 +548,7 @@ ViewportHudState HdCyclesSession::GetViewportHudState() const
   // The session's allocator total may include GPU-mapped host memory. It is
   // useful as a Cycles allocation count, but is not a resident VRAM reading.
   state.memory_bytes = atomic_fetch_and_add_z(&session->stats.mem_used, 0);
+  PopulateViewportGpuMemory(state, session->device.get());
   state.tx_cache_hits = GetHdCyclesTxCacheHits();
   state.tx_cache_misses = GetHdCyclesTxCacheMisses();
   {
@@ -658,6 +568,7 @@ void HdCyclesSession::UpdateScene()
     Object *background_object = nullptr;
     bool have_lights = false;
     for (Object *object : scene->objects) {
+      have_lights |= object->get_is_geometry_light();
       if (!object->get_geometry()->is_light()) {
         continue;
       }
@@ -688,7 +599,7 @@ void HdCyclesSession::UpdateScene()
     else {
       scene->background->set_shader(background_light->get_shader());
       scene->background->set_transparent(
-          (background_object->get_visibility() & PATH_RAY_CAMERA) == 0);
+          (background_object->get_visibility() & PATH_RAY_VISIBILITY_CAMERA) == 0);
     }
 
     scene->background->tag_update(scene);
@@ -748,23 +659,112 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 {
   Scene *const scene = session->scene.get();
 
+  // Validate all expressions together before changing the film or active bindings.
+  _aovBindingsError.clear();
+  vector<string> expressions;
+  std::vector<std::string> expressionOwners;
+  bool needVisibleLights = false;
+  bool hasVisibleLights = false;
+  bool needHoldoutCoverage = false;
+  for (const HdRenderPassAovBinding &binding : aovBindings) {
+    if (binding.aovName.GetString().rfind("__hdcycles_lpe_", 0) == 0) {
+      _aovBindingsError = "RenderVar uses a reserved internal LPE pass name: " + binding.aovName.GetString();
+      break;
+    }
+    CyclesPassMapping mapping;
+    if (!ResolveAovBindingPassMapping(binding, mapping)) {
+      continue;
+    }
+    if (mapping.isLightgroup && mapping.lightgroup.empty()) {
+      _aovBindingsError = "Light group RenderVar '" + binding.aovName.GetString() +
+                         "' requires a nonempty lightgroup:<name> source";
+      break;
+    }
+    hasVisibleLights |= mapping.type == PASS_VISIBLE_LIGHTS;
+    if (!mapping.isLpe) {
+      continue;
+    }
+    needVisibleLights |= mapping.type == PASS_EMISSION;
+    needHoldoutCoverage |= mapping.lpeHoldout;
+    if (mapping.type == PASS_LPE) {
+      expressions.push_back(mapping.lpe);
+      expressionOwners.push_back(binding.aovName.GetString());
+    }
+    if (!mapping.unoccluded.empty()) {
+      expressions.push_back(mapping.unoccluded);
+      expressionOwners.push_back(binding.aovName.GetString());
+    }
+  }
+  if (needHoldoutCoverage) {
+    expressions.push_back("holdoutcoverage;C");
+    expressionOwners.push_back(kLpeHoldoutCoveragePass);
+  }
+  if (!expressions.empty()) {
+    const vector<string> errors = lpe_errors(expressions);
+    for (size_t i = 0; i < errors.size(); ++i) {
+      if (!errors[i].empty()) {
+        if (!_aovBindingsError.empty()) _aovBindingsError += "; ";
+        _aovBindingsError += "LPE RenderVar '" + expressionOwners[i] + "' (" + expressions[i] + "): " + errors[i];
+      }
+    }
+  }
+  if (!_aovBindingsError.empty()) {
+    session->progress.set_error(_aovBindingsError);
+    TF_RUNTIME_ERROR("%s", _aovBindingsError.c_str());
+    return;
+  }
+
   // Delete all existing passes
-  const vector<Pass *> &scene_passes = scene->passes;
+  auto &scene_passes = scene->passes;
   scene->delete_nodes(set<Pass *>(scene_passes.begin(), scene_passes.end()));
 
   // Update passes with requested AOV bindings
   _aovBindings = aovBindings;
 
-  const auto addPass = [scene](const TfToken &name, const CyclesPassMapping &mapping) {
-    Pass *pass = scene->create_node<Pass>();
-    pass->set_type(mapping.type);
-    pass->set_mode(mapping.isLightgroup ? PassMode::NOISY : mapping.mode);
-    pass->set_name(ustring(name.GetString()));
-    pass->set_include_albedo(mapping.includeAlbedo);
-    if (mapping.isLightgroup) {
-      pass->set_lightgroup(ustring(mapping.lightgroup));
+  hdcycles::AovPassCache passCache;
+  std::unordered_map<std::string, std::string> passNames;
+  const auto addPass = [&](const TfToken &name, const CyclesPassMapping &mapping) {
+    const auto create = [&] {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(mapping.type);
+      pass->set_mode(mapping.mode);
+      pass->set_name(ustring(name.GetString()));
+      pass->set_include_albedo(mapping.includeAlbedo);
+      if (mapping.type == PASS_LPE) pass->set_lpe(ustring(mapping.lpe));
+      if (mapping.isLightgroup) pass->set_lightgroup(ustring(mapping.lightgroup));
+    };
+    std::string source = name.GetString();
+    if (mapping.type == PASS_COMBINED ||
+        Pass::is_denoised_on_request(mapping.type, mapping.isLightgroup)) {
+      source = passCache.Acquire({int(mapping.type), int(mapping.mode), mapping.includeAlbedo,
+                                 mapping.lightgroup, mapping.lpe}, source, create);
     }
+    else {
+      create();
+    }
+    passNames[name.GetString()] = source;
+    return source;
   };
+  const bool useDenoise = scene->integrator->get_use_denoise();
+  const bool lightPassDenoise = useDenoise && Film::use_lightgroup_denoise(scene->integrator);
+  const std::vector<std::string> denoiseAovs = GetDenoiseAovs();
+
+  if (!GetBakeSettings().object.empty()) {
+    for (const auto &[type, name] : {std::pair{PASS_BAKE_PRIMITIVE, kBakePrimitivePass},
+                                     std::pair{PASS_BAKE_DIFFERENTIAL, kBakeDifferentialPass},
+                                     std::pair{PASS_UV, "BakeUV"}}) {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(type);
+      pass->set_mode(PassMode::NOISY);
+      pass->set_name(ustring(name));
+    }
+    if (GetBakeSettings().useSources()) {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(PASS_BAKE_OBJECT);
+      pass->set_mode(PassMode::NOISY);
+      pass->set_name(ustring(kBakeObjectPass));
+    }
+  }
 
   bool useCryptomatteObject = false;
   bool useCryptomatteMaterial = false;
@@ -772,7 +772,10 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   bool useCryptomatteDepthTwo = false;
   bool hasColorAov = false;
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
-    hasColorAov |= aovBinding.aovName == HdAovTokens->color;
+    CyclesPassMapping mapping;
+    hasColorAov |= aovBinding.aovName == HdAovTokens->color &&
+                   ResolveAovBindingPassMapping(aovBinding, mapping) &&
+                   mapping.type == PASS_COMBINED && !mapping.isLpe && !mapping.isLightgroup;
   }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     CyclesPassMapping mapping;
@@ -786,31 +789,65 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       continue;
     }
 
-    if (aovBinding.aovName == kCryptomatteObjectAov ||
-        aovBinding.aovName == kCryptomatteObject01Aov)
+    const bool requested = useDenoise && AovWantsDenoise(aovBinding, denoiseAovs);
+    const bool onRequest = Pass::is_denoised_on_request(mapping.type, mapping.isLightgroup);
+    const bool supports = Pass::get_info(mapping.type).support_denoise;
+    const bool noisyBeauty = mapping.type == PASS_COMBINED && !requested &&
+                             DenoiseAovNamed(aovBinding, denoiseAovs, "_denoise");
+    const bool denoise = supports && useDenoise && !noisyBeauty &&
+                         (!onRequest || (requested && lightPassDenoise));
+    mapping.mode = denoise ? PassMode::DENOISED : PassMode::NOISY;
+    if (requested && (!supports || (onRequest && !lightPassDenoise))) {
+      TF_WARN("AOV '%s' is written noisy: denoising requires a supported light pass and a "
+              "spatial denoiser without upscaling", aovBinding.aovName.GetText());
+    }
+
+    if (!mapping.isLpe && (aovBinding.aovName == kCryptomatteObjectAov ||
+        aovBinding.aovName == kCryptomatteObject01Aov))
     {
       useCryptomatteObject = true;
       useCryptomatteDepthTwo |= aovBinding.aovName == kCryptomatteObject01Aov;
       continue;
     }
-    if (aovBinding.aovName == kCryptomatteMaterialAov ||
-        aovBinding.aovName == kCryptomatteMaterial01Aov)
+    if (!mapping.isLpe && (aovBinding.aovName == kCryptomatteMaterialAov ||
+        aovBinding.aovName == kCryptomatteMaterial01Aov))
     {
       useCryptomatteMaterial = true;
       useCryptomatteDepthTwo |= aovBinding.aovName == kCryptomatteMaterial01Aov;
       continue;
     }
-    if (aovBinding.aovName == kCryptomatteAssetAov ||
-        aovBinding.aovName == kCryptomatteAsset01Aov)
+    if (!mapping.isLpe && (aovBinding.aovName == kCryptomatteAssetAov ||
+        aovBinding.aovName == kCryptomatteAsset01Aov))
     {
       useCryptomatteAsset = true;
       useCryptomatteDepthTwo |= aovBinding.aovName == kCryptomatteAsset01Aov;
       continue;
     }
-    if (aovBinding.aovName == kAlphaAov && hasColorAov) {
+    if (!mapping.isLpe && !mapping.isLightgroup && mapping.type == PASS_COMBINED &&
+        aovBinding.aovName == kAlphaAov && hasColorAov) {
       continue;  // Reuse color's Combined pass for alpha extraction.
     }
     addPass(aovBinding.aovName, mapping);
+    if (!mapping.unoccluded.empty()) {
+      CyclesPassMapping companion;
+      companion.type = PASS_LPE;
+      companion.mode = mapping.mode;
+      companion.lpe = mapping.unoccluded;
+      addPass(TfToken(LpeUnoccludedPassName(aovBinding.aovName.GetString())), companion);
+    }
+  }
+  if (needVisibleLights && !hasVisibleLights) {
+    CyclesPassMapping visible;
+    visible.type = PASS_VISIBLE_LIGHTS;
+    visible.mode = PassMode::NOISY;
+    addPass(TfToken(kLpeVisibleLightsPass), visible);
+  }
+  if (needHoldoutCoverage) {
+    CyclesPassMapping coverage;
+    coverage.type = PASS_LPE;
+    coverage.mode = PassMode::NOISY;
+    coverage.lpe = "holdoutcoverage;C";
+    addPass(TfToken(kLpeHoldoutCoveragePass), coverage);
   }
 
   const CryptomatteType cryptomattePasses = static_cast<CryptomatteType>(
@@ -845,6 +882,274 @@ void HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       addPass(kCryptomatteAsset01Aov, cryptomatteMapping);
     }
   }
+
+  const DeepOutput deep = GetDeepOutput();
+  scene->film->set_deep_z_tolerance(deep.zTolerance);
+  scene->film->set_deep_z_bias(deep.zBias);
+  scene->film->set_deep_world_depth(deep.worldDepth);
+  scene->film->set_deep_exclude_holdouts(deep.excludeHoldouts);
+  _deepSampleCountPass.clear();
+  _deepBeautyPass.clear();
+  if (deep.slots > 0) {
+    CyclesPassMapping mapping;
+    mapping.mode = PassMode::NOISY;
+    mapping.type = PASS_DEEP;
+    for (int index = 0; index < 2 * deep.slots; ++index) {
+      char name[32];
+      std::snprintf(name, sizeof(name), "%s%02d", kDeepPassPrefix, index);
+      addPass(TfToken(name), mapping);
+    }
+    for (const Pass *pass : scene->passes) {
+      if (pass->get_type() == PASS_SAMPLE_COUNT && _deepSampleCountPass.empty()) {
+        _deepSampleCountPass = pass->get_name().string();
+      }
+    }
+    if (_deepSampleCountPass.empty()) {
+      _deepSampleCountPass = kDeepSampleCountPass;
+      mapping.type = PASS_SAMPLE_COUNT;
+      addPass(TfToken(_deepSampleCountPass), mapping);
+    }
+    _deepBeautyPass = kDeepBeautyPass;
+    mapping.type = PASS_COMBINED;
+    _deepBeautyPass = addPass(TfToken(_deepBeautyPass), mapping);
+  }
+  SyncTemporalDenoisePass(scene);
+  {
+    const thread_scoped_lock lock(_aovSourcesMutex);
+    _aovPassNames = std::move(passNames);
+  }
+  denoiseAovsChanged = false;
+}
+
+bool HdCyclesSession::PrepareCheckpoint(const std::string &path,
+                                       const std::string &identity,
+                                       const bool resume,
+                                       const double interval,
+                                       const int maxPayloadMb,
+                                       const std::string &productIdentity)
+{
+  const auto reject = [this](const std::string &reason) {
+    session->progress.set_error("Cycles checkpoint: " + reason);
+    return false;
+  };
+  if (path.empty() && resume) {
+    return reject("resume requires a checkpoint file");
+  }
+  std::ostringstream configuration;
+  configuration.imbue(std::locale::classic());
+  configuration << std::quoted(path) << std::quoted(identity) << std::quoted(productIdentity) << resume << ':'
+                << std::setprecision(17) << interval << ':' << maxPayloadMb;
+  if (configuration.str() == _checkpointConfiguration) {
+    return true;
+  }
+  if (session->is_session_thread_rendering()) {
+    return reject("cannot change storage or resume options during rendering; restart the delegate");
+  }
+  if (!path.empty()) {
+    if (!session->params.background) {
+      return reject("checkpoint storage is for final batch renders");
+    }
+    if (identity.size() != 64 ||
+        !std::all_of(identity.begin(), identity.end(), [](const unsigned char ch) {
+          return std::isxdigit(ch) != 0;
+        })) {
+      return reject("a scene/dependency SHA-256 identity is required; prepare the render with checkpoint_husk.py");
+    }
+    if (!std::isfinite(interval) || interval < 0.0 || maxPayloadMb < 1 || maxPayloadMb > 262144) {
+      return reject("invalid storage interval or memory budget");
+    }
+    if (session->params.use_auto_tile || session->params.pixel_size != 1) {
+      return reject("requires one full-resolution render buffer; disable automatic tiling and pixel scaling");
+    }
+  }
+  session->checkpoint_written_cb = {};
+  session->checkpoint_restore_cb = {};
+  if (!path.empty()) {
+    // Validate the caller's scene/dependency SHA above before adding the
+    // independently rendered product. Identical film layouts must not allow
+    // another camera's accumulation to resume from a copied checkpoint file.
+    const std::string boundIdentity = identity + "\n" + HoudiniCyclesBuildIdentity +
+                                      (productIdentity.empty() ? "" : "\n" + productIdentity);
+    const uint64_t limit = uint64_t(maxPayloadMb) << 20;
+    session->checkpoint_interval = interval;
+    session->checkpoint_max_payload_bytes = size_t(limit);
+    session->checkpoint_written_cb =
+        [path, boundIdentity, limit](const SessionCheckpoint &snapshot, std::string &error) {
+          try {
+            if (snapshot.pixels.size() > limit / sizeof(float)) {
+              throw cycles_houdini::CheckpointError("film exceeds checkpoint memory budget");
+            }
+            cycles_houdini::RenderCheckpoint stored;
+            stored.identity = boundIdentity;
+            stored.layout = CheckpointFilmLayout(snapshot.buffer_params);
+            stored.width = snapshot.buffer_params.width;
+            stored.height = snapshot.buffer_params.height;
+            stored.pass_stride = snapshot.buffer_params.pass_stride;
+            stored.rendered_samples = snapshot.rendered_samples;
+            stored.sample_offset = snapshot.sample_offset;
+            stored.adaptive_sampling_threshold = snapshot.adaptive_sampling_threshold;
+            stored.path_trace_finished = snapshot.path_trace_finished;
+            stored.pixels.assign(snapshot.pixels.begin(), snapshot.pixels.end());
+            uint64_t used = uint64_t(stored.pixels.size()) * sizeof(float);
+            for (const auto &chunk : snapshot.states) {
+              if (chunk.bytes.size() > limit - used)
+                throw cycles_houdini::CheckpointError("required state exceeds checkpoint memory budget");
+              used += chunk.bytes.size();
+              cycles_houdini::RenderCheckpointState state;
+              state.type = chunk.type;
+              state.version = chunk.version;
+              state.bytes.assign(chunk.bytes.begin(), chunk.bytes.end());
+              stored.states.push_back(std::move(state));
+            }
+            cycles_houdini::WriteRenderCheckpoint(path, stored);
+            std::fprintf(stderr, "HDCYCLES_CHECKPOINT saved samples=%d offset=%d path=%s\n",
+                         snapshot.rendered_samples, snapshot.sample_offset, path.c_str());
+            return true;
+          }
+          catch (const std::exception &exception) {
+            error = exception.what();
+            return false;
+          }
+        };
+    if (resume) {
+      session->checkpoint_restore_cb =
+          [path, boundIdentity, limit](const BufferParams &expected,
+                                      SessionCheckpoint &snapshot,
+                                      std::string &error) {
+            try {
+              const auto stored = cycles_houdini::ReadRenderCheckpoint(
+                  path, boundIdentity, CheckpointFilmLayout(expected), limit);
+              snapshot.buffer_params = expected;
+              snapshot.pixels.assign(stored.pixels.begin(), stored.pixels.end());
+              snapshot.rendered_samples = static_cast<int>(stored.rendered_samples);
+              snapshot.sample_offset = static_cast<int>(stored.sample_offset);
+              snapshot.adaptive_sampling_threshold = stored.adaptive_sampling_threshold;
+              snapshot.path_trace_finished = stored.path_trace_finished;
+              for (const auto &chunk : stored.states) {
+                CheckpointState state;
+                state.type = chunk.type;
+                state.version = chunk.version;
+                state.bytes.assign(chunk.bytes.begin(), chunk.bytes.end());
+                snapshot.states.push_back(std::move(state));
+              }
+              std::fprintf(stderr, "HDCYCLES_CHECKPOINT resumed samples=%d offset=%d path=%s\n",
+                           snapshot.rendered_samples, snapshot.sample_offset, path.c_str());
+              return true;
+            }
+            catch (const std::exception &exception) {
+              error = exception.what();
+              return false;
+            }
+          };
+    }
+  }
+  _checkpointConfiguration = configuration.str();
+  return true;
+}
+
+DeepOutput HdCyclesSession::GetDeepOutput() const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepOutput;
+}
+
+void HdCyclesSession::SetDeepRasterWindow(const DeepRasterWindow &window)
+{
+  const thread_scoped_lock lock(_deepMutex);
+  _deepRasterWindow = window;
+}
+
+DeepRasterWindow HdCyclesSession::GetDeepRasterWindow() const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepRasterWindow;
+}
+
+void HdCyclesSession::SetDeepOutput(const DeepOutput &output)
+{
+  const SceneLock sceneLock(this);
+  SetDeepOutputUnderSceneLock(output, true);
+}
+
+bool HdCyclesSession::ActivateDeepOutputLocked(const DeepOutput &output)
+{
+  const thread_scoped_lock sceneLock(session->scene->mutex);
+  return SetDeepOutputUnderSceneLock(output, false);
+}
+
+bool HdCyclesSession::SetDeepOutputUnderSceneLock(const DeepOutput &output, const bool notifyContentChanged)
+{
+  {
+    const thread_scoped_lock lock(_deepMutex);
+    if (DeepOutputsEqual(_deepOutput, output)) return true;
+    if (session->is_session_thread_rendering()) {
+      session->progress.set_error("Cycles deep output cannot change during rendering");
+      return false;
+    }
+    if (output.slots < 0 || output.slots > 64 ||
+        (output.slots > 0 && (output.path.empty() || !session->params.background))) {
+      session->progress.set_error("Cycles deep output requires a named final-render product with 1..64 slots");
+      return false;
+    }
+    _deepOutput = output;
+  }
+  if (output.slots > 0) {
+    session->params.use_auto_tile = false;
+    session->params.pixel_size = 1;
+  }
+  SyncAovBindings(_aovBindings);
+  if (notifyContentChanged) TagSceneContentChanged();
+  return _aovBindingsError.empty();
+}
+
+bool HdCyclesSession::SetDeepProducts(const std::vector<DeepRenderProduct> &products)
+{
+  const SceneLock sceneLock(this);
+  {
+    const thread_scoped_lock lock(_deepMutex);
+    if (_deepProducts == products) return true;
+    if (session->is_session_thread_rendering() || (!products.empty() && !session->params.background)) {
+      session->progress.set_error("Cycles deep products require an idle final-render session");
+      return false;
+    }
+    _deepProducts = products;
+    ++_deepProductsVersion;
+  }
+  if (!SetDeepOutputUnderSceneLock({}, false)) return false;
+  TagSceneContentChanged();
+  return true;
+}
+
+std::vector<DeepRenderProduct> HdCyclesSession::GetDeepProducts() const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepProducts;
+}
+
+bool HdCyclesSession::DeepProductsNeedRender(const uint64_t sceneVersion, const unsigned settingsVersion,
+                                            const std::string &batchIdentity) const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepProductsVersion != _renderedDeepProductsVersion ||
+         sceneVersion != _renderedDeepSceneVersion || settingsVersion != _renderedDeepSettingsVersion ||
+         batchIdentity != _renderedDeepBatchIdentity;
+}
+
+void HdCyclesSession::MarkDeepProductsRendered(const uint64_t sceneVersion, const unsigned settingsVersion,
+                                              const std::string &batchIdentity)
+{
+  const thread_scoped_lock lock(_deepMutex);
+  _renderedDeepProductsVersion = _deepProductsVersion;
+  _renderedDeepSceneVersion = sceneVersion;
+  _renderedDeepSettingsVersion = settingsVersion;
+  _renderedDeepBatchIdentity = batchIdentity;
+  ++_deepBatchExecutionCount;
+}
+
+uint64_t HdCyclesSession::GetDeepBatchExecutionCount() const
+{
+  const thread_scoped_lock lock(_deepMutex);
+  return _deepBatchExecutionCount;
 }
 
 void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)

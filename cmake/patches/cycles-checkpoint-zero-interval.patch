@@ -1,0 +1,12 @@
+diff --git a/src/session/session.cpp b/src/session/session.cpp
+--- a/src/session/session.cpp
++++ b/src/session/session.cpp
+@@ -745,7 +745,7 @@
+ void Session::write_checkpoint_if_needed(const RenderWork &render_work)
+ {
+-  if (!checkpoint_written_cb || checkpoint_interval <= 0.0 || progress.get_cancel() ||
++  if (!checkpoint_written_cb || checkpoint_interval < 0.0 || progress.get_cancel() ||
+       !params.background || params.pixel_size != 1 || tile_manager_.has_multiple_tiles() ||
+       scene->integrator->get_use_guiding() || render_work.resolution_divider != 1.0f ||
+       (time_dt() - checkpoint_time_ < checkpoint_interval &&
+        !render_scheduler_.checkpoint_needs_final_write()))

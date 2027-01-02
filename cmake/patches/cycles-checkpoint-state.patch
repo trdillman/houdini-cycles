@@ -1,0 +1,599 @@
+diff --git a/src/integrator/denoiser.h b/src/integrator/denoiser.h
+index 0a215a8237beaad9c944569c228a4e1032b8f2ad..d48cfbc4250f319cc390362e4a6cecd2e16ef71c 100644
+--- a/src/integrator/denoiser.h
++++ b/src/integrator/denoiser.h
+@@ -8,10 +8,12 @@
+  * better place is figured out. */
+ 
+ #include <functional>
++#include <stdexcept>
+ 
+ #include "device/denoise.h"
+ #include "device/device.h"
+ #include "util/unique_ptr.h"
++#include "session/checkpoint.h"
+ 
+ CCL_NAMESPACE_BEGIN
+ 
+@@ -59,6 +61,15 @@ class Denoiser {
+ 
+   void set_params(const DenoiseParams &params);
+   const DenoiseParams &get_params() const;
++  virtual void export_checkpoint_state(vector<CheckpointState> &states, size_t maximum)
++  {
++    if (params_.temporally_stable || params_.type == DENOISER_DLSS)
++      throw std::runtime_error("Active denoiser has no exact checkpoint history serializer");
++  }
++  virtual void restore_checkpoint_state(const CheckpointState &state)
++  {
++    throw std::runtime_error("Active denoiser cannot restore required checkpoint history");
++  }
+ 
+   static bool is_device_supported(DenoiserType type, const DeviceInfo &denoise_device_info);
+ 
+diff --git a/src/integrator/denoiser_optix.cpp b/src/integrator/denoiser_optix.cpp
+index dfd436f65afd4e47008a85e8721fb79066d07752..84b64c0c5766a6c11ce8d05db47341a87e6d712f 100644
+--- a/src/integrator/denoiser_optix.cpp
++++ b/src/integrator/denoiser_optix.cpp
+@@ -13,13 +13,57 @@
+ 
+ #  include "device/optix/device_impl.h"
+ #  include "device/optix/queue.h"
++#  include "session/checkpoint_state.h"
+ 
+ #  include <optix_denoiser_tiling.h>
+ #  include <cstdio>
+ #  include <cstdlib>
++#  ifdef _WIN32
++#    include "util/windows.h"
++#  else
++#    include <dlfcn.h>
++#  endif
+ 
+ CCL_NAMESPACE_BEGIN
+ 
++static string checkpoint_nvidia_driver_release()
++{
++  // cuDriverGetVersion reports the CUDA API level, not the installed driver
++  // release. Internal OptiX guides require the latter identity as well.
++#ifdef _WIN32
++  const auto library = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
++  if (!library) throw std::runtime_error("NVML is required to identify the checkpoint driver release");
++  auto symbol = [&](const char *name) { return GetProcAddress(library, name); };
++#else
++  void *library = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
++  if (!library) throw std::runtime_error("NVML is required to identify the checkpoint driver release");
++  auto symbol = [&](const char *name) { return dlsym(library, name); };
++#endif
++  auto init = reinterpret_cast<int (*)()>(symbol("nvmlInit_v2"));
++  auto shutdown = reinterpret_cast<int (*)()>(symbol("nvmlShutdown"));
++  auto version = reinterpret_cast<int (*)(char *, unsigned int)>(symbol("nvmlSystemGetDriverVersion"));
++  char value[256] = {};
++  bool initialized = init && shutdown && version && init() == 0;
++  const bool valid = initialized && version(value, sizeof(value)) == 0 && value[0];
++  if (initialized) shutdown();
++#ifdef _WIN32
++  FreeLibrary(library);
++#else
++  dlclose(library);
++#endif
++  if (!valid) throw std::runtime_error("Cannot identify the exact NVIDIA driver release for checkpoint history");
++  return string(value);
++}
++
++static CUuuid checkpoint_cuda_uuid()
++{
++  CUdevice device;
++  CUuuid uuid{};
++  if (cuCtxGetDevice(&device) != CUDA_SUCCESS || cuDeviceGetUuid(&uuid, device) != CUDA_SUCCESS)
++    throw std::runtime_error("Cannot identify the exact GPU UUID for checkpoint history");
++  return uuid;
++}
++
+ OptiXDenoiser::OptiXDenoiser(Device *denoiser_device, const DenoiseParams &params)
+     : DenoiserGPU(denoiser_device, params),
+       state_(denoiser_device, "__denoiser_state", true),
+@@ -45,6 +89,113 @@ bool OptiXDenoiser::is_device_supported(const DeviceInfo &device)
+   return false;
+ }
+ 
++void OptiXDenoiser::export_checkpoint_state(vector<CheckpointState> &states, size_t maximum)
++{
++  if (!params_.temporally_stable) return;
++  const CUDAContextScope scope(static_cast<OptiXDevice *>(denoiser_device_));
++  if (!denoiser_queue_->synchronize()) throw std::runtime_error("Cannot synchronize OptiX checkpoint history");
++  int driver = 0;
++  if (cuDriverGetVersion(&driver) != CUDA_SUCCESS) throw std::runtime_error("Cannot identify OptiX driver");
++  CheckpointStateWriter out(maximum);
++  out.text(denoiser_device_->info.id);
++  out.word(OPTIX_VERSION, 4);
++  out.word(driver, 4);
++  out.text(checkpoint_nvidia_driver_release());
++  const auto uuid = checkpoint_cuda_uuid();
++  out.append(uuid.bytes, sizeof(uuid.bytes));
++  out.word(params_.passes, 4);
++  out.word(params_.quality, 4);
++  for (auto &slot : history_) {
++    const bool valid = slot.frame != INT_MIN;
++    out.word(valid, 4);
++    if (!valid) continue;
++    out.word(uint32_t(slot.frame), 4);
++    out.word(uint32_t(slot.history_id), 4);
++    out.word(slot.size.x, 4);
++    out.word(slot.size.y, 4);
++    out.word(slot.guide_valid, 4);
++    const size_t pixels = slot.pixels.memory_size();
++    const size_t guides = slot.guide_valid ? slot.guide.memory_size() : 0;
++    out.word(pixels);
++    out.word(guides);
++    for (auto [pointer, size] : {std::pair(slot.pixels.device_pointer, pixels),
++                                std::pair(slot.guide.device_pointer, guides)}) {
++      if (size > out.limit - out.bytes.size()) throw std::runtime_error("OptiX history exceeds checkpoint budget");
++      const size_t offset = out.bytes.size();
++      out.bytes.resize(offset + size);
++      if (size && cuMemcpyDtoH(out.bytes.data() + offset, pointer, size) != CUDA_SUCCESS)
++        throw std::runtime_error("Cannot read actual OptiX checkpoint history");
++    }
++  }
++  states.push_back({"optix.temporal", 1, std::move(out.bytes)});
++}
++
++void OptiXDenoiser::restore_checkpoint_state(const CheckpointState &state)
++{
++  if (state.type != "optix.temporal" || state.version != 1 || !params_.temporally_stable)
++    throw std::runtime_error("OptiX temporal checkpoint does not match the active denoiser");
++  const CUDAContextScope scope(static_cast<OptiXDevice *>(denoiser_device_));
++  int driver = 0;
++  if (cuDriverGetVersion(&driver) != CUDA_SUCCESS) throw std::runtime_error("Cannot identify OptiX driver");
++  CheckpointStateReader in(state.bytes);
++  if (in.text() != denoiser_device_->info.id || in.word(4) != OPTIX_VERSION ||
++      in.word(4) != uint32_t(driver) || in.text() != checkpoint_nvidia_driver_release())
++    throw std::runtime_error("OptiX history requires the exact device, driver, SDK and denoiser model");
++  const auto uuid = checkpoint_cuda_uuid();
++  if (std::memcmp(in.read(sizeof(uuid.bytes)), uuid.bytes, sizeof(uuid.bytes)) != 0 ||
++      in.word(4) != uint32_t(params_.passes) ||
++      in.word(4) != uint32_t(params_.quality))
++    throw std::runtime_error("OptiX history requires the exact device, driver, SDK and denoiser model");
++  // Validate the complete payload before changing any live GPU history.
++  struct Slot { int frame, id, x, y; bool guide; size_t pixels, guides;
++                const unsigned char *pixel_data, *guide_data; };
++  vector<Slot> slots;
++  for (int i = 0; i < 2; ++i) {
++    const uint64_t valid = in.word(4);
++    if (valid > 1) throw std::runtime_error("Invalid OptiX history validity flag");
++    Slot slot{};
++    slot.frame = INT_MIN;
++    if (valid) {
++      slot.frame = int32_t(in.word(4));
++      slot.id = int32_t(in.word(4));
++      slot.x = int32_t(in.word(4));
++      slot.y = int32_t(in.word(4));
++      const auto guide = in.word(4);
++      const auto pixels = in.word();
++      const auto guides = in.word();
++      if (slot.frame == INT_MIN || slot.id < 0 || slot.x <= 0 || slot.y <= 0 || guide > 1 ||
++          uint64_t(slot.x) * slot.y > std::numeric_limits<size_t>::max() / (3 * sizeof(float)) ||
++          pixels != uint64_t(slot.x) * slot.y * 3 * sizeof(float) ||
++          guides > std::numeric_limits<size_t>::max() || (guide == 0 && guides != 0) ||
++          (guide != 0 && (guides == 0 || guides % (uint64_t(slot.x) * slot.y) != 0)))
++        throw std::runtime_error("Invalid OptiX checkpoint history layout");
++      slot.guide = guide != 0;
++      slot.pixels = size_t(pixels);
++      slot.guides = size_t(guides);
++      slot.pixel_data = in.read(slot.pixels);
++      slot.guide_data = in.read(slot.guides);
++    }
++    slots.push_back(slot);
++  }
++  in.finish();
++  for (int i = 0; i < 2; ++i) {
++    const Slot &source = slots[i];
++    History &target = history_[i];
++    target.frame = INT_MIN;
++    target.guide_valid = false;
++    if (source.frame == INT_MIN) continue;
++    target.pixels.alloc_to_device(source.pixels / sizeof(float));
++    target.guide.alloc_to_device(source.guides);
++    if (cuMemcpyHtoD(target.pixels.device_pointer, source.pixel_data, source.pixels) != CUDA_SUCCESS ||
++        (source.guides && cuMemcpyHtoD(target.guide.device_pointer, source.guide_data, source.guides) != CUDA_SUCCESS))
++      throw std::runtime_error("Cannot restore actual OptiX checkpoint history");
++    target.frame = source.frame;
++    target.history_id = source.id;
++    target.size = make_int2(source.x, source.y);
++    target.guide_valid = source.guide;
++  }
++}
++
+ bool OptiXDenoiser::denoise_buffer(const BufferParams &buffer_params,
+                                    const BufferParams &denoised_buffer_params,
+                                    RenderBuffers *render_buffers,
+@@ -362,6 +513,10 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+     if (beauty && history_prev_ != -1 && history_store_ != -1) {
+       History &prev = history_[history_prev_];
+       History &store = history_[history_store_];
++      if (prev.guide_valid && prev.guide.memory_size() != guide_size) {
++        denoiser_device_->set_error("Restored OptiX internal guide layout does not match the active model");
++        return false;
++      }
+       if (!prev.guide_valid || prev.guide.memory_size() != guide_size) {
+         prev.guide.alloc_to_device(guide_size);
+         cuda_device_assert(denoiser_device_,
+diff --git a/src/integrator/denoiser_optix.h b/src/integrator/denoiser_optix.h
+index 1fe36d96bd3141a6edff4a6751bb9513b579e4c3..8bedeaa46174a32d564cd6a3c2a01461a3b1d19f 100644
+--- a/src/integrator/denoiser_optix.h
++++ b/src/integrator/denoiser_optix.h
+@@ -30,6 +30,8 @@ class OptiXDenoiser : public DenoiserGPU {
+                               float2 pixel_jitter) override;
+ 
+   static bool is_device_supported(const DeviceInfo &device);
++  void export_checkpoint_state(vector<CheckpointState> &states, size_t maximum) override;
++  void restore_checkpoint_state(const CheckpointState &state) override;
+ 
+  private:
+   /* Set fake albedo pixels in the albedo guiding pass storage.
+diff --git a/src/integrator/path_trace.cpp b/src/integrator/path_trace.cpp
+index 30608a36b8e0dcebb5d0df4384dd9c4a96f140e9..078a1c96c5ffaf647c100eaa4e566b1b12c4760b 100644
+--- a/src/integrator/path_trace.cpp
++++ b/src/integrator/path_trace.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include "session/display_driver.h"
+ #include "session/tile.h"
++#include "session/checkpoint_state.h"
+ 
+ #include "util/log.h"
+ #include "util/progress.h"
+@@ -1221,18 +1222,96 @@ void PathTrace::copy_from_render_buffers(RenderBuffers *render_buffers)
+                     });
+ }
+ 
+-SessionCheckpoint PathTrace::copy_checkpoint()
++SessionCheckpoint PathTrace::copy_checkpoint(size_t maximum_bytes)
+ {
+   SessionCheckpoint checkpoint;
+   checkpoint.buffer_params = big_tile_params_;
++  const uint64_t count = uint64_t(big_tile_params_.width) * big_tile_params_.height *
++                         big_tile_params_.pass_stride;
++  if (count > maximum_bytes / sizeof(float))
++    throw std::runtime_error("Raw film exceeds checkpoint memory budget");
+   RenderBuffers buffers(cpu_device_.get());
+   buffers.reset(checkpoint.buffer_params);
+   copy_to_render_buffers(&buffers);
+   checkpoint.pixels.assign(buffers.buffer.data(), buffers.buffer.data() + buffers.buffer.size());
+   render_scheduler_.checkpoint_state(checkpoint);
++  size_t available = maximum_bytes - checkpoint.pixels.size() * sizeof(float);
++#if defined(WITH_PATH_GUIDING)
++  if (guiding_params_.use) {
++    if (!guiding_field_ || !guiding_sample_data_storage_)
++      throw std::runtime_error("Active guiding field is missing at checkpoint");
++    CheckpointStateWriter metadata(available);
++    metadata.text(OPENPGL_VERSION);
++    metadata.text(device_->info.id);
++    metadata.word(guiding_update_count, 4);
++    metadata.word(guiding_field_->GetIteration());
++    available -= metadata.bytes.size();
++    checkpoint.states.push_back({"openpgl.metadata", 1, std::move(metadata.bytes)});
++    CheckpointStateFile field;
++    if (!guiding_field_->Store(field.file.string()))
++      throw std::runtime_error("OpenPGL could not serialize the actual trained field");
++    auto field_bytes = field.read(available);
++    available -= field_bytes.size();
++    checkpoint.states.push_back({"openpgl.field", 1, std::move(field_bytes)});
++    CheckpointStateFile samples;
++    if (!guiding_sample_data_storage_->Store(samples.file.string()))
++      throw std::runtime_error("OpenPGL could not serialize pending training samples");
++    auto sample_bytes = samples.read(available);
++    available -= sample_bytes.size();
++    checkpoint.states.push_back({"openpgl.samples", 1, std::move(sample_bytes)});
++  }
++#endif
++  if (denoiser_) denoiser_->export_checkpoint_state(checkpoint.states, available);
+   return checkpoint;
+ }
+ 
++void PathTrace::restore_checkpoint_state(const SessionCheckpoint &checkpoint)
++{
++  const CheckpointState *field = nullptr, *samples = nullptr, *metadata = nullptr, *temporal = nullptr;
++  for (const auto &state : checkpoint.states) {
++    const CheckpointState **destination = state.type == "openpgl.field" ? &field :
++        state.type == "openpgl.samples" ? &samples :
++        state.type == "openpgl.metadata" ? &metadata :
++        state.type == "optix.temporal" ? &temporal : nullptr;
++    if (!destination || *destination || state.version != 1)
++      throw std::runtime_error("Unknown or duplicate required engine checkpoint state");
++    *destination = &state;
++  }
++#if defined(WITH_PATH_GUIDING)
++  if (guiding_params_.use) {
++    if (!field || !samples || !metadata)
++      throw std::runtime_error("Guiding checkpoint lacks the field or pending training data");
++    CheckpointStateReader in(metadata->bytes);
++    if (in.text() != OPENPGL_VERSION || in.text() != device_->info.id)
++      throw std::runtime_error("Guiding checkpoint requires the same OpenPGL provider and device");
++    const uint64_t updates = in.word(4), iteration = in.word();
++    in.finish();
++    if (updates > INT_MAX) throw std::runtime_error("Invalid guiding update counter");
++    CheckpointStateFile field_file, samples_file;
++    field_file.write(field->bytes);
++    samples_file.write(samples->bytes);
++    auto *guiding_device = static_cast<openpgl::cpp::Device *>(device_->get_guiding_device());
++    if (!guiding_device) throw std::runtime_error("Guiding checkpoint device is unavailable");
++    auto restored_field = make_unique<openpgl::cpp::Field>(guiding_device, field_file.file.string());
++    auto restored_samples = make_unique<openpgl::cpp::SampleStorage>(samples_file.file.string());
++    if (restored_field->GetIteration() != iteration ||
++        (iteration && !restored_field->Validate()) || !restored_samples->Validate())
++      throw std::runtime_error("Serialized guiding state failed native OpenPGL validation");
++    guiding_field_ = std::move(restored_field);
++    guiding_sample_data_storage_ = std::move(restored_samples);
++    guiding_update_count = int(updates);
++  }
++  else
++#endif
++  if (field || samples || metadata) {
++    throw std::runtime_error("Checkpoint contains guiding state but guiding is disabled");
++  }
++  const bool needs_temporal = denoiser_ && denoiser_->get_params().temporally_stable;
++  if (needs_temporal != (temporal != nullptr))
++    throw std::runtime_error("Temporal checkpoint history does not match the render settings");
++  if (temporal) denoiser_->restore_checkpoint_state(*temporal);
++}
++
+ void PathTrace::set_resume_checkpoint(unique_ptr<SessionCheckpoint> checkpoint)
+ {
+   resume_checkpoint_ = std::move(checkpoint);
+diff --git a/src/integrator/path_trace.h b/src/integrator/path_trace.h
+index d8899283605b18480c5013c5a9854de4a5f42254..13103cd9dc9ec4c414b0e5b18c6fcb6198ed3b10 100644
+--- a/src/integrator/path_trace.h
++++ b/src/integrator/path_trace.h
+@@ -137,7 +137,8 @@ class PathTrace {
+    * buffers and will be copied to all devices of the path trace. */
+   void copy_from_render_buffers(RenderBuffers *render_buffers);
+ 
+-  SessionCheckpoint copy_checkpoint();
++  SessionCheckpoint copy_checkpoint(size_t maximum_bytes);
++  void restore_checkpoint_state(const SessionCheckpoint &checkpoint);
+   void set_resume_checkpoint(unique_ptr<SessionCheckpoint> checkpoint);
+   std::function<void(const RenderWork &)> checkpoint_cb;
+ 
+diff --git a/src/session/CMakeLists.txt b/src/session/CMakeLists.txt
+index 2778dda57591a5d829e8bf9c8ffa50434aa85d67..46efd59faeeada90f152ae971daef86217f8c05c 100644
+--- a/src/session/CMakeLists.txt
++++ b/src/session/CMakeLists.txt
+@@ -20,6 +20,8 @@ set(SRC
+ )
+ 
+ set(SRC_HEADERS
++  checkpoint.h
++  checkpoint_state.h
+   buffers.h
+   cache_eviction.h
+   denoising.h
+diff --git a/src/session/checkpoint.h b/src/session/checkpoint.h
+index 28575cef4933918ec417c83f9a31e232aeb6b0e4..d2e14a452effe31e95f248d2644fad0051369561 100644
+--- a/src/session/checkpoint.h
++++ b/src/session/checkpoint.h
+@@ -5,13 +5,19 @@
+ 
+ #include "session/buffers.h"
+ 
+-#define CCL_SESSION_CHECKPOINT_VERSION 1
++#define CCL_SESSION_CHECKPOINT_VERSION 2
+ 
+ CCL_NAMESPACE_BEGIN
+ 
+ /* Raw film, including sample-count and adaptive stopping passes. This is captured
+  * before denoising/Cryptomatte normalization, never from a display pass. The host
+  * must bind storage to the exact scene, assets, integrator and engine identity. */
++struct CheckpointState {
++  string type;
++  uint32_t version = 1;
++  vector<unsigned char> bytes;
++};
++
+ struct SessionCheckpoint {
+   BufferParams buffer_params;
+   vector<float> pixels;
+@@ -19,6 +25,7 @@ struct SessionCheckpoint {
+   int sample_offset = 0;
+   float adaptive_sampling_threshold = 0.0f;
+   bool path_trace_finished = false;
++  vector<CheckpointState> states;
+ };
+ 
+ CCL_NAMESPACE_END
+diff --git a/src/session/checkpoint_state.h b/src/session/checkpoint_state.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9d5234a40a1014192581b57c9805863a41d7559
+--- /dev/null
++++ b/src/session/checkpoint_state.h
+@@ -0,0 +1,120 @@
++/* SPDX-FileCopyrightText: 2026 Houdini Cycles contributors
++ * SPDX-License-Identifier: Apache-2.0 */
++#pragma once
++
++#include "session/checkpoint.h"
++#include <filesystem>
++#include <fstream>
++#include <limits>
++#include <random>
++#include <stdexcept>
++
++CCL_NAMESPACE_BEGIN
++
++// Required-state payloads use explicit little-endian fields. The enclosing host
++// checkpoint validates lengths and checksums before these parsers are reached.
++class CheckpointStateWriter {
++ public:
++  vector<unsigned char> bytes;
++  size_t limit;
++  explicit CheckpointStateWriter(size_t maximum) : limit(maximum) {}
++  void append(const void *data, size_t size)
++  {
++    if (size > limit - bytes.size()) throw std::runtime_error("Checkpoint state exceeds memory budget");
++    const auto *p = static_cast<const unsigned char *>(data);
++    bytes.insert(bytes.end(), p, p + size);
++  }
++  void word(uint64_t value, size_t size = 8)
++  {
++    unsigned char data[8];
++    for (size_t i = 0; i < size; ++i) data[i] = value >> (8 * i);
++    append(data, size);
++  }
++  void text(const string &value)
++  {
++    word(value.size(), 4);
++    append(value.data(), value.size());
++  }
++};
++
++class CheckpointStateReader {
++ public:
++  const vector<unsigned char> &bytes;
++  size_t position = 0;
++  explicit CheckpointStateReader(const vector<unsigned char> &data) : bytes(data) {}
++  const unsigned char *read(size_t size)
++  {
++    if (size > bytes.size() - position) throw std::runtime_error("Truncated checkpoint state");
++    const auto *result = bytes.data() + position;
++    position += size;
++    return result;
++  }
++  uint64_t word(size_t size = 8)
++  {
++    const auto *p = read(size);
++    uint64_t result = 0;
++    for (size_t i = 0; i < size; ++i) result |= uint64_t(p[i]) << (8 * i);
++    return result;
++  }
++  string text()
++  {
++    const uint64_t size = word(4);
++    if (size > 65536) throw std::runtime_error("Oversized checkpoint identity");
++    const auto *p = read(size_t(size));
++    return string(reinterpret_cast<const char *>(p), size_t(size));
++  }
++  void finish()
++  {
++    if (position != bytes.size()) throw std::runtime_error("Unexpected checkpoint state data");
++  }
++};
++
++// OpenPGL provides file serialization. Own one exclusively created directory,
++// delete only its named file, and embed those bytes in the atomic host snapshot.
++class CheckpointStateFile {
++ public:
++  std::filesystem::path directory;
++  std::filesystem::path file;
++  CheckpointStateFile()
++  {
++    std::random_device random;
++    for (int i = 0; i < 32; ++i) {
++      const auto candidate = std::filesystem::temp_directory_path() /
++          ("cycles-engine-state-" + std::to_string(random()) + "-" + std::to_string(random()));
++      std::error_code error;
++      if (std::filesystem::create_directory(candidate, error)) {
++        directory = candidate;
++        file = directory / "state.bin";
++        return;
++      }
++    }
++    throw std::runtime_error("Cannot allocate engine-state serialization scratch directory");
++  }
++  ~CheckpointStateFile()
++  {
++    std::error_code error;
++    std::filesystem::remove(file, error);
++    std::filesystem::remove(directory, error);
++  }
++  vector<unsigned char> read(size_t maximum) const
++  {
++    const auto size = std::filesystem::file_size(file);
++    if (size == 0 || size > maximum || size > std::numeric_limits<size_t>::max())
++      throw std::runtime_error("Serialized OpenPGL state exceeds checkpoint budget");
++    vector<unsigned char> bytes;
++    bytes.resize(size_t(size));
++    std::ifstream stream(file, std::ios::binary);
++    stream.read(reinterpret_cast<char *>(bytes.data()), std::streamsize(size));
++    if (!stream) throw std::runtime_error("Cannot read serialized OpenPGL state");
++    return bytes;
++  }
++  void write(const vector<unsigned char> &bytes) const
++  {
++    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
++    stream.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
++    stream.close();
++    if (!stream) throw std::runtime_error("Cannot materialize serialized OpenPGL state");
++  }
++};
++
++CCL_NAMESPACE_END
+diff --git a/src/session/session.cpp b/src/session/session.cpp
+index ebe15e05392690f3ce9cbb033a37d7b11d7348f0..c80e1aeef7ad0ac7003d795bcdeb24be4e825459 100644
+--- a/src/session/session.cpp
++++ b/src/session/session.cpp
+@@ -709,10 +709,9 @@ void Session::restore_checkpoint_if_requested()
+   };
+   const DenoiseParams denoise = scene->integrator->get_denoise_params();
+   if (!params.background || params.pixel_size != 1 || tile_manager_.has_multiple_tiles() ||
+-      scene->integrator->get_use_guiding() ||
+       (denoise.use && (denoise.upscale_factor != 1.0f || denoise.type == DENOISER_DLSS)))
+   {
+-    fail("requires full-resolution, single-tile background rendering without path guiding or DLSS");
++    fail("requires full-resolution, single-tile background rendering without DLSS");
+     return;
+   }
+   auto checkpoint = make_unique<SessionCheckpoint>();
+@@ -735,6 +734,13 @@ void Session::restore_checkpoint_if_requested()
+     fail("buffer layout, sample range, offset or adaptive state does not match render");
+     return;
+   }
++  try {
++    path_trace_->restore_checkpoint_state(*checkpoint);
++  }
++  catch (const std::exception &exception) {
++    fail(exception.what());
++    return;
++  }
+   render_scheduler_.checkpoint_resume(*checkpoint);
+   progress.add_samples(uint64_t(buffer_params_.width) * buffer_params_.height *
+                            checkpoint->rendered_samples, checkpoint->rendered_samples);
+@@ -744,15 +750,24 @@ void Session::restore_checkpoint_if_requested()
+ 
+ void Session::write_checkpoint_if_needed(const RenderWork &render_work)
+ {
+-  if (!checkpoint_written_cb || checkpoint_interval <= 0.0 || progress.get_cancel() ||
++  if (!checkpoint_written_cb || checkpoint_interval < 0.0 || progress.get_cancel() ||
+       !params.background || params.pixel_size != 1 || tile_manager_.has_multiple_tiles() ||
+-      scene->integrator->get_use_guiding() || render_work.resolution_divider != 1.0f ||
++      render_work.resolution_divider != 1.0f ||
+       (time_dt() - checkpoint_time_ < checkpoint_interval &&
+        !render_scheduler_.checkpoint_needs_final_write()))
+   {
+     return;
+   }
+-  const SessionCheckpoint checkpoint = path_trace_->copy_checkpoint();
++  SessionCheckpoint checkpoint;
++  try {
++    checkpoint = path_trace_->copy_checkpoint(checkpoint_max_payload_bytes);
++  }
++  catch (const std::exception &exception) {
++    const string message = string("Checkpoint state capture failed: ") + exception.what();
++    progress.set_error(message);
++    progress.set_cancel(message);
++    return;
++  }
+   if (device->have_error()) {
+     return;
+   }
+diff --git a/src/session/session.h b/src/session/session.h
+index 89bc1f2feac0fe1d79ca26b122ba78251ff76874..d16acc94cda1f768795ee7ebf8b2247d944a363f 100644
+--- a/src/session/session.h
++++ b/src/session/session.h
+@@ -131,6 +131,7 @@ class Session {
+   std::function<bool(const BufferParams &, SessionCheckpoint &, string &)> checkpoint_restore_cb;
+   std::function<bool(const SessionCheckpoint &, string &)> checkpoint_written_cb;
+   double checkpoint_interval = 60.0;
++  size_t checkpoint_max_payload_bytes = size_t(8) << 30;
+ 
+   explicit Session(const SessionParams &params, const SceneParams &scene_params);
+   ~Session();

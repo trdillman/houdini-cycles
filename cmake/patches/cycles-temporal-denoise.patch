@@ -1,0 +1,367 @@
+diff --git a/src/device/denoise.h b/src/device/denoise.h
+index ccc39106cab3a3fef650629681aafd4b5dc8b124..14d953afa69c0bc9cefd3e0e8154a1e235c8cb2c 100644
+--- a/src/device/denoise.h
++++ b/src/device/denoise.h
+@@ -1,9 +1,15 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * OptiX temporal sequence denoising port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+ 
+ #pragma once
+ 
++#include <climits>
++
+ #include "graph/node.h"
+ 
+ CCL_NAMESPACE_BEGIN
+@@ -81,6 +87,10 @@ class DenoiseParams : public Node {
+   /* Configure the denoiser to use motion vectors, previous image and a temporally stable model. */
+   bool temporally_stable = false;
+ 
++  /* Host frame/cut identity. Nonsocket values preserve the denoiser across frames. */
++  int history_id = 0;
++  int frame = INT_MIN;
++
+   /* If true, then allow, if supported, OpenImageDenoise to use GPU device.
+    * If false, then OpenImageDenoise will always use CPU regardless of GPU device presence. */
+   bool use_gpu = true;
+diff --git a/src/integrator/denoiser_optix.cpp b/src/integrator/denoiser_optix.cpp
+index eb8de80e65edbe83942f82dc88025f0ff293ff15..89188b00603d56488bceb1695f44a5dd7801246c 100644
+--- a/src/integrator/denoiser_optix.cpp
++++ b/src/integrator/denoiser_optix.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * OptiX temporal sequence denoising port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -11,11 +15,15 @@
+ #  include "device/optix/queue.h"
+ 
+ #  include <optix_denoiser_tiling.h>
++#  include <cstdio>
++#  include <cstdlib>
+ 
+ CCL_NAMESPACE_BEGIN
+ 
+ OptiXDenoiser::OptiXDenoiser(Device *denoiser_device, const DenoiseParams &params)
+-    : DenoiserGPU(denoiser_device, params), state_(denoiser_device, "__denoiser_state", true)
++    : DenoiserGPU(denoiser_device, params),
++      state_(denoiser_device, "__denoiser_state", true),
++      guide_scratch_(denoiser_device, "__denoiser_guide_scratch", true)
+ {
+ }
+ 
+@@ -47,12 +55,70 @@ bool OptiXDenoiser::denoise_buffer(const BufferParams &buffer_params,
+   OptiXDevice *const optix_device = static_cast<OptiXDevice *>(denoiser_device_);
+   const CUDAContextScope scope(optix_device);
+ 
+-  return DenoiserGPU::denoise_buffer(buffer_params,
+-                                     denoised_buffer_params,
+-                                     render_buffers,
+-                                     num_samples,
+-                                     allow_inplace_modification,
+-                                     pixel_jitter);
++  /* hdCycles: temporal denoising of a frame sequence, with the denoised beauty of the frame
++   * before as the previous output. Blender's DenoiserPipeline passes its own previous output in
++   * the render buffer instead. */
++  history_prev_ = -1;
++  history_store_ = -1;
++  if (!params_.temporally_stable ||
++      buffer_params.get_pass_offset(PASS_DENOISING_PREVIOUS) != PASS_UNUSED)
++  {
++    return DenoiserGPU::denoise_buffer(buffer_params,
++                                       denoised_buffer_params,
++                                       render_buffers,
++                                       num_samples,
++                                       allow_inplace_modification,
++                                       pixel_jitter);
++  }
++
++  const int2 size = make_int2(denoised_buffer_params.width, denoised_buffer_params.height);
++  /* No frame (a render denoised from the tile files): no history. */
++  const bool have_frame = params_.frame != INT_MIN;
++  for (int i = 0; i < 2 && have_frame; i++) {
++    const History &slot = history_[i];
++    if (slot.frame == params_.frame - 1 && slot.history_id == params_.history_id &&
++        slot.size == size)
++    {
++      history_prev_ = i;
++    }
++  }
++  /* The temporal model needs the flow (the motion pass) and works at the render size. Without the
++   * frame before (the first frame, a cut, a frame gap or a new size) this is the spatial denoise,
++   * whose result starts the history. */
++  const bool use_temporal = history_prev_ != -1 &&
++                            buffer_params.get_pass_offset(PASS_MOTION) != PASS_UNUSED &&
++                            params_.passes != DENOISER_PASS_NONE &&
++                            params_.upscale_factor == 1.0f;
++  if (!use_temporal) {
++    history_prev_ = -1;
++  }
++  if (have_frame) {
++    history_store_ = history_prev_ == 0 ? 1 : 0;
++    History &store = history_[history_store_];
++    store.frame = INT_MIN;
++    store.pixels.alloc_to_device(size_t(size.x) * size.y * 3);
++  }
++  LOG_DEBUG << "OptiX denoiser frame " << params_.frame
++            << (use_temporal ? ": temporal" : ": no previous frame, spatial");
++
++  /* Without the history the context sees the spatial denoiser's parameters. */
++  params_.temporally_stable = use_temporal;
++  const bool result = DenoiserGPU::denoise_buffer(buffer_params,
++                                                  denoised_buffer_params,
++                                                  render_buffers,
++                                                  num_samples,
++                                                  allow_inplace_modification,
++                                                  pixel_jitter);
++  params_.temporally_stable = true;
++
++  /* Cleared by denoise_run() when it could not store the beauty. */
++  if (result && history_store_ != -1) {
++    History &store = history_[history_store_];
++    store.frame = params_.frame;
++    store.history_id = params_.history_id;
++    store.size = size;
++  }
++  return result;
+ }
+ 
+ bool OptiXDenoiser::denoise_create_if_needed(DenoiseContext &context)
+@@ -197,7 +263,15 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+   }
+ 
+   /* Previous output. */
+-  if (use_pass_motion_ && context.prev_output.offset != PASS_UNUSED) {
++  if (use_pass_motion_ && history_prev_ != -1) {
++    prev_output_layer.data = history_[history_prev_].pixels.device_pointer;
++    prev_output_layer.width = context.denoised_buffer_params.width;
++    prev_output_layer.height = context.denoised_buffer_params.height;
++    prev_output_layer.rowStrideInBytes = sizeof(float) * 3 * context.denoised_buffer_params.width;
++    prev_output_layer.pixelStrideInBytes = sizeof(float) * 3;
++    prev_output_layer.format = OPTIX_PIXEL_FORMAT_FLOAT3;
++  }
++  else if (use_pass_motion_ && context.prev_output.offset != PASS_UNUSED) {
+     const int64_t pass_stride_in_bytes = context.prev_output.pass_stride * sizeof(float);
+ 
+     prev_output_layer.data = context.prev_output.device_pointer +
+@@ -264,6 +338,63 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+ 
+   /* Finally run denoising. */
+   OptixDenoiserParams params = {}; /* All parameters are disabled/zero. */
++  /* hdCycles: the previous output is valid (OptiX ignores it at 0). */
++  params.temporalModeUsePreviousLayers = use_pass_motion_ && prev_output_layer.data != 0;
++
++  /* hdCycles: the history holds the beauty. Other passes of a temporal frame (light groups,
++   * shadow catcher) get the first frame's inputs: their own noisy image, no previous layers. */
++  // Official 5.3 denoises only the beauty/auxiliary passes, not individual light groups.
++  const bool beauty = pass.type == PASS_COMBINED;
++  if (use_pass_motion_ && history_prev_ != -1 && !beauty) {
++    prev_output_layer = color_layer;
++    params.temporalModeUsePreviousLayers = 0;
++  }
++
++  /* hdCycles: the temporal models' internal guide layers (OptiX 8: required in temporal modes),
++   * the beauty's kept with the history. A previous one not written by a temporal invoke is zero
++   * and not used. */
++  const size_t guide_pixel_size = sizes_.internalGuideLayerPixelSizeInBytes;
++  if (use_pass_motion_ && guide_pixel_size > 0) {
++    const BufferParams &denoised = context.denoised_buffer_params;
++    const size_t guide_size = guide_pixel_size * denoised.width * denoised.height;
++    const CUstream stream = static_cast<OptiXDeviceQueue *>(denoiser_queue_.get())->stream();
++    device_ptr prev_guide, output_guide;
++    if (beauty && history_prev_ != -1 && history_store_ != -1) {
++      History &prev = history_[history_prev_];
++      History &store = history_[history_store_];
++      if (!prev.guide_valid || prev.guide.memory_size() != guide_size) {
++        prev.guide.alloc_to_device(guide_size);
++        cuda_device_assert(denoiser_device_,
++                           cuMemsetD8Async(prev.guide.device_pointer, 0, guide_size, stream));
++        params.temporalModeUsePreviousLayers = 0;
++      }
++      store.guide.alloc_to_device(guide_size);
++      store.guide_valid = true;
++      prev_guide = prev.guide.device_pointer;
++      output_guide = store.guide.device_pointer;
++    }
++    else {
++      guide_scratch_.alloc_to_device(guide_size * 2);
++      cuda_device_assert(denoiser_device_,
++                         cuMemsetD8Async(guide_scratch_.device_pointer, 0, guide_size, stream));
++      params.temporalModeUsePreviousLayers = 0;
++      prev_guide = guide_scratch_.device_pointer;
++      output_guide = guide_scratch_.device_pointer + guide_size;
++    }
++    for (auto [layer, data] : {std::pair(&guide_layers.previousOutputInternalGuideLayer, prev_guide),
++                               std::pair(&guide_layers.outputInternalGuideLayer, output_guide)})
++    {
++      layer->data = data;
++      layer->width = denoised.width;
++      layer->height = denoised.height;
++      layer->pixelStrideInBytes = guide_pixel_size;
++      layer->rowStrideInBytes = guide_pixel_size * denoised.width;
++      layer->format = OPTIX_PIXEL_FORMAT_INTERNAL_GUIDE_LAYER;
++    }
++  }
++  else if (history_store_ != -1 && beauty) {
++    history_[history_store_].guide_valid = false;
++  }
+ 
+   optix_device_assert(denoiser_device_,
+                       optixUtilDenoiserInvokeTiled(
+@@ -281,6 +412,60 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
+                           configured_size_.x,
+                           configured_size_.y));
+ 
++  if (beauty && std::getenv("HDCYCLES_TEMPORAL_DIAGNOSTICS")) {
++    std::fprintf(stderr,
++                 "HDCYCLES_TEMPORAL_DENOISE frame=%d history_id=%d model=%s previous_layers=%u width=%d height=%d\n",
++                 params_.frame, params_.history_id,
++                 use_pass_motion_ ? "TEMPORAL" : "SPATIAL",
++                 params.temporalModeUsePreviousLayers,
++                 context.denoised_buffer_params.width, context.denoised_buffer_params.height);
++    std::fflush(stderr);
++  }
++
++  /* hdCycles: the denoised beauty (before the sample scaling of the postprocess) is the next
++   * frame's previous output. One 12 byte row per pixel: the buffer has no row padding. */
++  if (history_store_ != -1 && pass.type == PASS_COMBINED) {
++    const BufferParams &denoised = context.denoised_buffer_params;
++    if (denoised.stride != denoised.width) {
++      history_store_ = -1;
++      return true;
++    }
++    History &store = history_[history_store_];
++    CUDA_MEMCPY2D copy = {};
++    copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
++    copy.srcDevice = output_layer.data;
++    copy.srcPitch = output_layer.pixelStrideInBytes;
++    copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
++    copy.dstDevice = store.pixels.device_pointer;
++    copy.dstPitch = sizeof(float) * 3;
++    copy.WidthInBytes = sizeof(float) * 3;
++    copy.Height = size_t(denoised.width) * denoised.height;
++    cuda_device_assert(
++        denoiser_device_,
++        cuMemcpy2DAsync(&copy, static_cast<OptiXDeviceQueue *>(denoiser_queue_.get())->stream()));
++
++    /* The spatial denoiser works on the image upside down (denoise_filter_color_flip_y). */
++    if (!context.denoise_params.temporally_stable) {
++      const int zero = 0;
++      const int pass_stride = 3;
++      const DeviceKernelArguments args(&store.pixels.device_pointer,
++                                       &zero,
++                                       &zero,
++                                       &denoised.width,
++                                       &denoised.height,
++                                       &zero,
++                                       &denoised.width,
++                                       &pass_stride,
++                                       &zero,
++                                       &pass_stride);
++      if (!denoiser_queue_->enqueue(
++              DEVICE_KERNEL_FILTER_COLOR_FLIP_Y, denoised.width * denoised.height / 2, args))
++      {
++        return false;
++      }
++    }
++  }
++
+   return true;
+ }
+ 
+diff --git a/src/integrator/denoiser_optix.h b/src/integrator/denoiser_optix.h
+index b0bd91c83c58aaa93e94f6cb5ee8772ba6f7c41b..1fe36d96bd3141a6edff4a6751bb9513b579e4c3 100644
+--- a/src/integrator/denoiser_optix.h
++++ b/src/integrator/denoiser_optix.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * OptiX temporal sequence denoising port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -60,6 +64,29 @@ class OptiXDenoiser : public DenoiserGPU {
+   bool use_pass_normal_ = false;
+   bool use_pass_motion_ = false;
+   bool use_upscale_model_ = false;
++
++  /* hdCycles: temporal denoising of frame sequences (DenoiseParams::frame). Two slots of the
++   * denoised beauty (RGB, w * h * 3 floats): the frame before, and the one denoised now. */
++  struct History {
++    explicit History(Device *device)
++        : pixels(device, "__denoiser_history", true), guide(device, "__denoiser_guide", true)
++    {
++    }
++    device_only_memory<float> pixels;
++    /* The model's internal guide layer of that frame, when a temporal invoke wrote it. */
++    device_only_memory<unsigned char> guide;
++    bool guide_valid = false;
++    int frame = INT_MIN;
++    int history_id = 0;
++    int2 size = make_int2(0, 0);
++  };
++  History history_[2] = {History(denoiser_device_), History(denoiser_device_)};
++  /* The slot of the previous frame, -1 when there is none, and the slot this denoise stores its
++   * beauty in, -1 to store none. Set per denoise_buffer(). */
++  int history_prev_ = -1;
++  int history_store_ = -1;
++  /* Internal guide layers of temporal invokes without history (other passes): previous, output. */
++  device_only_memory<unsigned char> guide_scratch_;
+ };
+ 
+ CCL_NAMESPACE_END
+diff --git a/src/scene/integrator.cpp b/src/scene/integrator.cpp
+index 876ea79bb9b77d2f471a00fe7b5e22982a451269..32f48671c4a9085a15122c129fce073f2b2dd68c 100644
+--- a/src/scene/integrator.cpp
++++ b/src/scene/integrator.cpp
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * OptiX temporal sequence denoising port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -550,6 +554,9 @@ DenoiseParams Integrator::get_denoise_params() const
+   denoise_params.prefilter = denoiser_prefilter;
+   denoise_params.quality = denoiser_quality;
+   denoise_params.upscale_factor = denoiser_upscale_factor;
++  denoise_params.history_id = denoise_history_id;
++  denoise_params.temporally_stable = denoise_temporal;
++  denoise_params.frame = denoise_frame;
+ 
+   if (scene_has_shadow_catcher_) {
+     /* Disable upscaling with shadow catcher, since not all passes required for shadow catcher
+diff --git a/src/scene/integrator.h b/src/scene/integrator.h
+index ca667b165ead91e45a567b70481625485f256e14..61ae5c64f1f30e7176fc05fe64ddd60dcaa8be55 100644
+--- a/src/scene/integrator.h
++++ b/src/scene/integrator.h
+@@ -1,3 +1,7 @@
++/* SPDX-FileCopyrightText: 2026 Devanshu Tak
++ * SPDX-License-Identifier: Apache-2.0
++ * OptiX temporal sequence denoising port to official Cycles 5.3. */
++
+ /* SPDX-FileCopyrightText: 2011-2022 Blender Foundation
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+@@ -157,6 +161,11 @@ class Integrator : public Node {
+   DenoiseParams get_denoise_params() const;
+   GuidingParams get_guiding_params(const Device *device) const;
+ 
++  /* Host-only temporal denoising state: do not invalidate device integrator data. */
++  int denoise_history_id = 0;
++  bool denoise_temporal = false;
++  int denoise_frame = INT_MIN;
++
+   bool is_modified() const;
+   void clear_modified();
+ };

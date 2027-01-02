@@ -1,16 +1,76 @@
 {
   "schema": "cycles_houdini.node_ui_annotations.v1",
-  "catalog_sha256": "e85000dd3f261bb720e6083267ef70aa89247db632e5364bf5e1d95932eada84",
+  "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
   "sockets": {
-    "environment_texture.filename": {"widget": "asset"},
-    "float_curve.curve": {"widget": "float_curve"},
-    "ies_light.ies": {"widget": "asset"},
-    "image_texture.filename": {"widget": "asset"},
-    "image_texture.tiles": {"widget": "integer_array"},
-    "rgb_curves.curves": {"widget": "color_curve"},
-    "rgb_ramp.ramp": {"widget": "color_ramp"},
-    "rgb_ramp.ramp_alpha": {"widget": "float_curve"},
-    "texture_coordinate.ob_tfm": {"widget": "transform"},
-    "vector_curves.curves": {"widget": "vector_curve"}
+    "environment_texture.filename": {
+      "widget": "asset"
+    },
+    "float_curve.curve": {
+      "widget": "float_curve"
+    },
+    "ies_light.ies": {
+      "widget": "asset"
+    },
+    "image_texture.filename": {
+      "widget": "asset"
+    },
+    "image_texture.tiles": {
+      "widget": "integer_array"
+    },
+    "rgb_curves.curves": {
+      "widget": "color_curve"
+    },
+    "rgb_ramp.ramp": {
+      "widget": "color_ramp"
+    },
+    "rgb_ramp.ramp_alpha": {
+      "widget": "float_curve"
+    },
+    "texture_coordinate.ob_tfm": {
+      "widget": "transform"
+    },
+    "vector_curves.curves": {
+      "widget": "vector_curve"
+    },
+    "principled_bsdf.transmission_roughness": {
+      "widget": "scalar",
+      "minimum": -1,
+      "maximum": 1,
+      "strict_minimum": true,
+      "strict_maximum": true,
+      "help": "Independent refraction roughness. Negative values (default -1) follow Roughness. Zero gives smooth transmission; reflection keeps Roughness."
+    },
+    "principled_hair_bsdf.tt_roughness_scale": {
+      "widget": "scalar",
+      "minimum": 0.0001,
+      "maximum": 8,
+      "strict_minimum": true,
+      "strict_maximum": false,
+      "help": "Chiang TT longitudinal variance multiplier (default 0.25). Larger values widen transmitted highlights. The native kernel accepts up to 10000. Ignored by the Huang model."
+    },
+    "principled_hair_bsdf.trt_roughness_scale": {
+      "widget": "scalar",
+      "minimum": 0.0001,
+      "maximum": 8,
+      "strict_minimum": true,
+      "strict_maximum": false,
+      "help": "Chiang TRT and residual longitudinal variance multiplier (default 4). Larger values widen internal-reflection highlights. The native kernel accepts up to 10000. Ignored by Huang."
+    },
+    "principled_hair_bsdf.closure_weight": {
+      "widget": "color",
+      "minimum": 0,
+      "maximum": 4,
+      "strict_minimum": true,
+      "strict_maximum": false,
+      "help": "Per-channel surface weight (default white). Multiplies the Hair closure independently of absorption Tint. HDR values above one are retained."
+    },
+    "principled_hair_bsdf.random": {
+      "widget": "scalar",
+      "minimum": 0,
+      "maximum": 1,
+      "strict_minimum": false,
+      "strict_maximum": false,
+      "help": "Linked random value controls melanin and roughness randomization. Unconnected uses native per-curve random. Karma Hair custom Hair ID and seed are translated through real White Noise graph nodes."
+    }
   }
 }

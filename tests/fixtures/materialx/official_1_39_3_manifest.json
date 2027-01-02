@@ -1,0 +1,2214 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/AcademySoftwareFoundation/MaterialX",
+  "revision": "3b79bd735036dc96942836a9d076b6af3bd8fbdf",
+  "materialx_version": "1.39.3",
+  "tree_sha256": "f95e31c85e38ae16c7f30cd1e519de1ac7db048dedbcdd0d2202c4e9e2bb40c5",
+  "assets": [
+    {
+      "path": "LICENSE",
+      "git_blob_sha1": "d9a10c0d8e868ebf8da0b3dc95bb0be634c34bfe",
+      "bytes": 10173
+    },
+    {
+      "path": "libraries/CMakeLists.txt",
+      "git_blob_sha1": "cc8139aef341d77d69a559568ea1738cdd5b9cdf",
+      "bytes": 1923
+    },
+    {
+      "path": "libraries/README.md",
+      "git_blob_sha1": "3072ce48e22ea9e28df3c5a1b2c85ea2410ba96b",
+      "bytes": 4841
+    },
+    {
+      "path": "libraries/bxdf/disney_principled.mtlx",
+      "git_blob_sha1": "72394cb84f6240a690a9796cc31f9357b104b1a6",
+      "bytes": 7308
+    },
+    {
+      "path": "libraries/bxdf/gltf_pbr.mtlx",
+      "git_blob_sha1": "390ca6e2a35a732044940ac4a63a7ce8f5d85f1c",
+      "bytes": 38027
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_add.mtlx",
+      "git_blob_sha1": "d589e366e60948e3d3e247840b53d790ba4f6292",
+      "bytes": 2654
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_conductor.mtlx",
+      "git_blob_sha1": "d3a8cb765f025074876835e3ca6f547eea5dd640",
+      "bytes": 8000
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_dielectric.mtlx",
+      "git_blob_sha1": "1aa75e5d5daef191e465760b7fbed8b798a664c4",
+      "bytes": 10919
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_diffuse.mtlx",
+      "git_blob_sha1": "358c728e39651b6956b1d1c5ab3167aa3b9cfdf1",
+      "bytes": 2946
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_emission.mtlx",
+      "git_blob_sha1": "3f731442c1f320c4082efc680d83bcc131574b61",
+      "bytes": 749
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_generalized_schlick.mtlx",
+      "git_blob_sha1": "84fa57cd94e34368907584d7ea45c5e2989b8d3f",
+      "bytes": 11854
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_iridescence.mtlx",
+      "git_blob_sha1": "7728f96d10faadc19301be2757438ce4941d06d1",
+      "bytes": 5963
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_layer.mtlx",
+      "git_blob_sha1": "921ec36933336b77317aadce3a8710a2d9eacf38",
+      "bytes": 1744
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_mix.mtlx",
+      "git_blob_sha1": "69e6ad3ec6bc7b2c489681c36a2a1763c4f0f893",
+      "bytes": 2087
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_sheen.mtlx",
+      "git_blob_sha1": "8accb41837cfdbb2a9ae686a1db3822e0d94e81d",
+      "bytes": 2123
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_sss.mtlx",
+      "git_blob_sha1": "f09d2da51d8569dd4122cec3583179ccc60a8605",
+      "bytes": 6775
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_surface.mtlx",
+      "git_blob_sha1": "b7e84a510cf215f9348a8557c58abf194bf9b1db",
+      "bytes": 1668
+    },
+    {
+      "path": "libraries/bxdf/lama/lama_translucent.mtlx",
+      "git_blob_sha1": "ec3e968e091a0a4fbd0a11a968d2416010e31df5",
+      "bytes": 1637
+    },
+    {
+      "path": "libraries/bxdf/open_pbr_surface.mtlx",
+      "git_blob_sha1": "87084bf7feeedfe299930e6dbf7ad70a37e1891d",
+      "bytes": 41286
+    },
+    {
+      "path": "libraries/bxdf/standard_surface.mtlx",
+      "git_blob_sha1": "495958448d3a602b389b4589f887f8ce68d65bb2",
+      "bytes": 28083
+    },
+    {
+      "path": "libraries/bxdf/translation/open_pbr_to_standard_surface.mtlx",
+      "git_blob_sha1": "ec7bb19a98b6af3f1b386ef56ba6546164dbe64d",
+      "bytes": 17467
+    },
+    {
+      "path": "libraries/bxdf/translation/standard_surface_to_gltf_pbr.mtlx",
+      "git_blob_sha1": "51dfc6c6348ae95cbaaa1d0a69459fb60db50063",
+      "bytes": 7895
+    },
+    {
+      "path": "libraries/bxdf/translation/standard_surface_to_open_pbr.mtlx",
+      "git_blob_sha1": "535f65b7006fa4f587f58ee9c5ec9b998a3904fe",
+      "bytes": 15109
+    },
+    {
+      "path": "libraries/bxdf/translation/standard_surface_to_usd.mtlx",
+      "git_blob_sha1": "f1009e3a4cdf2fa4cef0b0ba692b42a43ddaa293",
+      "bytes": 5875
+    },
+    {
+      "path": "libraries/bxdf/usd_preview_surface.mtlx",
+      "git_blob_sha1": "fe334b6d3e7b719111d3c660f5da6068edd7259d",
+      "bytes": 23006
+    },
+    {
+      "path": "libraries/cmlib/cmlib_defs.mtlx",
+      "git_blob_sha1": "0f73109ea7189a3fe87f5e656e6b1a8b70ff9d64",
+      "bytes": 4846
+    },
+    {
+      "path": "libraries/cmlib/cmlib_ng.mtlx",
+      "git_blob_sha1": "7271bd944b91fe487dd7afebe05cfe2ca9cc0be9",
+      "bytes": 17475
+    },
+    {
+      "path": "libraries/lights/genglsl/lights_genglsl_impl.mtlx",
+      "git_blob_sha1": "d9c2d0305b6731e8039f2180da0479c18ed9ca8f",
+      "bytes": 604
+    },
+    {
+      "path": "libraries/lights/genglsl/mx_directional_light.glsl",
+      "git_blob_sha1": "634c5fe99ff783860348749d2528e4c5d9044d32",
+      "bytes": 181
+    },
+    {
+      "path": "libraries/lights/genglsl/mx_point_light.glsl",
+      "git_blob_sha1": "c94b2225aa9954ed68d486a6c8490a95432541a9",
+      "bytes": 370
+    },
+    {
+      "path": "libraries/lights/genglsl/mx_spot_light.glsl",
+      "git_blob_sha1": "b3607844cd4f7a74aeb4ac282b775d84be76dd91",
+      "bytes": 624
+    },
+    {
+      "path": "libraries/lights/genmsl/lights_genmsl_impl.mtlx",
+      "git_blob_sha1": "deba24290a1e43a9bf989a7597bbfc313d00efaf",
+      "bytes": 601
+    },
+    {
+      "path": "libraries/lights/genmsl/mx_directional_light.metal",
+      "git_blob_sha1": "8f90b4e8078e3e7b1e959a4696671069292ce21d",
+      "bytes": 187
+    },
+    {
+      "path": "libraries/lights/genmsl/mx_point_light.metal",
+      "git_blob_sha1": "b4d5b1292ea749a44edf6d2de470cdfe87e02e1c",
+      "bytes": 376
+    },
+    {
+      "path": "libraries/lights/genmsl/mx_spot_light.metal",
+      "git_blob_sha1": "cfcc646c42e036d0dd645f6398d2188bb445ea24",
+      "bytes": 630
+    },
+    {
+      "path": "libraries/lights/lights_defs.mtlx",
+      "git_blob_sha1": "d0a3d49e5eba3520704c98b1ce6cc08c0b9a2570",
+      "bytes": 2412
+    },
+    {
+      "path": "libraries/nprlib/genglsl/nprlib_genglsl_impl.mtlx",
+      "git_blob_sha1": "dd9700b340234bd21917b9bf5e256cab13c5fbad",
+      "bytes": 664
+    },
+    {
+      "path": "libraries/nprlib/genmdl/nprlib_genmdl_impl.mtlx",
+      "git_blob_sha1": "105751fd2b4774e09481fee1afc968728a2f9e8e",
+      "bytes": 762
+    },
+    {
+      "path": "libraries/nprlib/genmsl/nprlib_genmsl_impl.mtlx",
+      "git_blob_sha1": "28e470b905efe811ab89c8281fecb1707f90c588",
+      "bytes": 661
+    },
+    {
+      "path": "libraries/nprlib/genosl/nprlib_genosl_impl.mtlx",
+      "git_blob_sha1": "9b3d3617aca361c2d0512a30d26c05fc2401278e",
+      "bytes": 698
+    },
+    {
+      "path": "libraries/nprlib/nprlib_defs.mtlx",
+      "git_blob_sha1": "bb6d2e8ff011debf41cfb858815adf75bdfe4fc5",
+      "bytes": 2635
+    },
+    {
+      "path": "libraries/nprlib/nprlib_ng.mtlx",
+      "git_blob_sha1": "e0a0d34e1578c9cd217d3baa0a38bc92fbb79dcb",
+      "bytes": 4849
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_closure_type.glsl",
+      "git_blob_sha1": "8f337cc0b769113bc7c2e45c8bc36ade9237e35a",
+      "bytes": 417
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_environment_fis.glsl",
+      "git_blob_sha1": "1d6157665042ed15ee6f2ea59fdd4dae84427a14",
+      "bytes": 2794
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_environment_none.glsl",
+      "git_blob_sha1": "f0a1da5989fe3ebb051b6e6eea7208cf7c968452",
+      "bytes": 235
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_environment_prefilter.glsl",
+      "git_blob_sha1": "778742c44961e9dfaa6752917006ea68e57eee38",
+      "bytes": 1086
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_generate_albedo_table.glsl",
+      "git_blob_sha1": "5d310e90a6817476b6f9cb80e88a6d0177516fde",
+      "bytes": 372
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_generate_prefilter_env.glsl",
+      "git_blob_sha1": "7bc202bfebaf418de051c5713a175add5938931d",
+      "bytes": 2338
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_microfacet.glsl",
+      "git_blob_sha1": "05c12e907c9ef990212dd284dd3efee465aab20e",
+      "bytes": 2992
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_microfacet_diffuse.glsl",
+      "git_blob_sha1": "f26c15df37aaee88bccd1b16c2f8da41ae4d406b",
+      "bytes": 7464
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_microfacet_sheen.glsl",
+      "git_blob_sha1": "6301105dd1a168a43b60c985091ebf36c7bf76e1",
+      "bytes": 6753
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_microfacet_specular.glsl",
+      "git_blob_sha1": "fd52bd7435815ecb8d6cd8076037eda7f3a474cd",
+      "bytes": 16424
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_shadow.glsl",
+      "git_blob_sha1": "0a0fdb4f0722a36e7c4a501dea1196e7f78f74a5",
+      "bytes": 756
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_transmission_opacity.glsl",
+      "git_blob_sha1": "2861d061947681c1e0fe13c7c126bcc645f1f62a",
+      "bytes": 171
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/lib/mx_transmission_refract.glsl",
+      "git_blob_sha1": "64e496a384fbeb95d99deb4ccd3f8a8662d48754",
+      "bytes": 511
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_add_bsdf.glsl",
+      "git_blob_sha1": "b0a7fd36919069aa79ae765e15e64c4f0687134e",
+      "bytes": 228
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_add_edf.glsl",
+      "git_blob_sha1": "23ab46c033ff40e4f114bedb7bc808525e16ec56",
+      "bytes": 140
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_anisotropic_vdf.glsl",
+      "git_blob_sha1": "fe22c56a8e2d769f6345bf47f2c89b1c055f0a85",
+      "bytes": 228
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_artistic_ior.glsl",
+      "git_blob_sha1": "9c4e4058d9cef0d432b3fc2bb1894e0a0807678a",
+      "bytes": 573
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_blackbody.glsl",
+      "git_blob_sha1": "55d5c87541b01339b0671611b07fd1098f99e2c7",
+      "bytes": 1736
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_burley_diffuse_bsdf.glsl",
+      "git_blob_sha1": "1399758e3dd8e11ea301d3cb3e12f4b8e5c12e12",
+      "bytes": 1047
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_chiang_hair_bsdf.glsl",
+      "git_blob_sha1": "54853843d3d8518638d77880fcedb0edfd23e946",
+      "bytes": 9008
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_conductor_bsdf.glsl",
+      "git_blob_sha1": "633f6d0d5009353dff3125a5f8508bc8a37af05d",
+      "bytes": 1757
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_dielectric_bsdf.glsl",
+      "git_blob_sha1": "4c59b218027ebeb3f0cbe95d707ec8e86db45472",
+      "bytes": 2642
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_displacement_float.glsl",
+      "git_blob_sha1": "8dcdedbacbc11f7351d3786e44297520a950d7d3",
+      "bytes": 145
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_displacement_vector3.glsl",
+      "git_blob_sha1": "095e01572288777ea4f4960847f840350a5d11b4",
+      "bytes": 140
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_generalized_schlick_bsdf.glsl",
+      "git_blob_sha1": "08c7311495919e394fb2b4dd61969bf05ab8fe40",
+      "bytes": 3169
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_generalized_schlick_edf.glsl",
+      "git_blob_sha1": "919dfa01c7ef797d53c40feed71530c7d198f0e8",
+      "bytes": 512
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_layer_bsdf.glsl",
+      "git_blob_sha1": "66a2da485a01da91eb4f5a75f8fa577460f1929f",
+      "bytes": 250
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_layer_vdf.glsl",
+      "git_blob_sha1": "25a571b78cb2f36c7eb5b4a11685c2af8618c5e9",
+      "bytes": 232
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_mix_bsdf.glsl",
+      "git_blob_sha1": "0ee8b152f5354e763d1cba2c9cc4f7b5af9aba62",
+      "bytes": 266
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_mix_edf.glsl",
+      "git_blob_sha1": "6a81db2727b82c04a6ded73f47e5ef7f1be791b1",
+      "bytes": 166
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_multiply_bsdf_color3.glsl",
+      "git_blob_sha1": "0bc823a6a9086a269431abc8c376fc7b70f4ffa6",
+      "bytes": 260
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_multiply_bsdf_float.glsl",
+      "git_blob_sha1": "c41d6a41efa26efaa768630b76db018d6418ae7e",
+      "bytes": 267
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_multiply_edf_color3.glsl",
+      "git_blob_sha1": "9a95773cc7149dbb6ce0f70ac53f2855559f4400",
+      "bytes": 153
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_multiply_edf_float.glsl",
+      "git_blob_sha1": "3987958f016f3de70dc8cd6ba209b9bd539f48e0",
+      "bytes": 153
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_oren_nayar_diffuse_bsdf.glsl",
+      "git_blob_sha1": "173a0abb6d0bfc1244ce5ee2d1dfa70063f4a163",
+      "bytes": 1375
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_roughness_anisotropy.glsl",
+      "git_blob_sha1": "39d266ebadc04b7801cff0af537f0b98a237c006",
+      "bytes": 445
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_roughness_dual.glsl",
+      "git_blob_sha1": "f4b538399e2529b73fa289386d615780daf4ba8e",
+      "bytes": 268
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_sheen_bsdf.glsl",
+      "git_blob_sha1": "203e47b81dc386eb804d87ee78a9681f2244327e",
+      "bytes": 1996
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_subsurface_bsdf.glsl",
+      "git_blob_sha1": "30c96f525c96cc33fb1e076e29dd65a52d05de4f",
+      "bytes": 1053
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_translucent_bsdf.glsl",
+      "git_blob_sha1": "a2792f0fe908a02d69dd1fdb9cbde22b0cdbf86e",
+      "bytes": 726
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/mx_uniform_edf.glsl",
+      "git_blob_sha1": "8f5f25606056f65c5cd193bc28df953c4d55014b",
+      "bytes": 208
+    },
+    {
+      "path": "libraries/pbrlib/genglsl/pbrlib_genglsl_impl.mtlx",
+      "git_blob_sha1": "f48176ee76dc945047edea61d320ad0a526be24a",
+      "bytes": 6105
+    },
+    {
+      "path": "libraries/pbrlib/genmdl/pbrlib_genmdl_impl.mtlx",
+      "git_blob_sha1": "86f4694578cc41d8b08897f1399244616b38926a",
+      "bytes": 11385
+    },
+    {
+      "path": "libraries/pbrlib/genmsl/pbrlib_genmsl_impl.mtlx",
+      "git_blob_sha1": "15b49ef993dd8ce04cdb56f4787711c708cd1022",
+      "bytes": 267
+    },
+    {
+      "path": "libraries/pbrlib/genosl/lib/mx_microfacet.osl",
+      "git_blob_sha1": "2c8ff80d13beb49ef99753c8f73573407ae97568",
+      "bytes": 1732
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_anisotropic_vdf.osl",
+      "git_blob_sha1": "eb48e72e65f6bfa755ed2749753a674203c40693",
+      "bytes": 371
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_artistic_ior.osl",
+      "git_blob_sha1": "ca7f1ec75dadf6e80322dd6e6e8edab229258bb1",
+      "bytes": 592
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_blackbody.osl",
+      "git_blob_sha1": "95951330f23d2dcc4848b196a54095d033ec86d7",
+      "bytes": 1772
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_chiang_hair_bsdf.osl",
+      "git_blob_sha1": "aa1bc45edd26f8ef03e1c7e2b0a75bf2ad0c89c9",
+      "bytes": 692
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_chiang_hair_roughness.osl",
+      "git_blob_sha1": "002bdc304405e3721dd069094090f46fcb32c769",
+      "bytes": 357
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_dielectric_bsdf.osl",
+      "git_blob_sha1": "5d465ea7451ab826b6ea324eba7ab67647aea40d",
+      "bytes": 550
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_generalized_schlick_bsdf.osl",
+      "git_blob_sha1": "9a05300b6727263b48d54a788fdcba3b1d383de4",
+      "bytes": 639
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_generalized_schlick_edf.osl",
+      "git_blob_sha1": "84ecdfc0345283f5190f3e6ac18083887d90440e",
+      "bytes": 270
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_roughness_anisotropy.osl",
+      "git_blob_sha1": "48b256e70136f610813922cbe6ccb8c0826f1335",
+      "bytes": 451
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_roughness_dual.osl",
+      "git_blob_sha1": "6de64c73adb5b8219e7d657a126d0689a3b815e6",
+      "bytes": 296
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_subsurface_bsdf.osl",
+      "git_blob_sha1": "cdf343b199d11a7024b5d21ab6de517891c6f0bc",
+      "bytes": 328
+    },
+    {
+      "path": "libraries/pbrlib/genosl/mx_surface.osl",
+      "git_blob_sha1": "ac454937a6dda3d8a900580c48b1ee1f4a354d7f",
+      "bytes": 201
+    },
+    {
+      "path": "libraries/pbrlib/genosl/pbrlib_genosl_impl.mtlx",
+      "git_blob_sha1": "fe5210facbc1b70aea05cefeddf08b8a6d633f09",
+      "bytes": 5845
+    },
+    {
+      "path": "libraries/pbrlib/pbrlib_defs.mtlx",
+      "git_blob_sha1": "0bb75716e6e3f4f1c84d92e2e69d489b6f47178d",
+      "bytes": 24318
+    },
+    {
+      "path": "libraries/pbrlib/pbrlib_ng.mtlx",
+      "git_blob_sha1": "8e8678675f6af265a11c7c25d18e9c2a360b7634",
+      "bytes": 794
+    },
+    {
+      "path": "libraries/stdlib/genglsl/lib/mx_hsv.glsl",
+      "git_blob_sha1": "1fb78b220295caedab5edbeb1572e9774e3b838b",
+      "bytes": 3479
+    },
+    {
+      "path": "libraries/stdlib/genglsl/lib/mx_math.glsl",
+      "git_blob_sha1": "d196615e70479ce22ab708b9d223eda14637fa1f",
+      "bytes": 635
+    },
+    {
+      "path": "libraries/stdlib/genglsl/lib/mx_noise.glsl",
+      "git_blob_sha1": "21d2f1beeac48e55d3685a26e083b1ffcfb1875c",
+      "bytes": 21744
+    },
+    {
+      "path": "libraries/stdlib/genglsl/lib/mx_sampling.glsl",
+      "git_blob_sha1": "f112d035288cfe46cdf5b9662505c5fed751298d",
+      "bytes": 2839
+    },
+    {
+      "path": "libraries/stdlib/genglsl/lib/mx_transform_uv.glsl",
+      "git_blob_sha1": "33299252224e592bc07151c982b81a3847e77003",
+      "bytes": 116
+    },
+    {
+      "path": "libraries/stdlib/genglsl/lib/mx_transform_uv_vflip.glsl",
+      "git_blob_sha1": "7e1b2e77e2379216ee7ec7d8ad7d32a32c2b14e4",
+      "bytes": 136
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_aastep.glsl",
+      "git_blob_sha1": "463c7c208327ba84afab46b6150334f3e884e044",
+      "bytes": 200
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_burn_color3.glsl",
+      "git_blob_sha1": "8e60f857d64784424cce1bbcda1c37a273186faf",
+      "bytes": 285
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_burn_color4.glsl",
+      "git_blob_sha1": "a1add5a372e362d873d93c304edc91b9ae6f1c76",
+      "bytes": 341
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_burn_float.glsl",
+      "git_blob_sha1": "31d981ddb9882e46b9717a957951a8330b32d8e3",
+      "bytes": 223
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_cellnoise2d_float.glsl",
+      "git_blob_sha1": "97d1257e97c4572538fad148b1018c1d43138f84",
+      "bytes": 137
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_cellnoise3d_float.glsl",
+      "git_blob_sha1": "ae4b848fc8f3c0a72670c7815cea0ec434ac8d06",
+      "bytes": 137
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_creatematrix_vector3_matrix33.glsl",
+      "git_blob_sha1": "aa10ef5b98cedd4f908a3bb82003bca2a5cde895",
+      "bytes": 207
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_creatematrix_vector3_matrix44.glsl",
+      "git_blob_sha1": "194fad421a0e4583ba7be4438f15bba201707e04",
+      "bytes": 276
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_creatematrix_vector4_matrix44.glsl",
+      "git_blob_sha1": "665a22212bdf780a52f3ca25e08a6413aad1cc9c",
+      "bytes": 284
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_disjointover_color4.glsl",
+      "git_blob_sha1": "7daaf351aa7ba01276df0fcee37eb186a04da27e",
+      "bytes": 594
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_dodge_color3.glsl",
+      "git_blob_sha1": "aa9cf023a68ac734f749dd474667806155a86f9a",
+      "bytes": 290
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_dodge_color4.glsl",
+      "git_blob_sha1": "25888219b6c2be606cb634450ae8414cf4b1d6f2",
+      "bytes": 349
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_dodge_float.glsl",
+      "git_blob_sha1": "f1383541380321fb9551a7778e8057d1642b93a6",
+      "bytes": 222
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_fractal3d_float.glsl",
+      "git_blob_sha1": "71d9d0c0a665be94dd73099c2f12aa1a0abec635",
+      "bytes": 270
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_fractal3d_vector2.glsl",
+      "git_blob_sha1": "6abb247ee71b0f451b710a0fc7c314a74bff7b34",
+      "bytes": 268
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_fractal3d_vector3.glsl",
+      "git_blob_sha1": "21843a83e1b722ec3a179b5c044a09dfb16b384c",
+      "bytes": 268
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_fractal3d_vector4.glsl",
+      "git_blob_sha1": "16d8db77b28a0cf5c242ab4f11dd2ee2d7ede7ad",
+      "bytes": 268
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_hsvtorgb_color3.glsl",
+      "git_blob_sha1": "535f6529b61eae0b874e1b3acb726a765405fece",
+      "bytes": 114
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_hsvtorgb_color4.glsl",
+      "git_blob_sha1": "6f401bb202562bbc0623471395e8f14ab880b0b9",
+      "bytes": 129
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_image_color3.glsl",
+      "git_blob_sha1": "8c4c0395544b45acf8ce0cf471c093acd2e8943e",
+      "bytes": 382
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_image_color4.glsl",
+      "git_blob_sha1": "7541b9da0419890ad6cbf29d72d7f725a64f86b7",
+      "bytes": 378
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_image_float.glsl",
+      "git_blob_sha1": "0a402a101c2a5976c78637972532a706c2d010ae",
+      "bytes": 381
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_image_vector2.glsl",
+      "git_blob_sha1": "42a723529757da28bf947c87534aadc937067752",
+      "bytes": 382
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_image_vector3.glsl",
+      "git_blob_sha1": "d49eab735e629942907e2c24d470cdf3853b639c",
+      "bytes": 383
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_image_vector4.glsl",
+      "git_blob_sha1": "c8bdc66fc4355f7d715af0a910e8bde7959516da",
+      "bytes": 379
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_luminance_color3.glsl",
+      "git_blob_sha1": "d60ba93a601dbdc7ab51e2587988b186e7541112",
+      "bytes": 114
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_luminance_color4.glsl",
+      "git_blob_sha1": "28e79430005e0817d883fcaf921e88e26321895f",
+      "bytes": 131
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_mix_surfaceshader.glsl",
+      "git_blob_sha1": "4ae6a0b446e4db01da86a2af15cc54737e06df08",
+      "bytes": 234
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_noise2d_float.glsl",
+      "git_blob_sha1": "4949083720be39dc4914009ba7486e1920a75265",
+      "bytes": 210
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_noise2d_vector2.glsl",
+      "git_blob_sha1": "a6c890f551ec7f9b32d3a410cb1228039f184730",
+      "bytes": 211
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_noise2d_vector3.glsl",
+      "git_blob_sha1": "f965e159a9c0fde970947261ffdc509c542f90d0",
+      "bytes": 208
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_noise2d_vector4.glsl",
+      "git_blob_sha1": "3a723962e3f639defd57eab4d88d939c7921e5ed",
+      "bytes": 275
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_noise3d_float.glsl",
+      "git_blob_sha1": "f30e3a264c68ee5a63d6aa391332535725b2d525",
+      "bytes": 210
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_noise3d_vector2.glsl",
+      "git_blob_sha1": "aa228143531d01108b77b1b3dfa1da354e713beb",
+      "bytes": 211
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_noise3d_vector3.glsl",
+      "git_blob_sha1": "f23313aadf7f1f73e64ae81c3b7b640f82b6c98f",
+      "bytes": 208
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_noise3d_vector4.glsl",
+      "git_blob_sha1": "9c8cfd98ddd525d9cc8a18f56fc8eda3717e44ef",
+      "bytes": 279
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_normalmap.glsl",
+      "git_blob_sha1": "66c50f31f5dbb10612adc5f20510b32abdd0254d",
+      "bytes": 498
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_premult_color4.glsl",
+      "git_blob_sha1": "0f45c39679701b42bbcba8f453e4ce764c87ab8a",
+      "bytes": 97
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_ramplr_float.glsl",
+      "git_blob_sha1": "3040f138d47b911a6157d6cf9fa866a051de22b1",
+      "bytes": 151
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_ramplr_vector2.glsl",
+      "git_blob_sha1": "752e5bc3f5845e10c9b0e0b32cb258c432c0116d",
+      "bytes": 150
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_ramplr_vector3.glsl",
+      "git_blob_sha1": "bc6b9f0bbd5c0be2af404f6f9fcbadfa5bf80478",
+      "bytes": 150
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_ramplr_vector4.glsl",
+      "git_blob_sha1": "a3c4c161db32fdc7762c74d0ad522125a481fef5",
+      "bytes": 150
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_ramptb_float.glsl",
+      "git_blob_sha1": "bd452ffa5f68664b9393ab718867ebfff424889c",
+      "bytes": 151
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_ramptb_vector2.glsl",
+      "git_blob_sha1": "494b5f665b0c3f5cdebaef1d9c871661b080b195",
+      "bytes": 150
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_ramptb_vector3.glsl",
+      "git_blob_sha1": "180200a925c0b819a3df95d4c151bb469d8edf84",
+      "bytes": 150
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_ramptb_vector4.glsl",
+      "git_blob_sha1": "ba6f9c6defec90a08153e40824c992abf306a2de",
+      "bytes": 150
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_rgbtohsv_color3.glsl",
+      "git_blob_sha1": "701221c61621c8e39b4b91bdcf180d7d1149cbbc",
+      "bytes": 114
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_rgbtohsv_color4.glsl",
+      "git_blob_sha1": "e4e6e001b7e54f7e24d635605c2e1a3e735a7926",
+      "bytes": 129
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_rotate_vector2.glsl",
+      "git_blob_sha1": "d01270d8ce3aad7f653ebf9ca0dfa46c37925468",
+      "bytes": 258
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_rotate_vector3.glsl",
+      "git_blob_sha1": "fda11883796ba31216e03d7204a3934c1d5a4a16",
+      "bytes": 901
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_smoothstep_float.glsl",
+      "git_blob_sha1": "0b317bdf33fd96f171460a4a8090390546ec667c",
+      "bytes": 225
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_splitlr_float.glsl",
+      "git_blob_sha1": "7331c480ca092d288dd77498360f16d5646df27a",
+      "bytes": 193
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_splitlr_vector2.glsl",
+      "git_blob_sha1": "820ac09f280aadad66a00d1308cceb7632aeaf0e",
+      "bytes": 192
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_splitlr_vector3.glsl",
+      "git_blob_sha1": "7ac28b447738e5d82453b4755d9bbfa2b604b561",
+      "bytes": 192
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_splitlr_vector4.glsl",
+      "git_blob_sha1": "7edc7261aef6bbd4a3a40edc99156ba3dc07aca0",
+      "bytes": 192
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_splittb_float.glsl",
+      "git_blob_sha1": "31b49927bb52b0096cad30eef44694ae77c4624c",
+      "bytes": 193
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_splittb_vector2.glsl",
+      "git_blob_sha1": "12b0bcf3d842408b5bb44f39670b29c3893e5e7d",
+      "bytes": 192
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_splittb_vector3.glsl",
+      "git_blob_sha1": "ff468b3d7e3b1f395f1e661ab657977271f2fdf3",
+      "bytes": 192
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_splittb_vector4.glsl",
+      "git_blob_sha1": "97fa787af4fbfd3e6ad5f360cd78f5cbe52f2599",
+      "bytes": 192
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_transformmatrix_vector2M3.glsl",
+      "git_blob_sha1": "2afc0248f0e5d869ae887528aee1fd2ee5066cfd",
+      "bytes": 141
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_transformmatrix_vector3M4.glsl",
+      "git_blob_sha1": "2e162442684a1d1cd67c8a3b9f92057df57da85e",
+      "bytes": 142
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_unpremult_color4.glsl",
+      "git_blob_sha1": "c4503b4e05994c3f0de53c35936eddc0e801564f",
+      "bytes": 99
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_worleynoise2d_float.glsl",
+      "git_blob_sha1": "a69bc80b0ce2225cb54a2e2b629e7fbd1b01f855",
+      "bytes": 184
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_worleynoise2d_vector2.glsl",
+      "git_blob_sha1": "fca38efbde7171425757b43b11d8a8dbd894234d",
+      "bytes": 184
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_worleynoise2d_vector3.glsl",
+      "git_blob_sha1": "2aff69283400da942a1e3160daac38fb88f4afae",
+      "bytes": 184
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_worleynoise3d_float.glsl",
+      "git_blob_sha1": "ad43dee954cd84c96017b5606d00c45dc773d788",
+      "bytes": 184
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_worleynoise3d_vector2.glsl",
+      "git_blob_sha1": "c124d3a3eb0deca11aca30ac2ace105e868c7c63",
+      "bytes": 184
+    },
+    {
+      "path": "libraries/stdlib/genglsl/mx_worleynoise3d_vector3.glsl",
+      "git_blob_sha1": "b96086269c60121bb8d546e4d10a210a8c6f5f23",
+      "bytes": 184
+    },
+    {
+      "path": "libraries/stdlib/genglsl/stdlib_genglsl_impl.mtlx",
+      "git_blob_sha1": "46a42dd71010f8141f9d51bbe3e03adcdbf20684",
+      "bytes": 75904
+    },
+    {
+      "path": "libraries/stdlib/genmdl/stdlib_genmdl_impl.mtlx",
+      "git_blob_sha1": "56b9a5ac1f91475f5df9d246cd5288a1176fd940",
+      "bytes": 92082
+    },
+    {
+      "path": "libraries/stdlib/genmsl/lib/mx_math.metal",
+      "git_blob_sha1": "491fbd84fbbd09df121be59e3d114e85baf2e069",
+      "bytes": 4216
+    },
+    {
+      "path": "libraries/stdlib/genmsl/lib/mx_matscalaroperators.metal",
+      "git_blob_sha1": "2b32a457620547db6b7c9aa1872449ed961b8140",
+      "bytes": 1009
+    },
+    {
+      "path": "libraries/stdlib/genmsl/lib/mx_sampling.metal",
+      "git_blob_sha1": "85955f184c5e0fc39217e4c058d5847fc0dc7cf4",
+      "bytes": 2875
+    },
+    {
+      "path": "libraries/stdlib/genmsl/lib/mx_texture.metal",
+      "git_blob_sha1": "97a01ec2d2a9eaea52ab515d365ceaaab1a7ec13",
+      "bytes": 596
+    },
+    {
+      "path": "libraries/stdlib/genmsl/stdlib_genmsl_impl.mtlx",
+      "git_blob_sha1": "f37d67445335640ee37760d7e4858e9a4ceacd56",
+      "bytes": 10427
+    },
+    {
+      "path": "libraries/stdlib/genosl/include/color4.h",
+      "git_blob_sha1": "8fbdca46a2c43f993027e772d50e31e2225e0ff0",
+      "bytes": 5838
+    },
+    {
+      "path": "libraries/stdlib/genosl/include/matrix33.h",
+      "git_blob_sha1": "e14dc28f44632952f82c9b5b65bdd48269814ce1",
+      "bytes": 2620
+    },
+    {
+      "path": "libraries/stdlib/genosl/include/mx_funcs.h",
+      "git_blob_sha1": "cd5b27cb5f80fc56004282f0a22778e171a663f0",
+      "bytes": 20171
+    },
+    {
+      "path": "libraries/stdlib/genosl/include/vector2.h",
+      "git_blob_sha1": "54a7db01a7fa388950162efb70d68562e75b814e",
+      "bytes": 5666
+    },
+    {
+      "path": "libraries/stdlib/genosl/include/vector4.h",
+      "git_blob_sha1": "2ad650a501a7fbdf8dd3e9712a009b19a502b088",
+      "bytes": 8998
+    },
+    {
+      "path": "libraries/stdlib/genosl/lib/mx_sampling.osl",
+      "git_blob_sha1": "03e3d9f7369554a9c21e2100c222e3f3a79b0394",
+      "bytes": 5459
+    },
+    {
+      "path": "libraries/stdlib/genosl/lib/mx_transform_uv.osl",
+      "git_blob_sha1": "3be9c308c020ead0a415dddbc01d0b6048f8b29a",
+      "bytes": 67
+    },
+    {
+      "path": "libraries/stdlib/genosl/lib/mx_transform_uv_vflip.osl",
+      "git_blob_sha1": "75f38902b5ab81629f130f35a2f97b3848cf8550",
+      "bytes": 96
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_burn_color3.osl",
+      "git_blob_sha1": "5c8d7a3d477bed1bddf97aa9a6cfff7e820a98ae",
+      "bytes": 253
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_burn_color4.osl",
+      "git_blob_sha1": "54f40ec9c7b6e285614f8835dc987cb13bf08308",
+      "bytes": 338
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_burn_float.osl",
+      "git_blob_sha1": "9f17b7251a1337e697c9906fb32167fca4449f0b",
+      "bytes": 217
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_cellnoise2d_float.osl",
+      "git_blob_sha1": "699f0888949dd57772f43eb675f8ef8c155ffe6a",
+      "bytes": 117
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_cellnoise3d_float.osl",
+      "git_blob_sha1": "a40b6126116ba660f61b87080fb7666d4e2520a0",
+      "bytes": 102
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_creatematrix.osl",
+      "git_blob_sha1": "3e567d3b5be6452b62d9b7f77e89683f2710dd8e",
+      "bytes": 905
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_disjointover_color4.osl",
+      "git_blob_sha1": "094e1f505bfd203aa1703f09551b2025ae095917",
+      "bytes": 578
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_dodge_color3.osl",
+      "git_blob_sha1": "3ebbac0a61c209a2c942ca46c31c30335fedf02b",
+      "bytes": 258
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_dodge_color4.osl",
+      "git_blob_sha1": "0ad4a2b1426c4a41eef0334e34ecd8a056e6e53c",
+      "bytes": 347
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_dodge_float.osl",
+      "git_blob_sha1": "a5c869a80cf9134740057481e6b58dc31a97e5cd",
+      "bytes": 207
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_fractal3d_float.osl",
+      "git_blob_sha1": "383daafe62f873271fc54ae0d7e7c08bd8a6baa1",
+      "bytes": 231
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_fractal3d_vector2.osl",
+      "git_blob_sha1": "38b45fde52057a351e34e5cf2d53f3d8d47a9d92",
+      "bytes": 239
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_fractal3d_vector3.osl",
+      "git_blob_sha1": "dad044b091a2565355edc9e6d3c374ea2ed6bbe7",
+      "bytes": 236
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_fractal3d_vector4.osl",
+      "git_blob_sha1": "33ac5c0e8e75d516f522d8b4279a4c1a8d85271e",
+      "bytes": 239
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_frame_float.osl",
+      "git_blob_sha1": "167299d1abd19fb7684b6143fa7369b1c3da9cc3",
+      "bytes": 80
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geomcolor_color3.osl",
+      "git_blob_sha1": "bb94651b2f1326ae6aab5a9259df752d51c23145",
+      "bytes": 96
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geomcolor_color4.osl",
+      "git_blob_sha1": "b5015540440c7406e4a5566cce49d621ff3e20d7",
+      "bytes": 231
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geomcolor_float.osl",
+      "git_blob_sha1": "fa9eb99445c901629888e803006e8385fc8b9979",
+      "bytes": 95
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_boolean.osl",
+      "git_blob_sha1": "5a433247de3b9ad8ee32508d06b4366c883fa79b",
+      "bytes": 151
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_color3.osl",
+      "git_blob_sha1": "b71333c047f4669198ad0e062acb42524c4a68e8",
+      "bytes": 153
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_color4.osl",
+      "git_blob_sha1": "92ccad48d34886e4490bd5b3dcaec476d7d83c8e",
+      "bytes": 368
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_float.osl",
+      "git_blob_sha1": "7209b05d98af4526dc5fd7b1bed6ab4a325d9aa0",
+      "bytes": 174
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_integer.osl",
+      "git_blob_sha1": "719f2e23344cbbbca27ecd6cef29e2bb03eb0023",
+      "bytes": 151
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_string.osl",
+      "git_blob_sha1": "cd81feba93ea425bd3bd2709d364c8c258a3221e",
+      "bytes": 156
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_vector2.osl",
+      "git_blob_sha1": "349d33c8adc1fe6928371ca627b0b390ca758186",
+      "bytes": 266
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_vector3.osl",
+      "git_blob_sha1": "00fa534f7887c34fbba0978e9a8e1bd158169424",
+      "bytes": 156
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_geompropvalue_vector4.osl",
+      "git_blob_sha1": "0fc684604fd34496d386b84bc7f88e42419eb77b",
+      "bytes": 318
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_heighttonormal_vector3.osl",
+      "git_blob_sha1": "ee898cf1baad6f0078aaf3c9068e2d6f29a700de",
+      "bytes": 299
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_hsvtorgb_color3.osl",
+      "git_blob_sha1": "4b3e83b62fa3030b5f1ce8e69cbd5d8820e53cd2",
+      "bytes": 105
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_hsvtorgb_color4.osl",
+      "git_blob_sha1": "60e76c011e770546f01ff96234e67c826f32b914",
+      "bytes": 122
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_image_color3.osl",
+      "git_blob_sha1": "ff2902da553a1d4af872fd65509e5940b8266c3a",
+      "bytes": 864
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_image_color4.osl",
+      "git_blob_sha1": "1a5d9979c3a58fea7dd5d8c2fa1da08fc6a28a94",
+      "bytes": 1036
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_image_float.osl",
+      "git_blob_sha1": "2cdbb9fb2716a51dbeb9e3aa645dcba1cf682c3a",
+      "bytes": 863
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_image_vector2.osl",
+      "git_blob_sha1": "67c1ae270b3500ed20eef24b11f18adeb177f90c",
+      "bytes": 915
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_image_vector3.osl",
+      "git_blob_sha1": "63f363e9570496b1ea96da2db1c024dd9c908ba5",
+      "bytes": 818
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_image_vector4.osl",
+      "git_blob_sha1": "eba820a241aff1e6d61d0859806a75c7a5bfac6b",
+      "bytes": 1043
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_luminance_color3.osl",
+      "git_blob_sha1": "8db9712a34e87cc3ba305349d20e5da04eb6c7f6",
+      "bytes": 112
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_luminance_color4.osl",
+      "git_blob_sha1": "bee2298b7a9a30087424033932e22bf57280de3a",
+      "bytes": 132
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_mix_surfaceshader.osl",
+      "git_blob_sha1": "f6a9ea67ae51e62bd2aaa1d32de539ed923a9adb",
+      "bytes": 242
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_noise2d_float.osl",
+      "git_blob_sha1": "2af1bd421e641f02c36c999fd711d033383347e7",
+      "bytes": 194
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_noise2d_vector2.osl",
+      "git_blob_sha1": "1dff4f392535f1f74a5a83f496ab1d747e2c9fbf",
+      "bytes": 205
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_noise2d_vector3.osl",
+      "git_blob_sha1": "06d10cc262e2d2e0f8a5321fef674cf6ad40c7a6",
+      "bytes": 199
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_noise2d_vector4.osl",
+      "git_blob_sha1": "6aac0ea690dc3db4fedb0e9e518a32fc7e0f61af",
+      "bytes": 205
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_noise3d_float.osl",
+      "git_blob_sha1": "23c598509892c461c84b56843e269b560739aede",
+      "bytes": 179
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_noise3d_vector2.osl",
+      "git_blob_sha1": "216502aa43a5a1edf226a8f19336dd6167a61e9a",
+      "bytes": 190
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_noise3d_vector3.osl",
+      "git_blob_sha1": "cc6b2410edb63de96ca41116f5405535adf4054f",
+      "bytes": 184
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_noise3d_vector4.osl",
+      "git_blob_sha1": "10c96b4bacd985a61fe021fce7040d20368f197a",
+      "bytes": 190
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_normalmap.osl",
+      "git_blob_sha1": "1057eb61c70b2338305a3c4376908ddb834ec9a0",
+      "bytes": 912
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_premult_color4.osl",
+      "git_blob_sha1": "8e57e13926af78bb7d8ebc69c96546e12efcfcf2",
+      "bytes": 102
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_rgbtohsv_color3.osl",
+      "git_blob_sha1": "7315ead9b96f1e293dc79c2dd3c21a9f2edfb272",
+      "bytes": 105
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_rgbtohsv_color4.osl",
+      "git_blob_sha1": "92edec0e7308e9fbabd38d90f0d1ace9d2d5e42b",
+      "bytes": 122
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_rotate_vector2.osl",
+      "git_blob_sha1": "7ac3dbfa57b934aba573419a5e76ae1c2ba45ab6",
+      "bytes": 261
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_rotate_vector3.osl",
+      "git_blob_sha1": "d036fe655ef009a758427a9c083e59c520ebb00e",
+      "bytes": 1070
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_surface_unlit.osl",
+      "git_blob_sha1": "b870ef2b21354b40f0a478c52db8e78d17a39a88",
+      "bytes": 414
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_time_float.osl",
+      "git_blob_sha1": "895e0c5794302c35a19a6f849c5a0e29c02cb0b3",
+      "bytes": 136
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_transformmatrix_vector2M3.osl",
+      "git_blob_sha1": "fe1937b80bd67323d3a2ad2c8fb7fc1cc90b168e",
+      "bytes": 186
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_unpremult_color4.osl",
+      "git_blob_sha1": "55d074c76ede5de250f336059421f6857c3cfb40",
+      "bytes": 104
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_worleynoise2d_float.osl",
+      "git_blob_sha1": "1b98e316afb83b4168d79ce7f22c07accac16ee2",
+      "bytes": 160
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_worleynoise2d_vector2.osl",
+      "git_blob_sha1": "6d6be62d226c082e626ac3182444b9ba6e8bcc6d",
+      "bytes": 166
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_worleynoise2d_vector3.osl",
+      "git_blob_sha1": "00ae3a5eaeeaac4fcb303825cebbc9f315af8e2e",
+      "bytes": 165
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_worleynoise3d_float.osl",
+      "git_blob_sha1": "0386075740da3601ab4260dbf257b56c6d398d10",
+      "bytes": 159
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_worleynoise3d_vector2.osl",
+      "git_blob_sha1": "314dde0d4591d4e8bfff2e3b8514e294c987e3a8",
+      "bytes": 165
+    },
+    {
+      "path": "libraries/stdlib/genosl/mx_worleynoise3d_vector3.osl",
+      "git_blob_sha1": "5cfce1904d009fa951508bda7078774dc985db01",
+      "bytes": 164
+    },
+    {
+      "path": "libraries/stdlib/genosl/stdlib_genosl_impl.mtlx",
+      "git_blob_sha1": "b9046a236a7d86defe29a29625cf593e50b299d8",
+      "bytes": 76871
+    },
+    {
+      "path": "libraries/stdlib/stdlib_defs.mtlx",
+      "git_blob_sha1": "e7536a41e2919e68e39a6ad290ff8fa3112fbf67",
+      "bytes": 267532
+    },
+    {
+      "path": "libraries/stdlib/stdlib_ng.mtlx",
+      "git_blob_sha1": "590afef25813b2aaeed9f1301530ae040bca2340",
+      "bytes": 313518
+    },
+    {
+      "path": "libraries/targets/essl.mtlx",
+      "git_blob_sha1": "03a1b5bc880061dc8a706978319dbfc95ee8a30d",
+      "bytes": 462
+    },
+    {
+      "path": "libraries/targets/genglsl.mtlx",
+      "git_blob_sha1": "820a43c24817514a311bc269791713d9824a1090",
+      "bytes": 453
+    },
+    {
+      "path": "libraries/targets/genmdl.mtlx",
+      "git_blob_sha1": "91ac5ff01c33e2ba61e8693b0dc28ce0bc607df3",
+      "bytes": 452
+    },
+    {
+      "path": "libraries/targets/genmsl.mtlx",
+      "git_blob_sha1": "0ad09cc1429d20e8f0e84f0cefed2b63f59253de",
+      "bytes": 470
+    },
+    {
+      "path": "libraries/targets/genosl.mtlx",
+      "git_blob_sha1": "cae914fb1ba12543bfc54caee5a672e4812aa2cd",
+      "bytes": 452
+    },
+    {
+      "path": "resources/Geometry/boombox.glb",
+      "git_blob_sha1": "fea645856ed59d3810199b97029c3200d6951834",
+      "bytes": 153844
+    },
+    {
+      "path": "resources/Geometry/chess_set.glb",
+      "git_blob_sha1": "c3b1770bd117eaa3fa4d3a24fd4aa30ee79e3b77",
+      "bytes": 35656984
+    },
+    {
+      "path": "resources/Geometry/cloth.obj",
+      "git_blob_sha1": "17538e102dc65d8efd68a5d1cb7fb6ab071928ac",
+      "bytes": 6167559
+    },
+    {
+      "path": "resources/Geometry/plane.obj",
+      "git_blob_sha1": "5fcfdd3bd3122dfbcb5ee5f9ae53be49c4d85773",
+      "bytes": 121858
+    },
+    {
+      "path": "resources/Geometry/shaderball.glb",
+      "git_blob_sha1": "ce6d5a3cf71eada948dd065a1d6214299f3cc89d",
+      "bytes": 2513656
+    },
+    {
+      "path": "resources/Geometry/shaderball_ao.png",
+      "git_blob_sha1": "71ae4103680b2a1eea34ce1670b61268fa73adb5",
+      "bytes": 683487
+    },
+    {
+      "path": "resources/Geometry/sphere.obj",
+      "git_blob_sha1": "655fb7e0314710d21d1ab1c114bc54ff31180ded",
+      "bytes": 851262
+    },
+    {
+      "path": "resources/Geometry/teapot.obj",
+      "git_blob_sha1": "c6fd0b5029926716f681cb3a94f24f6b33cfa1a4",
+      "bytes": 1863853
+    },
+    {
+      "path": "resources/Images/brass_color.jpg",
+      "git_blob_sha1": "047f1619bca18d6f020498f9ba75bcb09b372b68",
+      "bytes": 4983449
+    },
+    {
+      "path": "resources/Images/brass_roughness.jpg",
+      "git_blob_sha1": "2f0054013dde7018b9128a013620ac1cbfd0abeb",
+      "bytes": 2178185
+    },
+    {
+      "path": "resources/Images/brick_base_gray.jpg",
+      "git_blob_sha1": "1db93cfaf9930ad42b5bab82e1c3be628ef8debc",
+      "bytes": 1095294
+    },
+    {
+      "path": "resources/Images/brick_dirt_mask.jpg",
+      "git_blob_sha1": "a1f6a9c6873db3980ad1bff1016f08a5d5c99341",
+      "bytes": 857704
+    },
+    {
+      "path": "resources/Images/brick_mask.jpg",
+      "git_blob_sha1": "7432ba422c74808287265cf79ddb475504a332b0",
+      "bytes": 234062
+    },
+    {
+      "path": "resources/Images/brick_normal.jpg",
+      "git_blob_sha1": "07b18cb77091c75c2cfc98975f46bd7cda152c5e",
+      "bytes": 3690871
+    },
+    {
+      "path": "resources/Images/brick_roughness.jpg",
+      "git_blob_sha1": "78ba144aa917791f95bec20e2b2903f6736e1cef",
+      "bytes": 849467
+    },
+    {
+      "path": "resources/Images/brick_variation_mask.jpg",
+      "git_blob_sha1": "880a0b77d88e20918eed718456be4d3cd0a3be63",
+      "bytes": 222577
+    },
+    {
+      "path": "resources/Images/cloth.bmp",
+      "git_blob_sha1": "b6191de9525b6a776b87d01ae60c12386824b480",
+      "bytes": 1228854
+    },
+    {
+      "path": "resources/Images/cloth.gif",
+      "git_blob_sha1": "d9cd2b48bc6edeeca1fdc76e6a81b08a408e927f",
+      "bytes": 152902
+    },
+    {
+      "path": "resources/Images/cloth.jpg",
+      "git_blob_sha1": "c01e382310d8b2c148b92e6e9a9f68c7cb0540f2",
+      "bytes": 167109
+    },
+    {
+      "path": "resources/Images/cloth.png",
+      "git_blob_sha1": "05ff747df95e9c665748f5d8ea6c8dacbfca84b2",
+      "bytes": 396851
+    },
+    {
+      "path": "resources/Images/cloth.tga",
+      "git_blob_sha1": "bd38dd95b640525cf3d09e48195bf73720a262fc",
+      "bytes": 1638939
+    },
+    {
+      "path": "resources/Images/greysphere_calibration.png",
+      "git_blob_sha1": "f3e455a34bc77f0e7585e9f0148a327457904a1b",
+      "bytes": 55668
+    },
+    {
+      "path": "resources/Images/grid.png",
+      "git_blob_sha1": "def064928bdfdf3fbdfc2ce2f4417194b9bc1b22",
+      "bytes": 58719
+    },
+    {
+      "path": "resources/Images/marble.png",
+      "git_blob_sha1": "9e962bb49c14beb76d95db6d25e87ebab0a13735",
+      "bytes": 1477400
+    },
+    {
+      "path": "resources/Images/mesh_wire_norm.png",
+      "git_blob_sha1": "bd7ef5e4f27a0bfa4f9f670787437d8f24632907",
+      "bytes": 86408
+    },
+    {
+      "path": "resources/Images/plain_heightmap.png",
+      "git_blob_sha1": "e997f4f81192ef03a293a6e9b5fd499edda22305",
+      "bytes": 23901
+    },
+    {
+      "path": "resources/Images/wood_color.jpg",
+      "git_blob_sha1": "c61b13a0fd8f825927de60bca5d208681e02a220",
+      "bytes": 3962465
+    },
+    {
+      "path": "resources/Images/wood_roughness.jpg",
+      "git_blob_sha1": "af292bdd36456e8dda121d6d2ea94fae36e99cb9",
+      "bytes": 2311863
+    },
+    {
+      "path": "resources/Lights/environment_map.mtlx",
+      "git_blob_sha1": "1e294539d68c68940efa6c05d6628e91944577ab",
+      "bytes": 2383
+    },
+    {
+      "path": "resources/Lights/goegap.hdr",
+      "git_blob_sha1": "9708bd55830d61068603d2a0966a6204fdcff69e",
+      "bytes": 5548114
+    },
+    {
+      "path": "resources/Lights/goegap_split.hdr",
+      "git_blob_sha1": "6560d218eff3690072d75d5c8b2b3453c8470ced",
+      "bytes": 5506781
+    },
+    {
+      "path": "resources/Lights/goegap_split.mtlx",
+      "git_blob_sha1": "f987f99cc91f993cced6082989493d2bd14f1792",
+      "bytes": 358
+    },
+    {
+      "path": "resources/Lights/irradiance/goegap.hdr",
+      "git_blob_sha1": "64238830519bd0b32761b7e45f57ee2d56d568c0",
+      "bytes": 64364
+    },
+    {
+      "path": "resources/Lights/irradiance/goegap_split.hdr",
+      "git_blob_sha1": "86b785b085ac4966eee3b7276a4e5dcf313bdee6",
+      "bytes": 41646
+    },
+    {
+      "path": "resources/Lights/irradiance/san_giuseppe_bridge.hdr",
+      "git_blob_sha1": "614813690f1f30708c597558bef4019b9741f02c",
+      "bytes": 74562
+    },
+    {
+      "path": "resources/Lights/irradiance/san_giuseppe_bridge_split.hdr",
+      "git_blob_sha1": "c5ddbd509e5bf281fedb2814ae01636d14e182e4",
+      "bytes": 70220
+    },
+    {
+      "path": "resources/Lights/irradiance/table_mountain.hdr",
+      "git_blob_sha1": "11ec06cdb10c8569debc36bc743919590aebd257",
+      "bytes": 80596
+    },
+    {
+      "path": "resources/Lights/irradiance/table_mountain_split.hdr",
+      "git_blob_sha1": "fa7d7d3a91f7f82b4f592b5a23fcdb4d6ae3d8a4",
+      "bytes": 75888
+    },
+    {
+      "path": "resources/Lights/san_giuseppe_bridge.hdr",
+      "git_blob_sha1": "b8ab76731b1d7e1e5ceb4d74e58266a264c048d7",
+      "bytes": 5931873
+    },
+    {
+      "path": "resources/Lights/san_giuseppe_bridge_split.hdr",
+      "git_blob_sha1": "2f1b71dcedeb90841ac5dadca5509758d97cd60b",
+      "bytes": 5879473
+    },
+    {
+      "path": "resources/Lights/san_giuseppe_bridge_split.mtlx",
+      "git_blob_sha1": "31938e94849bb39ee1265adc406995c766a4aa0e",
+      "bytes": 359
+    },
+    {
+      "path": "resources/Lights/table_mountain.hdr",
+      "git_blob_sha1": "9e34e9aa4aa3b5047ae153fd3c9397770bc70abc",
+      "bytes": 6247260
+    },
+    {
+      "path": "resources/Lights/table_mountain_split.hdr",
+      "git_blob_sha1": "5230ecfafc68f92f642924d7ab4fa74649eb632d",
+      "bytes": 6246674
+    },
+    {
+      "path": "resources/Lights/table_mountain_split.mtlx",
+      "git_blob_sha1": "658b60b290dcd446dc7e253a1db34557bfff9b95",
+      "bytes": 359
+    },
+    {
+      "path": "resources/Materials/TestSuite/README.md",
+      "git_blob_sha1": "763d966c54d18258cc54e2c6831e2dce3f0bf789",
+      "bytes": 1571
+    },
+    {
+      "path": "resources/Materials/TestSuite/_options.mtlx",
+      "git_blob_sha1": "d9b2950b43c0e5923b2ed00b8d10ea1038efd613",
+      "bytes": 3782
+    },
+    {
+      "path": "resources/Materials/TestSuite/libraries/metal/brass_wire_mesh.mtlx",
+      "git_blob_sha1": "ce3fb7108f6860e1db3dcff164982053cb53e895",
+      "bytes": 3000
+    },
+    {
+      "path": "resources/Materials/TestSuite/libraries/metal/libraries/metal_definition.mtlx",
+      "git_blob_sha1": "b95bff514850abd6b454674186a141553999bea2",
+      "bytes": 2814
+    },
+    {
+      "path": "resources/Materials/TestSuite/libraries/metal/textures/mesh_wire_cutout.png",
+      "git_blob_sha1": "b14019bd66e0ba1d687f9a33ff0623b71ce0f60e",
+      "bytes": 24179
+    },
+    {
+      "path": "resources/Materials/TestSuite/libraries/metal/textures/mesh_wire_norm.png",
+      "git_blob_sha1": "bd7ef5e4f27a0bfa4f9f670787437d8f24632907",
+      "bytes": 86408
+    },
+    {
+      "path": "resources/Materials/TestSuite/libraries/metal/textures/mesh_wire_spec.png",
+      "git_blob_sha1": "e42871e72bb4f5b1abf32043749935de59abc5d4",
+      "bytes": 54434
+    },
+    {
+      "path": "resources/Materials/TestSuite/lights/light_compound_test.mtlx",
+      "git_blob_sha1": "be598b2d078847632f22278e9c81c622898dc327",
+      "bytes": 1098
+    },
+    {
+      "path": "resources/Materials/TestSuite/lights/light_rig_test_1.mtlx",
+      "git_blob_sha1": "f86312fa130744d5ed1de55778f908032ed05cb8",
+      "bytes": 2889
+    },
+    {
+      "path": "resources/Materials/TestSuite/lights/light_rig_test_2.mtlx",
+      "git_blob_sha1": "51e5ebb578b308ca8ace179f640b577f30527458",
+      "bytes": 1481
+    },
+    {
+      "path": "resources/Materials/TestSuite/locale/numericformat.mtlx",
+      "git_blob_sha1": "e9aa3603ce4acc9262e09b5aa79e30b90921a856",
+      "bytes": 631
+    },
+    {
+      "path": "resources/Materials/TestSuite/locale/utf8.mtlx",
+      "git_blob_sha1": "dde51c7446c5f36a9f1c1665ab91a48dcb1e9e3f",
+      "bytes": 876
+    },
+    {
+      "path": "resources/Materials/TestSuite/nprlib/edge_brighten.mtlx",
+      "git_blob_sha1": "822ed6b8e9a3fca7c4c231c1ae856e78c502a788",
+      "bytes": 773
+    },
+    {
+      "path": "resources/Materials/TestSuite/nprlib/gooch_shade.mtlx",
+      "git_blob_sha1": "4a7049af9ee87c085b3cd555761e776f9c1404a6",
+      "bytes": 1371
+    },
+    {
+      "path": "resources/Materials/TestSuite/nprlib/starfield.mtlx",
+      "git_blob_sha1": "ae832fb474d60b81878d9239cff577238723285f",
+      "bytes": 1073
+    },
+    {
+      "path": "resources/Materials/TestSuite/nprlib/toon_shade.mtlx",
+      "git_blob_sha1": "b082a86d09309d2d64f2de36c429ea20aad1f34d",
+      "bytes": 7676
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/add_bsdf.mtlx",
+      "git_blob_sha1": "398b321de2b6d008a72ad47e81431d7780bd48e3",
+      "bytes": 1697
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/blackbody.mtlx",
+      "git_blob_sha1": "4c7dee802878efa116eb2b4d8bc774b74facb91f",
+      "bytes": 877
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/bsdf_graph.mtlx",
+      "git_blob_sha1": "d95d636e22ace1dc980e4ace6ee4c2c7f6dcca97",
+      "bytes": 2001
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/burley_diffuse.mtlx",
+      "git_blob_sha1": "97343b32e478de6f211511e8e1245b3087a4870e",
+      "bytes": 579
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/chiang_hair_bsdf.mtlx",
+      "git_blob_sha1": "8d95ffe63ff799e2bd692882ef9f340e36dd8c61",
+      "bytes": 1066
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/conductor.mtlx",
+      "git_blob_sha1": "e2d554035031e175bde6fe52b54babf347cc7402",
+      "bytes": 1242
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/dielectric.mtlx",
+      "git_blob_sha1": "c62ba5b35a4d472d69ef9d476125ee1348bcf553",
+      "bytes": 1892
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/generalized_schlick.mtlx",
+      "git_blob_sha1": "bc31308a47ff242c89fdbec4ca2da85a4f49eabc",
+      "bytes": 4659
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/layer_bsdf.mtlx",
+      "git_blob_sha1": "ac2a7699f4b8a7ab38b8358d01afc49d3d6c1ea7",
+      "bytes": 2657
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/mix_bsdf.mtlx",
+      "git_blob_sha1": "84ab911cd085091b513a1700259ff91263ccaea3",
+      "bytes": 4239
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/multiply_bsdf.mtlx",
+      "git_blob_sha1": "215cf1cbee736841c66e7c5d476c1a89eb063047",
+      "bytes": 1219
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/oren_nayar_diffuse.mtlx",
+      "git_blob_sha1": "1262a8661e1a274bd2fd503e1329f09b49e25956",
+      "bytes": 2510
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/sheen_bsdf.mtlx",
+      "git_blob_sha1": "db9de82f9b5f3137aaca76230f86752c36acec12",
+      "bytes": 1331
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/thin_film_bsdf.mtlx",
+      "git_blob_sha1": "8ebc444c3c3f8990b58c1aeed022f50b96e12246",
+      "bytes": 7261
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/translucent_bsdf.mtlx",
+      "git_blob_sha1": "175b285405d86722ce4028cc120f7c979d10b4e2",
+      "bytes": 575
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/varying_ior.mtlx",
+      "git_blob_sha1": "c501b7a6895df06b7b51458de85ce848aa228d3d",
+      "bytes": 2441
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/bsdf/vertical_layering.mtlx",
+      "git_blob_sha1": "b78ed0f278b2e4765c0d40f5ae11e8207cc16e18",
+      "bytes": 9671
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/displacement/displaced_material.mtlx",
+      "git_blob_sha1": "2265ed2f2e38837d26abbc1d4652da90aabb04ae",
+      "bytes": 1929
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/displacement/displacement.mtlx",
+      "git_blob_sha1": "ad6ae8d6bf422f76e0819b7180e9d5e4d5e51872",
+      "bytes": 2169
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/edf/add_edf.mtlx",
+      "git_blob_sha1": "f12be575318dc68faf10734ae216df3fdd144218",
+      "bytes": 708
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/edf/edf_graph.mtlx",
+      "git_blob_sha1": "5b33be4ff74c465f0a0f2c5943d42970acf95b89",
+      "bytes": 2321
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/edf/generalized_schlick_edf.mtlx",
+      "git_blob_sha1": "69ec36f076820268b8f8500fd6762ef8b1cac2c3",
+      "bytes": 828
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/edf/mix_edf.mtlx",
+      "git_blob_sha1": "05f2a5ec72def5423894bf57468871466d683a61",
+      "bytes": 758
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/edf/multiply_edf.mtlx",
+      "git_blob_sha1": "7bed14fc391d7e23a95434e1315e85dc69184d1a",
+      "bytes": 1130
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/multioutput/multioutput.mtlx",
+      "git_blob_sha1": "a645158d31b738d1fb2d35fad811f1a9148df4a5",
+      "bytes": 4436
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/multioutput/multishaderoutput.mtlx",
+      "git_blob_sha1": "2a620c308ab5d12985058aff61f278a63083ac75",
+      "bytes": 1683
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/chiang_hair_surfaceshader.mtlx",
+      "git_blob_sha1": "056c79b554cfba13e3d32a941c0da5a7369ca542",
+      "bytes": 4775
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_add.mtlx",
+      "git_blob_sha1": "c1de5cf2da6032be6a5d971958a5337eb8d954f0",
+      "bytes": 3177
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_conductor.mtlx",
+      "git_blob_sha1": "87cc8211e7a9322f762e13f32dccd7e0d00712ff",
+      "bytes": 1122
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_dielectric.mtlx",
+      "git_blob_sha1": "c8d96de210d43311b3068470a8b326102bd2f1e8",
+      "bytes": 1246
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_diffuse.mtlx",
+      "git_blob_sha1": "92e286bd179c7cd18ccc047d56f77d6dd3d4855d",
+      "bytes": 657
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_emission.mtlx",
+      "git_blob_sha1": "f21d752d20a08c73a79e7fade669cb947f4a3007",
+      "bytes": 538
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_generalized_schlick.mtlx",
+      "git_blob_sha1": "75eedac8a7427d280c94b5ee7362847d42f5b5dd",
+      "bytes": 1482
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_iridescence.mtlx",
+      "git_blob_sha1": "73737a6e8d3372b8a2ed176ebf0305217edaf11c",
+      "bytes": 932
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_layer.mtlx",
+      "git_blob_sha1": "c50fcf8393d56142ec992b9e6ef0746de35ff6e0",
+      "bytes": 2326
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_mix.mtlx",
+      "git_blob_sha1": "038d662e2280c73bba500d502a39769bf82249cc",
+      "bytes": 3091
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_sheen.mtlx",
+      "git_blob_sha1": "2107419a0abaa557ee8a1bbb04f77b27efc50917",
+      "bytes": 567
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_sss.mtlx",
+      "git_blob_sha1": "61ba55272515a3ce01c47fc28285495cb1007cd0",
+      "bytes": 976
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_surface.mtlx",
+      "git_blob_sha1": "8a50c2d8a1396740ff97c37652a88c1ab496da12",
+      "bytes": 1388
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_translucent.mtlx",
+      "git_blob_sha1": "122741aeadaca07729950128b9d591b93304effd",
+      "bytes": 689
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/mapped_surfaceshader.mtlx",
+      "git_blob_sha1": "9df7199637bbb2f813f29720cf7ea3ec4c26e3ef",
+      "bytes": 5733
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/network_surfaceshader.mtlx",
+      "git_blob_sha1": "0b27eafe9bd6696e68525eaf497f471974c6adad",
+      "bytes": 1096
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/nodegraph_surfaceshader.mtlx",
+      "git_blob_sha1": "1270195787ae934f585a46b4b40384db460eb321",
+      "bytes": 624
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/normalmapped_surfaceshader.mtlx",
+      "git_blob_sha1": "fffecc11af219712cbd6fbf47913cca37b6f5cff",
+      "bytes": 2804
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/shader_ops.mtlx",
+      "git_blob_sha1": "6f3e1ecb0c2e353a993a24623e70b3f6196a1231",
+      "bytes": 5554
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/sheen.mtlx",
+      "git_blob_sha1": "ba0695863e5d29de8b95ce77e02b0a5ac19e9251",
+      "bytes": 2145
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/subsurface.mtlx",
+      "git_blob_sha1": "b505feaef4c1c9bdbec920049181aa29109a2fb3",
+      "bytes": 1194
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/surface_ops.mtlx",
+      "git_blob_sha1": "825491a45b4db558d8956286f25675c396b40837",
+      "bytes": 4115
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/surfacematerial_with_graph.mtlx",
+      "git_blob_sha1": "ad15863fbd87c80564001115cb9903a514e75afd",
+      "bytes": 2406
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/transparency_hints.mtlx",
+      "git_blob_sha1": "0773e7e65485a0358bdfd973c232b806e533764d",
+      "bytes": 737
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/usd_normal_map.mtlx",
+      "git_blob_sha1": "71d3da072c1f1627db3296500e02725fa3f1c467",
+      "bytes": 1475
+    },
+    {
+      "path": "resources/Materials/TestSuite/pbrlib/surfaceshader/usd_uv_texture.mtlx",
+      "git_blob_sha1": "ec6d3782484d88ddcaebf7dde9aaf3b40ebffb27",
+      "bytes": 941
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/adjustment/hsvtorgb.mtlx",
+      "git_blob_sha1": "0bb19da6bf64f15a0a9359db0a4a12a2203565f6",
+      "bytes": 995
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/adjustment/luminance.mtlx",
+      "git_blob_sha1": "6260df8c57a96844d6237a6f4cb1cdb68d1a66c0",
+      "bytes": 606
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/adjustment/remap.mtlx",
+      "git_blob_sha1": "9175411a5d9c29751bdcedeb9a3e54a50e32fd94",
+      "bytes": 5699
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/adjustment/smoothstep.mtlx",
+      "git_blob_sha1": "20962e7b0e34b4eeafd222548327867c238b745d",
+      "bytes": 3260
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/application/time_frame.mtlx",
+      "git_blob_sha1": "ffacc6c616670741a808a3535d86a6247c8633af",
+      "bytes": 1082
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/channel/combine.mtlx",
+      "git_blob_sha1": "403b3442261c041db858d00607db42417afd869f",
+      "bytes": 2724
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/channel/extract.mtlx",
+      "git_blob_sha1": "467707a47f0cccb5e6dceadf8701ea6f5f4f6930",
+      "bytes": 1526
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/color_management/color3_vec3_cm_test.mtlx",
+      "git_blob_sha1": "35039cf3508a44241d12e063ce5a9dbe4060af36",
+      "bytes": 1512
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/color_management/color_management.mtlx",
+      "git_blob_sha1": "63f97e272307d8d46bb8af99ab7231c31b3812ce",
+      "bytes": 11785
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/color_management/filename_cm_test.mtlx",
+      "git_blob_sha1": "0736be5eb1fce4873ce8fcd99dcaccd92cc30ec7",
+      "bytes": 2337
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/compositing/compositing.mtlx",
+      "git_blob_sha1": "b60b9803a9cc85b6cda10b10a63bebae7d837bb2",
+      "bytes": 15625
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/conditional/conditional_if_float.mtlx",
+      "git_blob_sha1": "76dbc8584d3a46d818c288498d68c1656b4acee4",
+      "bytes": 13224
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/conditional/conditional_if_int.mtlx",
+      "git_blob_sha1": "afc0306d1558cc41038e7eb6b0978a437a46a66f",
+      "bytes": 17430
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/conditional/conditional_logic.mtlx",
+      "git_blob_sha1": "d931b5bf6e7f417c886ace94e50e6665f9686869",
+      "bytes": 1137
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/convolution/blur.mtlx",
+      "git_blob_sha1": "20092c146a5ebb408acad849ca70f58e94603b48",
+      "bytes": 3734
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/convolution/heighttonormal.mtlx",
+      "git_blob_sha1": "1b2e239b02f65690eda72a69e6f9b0a3f3b619fa",
+      "bytes": 1653
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/defaultgeomprop/defaultgeomprop.mtlx",
+      "git_blob_sha1": "86bddc965023224bbe6699018dca2197464f1574",
+      "bytes": 2507
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/definition/definition_from_nodegraph.mtlx",
+      "git_blob_sha1": "11a4b3ce7d6308bcc6a46944f157d54872541086",
+      "bytes": 1207
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/definition/definition_reduced_interface.mtlx",
+      "git_blob_sha1": "0786653d80b13dcec35fea6610dc14a3800668f1",
+      "bytes": 2310
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+      "git_blob_sha1": "55a8cfa707f3d1f94552c9d400be654bd6932437",
+      "bytes": 21791
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+      "git_blob_sha1": "ee54399fbb33de6fd4305f99d888880ac7a68c6c",
+      "bytes": 2036
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/geometric/geompropvalue.mtlx",
+      "git_blob_sha1": "109a5e054631ddce77d7005620553fbac00941c2",
+      "bytes": 3164
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/geometric/look_assignment_order.mtlx",
+      "git_blob_sha1": "0a57def8a0f140d9035af83ca81da5118397105e",
+      "bytes": 1300
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/geometric/streams.mtlx",
+      "git_blob_sha1": "41ae52dfc06cd46700f466b1ba6948e507cb2be3",
+      "bytes": 5581
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/materials/material_node_discovery.mtlx",
+      "git_blob_sha1": "7cf951eab2d2ca00917e32645f5885f0d67b5333",
+      "bytes": 2716
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/math/math.mtlx",
+      "git_blob_sha1": "1d0ca863d10daa169046f640addfbe15797a38e8",
+      "bytes": 31246
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/math/math_operators.mtlx",
+      "git_blob_sha1": "aee9414eed2a64fd8a2f969f706d7d322fb93fda",
+      "bytes": 32518
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/math/matrix.mtlx",
+      "git_blob_sha1": "4c0bed3559adb22776de9a9d5e9166fb8119339e",
+      "bytes": 1435
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/math/transform.mtlx",
+      "git_blob_sha1": "90f862e49239c11b01092d5260d4dc3255caf3c5",
+      "bytes": 9620
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/math/trig.mtlx",
+      "git_blob_sha1": "bb17c6763f163baaf107acddbdfb350599a7ed85",
+      "bytes": 8599
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/math/vector_math.mtlx",
+      "git_blob_sha1": "d5fa59ed7f4c5b22a353557c7e5155d8797b588d",
+      "bytes": 6491
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/nodegraphs/cascade_nodegraphs.mtlx",
+      "git_blob_sha1": "1d91cee3c1791b466f0f3ccbd7e0e51296ae96e8",
+      "bytes": 3448
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/nodegraphs/nodegraph_multioutput.mtlx",
+      "git_blob_sha1": "d1ac44092d5c6c31ee27fe66f65a6a80008b4e39",
+      "bytes": 1759
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/nodegraphs/nodegraph_nodegraph.mtlx",
+      "git_blob_sha1": "e3508c33ea33af4f95497432a6bbd611188710ac",
+      "bytes": 6582
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/nodegraphs/surfacematerial_nodegraph_to_surfaceshader.mtlx",
+      "git_blob_sha1": "aeaf1a38edfea192b69dc44e41a83adf2174d33e",
+      "bytes": 1652
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/nodegraphs/top_level_input.mtlx",
+      "git_blob_sha1": "5ed87ac105af4a0d5eb0b402ae94edfa00f231eb",
+      "bytes": 572
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/noise/noise.mtlx",
+      "git_blob_sha1": "f36338d322402e462fd779acc272d6bcb263d06c",
+      "bytes": 6241
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/noise/procedural.mtlx",
+      "git_blob_sha1": "ff374f3e829c590a09367f3b2513774eedc39ad5",
+      "bytes": 5005
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/noise/shared_function.mtlx",
+      "git_blob_sha1": "3fae0a8ee6f0cd146c641f9c71a1ad9596b1cf68",
+      "bytes": 1437
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/organization/organization.mtlx",
+      "git_blob_sha1": "c107ae13386efdd3dcf397ed9df4d9e5608b51ca",
+      "bytes": 4243
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/procedural/linepattern.mtlx",
+      "git_blob_sha1": "98d012c2cfa183bc44c0f5121679f0295265bfe9",
+      "bytes": 1721
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/procedural/tiledshape.mtlx",
+      "git_blob_sha1": "da75aca4d37925793d4075c304c84381087d4d2c",
+      "bytes": 1848
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/shader/surface.mtlx",
+      "git_blob_sha1": "f2ff3657a47cda6880449dab082e72e3130f29b3",
+      "bytes": 3474
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/structs/struct_texcoord.mtlx",
+      "git_blob_sha1": "f4fde221b4fe164cfea6b84e264835a40ef5b46f",
+      "bytes": 1419
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+      "git_blob_sha1": "aa56798831ef117ba20ff8ba00eda9881a9140bd",
+      "bytes": 2251
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/image.mtlx",
+      "git_blob_sha1": "d8dfb30eba7b00222a6d69948a1a72952fcd8b6d",
+      "bytes": 1443
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/image_addressing.mtlx",
+      "git_blob_sha1": "5f99395bcea0603a9ae88479894609c9392f2e85",
+      "bytes": 5683
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/image_codecs.mtlx",
+      "git_blob_sha1": "375d15d83438cd6eac769e8e954f0ec5393ca9e5",
+      "bytes": 1779
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/image_default.mtlx",
+      "git_blob_sha1": "a863a152d3d4649014670b5b008e138237ab855a",
+      "bytes": 1833
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/image_transform.mtlx",
+      "git_blob_sha1": "3b77f062da0a2ceea33a07bed710882048ebe6fa",
+      "bytes": 1872
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/ramp.mtlx",
+      "git_blob_sha1": "af889018375915d2cbe547f668c98745d05795b0",
+      "bytes": 6438
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/split.mtlx",
+      "git_blob_sha1": "17bf6a46abe1f3923948321c624fc31280ee4911",
+      "bytes": 4550
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/tiledimage.mtlx",
+      "git_blob_sha1": "2dd6eec1d922b37274960d7fd2577f460841b832",
+      "bytes": 3572
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/token_graph.mtlx",
+      "git_blob_sha1": "4b69c66918f36b56930292b9dfe61eb4d512c2f5",
+      "bytes": 1886
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/texture/triplanarprojection.mtlx",
+      "git_blob_sha1": "cf21da352b953021628277416d9d8b392a770c34",
+      "bytes": 3928
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/units/constant_unit.mtlx",
+      "git_blob_sha1": "01030d73b446ca2634831d84cff2a1c48c42cd4b",
+      "bytes": 269
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/units/distance_units.mtlx",
+      "git_blob_sha1": "504c57d824e37ab8ab050ea6f436fe0c7c0bacf7",
+      "bytes": 1807
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/units/image_unit.mtlx",
+      "git_blob_sha1": "4ec1310ab997fff4b345e004ca4d377a0fe4a3a4",
+      "bytes": 1076
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/units/standard_surface_unit.mtlx",
+      "git_blob_sha1": "cda637f578b1f187c3ba672261feead6fb5a3e83",
+      "bytes": 1198
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/units/texture_units.mtlx",
+      "git_blob_sha1": "36c2f8d0fcd917e70183a69ac4bd71519b477fd3",
+      "bytes": 1471
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/units/tiledimage_unit.mtlx",
+      "git_blob_sha1": "bc6f7f0964c91afd6c06260ffef209393fe39dcc",
+      "bytes": 5113
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_22.mtlx",
+      "git_blob_sha1": "a9eff392d320fd5c546fffa98dd9594e32d2cb70",
+      "bytes": 3555
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_25.mtlx",
+      "git_blob_sha1": "df723e7054609db05422385d2271f5928ab475a2",
+      "bytes": 1720
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_36.mtlx",
+      "git_blob_sha1": "08a049435f1c95f991da1ea865503b9f67f2d661",
+      "bytes": 8356
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_37.mtlx",
+      "git_blob_sha1": "7404b75575754ce1c7370e5c4382312ed824320b",
+      "bytes": 5358
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_38.mtlx",
+      "git_blob_sha1": "215c6d776ac28b0d1513d358cbb7d87a0679dacd",
+      "bytes": 2951
+    },
+    {
+      "path": "resources/Materials/TestSuite/stdlib/version/multiple_version_test.mtlx",
+      "git_blob_sha1": "f066b634de5e462a96886589bfd906f944993989",
+      "bytes": 1846
+    }
+  ]
+}

@@ -5,19 +5,34 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 
-CYCLES_REPO = "https://github.com/trdillman/cycles_houdini_renderer.git"
-CYCLES_REVISION = "550a31c8c7b1028ecc880b349a1ada61b86935ad"
+CYCLES_REPO = "https://github.com/blender/cycles.git"
+CYCLES_REVISION = "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981"
 PATCH = Path(__file__).resolve().with_name("cycles-h21.patch")
+MANIFEST = PATCH.with_name("cycles-patches.json")
 
 
-def git(checkout: Path, *args: str) -> str:
-    result = subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True)
+def patches() -> list[Path]:
+    root = PATCH.parents[2]
+    names = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        raise RuntimeError("Cycles patch manifest must be a nonempty list of paths")
+    result = [(root / name).resolve() for name in names]
+    for path in result:
+        if not path.is_relative_to(root) or not path.is_file():
+            raise RuntimeError(f"Cycles patch is missing or outside repository: {path}")
+    return result
+
+
+def git(checkout: Path, *args: str, environment: dict[str, str] | None = None) -> str:
+    result = subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True, env=environment)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or f"Git exited with status {result.returncode}")
     return result.stdout
@@ -32,14 +47,24 @@ def verify(checkout: Path) -> None:
     if actual_revision != CYCLES_REVISION:
         raise RuntimeError(f"Cycles HEAD is {actual_revision}. The build requires {CYCLES_REVISION}.")
 
-    patch = git(
-        checkout, "-c", "diff.mnemonicPrefix=false", "diff", "--no-color", "--no-ext-diff",
+    diff_options = (
+        "-c", "diff.mnemonicPrefix=false", "diff", "--no-color", "--no-ext-diff",
         "--no-textconv", "--no-renames", "--full-index", "--binary", "--src-prefix=a/",
-        "--dst-prefix=b/", "HEAD",
+        "--dst-prefix=b/",
     )
+    actual_patch = git(checkout, *diff_options, "HEAD")
+    # Apply the declared layers to an isolated index. This verifies their exact
+    # combined tree without modifying the checkout or accepting undeclared edits.
+    with TemporaryDirectory(prefix="cycles-verify-") as name:
+        environment = os.environ.copy()
+        environment["GIT_INDEX_FILE"] = str(Path(name) / "index")
+        git(checkout, "read-tree", "HEAD", environment=environment)
+        for patch in patches():
+            git(checkout, "apply", "--cached", "--", str(patch), environment=environment)
+        expected_patch = git(checkout, *diff_options, "--cached", "HEAD", environment=environment)
     untracked = git(checkout, "ls-files", "--others", "--exclude-standard")
-    if patch != PATCH.read_text(encoding="utf-8") or untracked:
-        raise RuntimeError(f"{checkout} differs from the pinned Cycles source and patch. Use a fresh checkout.")
+    if actual_patch != expected_patch or untracked:
+        raise RuntimeError(f"{checkout} differs from the pinned Cycles source and patches. Use a fresh checkout.")
 
 
 def bootstrap(checkout: Path, repository: str) -> None:
@@ -52,7 +77,8 @@ def bootstrap(checkout: Path, repository: str) -> None:
         git(temporary, "remote", "add", "origin", repository)
         git(temporary, "fetch", "--quiet", "--no-tags", "--depth=1", "origin", CYCLES_REVISION)
         git(temporary, "checkout", "--quiet", "--detach", CYCLES_REVISION)
-        git(temporary, "apply", "--", str(PATCH))
+        for patch in patches():
+            git(temporary, "apply", "--intent-to-add", "--", str(patch))
         verify(temporary)
         if checkout.exists():
             raise RuntimeError(f"{checkout} was created during bootstrap. Verify it before retrying.")
@@ -76,7 +102,7 @@ def main() -> int:
     except (OSError, RuntimeError) as error:
         print(f"Cycles bootstrap: {error}", file=sys.stderr)
         return 1
-    print(f"Verified Cycles {CYCLES_REVISION} with {PATCH.name} at {checkout}")
+    print(f"Verified Cycles {CYCLES_REVISION} with {len(patches())} declared patches at {checkout}")
     return 0
 
 

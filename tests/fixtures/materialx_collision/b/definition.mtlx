@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<!-- SPDX-FileCopyrightText: 2026 Houdini Cycles contributors
+     SPDX-License-Identifier: Apache-2.0 -->
+<materialx version="1.39">
+  <nodedef name="ND_collision_color3" node="collision">
+    <input name="in" type="color3" value="0.8, 0.8, 0.8" />
+    <output name="out" type="color3" />
+  </nodedef>
+  <nodegraph name="NG_collision" nodedef="ND_collision_color3">
+    <multiply name="scaled" type="color3">
+      <input name="in1" type="color3" interfacename="in" />
+      <input name="in2" type="color3" value="0.75, 0.75, 0.75" />
+    </multiply>
+    <output name="out" type="color3" nodename="scaled" />
+  </nodegraph>
+</materialx>

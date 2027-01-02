@@ -1,0 +1,1286 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7c0d9fd552d801c2874c00357b9cf0b121b3f215..20851c77ce48ef063c27b6687b680b7697486638 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -126,6 +126,7 @@ option(WITH_CYCLES_EMBREE           "Build with Embree support" ON)
+ option(WITH_CYCLES_LOGGING          "Build with logging support (using glog)" OFF)
+ option(WITH_CYCLES_OPENIMAGEDENOISE "Build with OpenImageDenoise support" ON)
+ option(WITH_CYCLES_OPENSUBDIV       "Build with OpenSubdiv support" ON)
++option(WITH_CYCLES_PTEX            "Build with Ptex support (Houdini Ptex_sidefx)" OFF)
+ option(WITH_CYCLES_OPENVDB          "Build with OpenVDB support" ON)
+ option(WITH_CYCLES_PUGIXML          "Build with XML support" ON)
+ option(WITH_CYCLES_NANOVDB          "Build with NanoVDB support" ON)
+diff --git a/src/cmake/external_libs.cmake b/src/cmake/external_libs.cmake
+index 5b5ae35724f558343a5104a9df38ed3323a81ab4..5f1400c2838ab4e584c17fe193afacb580bc0ef9 100644
+--- a/src/cmake/external_libs.cmake
++++ b/src/cmake/external_libs.cmake
+@@ -31,6 +31,14 @@ if(WITH_USD)
+   endif()
+ endif()
+ 
++if(WITH_CYCLES_PTEX)
++  if(PTEX_INCLUDE_DIR AND PTEX_LIBRARY AND EXISTS "${PTEX_INCLUDE_DIR}/Ptexture.h")
++    message(STATUS "Found Ptex: ${PTEX_LIBRARY}")
++  else()
++    message(FATAL_ERROR "WITH_CYCLES_PTEX requires PTEX_INCLUDE_DIR/Ptexture.h and PTEX_LIBRARY")
++  endif()
++endif()
++
+ ###########################################################################
+ # Precompiled libraries detection
+ #
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index 7d803ea19fc98bb107a18107e88d945fa8922c94..cac2f2f6fce5ad67961bfcd7362927c142ace439 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -92,6 +92,7 @@ set(SRC_KERNEL_SVM_HEADERS
+   svm/noise.h
+   svm/noisetex.h
+   svm/normal.h
++  svm/ptex.h
+   svm/ramp.h
+   svm/ramp_util.h
+   svm/radial_tiling.h
+diff --git a/src/kernel/geom/primitive.h b/src/kernel/geom/primitive.h
+index 603b8086b9540e5ee33ed5e132f9f4c98280c24a..f68cfbb1e37f9c9ac699f8e7c23943a96ae68a7a 100644
+--- a/src/kernel/geom/primitive.h
++++ b/src/kernel/geom/primitive.h
+@@ -122,9 +122,10 @@ ccl_device_forceinline float3 primitive_uv(KernelGlobals kg, const ccl_private S
+ 
+ /* PTEX coordinates. */
+ 
++template<typename T /* float2 or dual2 */>
+ ccl_device bool primitive_ptex(KernelGlobals kg,
+-                               ccl_private ShaderData *sd,
+-                               ccl_private float2 *uv,
++                               const ccl_private ShaderData *sd,
++                               ccl_private T *uv,
+                                ccl_private int *face_id)
+ {
+   /* storing ptex data as attributes is not memory efficient but simple for tests */
+@@ -135,11 +136,9 @@ ccl_device bool primitive_ptex(KernelGlobals kg,
+     return false;
+   }
+ 
+-  const float3 uv3 = primitive_surface_attribute<float3>(kg, sd, desc_uv);
+-  const float face_id_f = primitive_surface_attribute<float>(kg, sd, desc_face_id);
+-
+-  *uv = make_float2(uv3.x, uv3.y);
+-  *face_id = (int)face_id_f;
++  /* The UV attribute is float2, the face id is stored as float (exact up to 2^24 faces). */
++  *uv = primitive_surface_attribute<T>(kg, sd, desc_uv);
++  *face_id = (int)primitive_surface_attribute<float>(kg, sd, desc_face_id);
+ 
+   return true;
+ }
+diff --git a/src/kernel/osl/shaders/node_image_texture.osl b/src/kernel/osl/shaders/node_image_texture.osl
+index 28521136fff72c8b54554468e41a02517b7c60e5..f72cb8b64e57666d78c60a918a3a469bcd1a1ee8 100644
+--- a/src/kernel/osl/shaders/node_image_texture.osl
++++ b/src/kernel/osl/shaders/node_image_texture.osl
+@@ -101,6 +101,12 @@ shader node_image_texture(int use_mapping = 0,
+                           int ignore_alpha = 0,
+                           int unassociate_alpha = 0,
+                           int is_float = 1,
++                          string ptex_table = "",
++                          int ptex_table_width = 1,
++                          int ptex_num_faces = 0,
++                          int ptex_triangle = 0,
++                          string bump_offset = "center",
++                          float bump_filter_width = BUMP_FILTER_WIDTH,
+                           output color Color = 0.0,
+                           output float Alpha = 1.0)
+ {
+@@ -239,6 +245,62 @@ shader node_image_texture(int use_mapping = 0,
+       Alpha += weight[2] * tmp_alpha;
+     }
+   }
++  else if (projection == "ptex") {
++    /* Same lookup as svm_node_tex_ptex: the face table gives the face's rectangle in the atlas,
++     * the face id and (u, v) come from the ptex_face_id and ptex_uv attributes. */
++    float face_attr = -1.0;
++    vector uv = vector(0.0);
++    int face = -1;
++    if (getattribute("geom:ptex_face_id", face_attr) && getattribute("geom:ptex_uv", uv)) {
++      face = (int)face_attr;
++      if (ptex_triangle) {
++        if (face >= 0) {
++          /* Diced sub-face 3 f + corner of a subdivided triangle, see ptex_triangle_subface_uv. */
++          int corner = face % 3;
++          vector p = vector(float(corner == 1), float(corner == 2), 0.0);
++          vector a = vector(float(corner == 0), float(corner == 1), 0.0) - p;
++          vector b = vector(float(corner == 2), float(corner == 0), 0.0) - p;
++          uv = p + 0.5 * (uv[0] * a + uv[1] * b) - uv[0] * uv[1] * (a + b) / 6.0;
++          face /= 3;
++        }
++        else {
++          /* Triangles of polygon meshes store -(face + 2), see svm_node_tex_ptex. */
++          face = -2 - face;
++        }
++      }
++    }
++    if (face >= 0 && face < ptex_num_faces) {
++      if (bump_offset == "dx") {
++        uv += Dx(uv) * bump_filter_width;
++      }
++      else if (bump_offset == "dy") {
++        uv += Dy(uv) * bump_filter_width;
++      }
++      int table_height = (ptex_num_faces + ptex_table_width - 1) / ptex_table_width;
++      float rect_h;
++      color rect = (color)texture(ptex_table,
++                                  (float(face % ptex_table_width) + 0.5) / float(ptex_table_width),
++                                  (float(face / ptex_table_width) + 0.5) / float(table_height),
++                                  "alpha",
++                                  rect_h);
++      Color = image_texture_lookup(filename,
++                                   rect[0] + clamp(uv[0], 0.0, 1.0) * rect[2],
++                                   rect[1] + clamp(uv[1], 0.0, 1.0) * rect_h,
++                                   Alpha,
++                                   compress_as_srgb,
++                                   ignore_alpha,
++                                   unassociate_alpha,
++                                   is_float,
++                                   interpolation,
++                                   extension,
++                                   Missing,
++                                   MissingAlpha);
++    }
++    else {
++      Color = Missing;
++      Alpha = MissingAlpha;
++    }
++  }
+   else if (projection == "sphere") {
+     point projected = map_to_sphere(texco_remap_square(p));
+     Color = image_texture_lookup(filename,
+diff --git a/src/kernel/svm/node_types.h b/src/kernel/svm/node_types.h
+index bb145314d38014a383b88de52815955a2961a2c1..1e45944733b64e9b75190da1cf3967cfccb1b23d 100644
+--- a/src/kernel/svm/node_types.h
++++ b/src/kernel/svm/node_types.h
+@@ -778,6 +778,27 @@ struct SVMNodeTexImageBox {
+ static_assert(alignof(SVMNodeTexImageBox) <= alignof(uint));
+ static_assert(sizeof(SVMNodeTexImageBox) % sizeof(uint) == 0);
+ 
++/* NODE_TEX_PTEX */
++struct SVMNodeTexPtex {
++  int atlas_id;
++  int table_id;
++  int table_width;
++  int num_faces;
++  SVMInputFloat3 missing;
++  SVMInputFloat missing_alpha;
++  float bump_filter_width;
++  uint8_t flags;
++  NodeBumpOffset bump_offset;
++  SVMStackOffset out_offset;
++  SVMStackOffset alpha_offset;
++  /* Triangle mesh type file: the face id attribute holds -(face + 2) on polygon meshes (see
++   * hydra/mesh.cpp) and the sub-face 3 face + corner on subdivided ones, see svm_node_tex_ptex. */
++  uint8_t triangle;
++  uint8_t _pad[3];
++};
++static_assert(alignof(SVMNodeTexPtex) <= alignof(uint));
++static_assert(sizeof(SVMNodeTexPtex) % sizeof(uint) == 0);
++
+ /* NODE_TEX_ENVIRONMENT / NODE_TEX_ENVIRONMENT_DERIVATIVE */
+ struct SVMNodeTexEnvironment {
+   int id;
+diff --git a/src/kernel/svm/node_types_template.h b/src/kernel/svm/node_types_template.h
+index fe2ea3e89bd13ed502f21389408b8548a8706c0a..605597614004f2eb644daa70e376b06e2359e056 100644
+--- a/src/kernel/svm/node_types_template.h
++++ b/src/kernel/svm/node_types_template.h
+@@ -35,6 +35,7 @@ SHADER_NODE_TYPE(NODE_DISPLACEMENT)
+ SHADER_NODE_TYPE(NODE_VECTOR_DISPLACEMENT)
+ SHADER_NODE_TYPE_DERIVATIVE(NODE_TEX_IMAGE)
+ SHADER_NODE_TYPE_DERIVATIVE(NODE_TEX_IMAGE_BOX)
++SHADER_NODE_TYPE(NODE_TEX_PTEX)
+ SHADER_NODE_TYPE(NODE_TEX_NOISE)
+ SHADER_NODE_TYPE(NODE_SET_BUMP)
+ SHADER_NODE_TYPE(NODE_CLOSURE_SET_NORMAL)
+diff --git a/src/kernel/svm/ptex.h b/src/kernel/svm/ptex.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..32484179203053df072912cdc03e12eae34f5854
+--- /dev/null
++++ b/src/kernel/svm/ptex.h
+@@ -0,0 +1,86 @@
++/* SPDX-FileCopyrightText: 2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include "kernel/geom/primitive.h"
++
++#include "kernel/svm/image.h"
++#include "kernel/svm/node_types.h"
++#include "kernel/svm/util.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* Sub-face `corner` of a subdivided triangle (the quad from that corner, u towards the next corner's
++ * edge midpoint, v towards the previous one's, (1, 1) at the centre) mapped bilinearly to the Ptex
++ * triangle (u, v): the weights of corners 1 and 2, corners at (0, 0) (1, 0) (0, 1). */
++ccl_device_inline dual2 ptex_triangle_subface_uv(const int corner, const dual2 st)
++{
++  const float2 p = make_float2(float(corner == 1), float(corner == 2));
++  const float2 a = make_float2(float(corner == 0), float(corner == 1)) - p;
++  const float2 b = make_float2(float(corner == 2), float(corner == 0)) - p;
++  const float2 c = (a + b) * (1.0f / 6.0f);
++  const float s = st.val.x;
++  const float t = st.val.y;
++  const float2 ds = 0.5f * a - t * c;
++  const float2 dt = 0.5f * b - s * c;
++  return dual2(p + 0.5f * (s * a + t * b) - s * t * c,
++               ds * st.dx.x + dt * st.dx.y,
++               ds * st.dy.x + dt * st.dy.y);
++}
++
++/* Ptex texture lookup. The Ptex file is loaded as two images (scene/image_ptex.cpp): a face table
++ * with each face's rectangle in the atlas, and the atlas itself. The face id and the face (u, v)
++ * come from the ptex_face_id and ptex_uv attributes. */
++ccl_device_noinline void svm_node_tex_ptex(KernelGlobals kg,
++                                           ccl_private ShaderData *sd,
++                                           ccl_private float *ccl_restrict stack,
++                                           const ccl_global SVMNodeTexPtex &ccl_restrict node)
++{
++  float4 f = make_float4(stack_load(stack, node.missing), stack_load(stack, node.missing_alpha));
++
++  dual2 uv;
++  int face = -1;
++  const bool found = primitive_ptex(kg, sd, &uv, &face);
++  if (node.triangle) {
++    if (face >= 0) {
++      /* Diced sub-face 3 f + corner of a subdivided mesh, all triangles (Ptex offset 3 f). */
++      uv = ptex_triangle_subface_uv(face % 3, uv);
++      face /= 3;
++    }
++    else {
++      /* Triangles of polygon meshes store -(face + 2); their quad and n-gon faces (-1) read the
++       * Missing color. */
++      face = -2 - face;
++    }
++  }
++  if (found && face >= 0 && face < node.num_faces) {
++    /* Bump: same offset as the attribute node. */
++    if (node.bump_offset == NODE_BUMP_OFFSET_DX) {
++      uv.val += uv.dx * node.bump_filter_width;
++    }
++    else if (node.bump_offset == NODE_BUMP_OFFSET_DY) {
++      uv.val += uv.dy * node.bump_filter_width;
++    }
++
++    const int table_height = (node.num_faces + node.table_width - 1) / node.table_width;
++    const float2 table_uv = make_float2(
++        (float(face % node.table_width) + 0.5f) / float(node.table_width),
++        (float(face / node.table_width) + 0.5f) / float(table_height));
++    const float4 rect = kernel_image_interp(kg, sd, node.table_id, dual2(table_uv), zero_float4());
++
++    const float2 atlas_uv = make_float2(rect.x + saturatef(uv.val.x) * rect.z,
++                                        rect.y + saturatef(uv.val.y) * rect.w);
++    f = svm_image_texture(kg, sd, node.atlas_id, dual2(atlas_uv), node.flags, f);
++  }
++
++  if (stack_valid(node.out_offset)) {
++    stack_store_float3(stack, node.out_offset, make_float3(f));
++  }
++  if (stack_valid(node.alpha_offset)) {
++    stack_store_float(stack, node.alpha_offset, f.w);
++  }
++}
++
++CCL_NAMESPACE_END
+diff --git a/src/kernel/svm/svm.h b/src/kernel/svm/svm.h
+index 9fd2fcf16822fbd5f1f3cd6721cf82fd9b7faeca..ae70096b285a6d5bbbb73206d78e3410d805a3f8 100644
+--- a/src/kernel/svm/svm.h
++++ b/src/kernel/svm/svm.h
+@@ -64,6 +64,7 @@
+ #include "kernel/svm/mix.h"
+ #include "kernel/svm/noisetex.h"
+ #include "kernel/svm/normal.h"
++#include "kernel/svm/ptex.h"
+ #include "kernel/svm/radial_tiling.h"
+ #include "kernel/svm/ramp.h"
+ #include "kernel/svm/scene_time.h"
+@@ -320,6 +321,9 @@ ccl_device void svm_eval_nodes(KernelGlobals kg,
+         }
+       }
+       break;
++      SVM_CASE(NODE_TEX_PTEX)
++      svm_node_tex_ptex(kg, sd, stack, svm_node_get<SVMNodeTexPtex>(kg, &offset));
++      break;
+       SVM_CASE(NODE_TEX_NOISE)
+       svm_node_tex_noise(stack, svm_node_get<SVMNodeTexNoise>(kg, &offset));
+       break;
+diff --git a/src/scene/CMakeLists.txt b/src/scene/CMakeLists.txt
+index a4377db5c173f311d029dd0eb3903c18318f5c10..5e251908726afbcb80bb00d9a0dc6ea59ff6b333 100644
+--- a/src/scene/CMakeLists.txt
++++ b/src/scene/CMakeLists.txt
+@@ -28,6 +28,7 @@ set(SRC
+   image_cache.cpp
+   image_loader.cpp
+   image_oiio.cpp
++  image_ptex.cpp
+   image_sky.cpp
+   image_vdb.cpp
+   integrator.cpp
+@@ -71,6 +72,7 @@ set(SRC_HEADERS
+   image_cache.h
+   image_loader.h
+   image_oiio.h
++  image_ptex.h
+   image_sky.h
+   image_vdb.h
+   integrator.h
+@@ -119,6 +121,15 @@ if(WITH_CYCLES_OSL)
+   )
+ endif()
+ 
++if(WITH_CYCLES_PTEX)
++  list(APPEND INC_SYS
++    ${PTEX_INCLUDE_DIR}
++  )
++  list(APPEND LIB
++    PRIVATE ${PTEX_LIBRARY}
++  )
++endif()
++
+ include_directories(${INC})
+ include_directories(SYSTEM ${INC_SYS})
+ 
+diff --git a/src/scene/geometry.cpp b/src/scene/geometry.cpp
+index 5f5a06adf9202fc3a087b4ff0328a4b26521a273..50f116b8a06e77b2cfe7af5b6bb1e2442e9e5a40 100644
+--- a/src/scene/geometry.cpp
++++ b/src/scene/geometry.cpp
+@@ -955,7 +955,7 @@ void GeometryManager::device_update(Device *device,
+         i++;
+       }
+ 
+-      SubdParams subd_params(mesh);
++      SubdParams subd_params(mesh, mesh->need_attribute(scene, ATTR_STD_PTEX_UV));
+       subd_params.dicing_rate = mesh->get_subd_dicing_rate();
+       subd_params.max_level = mesh->get_subd_max_level();
+       if (mesh->get_subd_adaptive_space() == Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL) {
+diff --git a/src/scene/image.cpp b/src/scene/image.cpp
+index dad2a41d2f4fb23f9a0e7c1da850acb8d14cf9e6..f80fe8a9946fac01872ff0db7a684ae28958df66 100644
+--- a/src/scene/image.cpp
++++ b/src/scene/image.cpp
+@@ -506,7 +506,10 @@ void ImageManager::device_load_image(Device *device,
+     /* Compute texture resolution scale factor from texture size limit. */
+     float texture_resolution = scene->params.texture_resolution;
+     const int texture_limit = scene->params.texture_limit;
+-    if (texture_limit > 0 && max_dim > texture_limit) {
++    if (img->metadata.ignore_resolution_limit) {
++      texture_resolution = 1.0f;
++    }
++    else if (texture_limit > 0 && max_dim > texture_limit) {
+       texture_resolution = std::min(texture_resolution, float(texture_limit) / float(max_dim));
+     }
+     img->vdb_memory = image_cache.load_image_full(
+diff --git a/src/scene/image_ptex.cpp b/src/scene/image_ptex.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6f41fad4fcef562be0a3c5eb367c8bc16a558d2
+--- /dev/null
++++ b/src/scene/image_ptex.cpp
+@@ -0,0 +1,497 @@
++/* SPDX-FileCopyrightText: 2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#ifdef WITH_PTEX
++
++#  include "scene/image_ptex.h"
++
++#  include <algorithm>
++#  include <cmath>
++#  include <cstring>
++
++#  include "util/image.h"
++#  include "util/image_metadata.h"
++#  include "util/log.h"
++#  include "util/math_base.h"
++#  include "util/path.h"
++#  include "util/unique_ptr.h"
++#  include "util/vector.h"
++
++#  include <Ptexture.h>
++
++CCL_NAMESPACE_BEGIN
++
++namespace {
++
++struct PtexTextureRelease {
++  void operator()(Ptex::PtexTexture *texture) const
++  {
++    texture->release();
++  }
++};
++using PtexTexturePtr = unique_ptr<Ptex::PtexTexture, PtexTextureRelease>;
++
++/* Tile of one face in the atlas, border included. Constant faces are one texel, no border. */
++struct PtexAtlasRect {
++  int x = 0, y = 0, w = 0, h = 0;
++  bool constant = false;
++};
++
++struct PtexAtlasLayout {
++  int width = 0, height = 0;
++  vector<PtexAtlasRect> rects;
++};
++
++/* Largest atlas: stays inside the 2D texture limits of the GPU devices. */
++constexpr int PTEX_ATLAS_MAX_WIDTH = 16384;
++constexpr int PTEX_ATLAS_MAX_HEIGHT = 65000;
++constexpr int PTEX_TABLE_MAX_WIDTH = 4096;
++
++PtexTexturePtr ptex_open(const string &filepath)
++{
++  Ptex::String error;
++  PtexTexturePtr texture(Ptex::PtexTexture::open(filepath.c_str(), error));
++  if (!texture) {
++    LOG_WARNING << "Ptex: can not open " << filepath << ": " << error.c_str();
++    return nullptr;
++  }
++  if (texture->numFaces() <= 0 || texture->numChannels() <= 0) {
++    LOG_WARNING << "Ptex: " << filepath << ": no faces or channels";
++    return nullptr;
++  }
++  return texture;
++}
++
++/* Shelf packing, sorted by tile height then width. Deterministic, so the atlas and the table
++ * loader compute the same layout independently. */
++bool ptex_atlas_layout(Ptex::PtexTexture *texture,
++                       const string &filepath,
++                       const int border,
++                       PtexAtlasLayout &layout)
++{
++  const int num_faces = texture->numFaces();
++  layout.rects.resize(num_faces);
++
++  int64_t total_texels = 0;
++  for (int f = 0; f < num_faces; f++) {
++    const Ptex::FaceInfo &info = texture->getFaceInfo(f);
++    PtexAtlasRect &rect = layout.rects[f];
++    rect.constant = info.isConstant();
++    const int scale = texture->meshType() == Ptex::mt_triangle ? 2 : 1;
++    rect.w = rect.constant ? 1 : scale * info.res.u() + 2 * border;
++    rect.h = rect.constant ? 1 : scale * info.res.v() + 2 * border;
++    total_texels += int64_t(rect.w) * rect.h;
++  }
++
++  const uint side = uint(std::min(std::ceil(std::sqrt(double(total_texels))), 1e9));
++  layout.width = std::clamp(int(next_power_of_two(side)), 1024, PTEX_ATLAS_MAX_WIDTH);
++
++  vector<int> order(num_faces);
++  for (int f = 0; f < num_faces; f++) {
++    order[f] = f;
++  }
++  std::stable_sort(order.begin(), order.end(), [&](const int a, const int b) {
++    const PtexAtlasRect &ra = layout.rects[a];
++    const PtexAtlasRect &rb = layout.rects[b];
++    return (ra.h != rb.h) ? ra.h > rb.h : ra.w > rb.w;
++  });
++
++  int x = 0, y = 0, shelf_height = 0;
++  for (const int f : order) {
++    PtexAtlasRect &rect = layout.rects[f];
++    if (rect.w > layout.width) {
++      LOG_WARNING << "Ptex: " << filepath << ": face " << f << " is too large for the atlas";
++      return false;
++    }
++    if (x + rect.w > layout.width) {
++      y += shelf_height;
++      x = 0;
++      shelf_height = 0;
++    }
++    rect.x = x;
++    rect.y = y;
++    x += rect.w;
++    shelf_height = std::max(shelf_height, rect.h);
++  }
++  layout.height = y + shelf_height;
++
++  if (layout.height > PTEX_ATLAS_MAX_HEIGHT) {
++    LOG_WARNING << "Ptex: " << filepath << ": file too large for one atlas (" << layout.width
++                << " x " << layout.height << ")";
++    return false;
++  }
++  return true;
++}
++
++/* Texel (x, y) of a face for index i along its edge, counter-clockwise like the Ptex edges
++ * (0 bottom, 1 right, 2 top, 3 left), in texel row `depth` from the edge: 0 is the first row
++ * inside, -1 the first border row outside, -2 the second. Triangle faces (see
++ * ptex_triangle_to_square) have edges 0 bottom (v = 0), 1 the diagonal (u + v = 1) and 2 left
++ * (u = 0); inner diagonal rows are shorter, so their reads clamp to the left column. */
++int2 ptex_edge_texel(
++    const int edge, const int i, const int w, const int h, const int depth, const bool triangle)
++{
++  if (triangle && edge == 1) {
++    return make_int2(std::max(w - 1 - i - depth, 0), i);
++  }
++  switch ((triangle && edge == 2) ? 3 : edge) {
++    case 0:
++      return make_int2(i, depth);
++    case 1:
++      return make_int2(w - 1 - depth, i);
++    case 2:
++      return make_int2(w - 1 - i, h - 1 - depth);
++    default:
++      return make_int2(depth, h - 1 - i);
++  }
++}
++
++/* Replace the edge-replicated borders with the texels of the adjacent faces, so bilinear
++ * filtering blends across face edges like Ptex's own filters. The interiors of all faces are in
++ * the atlas already and borders only read interiors, so the face order does not matter. */
++template<typename StorageType>
++void ptex_fill_borders(Ptex::PtexTexture *texture,
++                       const PtexAtlasLayout &layout,
++                       const int border,
++                       const int channels,
++                       const int64_t row_stride,
++                       StorageType *pixels)
++{
++  const int num_faces = int(layout.rects.size());
++  const bool triangle = texture->meshType() == Ptex::mt_triangle;
++  auto texel = [&](const PtexAtlasRect &rect, const int2 xy) {
++    const int b = rect.constant ? 0 : border;
++    return pixels + (int64_t(rect.y) + b + xy.y) * row_stride +
++           (int64_t(rect.x) + b + xy.x) * channels;
++  };
++
++  for (int f = 0; f < num_faces; f++) {
++    const PtexAtlasRect &rect = layout.rects[f];
++    if (rect.constant) {
++      continue;
++    }
++    const Ptex::FaceInfo &info = texture->getFaceInfo(f);
++    const int w = rect.w - 2 * border;
++    const int h = rect.h - 2 * border;
++
++    for (int edge = 0; edge < (triangle ? 3 : 4); edge++) {
++      const int nf = info.adjface(edge);
++      if (nf < 0 || nf >= num_faces) {
++        continue;
++      }
++      /* shortcut: a quad next to an n-gon sub-face shares only half its edge; that border
++       * stays replicated, upgrade if seams show there. */
++      const Ptex::FaceInfo &ninfo = texture->getFaceInfo(nf);
++      if (ninfo.isSubface() != info.isSubface()) {
++        continue;
++      }
++      const int nedge = info.adjedge(edge);
++      const PtexAtlasRect &nrect = layout.rects[nf];
++      const int nw = nrect.constant ? 1 : nrect.w - 2 * border;
++      const int nh = nrect.constant ? 1 : nrect.h - 2 * border;
++      const int len = (edge % 2 == 0) ? w : h;
++      const int nlen = (nedge % 2 == 0) ? nw : nh;
++      const int rows = (edge % 2 == 0) ? h : w;
++      const int nrows = (nedge % 2 == 0) ? nh : nw;
++      auto neighbor = [&](const int i, const int d, const int c) {
++        return util_image_cast_to_float(
++            texel(nrect, ptex_edge_texel(nedge, i, nw, nh, d, triangle))[c]);
++      };
++
++      /* Triangle diagonals (edge 1): row `depth` is centered depth / res from the edge (row 0
++       * on it) and shifts half a texel along the edge per row. */
++      const bool diag = triangle && edge == 1;
++      const bool ndiag = triangle && nedge == 1;
++
++      for (int d = 0; d < border; d++) {
++        /* Border row d lies as deep in the neighbor as it is from the edge, in face units. */
++        float dpos = (float(d) + 0.5f) / float(rows) * float(nrows) - 0.5f;
++        if (triangle) {
++          dpos = (diag ? float(d + 1) : float(d) + 0.5f) / float(rows) * float(nrows) -
++                 (ndiag ? 0.0f : 0.5f);
++        }
++        dpos = std::clamp(dpos, 0.0f, float(nrows - 1));
++        const int d0 = int(dpos);
++        const int d1 = std::min(d0 + 1, nrows - 1);
++        const float s = dpos - float(d0);
++        for (int i = 0; i < len; i++) {
++          /* The shared edge runs the other way in the neighbor; resample to its resolution. */
++          float pos = (1.0f - (float(i) + 0.5f) / float(len)) * float(nlen) - 0.5f;
++          if (triangle) {
++            const float along = diag ? (float(i) - 0.5f * float(d)) / float(len) :
++                                       (float(i) + 0.5f) / float(len);
++            pos = (1.0f - along) * float(nlen) - (ndiag ? 0.5f * (1.0f + dpos) : 0.5f);
++          }
++          pos = std::clamp(pos, 0.0f, float(nlen - 1));
++          const int i0 = int(pos);
++          const int i1 = std::min(i0 + 1, nlen - 1);
++          const float t = pos - float(i0);
++          StorageType *dst = texel(rect, ptex_edge_texel(edge, i, w, h, -1 - d, triangle));
++          for (int c = 0; c < channels; c++) {
++            const float v0 = (1.0f - t) * neighbor(i0, d0, c) + t * neighbor(i1, d0, c);
++            const float v1 = (1.0f - t) * neighbor(i0, d1, c) + t * neighbor(i1, d1, c);
++            dst[c] = util_image_cast_from_float<StorageType>((1.0f - s) * v0 + s * v1);
++          }
++        }
++      }
++    }
++
++    /* Corners: the mean of the two edge border texels in line with them (around extraordinary
++     * vertices there is no single right value). */
++    for (int y = -border; y < h + border; y = (y == -1) ? h : y + 1) {
++      /* Only the border x and y: skip from -1 to the far border. */
++      for (int x = -border; x < w + border; x = (x == -1) ? w : x + 1) {
++        StorageType *dst = texel(rect, make_int2(x, y));
++        const StorageType *a = texel(rect, make_int2(std::clamp(x, 0, w - 1), y));
++        const StorageType *b = texel(rect, make_int2(x, std::clamp(y, 0, h - 1)));
++        for (int c = 0; c < channels; c++) {
++          dst[c] = util_image_cast_from_float<StorageType>(
++              0.5f * (util_image_cast_to_float(a[c]) + util_image_cast_to_float(b[c])));
++        }
++      }
++    }
++  }
++}
++
++/* A triangle file packs upright and inverted sub-triangles into an r by r square.
++ * Expand to a 2r square before atlas filtering: each source sub-triangle retains
++ * samples of its own instead of averaging every upright/inverted pair away.
++ * Outside the barycentric triangle, mirror at u+v=1 for diagonal filtering. */
++void ptex_triangle_to_square(vector<float> &texels, const int r, const int channels)
++{
++  const vector<float> packed = texels;
++  const int width = 2 * r;
++  texels.resize(size_t(width) * width * channels);
++  for (int y = 0; y < width; y++) {
++    for (int x = 0; x < width; x++) {
++      const bool inside = x + y < width;
++      const int mx = inside ? x : width - 1 - y;
++      const int my = inside ? y : width - 1 - x;
++      const int i = mx / 2, j = my / 2;
++      const bool inverted = i + j < r - 1 && (mx & 1) != 0;
++      const int sx = inverted ? r - 1 - j : i;
++      const int sy = inverted ? r - 1 - i : j;
++      const float *src = &packed[(size_t(sy) * r + sx) * channels];
++      float *dst = &texels[(size_t(y) * width + x) * channels];
++      std::copy_n(src, channels, dst);
++    }
++  }
++}
++
++template<typename StorageType>
++void ptex_fill_atlas(Ptex::PtexTexture *texture,
++                     const PtexAtlasLayout &layout,
++                     const int atlas_border,
++                     const ImageMetaData &metadata,
++                     StorageType *pixels)
++{
++  const int channels = metadata.channels;
++  const int file_channels = texture->numChannels();
++  const Ptex::DataType data_type = texture->dataType();
++  const int64_t row_stride = metadata.width * channels;
++
++  memset(pixels, 0, sizeof(StorageType) * row_stride * metadata.height);
++
++  vector<uint8_t> data;
++  vector<float> texels;
++
++  for (int f = 0; f < int(layout.rects.size()); f++) {
++    const PtexAtlasRect &rect = layout.rects[f];
++    const Ptex::Res res = rect.constant ? Ptex::Res(0, 0) : texture->getFaceInfo(f).res;
++    int w = res.u();
++    int h = res.v();
++    const int border = rect.constant ? 0 : atlas_border;
++
++    const size_t num_values = size_t(w) * h * file_channels;
++    data.resize(num_values * Ptex::DataSize(data_type));
++    texels.resize(num_values);
++    texture->getData(f, data.data(), 0, res);
++    Ptex::ConvertToFloat(texels.data(), data.data(), data_type, int(num_values));
++    if (!rect.constant && texture->meshType() == Ptex::mt_triangle) {
++      /* Triangle faces are square (the writer rejects other resolutions). */
++      ptex_triangle_to_square(texels, w, file_channels);
++      w *= 2;
++      h *= 2;
++    }
++
++    /* Ptex texel (0, 0) is at the first face vertex, rows go along v: the same as image row 0
++     * at v = 0. The border repeats the face's own edge texels. */
++    for (int ty = 0; ty < rect.h; ty++) {
++      const int sy = std::clamp(ty - border, 0, h - 1);
++      StorageType *dst = pixels + (int64_t(rect.y) + ty) * row_stride + int64_t(rect.x) * channels;
++      for (int tx = 0; tx < rect.w; tx++) {
++        const int sx = std::clamp(tx - border, 0, w - 1);
++        const float *src = texels.data() + (size_t(sy) * w + sx) * file_channels;
++        const int alpha = texture->alphaChannel();
++        const int color_channels = file_channels - int(alpha >= 0);
++        for (int c = 0; c < channels; c++) {
++          float value = 0.0f;
++          if (channels == 1) {
++            value = src[0];
++          }
++          else if (c == 3) {
++            value = alpha >= 0 ? src[alpha] : 1.0f;
++          }
++          else {
++            const int color_index = color_channels == 1 ? 0 : c;
++            const int source_index = color_index + int(alpha >= 0 && color_index >= alpha);
++            value = color_index < color_channels ? src[source_index] : 0.0f;
++          }
++          dst[tx * channels + c] = util_image_cast_from_float<StorageType>(value);
++        }
++      }
++    }
++  }
++
++  ptex_fill_borders(texture, layout, atlas_border, channels, row_stride, pixels);
++
++  metadata.conform_pixels(pixels);
++}
++
++}  // namespace
++
++PtexImageLoader::PtexImageLoader(const string &filepath, const Mode mode, const int border)
++    : filepath(filepath),
++      mode(mode),
++      border(border),
++      file_mtime(path_modified_time(filepath)),
++      file_size(path_file_size(filepath))
++{
++}
++
++PtexImageLoader::~PtexImageLoader() = default;
++
++bool PtexImageLoader::load_metadata(ImageMetaData &metadata,
++                                    const ImageLoaderParams &params,
++                                    Progress & /*progress*/)
++{
++  PtexTexturePtr texture = ptex_open(filepath);
++  PtexAtlasLayout layout;
++  if (!texture || !ptex_atlas_layout(texture.get(), filepath, border, layout)) {
++    params.load_failure_num++;
++    return false;
++  }
++
++  if (mode == TABLE) {
++    const int num_faces = texture->numFaces();
++    metadata.width = std::min(num_faces, PTEX_TABLE_MAX_WIDTH);
++    metadata.height = divide_up(num_faces, int(metadata.width));
++    metadata.channels = 4;
++    metadata.type = IMAGE_DATA_TYPE_FLOAT4;
++    metadata.colorspace = u_colorspace_data;
++    metadata.ignore_resolution_limit = true;
++    metadata.ptex_triangle = texture->meshType() == Ptex::mt_triangle;
++    metadata.ptex_num_faces = num_faces;
++    return true;
++  }
++
++  metadata.width = layout.width;
++  metadata.height = layout.height;
++  /* Expand grayscale+alpha/RGB to RGBA and honor the declared alpha channel,
++   * including files whose alpha is outside the first four channels. */
++  metadata.channels = texture->numChannels() == 1 ? 1 : 4;
++  const bool rgba = metadata.channels > 1;
++  switch (texture->dataType()) {
++    case Ptex::dt_uint8:
++      metadata.type = rgba ? IMAGE_DATA_TYPE_BYTE4 : IMAGE_DATA_TYPE_BYTE;
++      break;
++    case Ptex::dt_uint16:
++      metadata.type = rgba ? IMAGE_DATA_TYPE_USHORT4 : IMAGE_DATA_TYPE_USHORT;
++      break;
++    case Ptex::dt_half:
++      metadata.type = rgba ? IMAGE_DATA_TYPE_HALF4 : IMAGE_DATA_TYPE_HALF;
++      break;
++    case Ptex::dt_float:
++      metadata.type = rgba ? IMAGE_DATA_TYPE_FLOAT4 : IMAGE_DATA_TYPE_FLOAT;
++      break;
++  }
++  metadata.colorspace_file_format = "ptex";
++  /* Ptex files store unpremultiplied colors (premultiply is a reader option). */
++  metadata.is_unassociated_alpha = texture->alphaChannel() >= 0 && metadata.channels == 4;
++  return true;
++}
++
++bool PtexImageLoader::load_pixels(const ImageMetaData &metadata, void *pixels)
++{
++  PtexTexturePtr texture = ptex_open(filepath);
++  PtexAtlasLayout layout;
++  if (!texture || !ptex_atlas_layout(texture.get(), filepath, border, layout)) {
++    return false;
++  }
++
++  if (mode == TABLE) {
++    if (metadata.type != IMAGE_DATA_TYPE_FLOAT4 ||
++        int64_t(metadata.width) * metadata.height < int64_t(layout.rects.size()))
++    {
++      return false;
++    }
++    float *table = static_cast<float *>(pixels);
++    memset(table, 0, sizeof(float) * 4 * metadata.width * metadata.height);
++    const float inv_width = 1.0f / float(layout.width);
++    const float inv_height = 1.0f / float(layout.height);
++    for (size_t f = 0; f < layout.rects.size(); f++) {
++      const PtexAtlasRect &rect = layout.rects[f];
++      float *texel = table + f * 4;
++      if (rect.constant) {
++        /* Texel center, no extent: every (u, v) reads the constant color. */
++        texel[0] = (float(rect.x) + 0.5f) * inv_width;
++        texel[1] = (float(rect.y) + 0.5f) * inv_height;
++        texel[2] = 0.0f;
++        texel[3] = 0.0f;
++      }
++      else {
++        texel[0] = float(rect.x + border) * inv_width;
++        texel[1] = float(rect.y + border) * inv_height;
++        texel[2] = float(rect.w - 2 * border) * inv_width;
++        texel[3] = float(rect.h - 2 * border) * inv_height;
++      }
++    }
++    metadata.conform_pixels(pixels);
++    return true;
++  }
++
++  if (metadata.width != layout.width || metadata.height != layout.height) {
++    return false;
++  }
++
++  switch (metadata.type) {
++    case IMAGE_DATA_TYPE_BYTE:
++    case IMAGE_DATA_TYPE_BYTE4:
++      ptex_fill_atlas(texture.get(), layout, border, metadata, static_cast<uchar *>(pixels));
++      break;
++    case IMAGE_DATA_TYPE_USHORT:
++    case IMAGE_DATA_TYPE_USHORT4:
++      ptex_fill_atlas(texture.get(), layout, border, metadata, static_cast<uint16_t *>(pixels));
++      break;
++    case IMAGE_DATA_TYPE_HALF:
++    case IMAGE_DATA_TYPE_HALF4:
++      ptex_fill_atlas(texture.get(), layout, border, metadata, static_cast<half *>(pixels));
++      break;
++    case IMAGE_DATA_TYPE_FLOAT:
++    case IMAGE_DATA_TYPE_FLOAT4:
++      ptex_fill_atlas(texture.get(), layout, border, metadata, static_cast<float *>(pixels));
++      break;
++    default:
++      return false;
++  }
++  return true;
++}
++
++string PtexImageLoader::name() const
++{
++  const string name = (mode == TABLE) ? filepath + "#ptex_table" : filepath;
++  return (border == 1) ? name : name + "#border" + std::to_string(border);
++}
++
++bool PtexImageLoader::equals(const ImageLoader &other) const
++{
++  const PtexImageLoader &other_loader = (const PtexImageLoader &)other;
++  return filepath == other_loader.filepath && mode == other_loader.mode &&
++         border == other_loader.border && file_mtime == other_loader.file_mtime &&
++         file_size == other_loader.file_size;
++}
++
++CCL_NAMESPACE_END
++
++#endif /* WITH_PTEX */
+diff --git a/src/scene/image_ptex.h b/src/scene/image_ptex.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..916b91f3bf43a6f6cb4f929bf2c8cd0f984c9a6c
+--- /dev/null
++++ b/src/scene/image_ptex.h
+@@ -0,0 +1,45 @@
++/* SPDX-FileCopyrightText: 2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#ifdef WITH_PTEX
++
++#  include "scene/image_loader.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* Loads a Ptex file as two ordinary images (triangle faces are resampled to the (u, v) square):
++ * - ATLAS: all face textures packed into one image, each with a border of `border` texels (1 for
++ *   closest and linear interpolation, 2 for cubic) filled from the adjacent faces.
++ * - TABLE: one FLOAT4 texel per Ptex face with its atlas rectangle (u0, v0, du, dv) in normalized
++ *   atlas coordinates. The table ignores the texture size limit.
++ * Both modes compute the same deterministic layout from the file's face info. */
++class PtexImageLoader : public ImageLoader {
++ public:
++  enum Mode { ATLAS, TABLE };
++
++  PtexImageLoader(const string &filepath, Mode mode, int border = 1);
++  ~PtexImageLoader() override;
++
++  bool load_metadata(ImageMetaData &metadata,
++                     const ImageLoaderParams &params,
++                     Progress &progress) override;
++  bool load_pixels(const ImageMetaData &metadata, void *pixels) override;
++  string name() const override;
++  bool equals(const ImageLoader &other) const override;
++
++ protected:
++  string filepath;
++  Mode mode;
++  int border;
++  /* The file as it was on disk when the image was added, like OIIOImageLoader: the atlas and the
++   * table are loaded again together when the file changed. */
++  uint64_t file_mtime = 0;
++  size_t file_size = 0;
++};
++
++CCL_NAMESPACE_END
++
++#endif /* WITH_PTEX */
+diff --git a/src/scene/mesh.h b/src/scene/mesh.h
+index 3af56904968d7fe1d52317d7918f18ebc65183aa..ee72302864c50d84a156f913c973e847fb0190c1 100644
+--- a/src/scene/mesh.h
++++ b/src/scene/mesh.h
+@@ -168,6 +168,11 @@ class Mesh : public Geometry {
+ 
+   AttributeSet subd_attributes;
+ 
++  /* The subdivision face corners are in reverse of the authored order, corner 0 kept (Hydra's
++   * left-handed meshes). The dicing then writes Ptex coordinates of the authored faces: u and v
++   * swapped, n-gon sub-faces numbered backwards. Set with the face corners, so a change re-dices. */
++  bool subd_corners_reversed = false;
++
+   /* BVH */
+   size_t face_offset;
+   size_t corner_offset;
+diff --git a/src/scene/shader_nodes.cpp b/src/scene/shader_nodes.cpp
+index 5a73284c573dad479b4eb631ea2fa76df4921f9a..0a75727013153bd04b89adfbc63e2a7d6c6fa037 100644
+--- a/src/scene/shader_nodes.cpp
++++ b/src/scene/shader_nodes.cpp
+@@ -11,6 +11,7 @@
+ #include "scene/constant_fold.h"
+ #include "scene/film.h"
+ #include "scene/image.h"
++#include "scene/image_ptex.h"
+ #include "scene/image_sky.h"
+ #include "scene/integrator.h"
+ #include "scene/light.h"
+@@ -306,6 +307,7 @@ ShaderNode *ImageTextureNode::clone(ShaderGraph *graph) const
+ {
+   ImageTextureNode *node = graph->create_node<ImageTextureNode>(*this);
+   node->handle = handle;
++  node->ptex_table_handle = ptex_table_handle;
+   return node;
+ }
+ 
+@@ -384,31 +386,80 @@ void ImageTextureNode::cull_tiles(Scene *scene, ShaderGraph *graph)
+   tiles.steal_data(new_tiles);
+ }
+ 
+-void ImageTextureNode::attributes(Shader *shader, AttributeRequestSet *attributes)
++bool ImageTextureNode::is_ptex() const
+ {
+ #ifdef WITH_PTEX
++  const string lower = string_to_lower(filename.string());
++  return string_endswith(lower, ".ptx") || string_endswith(lower, ".ptex");
++#else
++  return false;
++#endif
++}
++
++void ImageTextureNode::attributes(Shader *shader, AttributeRequestSet *attributes)
++{
+   /* todo: avoid loading other texture coordinates when using ptex,
+    * and hide texture coordinate socket in the UI */
+-  if (shader->has_surface_link() && string_endswith(filename, ".ptx")) {
++  if (shader->has_surface_link() && is_ptex()) {
+     /* ptex */
+     attributes->add(ATTR_STD_PTEX_FACE_ID);
+     attributes->add(ATTR_STD_PTEX_UV);
+   }
+-#endif
+ 
+   ShaderNode::attributes(shader, attributes);
+ }
+ 
+ ShaderNodeType ImageTextureNode::shader_node_type() const
+ {
++  if (is_ptex()) {
++    return NODE_TEX_PTEX;
++  }
+   if (projection != NODE_IMAGE_PROJ_BOX) {
+     return NODE_TEX_IMAGE;
+   }
+   return NODE_TEX_IMAGE_BOX;
+ }
+ 
++#ifdef WITH_PTEX
++/* Ptex atlas + face table images, shared by the SVM and OSL compilers. */
++static void ptex_add_images(ImageTextureNode &node, ImageManager *image_manager)
++{
++  if (!node.handle.empty()) {
++    return;
++  }
++  /* No UDIM tiles, no texture cache. Cubic (and smart, cubic in the kernel) reads two texels
++   * past the sample, so its atlas has a two texel border. */
++  ImageParams params = node.image_params();
++  params.extension = EXTENSION_EXTEND;
++  const int border = (params.interpolation == INTERPOLATION_CUBIC ||
++                      params.interpolation == INTERPOLATION_SMART) ?
++                         2 :
++                         1;
++  node.handle = image_manager->add_image(
++      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::ATLAS, border),
++      params,
++      false);
++
++  ImageParams table_params;
++  table_params.interpolation = INTERPOLATION_CLOSEST;
++  table_params.extension = EXTENSION_EXTEND;
++  table_params.colorspace = u_colorspace_data;
++  node.ptex_table_handle = image_manager->add_image(
++      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::TABLE, border),
++      table_params,
++      false);
++}
++#endif
++
+ void ImageTextureNode::update_images(const SVMCompiler &compiler)
+ {
++#ifdef WITH_PTEX
++  if (is_ptex()) {
++    ptex_add_images(*this, compiler.scene->image_manager.get());
++    return;
++  }
++#endif
++
+   if (handle.empty()) {
+     ImageManager *image_manager = compiler.scene->image_manager.get();
+     const bool use_cache = image_manager->get_use_texture_cache();
+@@ -433,6 +484,8 @@ void ImageTextureNode::update_images(const SVMCompiler &compiler)
+   }
+ }
+ 
++static NodeBumpOffset shader_bump_to_node_bump_offset(ShaderBump bump);
++
+ void ImageTextureNode::compile(SVMCompiler &compiler)
+ {
+   ShaderInput *vector_in = input("Vector");
+@@ -444,6 +497,37 @@ void ImageTextureNode::compile(SVMCompiler &compiler)
+   const ImageMetaData metadata = handle.metadata(compiler.progress);
+   const bool compress_as_srgb = metadata.is_compressible_as_srgb;
+ 
++  if (is_ptex()) {
++    /* Ptex needs no texture coordinates: the Vector input is ignored. */
++    uint flags = compress_as_srgb ? NODE_IMAGE_COMPRESS_AS_SRGB : 0;
++    if (!alpha_out->links.empty() &&
++        !(ColorSpaceManager::colorspace_is_data(colorspace) ||
++          alpha_type == IMAGE_ALPHA_CHANNEL_PACKED ||
++          alpha_type == IMAGE_ALPHA_IGNORE))
++    {
++      flags |= NODE_IMAGE_ALPHA_UNASSOCIATE;
++    }
++    /* A table that failed to load gives 0 faces: the Missing color everywhere. */
++    const ImageMetaData table = ptex_table_handle.metadata(compiler.progress);
++    compiler.add_node(this,
++                      NODE_TEX_PTEX,
++                      SVMNodeTexPtex{
++                          .atlas_id = handle.kernel_id(),
++                          .table_id = ptex_table_handle.kernel_id(),
++                          .table_width = std::max(int(table.width), 1),
++                          .num_faces = table.ptex_num_faces,
++                          .missing = compiler.input_float3("Missing"),
++                          .missing_alpha = compiler.input_float("Missing Alpha"),
++                          .bump_filter_width = bump_filter_width,
++                          .flags = uint8_t(flags),
++                          .bump_offset = shader_bump_to_node_bump_offset(bump),
++                          .out_offset = compiler.output("Color"),
++                          .alpha_offset = compiler.output("Alpha"),
++                          .triangle = uint8_t(table.ptex_triangle),
++                      });
++    return;
++  }
++
+   const SVMStackOffset vector_offset = tex_mapping.compile_begin(compiler, vector_in, this);
+   uint flags = 0;
+ 
+@@ -497,7 +581,24 @@ void ImageTextureNode::compile(OSLCompiler &compiler)
+ 
+   tex_mapping.compile(compiler);
+ 
+-  if (handle.empty()) {
++  if (is_ptex()) {
++    /* Same images and lookup as NODE_TEX_PTEX, done by the shader (projection "ptex"). */
++#ifdef WITH_PTEX
++    ptex_add_images(*this, compiler.scene->image_manager.get());
++#endif
++    const ImageMetaData table = ptex_table_handle.metadata(*compiler.progress);
++    compiler.parameter_texture("ptex_table", ptex_table_handle);
++    compiler.parameter("ptex_table_width", std::max(int(table.width), 1));
++    /* A table that failed to load gives 0 faces: the Missing color everywhere. */
++    compiler.parameter("ptex_num_faces", table.ptex_num_faces);
++    compiler.parameter("ptex_triangle", int(table.ptex_triangle));
++    compiler.parameter("bump_offset",
++                       (bump == SHADER_BUMP_DX) ? "dx" :
++                       (bump == SHADER_BUMP_DY) ? "dy" :
++                                                  "center");
++    compiler.parameter("bump_filter_width", bump_filter_width);
++  }
++  else if (handle.empty()) {
+     cull_tiles(compiler.scene, compiler.current_graph);
+     ImageManager *image_manager = compiler.scene->image_manager.get();
+     const bool use_cache = image_manager->get_use_texture_cache();
+@@ -526,7 +627,12 @@ void ImageTextureNode::compile(OSLCompiler &compiler)
+                                    alpha_type == IMAGE_ALPHA_CHANNEL_PACKED ||
+                                    alpha_type == IMAGE_ALPHA_IGNORE);
+ 
+-  compiler.parameter(this, "projection");
++  if (is_ptex()) {
++    compiler.parameter("projection", "ptex");
++  }
++  else {
++    compiler.parameter(this, "projection");
++  }
+   compiler.parameter(this, "projection_blend");
+   compiler.parameter("compress_as_srgb", compress_as_srgb);
+   compiler.parameter("ignore_alpha", alpha_type == IMAGE_ALPHA_IGNORE);
+diff --git a/src/scene/shader_nodes.h b/src/scene/shader_nodes.h
+index 7fc2f140118fd59e9c8600567308805345819020..f0fb04ee283ab4b1f9595318b04b909804b4a366 100644
+--- a/src/scene/shader_nodes.h
++++ b/src/scene/shader_nodes.h
+@@ -124,6 +124,10 @@ class ImageTextureNode : public ImageSlotTextureNode {
+ 
+   ShaderNodeType shader_node_type() const override;
+ 
++  /* A .ptx file in a build with Ptex: `handle` is the atlas, this the face table. */
++  bool is_ptex() const;
++  ImageHandle ptex_table_handle;
++
+   /* Parameters. */
+   NODE_SOCKET_API(ustring, filename)
+   NODE_SOCKET_API(ustring, colorspace)
+diff --git a/src/subd/dice.cpp b/src/subd/dice.cpp
+index 7e3a992bba7c91459b8433f72fc2162466055000..2e3528e6271478d897c6f82cfa6d68ac16292357 100644
+--- a/src/subd/dice.cpp
++++ b/src/subd/dice.cpp
+@@ -133,13 +133,27 @@ void EdgeDice::set_triangle(const SubPatch &sub,
+   mesh_shader[triangle_index] = patch->shader;
+   mesh_smooth[triangle_index] = patch->smooth;
+ 
++  const bool reversed = params.mesh->subd_corners_reversed;
+   if (mesh_ptex_face_id) {
+-    mesh_ptex_face_id[triangle_index] = patch->patch_index;
++    int ptex_face = patch->patch_index;
++    // Hydra may omit hole faces from its geometric patch table. The uniform
++    // source ID preserves original file numbering independently of that table.
++    if (const Attribute *authored = params.mesh->subd_attributes.find(ATTR_STD_PTEX_FACE_ID)) {
++      ptex_face += int(authored->data<float>()[sub.face_index]) -
++                   params.mesh->get_subd_ptex_offset()[sub.face_index];
++    }
++    if (reversed && patch->from_ngon) {
++      /* Sub-face `corner` of the reversed face is sub-face (n - corner) % n of the authored one. */
++      const int n = params.mesh->get_subd_num_corners()[sub.face_index];
++      ptex_face += (n - sub.corner) % n - sub.corner;
++    }
++    mesh_ptex_face_id[triangle_index] = ptex_face;
+   }
+   if (mesh_ptex_uv) {
+-    mesh_ptex_uv[triangle_index * 3 + 0] = uv0;
+-    mesh_ptex_uv[triangle_index * 3 + 0] = uv1;
+-    mesh_ptex_uv[triangle_index * 3 + 0] = uv2;
++    /* Reversed corners run the patch u along the authored v edge and v along the u edge. */
++    mesh_ptex_uv[triangle_index * 3 + 0] = reversed ? make_float2(uv0.y, uv0.x) : uv0;
++    mesh_ptex_uv[triangle_index * 3 + 1] = reversed ? make_float2(uv1.y, uv1.x) : uv1;
++    mesh_ptex_uv[triangle_index * 3 + 2] = reversed ? make_float2(uv2.y, uv2.x) : uv2;
+   }
+ 
+   /* TODO: batch together multiple triangles. */
+diff --git a/src/test/CMakeLists.txt b/src/test/CMakeLists.txt
+index f49f9fbe29c43fa72f08481c7cf042d7785c6473..efd5fe1479ed6f950a3f7bb968ecc5e25ff7336e 100644
+--- a/src/test/CMakeLists.txt
++++ b/src/test/CMakeLists.txt
+@@ -56,6 +56,12 @@ set(SRC
+   util_types_spherical_harmonics_test.cpp
+ )
+ 
++if(WITH_CYCLES_PTEX)
++  list(APPEND SRC scene_image_ptex_test.cpp)
++  list(APPEND INC ${PTEX_INCLUDE_DIR})
++  list(APPEND LIB ${PTEX_LIBRARY})
++endif()
++
+ # Disable AVX tests on macOS. Rosetta has problems running them, and other
+ # platforms should be enough to verify AVX operations are implemented correctly.
+ if(NOT APPLE)
+diff --git a/src/test/scene_image_ptex_test.cpp b/src/test/scene_image_ptex_test.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..36e10b6266f2b24ba9d8b00f159738324de0a160
+--- /dev/null
++++ b/src/test/scene_image_ptex_test.cpp
+@@ -0,0 +1,43 @@
++/* SPDX-FileCopyrightText: 2026 hdCycles contributors
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#include <gtest/gtest.h>
++
++#include "scene/image_ptex.h"
++
++#include "util/path.h"
++
++CCL_NAMESPACE_BEGIN
++
++/* The image manager shares an image between loaders that are equal. A file that was written again
++ * must be loaded again. */
++TEST(SceneImagePtex, equals_after_file_change)
++{
++  const string filepath = path_join(testing::TempDir(), "cycles_scene_image_ptex_test.ptx");
++  string content = "1";
++  ASSERT_TRUE(path_write_text(filepath, content));
++
++  for (const PtexImageLoader::Mode mode : {PtexImageLoader::ATLAS, PtexImageLoader::TABLE}) {
++    const PtexImageLoader before(filepath, mode, 1);
++    EXPECT_TRUE(before.equals(PtexImageLoader(filepath, mode, 1)));
++    EXPECT_FALSE(before.equals(PtexImageLoader(filepath, mode, 2)));
++
++    /* Another size, so that the test does not depend on the resolution of the file time. */
++    content += "2";
++    ASSERT_TRUE(path_write_text(filepath, content));
++    const PtexImageLoader after(filepath, mode, 1);
++    EXPECT_FALSE(before.equals(after));
++    EXPECT_TRUE(after.equals(PtexImageLoader(filepath, mode, 1)));
++
++    /* A file that is missing at first and is exported later. */
++    path_remove(filepath);
++    const PtexImageLoader missing(filepath, mode, 1);
++    ASSERT_TRUE(path_write_text(filepath, content));
++    EXPECT_FALSE(missing.equals(PtexImageLoader(filepath, mode, 1)));
++  }
++
++  path_remove(filepath);
++}
++
++CCL_NAMESPACE_END
+diff --git a/src/util/image_metadata.cpp b/src/util/image_metadata.cpp
+index 6ba7763a5accc7ae1ee14470d3b418b247915dc3..7274cd76168ad46d532eebfb893c5a6c23d54ce5 100644
+--- a/src/util/image_metadata.cpp
++++ b/src/util/image_metadata.cpp
+@@ -27,6 +27,8 @@ ImageMetaData::ImageMetaData() = default;
+ bool ImageMetaData::operator==(const ImageMetaData &other) const
+ {
+   return channels == other.channels && width == other.width && height == other.height &&
++         ignore_resolution_limit == other.ignore_resolution_limit &&
++         ptex_triangle == other.ptex_triangle && ptex_num_faces == other.ptex_num_faces &&
+          use_transform_3d == other.use_transform_3d &&
+          (!use_transform_3d || transform_3d == other.transform_3d) && type == other.type &&
+          colorspace == other.colorspace &&
+diff --git a/src/util/image_metadata.h b/src/util/image_metadata.h
+index 08d17193cbec5ecaefe2bfc05cf4e80470a5544c..a7d13b60b32d9893cd7b12d562e4d606d0c5d883 100644
+--- a/src/util/image_metadata.h
++++ b/src/util/image_metadata.h
+@@ -47,6 +47,12 @@ class ImageMetaData {
+   bool use_transform_3d = false;
+   Transform transform_3d = transform_identity();
+ 
++  /* Lookup table that must keep its resolution (texture limit, simplify). */
++  bool ignore_resolution_limit = false;
++  /* Ptex face table of a triangle mesh type file. */
++  bool ptex_triangle = false;
++  int ptex_num_faces = 0;
++
+   /* Auto determined by finalize. */
+   ustring colorspace = u_colorspace_scene_linear;
+   bool is_compressible_as_srgb = false;

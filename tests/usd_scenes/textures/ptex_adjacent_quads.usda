@@ -1,0 +1,64 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/Settings"
+)
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 32
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Mesh "Faces" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 4, 3, 1, 2, 5, 4]
+        point3f[] points = [(-2,-1,0), (0,-1,0), (2,-1,0), (-2,1,0), (0,1,0), (2,1,0)]
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Material>
+    }
+    def Material "Material"
+    {
+        token outputs:surface.connect = </World/Material/Surface.outputs:surface>
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0, 0, 0)
+            color3f inputs:emissiveColor.connect = </World/Material/Image.outputs:rgb>
+            token outputs:surface
+        }
+        def Shader "Image"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @adjacent_quads.ptx@
+            token inputs:sourceColorSpace = "raw"
+            color3f outputs:rgb
+        }
+    }
+}
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        int2 resolution = (512, 256)
+        rel camera = </World/Camera>
+        rel products = </Render/Product>
+    }
+    def RenderProduct "Product"
+    {
+        token productType = "raster"
+        token productName = "ptex_adjacent_quads.exr"
+        rel orderedVars = </Render/Color>
+    }
+    def RenderVar "Color"
+    {
+        token dataType = "color4f"
+        string sourceName = "color"
+        token sourceType = "raw"
+    }
+}

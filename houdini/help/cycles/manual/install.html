@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Installation</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="installation">Installation</h1>
+<p><a href="index.html">Manual</a> · <a href="quickstart.html">Next: quickstart</a></p>
+<p>Use a package built for your exact Houdini version. The current Windows target
+is <code>21.0.440</code>; its <code>cycles.json</code> version guard deliberately prevents loading into
+another daily build. Keep Houdini's installation directory unchanged.</p>
+<ol>
+<li>Download or stage a package and its matching checksums and qualification receipts.</li>
+<li>In PowerShell, verify the actual archive filename against its published checksum:</li>
+</ol>
+<p><code>powershell
+   Get-FileHash -LiteralPath .\cycles-package.zip -Algorithm SHA256
+   Unblock-File -LiteralPath .\cycles-package.zip</code></p>
+<ol>
+<li>Extract so the package directory contains <code>cycles.json</code> beside <code>cycles/</code>.
+   For a personal installation, that directory is normally
+   <code>$HOME/Documents/houdini21.0/packages</code>.</li>
+<li>Restart the matching Houdini. In Solaris, the renderer menu should contain
+   <strong>Cycles</strong>. Its <code>husk</code> renderer ID is <code>HdCyclesPlugin</code>.</li>
+</ol>
+<p>For a worker or an isolated test, open a separate PowerShell window and use a
+fresh preference directory and exactly one package root:</p>
+<pre><code class="language-powershell">$env:HFS = 'C:/Program Files/Side Effects Software/Houdini 21.0.440'
+$env:HOUDINI_PACKAGE_DIR = 'D:/pipeline/cycles-package'
+$env:HOUDINI_USER_PREF_DIR = 'D:/render-tests/cycles-clean-prefs/houdini__HVER__'
+&amp; &quot;$env:HFS/bin/hython.exe&quot; -c 'import hou; print(hou.applicationVersionString())'
+</code></pre>
+<p>The package root must contain <code>cycles.json</code>, not just a DLL. A fresh preference
+directory alone does not override studio package paths in the launch environment.
+The literal <code>__HVER__</code> token is required: Houdini 21.0.440 ignores a preference
+override that lacks it. Houdini expands the token to its version at launch.
+If an older Cycles copy still loads, inspect package search paths and the loaded
+module identity in the support report before changing renderer settings.</p>
+<p>To upgrade, close processes using the old package and replace that package as a
+unit. Keep previous packages in separate directories for rollback. To uninstall,
+remove its package registration and package directory after those processes exit.
+Do not combine DLLs from different package builds.</p>
+<p>Source builds and local acceptance commands are in the
+repository README (<code>README.md</code> in the source repository).
+Full builds need the exact SDK and declared engine/dependency revisions. Host
+CTest success verifies contracts; it does not qualify an installed renderer.</p>
+<p>Source: package staging (<code>tools/package/stage_monorepo_package.py</code> in the source repository),
+package identity/support (<code>houdini/python3.11libs/cycles_houdini/about_support.py</code> in the source repository).</p></main></body></html>

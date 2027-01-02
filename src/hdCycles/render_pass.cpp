@@ -6,15 +6,21 @@
 #include "cycles_bridge/interactive_policy.h"
 #include <pxr/base/tf/getenv.h>
 #include "render_pass.h"
+#include "scene_sync_recovery.h"
 #include "camera.h"
 #include "mesh.h"
+#include "material.h"
 #include "curves.h"
 #include "pointcloud.h"
 #include "render_buffer.h"
 #include "render_delegate.h"
 #include "session.h"
+#include "temporal_denoise.h"
+#include "viewport_overlay.h"
+#include "gsplat_peeling_policy.h"
 
 #include "scene/camera.h"
+#include "scene/bake.h"
 #include "scene/integrator.h"
 #include "scene/scene.h"
 
@@ -23,6 +29,8 @@
 #include <pxr/imaging/hd/renderPassState.h>
 #include <pxr/base/tf/stringUtils.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -30,6 +38,16 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
+
+void LogActiveDeviceLeaves(const DeviceInfo &info)
+{
+  if (info.type == DEVICE_MULTI) {
+    for (const DeviceInfo &child : info.multi_devices) LogActiveDeviceLeaves(child);
+    return;
+  }
+  std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER_DEVICE type=%s id=%s num=%d\n",
+               Device::string_from_type(info.type).c_str(), info.id.c_str(), info.num);
+}
 
 void RenderPassDiag(const char *event, const char *details = nullptr)
 {
@@ -111,6 +129,22 @@ HdCyclesRenderPass::~HdCyclesRenderPass()
 
 bool HdCyclesRenderPass::IsConverged() const
 {
+  const SessionLifecycleLock lifecycleLock(_renderParam);
+  if (lifecycleLock.session->progress.get_error()) {
+    if (!_reportedRenderError) {
+      std::fprintf(stderr, "HDCYCLES_RENDER_ERROR status=1 message=%s\n",
+                   lifecycleLock.session->progress.get_error_message().c_str());
+      std::fflush(stderr);
+      TF_RUNTIME_ERROR("Cycles render failed: %s",
+                       lifecycleLock.session->progress.get_error_message().c_str());
+      _reportedRenderError = true;
+    }
+    // A terminal renderer error cannot produce converged AOV buffers. End the
+    // Hydra task so the host can report the error instead of polling forever.
+    return true;
+  }
+  _reportedRenderError = false;
+  if (_renderParam->IsRenderingDeepProducts() || _navigationResolution.IsReduced()) return false;
   for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
     if (aovBinding.renderBuffer && !aovBinding.renderBuffer->IsConverged()) {
       return false;
@@ -130,16 +164,146 @@ void HdCyclesRenderPass::ResetConverged()
 }
 
 void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassState,
-                                  const TfTokenVector & /*renderTags*/)
+                                  const TfTokenVector &renderTags)
 {
   const SessionLifecycleLock lifecycleLock(_renderParam);
   Session *const session = lifecycleLock.session;
+  const std::string sceneSyncError = _renderParam->sceneSyncErrors.FirstError();
+  if (!sceneSyncError.empty()) {
+    hdcycles::RefreshSceneSyncFailure(_renderParam->sceneSyncErrors, session->progress,
+                                    session->device->have_error());
+    return;
+  }
+  // A corrected graph can restart a deep batch too. Its initial wait precedes
+  // Session::reset, so retire only our own resolved error here; preserve device,
+  // checkpoint, output and cancellation failures.
+  if (session->progress.get_error() &&
+      _renderParam->sceneSyncErrors.Resolved(session->progress.get_error_message())) {
+    session->wait();
+    if (!hdcycles::ClearResolvedSceneSyncFailure(_renderParam->sceneSyncErrors, session->progress,
+                                               session->device->have_error())) return;
+  }
+  // Device/provider failures stay fatal. A corrected algorithm selection owns
+  // only its exact Progress error and matching automatic cancellation.
+  if (session->progress.get_error()) {
+    session->wait();
+    session->recover_denoiser_selection_error();
+  }
+  const auto *const delegate = static_cast<const HdCyclesDelegate *>(GetRenderIndex()->GetRenderDelegate());
+  const auto products = _renderParam->GetDeepProducts();
+  const auto diagnoseDeepBatch = [&](const char *event) {
+    const char *diagnostic = std::getenv("HDCYCLES_DEEP_DIAGNOSTICS");
+    if (diagnostic && diagnostic[0] != '\0' && diagnostic[0] != '0') {
+      std::fprintf(stderr, "HDCYCLES_DEEP_BATCH event=%s session=%p completed=%llu scene=%llu settings=%u\n",
+          event, static_cast<void *>(_renderParam),
+          static_cast<unsigned long long>(_renderParam->GetDeepBatchExecutionCount()),
+          static_cast<unsigned long long>(_renderParam->GetSceneContentVersion()),
+          delegate->GetRenderSettingsVersion());
+      std::fflush(stderr);
+    }
+  };
+  std::vector<HdRenderPassStateSharedPtr> states;
+  std::vector<DeepRenderProduct> executionProducts;
+  std::string batchIdentity;
+  if (session->params.background) {
+    /* Resolve inherited camera and film values before consulting the completion
+     * cache. Active-pass framing changes do not increment settingsVersion. */
+    for (const auto &product : products) {
+      std::string error;
+      auto state = MakeDeepProductPassState(product, GetRenderIndex(), renderPassState, error);
+      if (!state) { session->progress.set_error(error); return; }
+      auto execution = DeepProductForExecution(product, state->GetCamera()->GetId(), state->GetFraming());
+      batchIdentity += DeepProductCheckpointKey(execution);
+      executionProducts.push_back(std::move(execution));
+      states.push_back(std::move(state));
+    }
+  }
+  if (session->params.background && !products.empty() &&
+      _renderParam->DeepProductsNeedRender(_renderParam->GetSceneContentVersion(),
+                                          delegate->GetRenderSettingsVersion(), batchIdentity)) {
+    diagnoseDeepBatch("execute");
+    struct BatchGuard {
+      HdCyclesSession *param;
+      Session *session;
+      bool autoTile;
+      int pixelSize;
+      BatchGuard(HdCyclesSession *p, Session *s)
+          : param(p), session(s), autoTile(s->params.use_auto_tile), pixelSize(s->params.pixel_size)
+      { param->SetRenderingDeepProducts(true); }
+      ~BatchGuard()
+      {
+        session->params.use_auto_tile = autoTile;
+        session->params.pixel_size = pixelSize;
+        param->SetRenderingDeepProducts(false);
+      }
+    } guard(_renderParam, session);
+    /* Native callbacks use the output/deep/AOV locks, never the lifecycle lock.
+     * No scene mutex is held while waiting for completion. */
+    session->wait();
+    if (session->progress.get_cancel() || session->progress.get_error()) return;
+    for (size_t i = 0; i < executionProducts.size(); ++i) {
+      if (!_renderParam->ActivateDeepOutputLocked(executionProducts[i].output)) return;
+      if (!_ExecuteSingle(states[i], renderTags, session, &executionProducts[i])) {
+        if (!session->progress.get_error()) session->progress.set_error("Could not start a deep product render");
+        return;
+      }
+      session->wait();
+      if (session->progress.get_cancel() || session->progress.get_error()) return;
+    }
+    if (!_renderParam->ActivateDeepOutputLocked({})) return;
+    // The final native pass must discard the deep film even when its Hydra
+    // bindings, camera and raster happen to match the last capture.
+    _resetPending = false;
+    _renderParam->MarkDeepProductsRendered(_renderParam->GetSceneContentVersion(),
+                                          delegate->GetRenderSettingsVersion(), batchIdentity);
+    diagnoseDeepBatch("completed");
+  }
+  else if (session->params.background && !products.empty()) diagnoseDeepBatch("cached");
+  _ExecuteSingle(renderPassState, renderTags, session, nullptr);
+}
+
+bool HdCyclesRenderPass::_ExecuteSingle(const HdRenderPassStateSharedPtr &renderPassState,
+    const TfTokenVector & /*renderTags*/, Session *const session, const DeepRenderProduct *product)
+{
   Scene *const scene = session->scene.get();
   auto *const renderDelegate = static_cast<HdCyclesDelegate *>(
       GetRenderIndex()->GetRenderDelegate());
 
   if (session->progress.get_cancel()) {
-    return;  // Something went wrong and cannot continue without recreating the session
+    return false;  // Something went wrong and cannot continue without recreating the session
+  }
+
+  const std::string sceneSyncError = _renderParam->sceneSyncErrors.FirstError();
+  if (!sceneSyncError.empty()) {
+    hdcycles::RefreshSceneSyncFailure(_renderParam->sceneSyncErrors, session->progress,
+                                    session->device->have_error());
+    return false;
+  }
+
+  const auto checkpointString = [renderDelegate](const char *name) {
+    const VtValue value = renderDelegate->GetRenderSetting(TfToken(name));
+    if (value.IsHolding<TfToken>()) {
+      return value.UncheckedGet<TfToken>().GetString();
+    }
+    return VtValue::Cast<std::string>(value).GetWithDefault(std::string());
+  };
+  std::string checkpointFile = checkpointString("cycles:checkpoint_file");
+  std::string checkpointIdentity = checkpointString("cycles:checkpoint_identity");
+  std::string productCheckpointIdentity;
+  if (product && !checkpointFile.empty()) {
+    const std::string key = DeepProductCheckpointKey(*product);
+    checkpointFile += ".deep-" + key;
+    productCheckpointIdentity = "deep-product:" + key;
+  }
+  if (!_renderParam->PrepareCheckpoint(
+          checkpointFile, checkpointIdentity,
+          VtValue::Cast<bool>(renderDelegate->GetRenderSetting(TfToken("cycles:checkpoint_resume")))
+              .GetWithDefault(false),
+          VtValue::Cast<double>(renderDelegate->GetRenderSetting(TfToken("cycles:checkpoint_interval")))
+              .GetWithDefault(60.0),
+          VtValue::Cast<int>(renderDelegate->GetRenderSetting(TfToken("cycles:checkpoint_max_mb")))
+              .GetWithDefault(8192), productCheckpointIdentity)) {
+    return false;
   }
 
   // A diagnostic viewport can isolate one real Hydra binding without
@@ -177,10 +341,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         continue;
       }
       const HdFormat format = renderBuffer->GetFormat();
-      const bool displayableFormat = format == HdFormatFloat16Vec3 ||
-                                     format == HdFormatFloat16Vec4 ||
-                                     format == HdFormatFloat32Vec3 ||
-                                     format == HdFormatFloat32Vec4;
+      const HdFormat componentFormat = HdGetComponentFormat(format);
+      const bool displayableFormat = componentFormat == HdFormatFloat16 ||
+                                     componentFormat == HdFormatFloat32;
       if (!displayableFormat) {
         continue;
       }
@@ -227,17 +390,40 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   }
 
   if (scene->mutex.try_lock()) {
+    // Camera synchronization may have preceded the temporal setting change.
+    // Establish vector demand before applying the authoritative pass camera;
+    // validate its resulting motion mode below, rather than stale scene state.
+    SyncTemporalDenoisePass(scene);
     RenderPassDiag("render_pass_scene_lock_acquired");
     const unsigned int settingsVersion = renderDelegate->GetRenderSettingsVersion();
     const uint64_t sceneContentVersion = _renderParam->GetSceneContentVersion();
 
     // Update requested AOV bindings
-    if (aovBindingsChanged ||
+    const BakeSettings bake = _renderParam->GetBakeSettings();
+    if (aovBindingsChanged || _renderParam->denoiseAovsChanged.exchange(false) ||
+        !_renderParam->GetAovBindingsError().empty() ||
+        (settingsVersion != _lastSettingsVersion &&
+         (!bake.object.empty() || scene->bake_manager->get_baking())) ||
         // Need to resync passes when denoising is enabled or disabled to update the pass mode
         (settingsVersion != _lastSettingsVersion && scene->integrator->use_denoise_is_modified()))
     {
       _renderParam->SyncAovBindings(aovBindings);
 
+    }
+
+    // A rejected expression must fail before reset() can clear the session error.
+    if (!_renderParam->GetAovBindingsError().empty()) {
+      session->progress.set_error(_renderParam->GetAovBindingsError());
+      scene->mutex.unlock();
+      return false;
+    }
+    if (!bake.object.empty() || scene->bake_manager->get_baking()) {
+      SetBakeTarget(scene, bake);
+      if (!bake.object.empty() && !scene->bake_manager->get_baking()) {
+        _renderParam->session->progress.set_error("Cycles bake target is missing or invalid");
+        scene->mutex.unlock();
+        return false;
+      }
     }
 
     // Update camera dimensions to the viewport size
@@ -271,7 +457,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
     const auto *const camera = static_cast<const HdCyclesCamera *>(renderPassState->GetCamera());
     if (camera) {
-      camera->ApplyCameraSettings(_renderParam, scene->camera);
+      if (product) camera->ApplyCameraSettings(_renderParam, scene->camera,
+          renderPassState->GetOverrideWindowPolicy(), product->pixelAspectRatio);
+      else camera->ApplyCameraSettings(_renderParam, scene->camera);
     }
     else {
       HdCyclesCamera::ApplyCameraSettings(_renderParam,
@@ -281,10 +469,62 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
                                           scene->camera);
     }
 
+    const bool disableMotionBlur =
+        (product && product->disableMotionBlur) ||
+        renderDelegate->GetRenderSetting(TfToken("cycles:disable_motion_blur")).GetWithDefault(false);
+    if (product && product->disableDepthOfField) scene->camera->set_aperturesize(0.0f);
+    if (disableMotionBlur) {
+      scene->camera->set_shuttertime(0.0f);
+      scene->integrator->set_motion_blur(false);
+    }
+
+    // Settings and product overrides are now synchronized. Reject an unsupported
+    // active traversal before reset() can clear the error or start() can render
+    // a stochastic substitute for the requested sorted depth peeling.
+    const bool peeling = renderDelegate->GetRenderSetting(
+        TfToken("cycles:integrator:use_gsplat_peeling")).GetWithDefault(false);
+    bool cpuEmbree = false;
+#ifdef WITH_EMBREE
+    cpuEmbree = scene->params.bvh_layout == BVH_LAYOUT_AUTO ||
+                scene->params.bvh_layout == BVH_LAYOUT_EMBREE;
+#endif
+    std::string peelingError;
+    bool softwareBvh2 = false;
+#if defined(CCL_GSPLAT_PEEL_BVH2_VERSION) && CCL_GSPLAT_PEEL_BVH2_VERSION >= 1
+    softwareBvh2 = true;
+#endif
+    if (peeling && !hdcycles::ValidateGsplatPeelingDevice(
+                       session->device->info, cpuEmbree, peelingError, softwareBvh2)) {
+      session->progress.set_error(peelingError);
+      scene->mutex.unlock();
+      return false;
+    }
+
+    std::string temporalError;
+    if (!PrepareTemporalDenoise(session,
+          VtValue::Cast<double>(renderDelegate->GetRenderSetting(TfToken("cycles:scene_frame")))
+              .GetWithDefault(1.0),
+          VtValue::Cast<int>(renderDelegate->GetRenderSetting(TfToken("cycles:denoising_history_id")))
+              .GetWithDefault(0), temporalError)) {
+      session->progress.set_error(temporalError);
+      TF_RUNTIME_ERROR("%s", temporalError.c_str());
+      scene->mutex.unlock();
+      return false;
+    }
+
+    const std::string overlayAov = VtValue::Cast<std::string>(renderDelegate->GetRenderSetting(
+        HdCyclesRenderSettingsTokens->displayAov)).GetWithDefault(std::string("color"));
+    CaptureViewportWireframe(*GetRenderIndex(), renderPassState->GetWorldToViewMatrix(),
+        renderPassState->GetProjectionMatrix(), sceneContentVersion,
+        _renderParam->GetStageMetersPerUnit(), !session->params.background &&
+        (overlayAov == "color" || overlayAov == "beauty") && renderDelegate->GetRenderSetting(
+            TfToken("cycles:viewport:wireframe_overlay")).GetWithDefault(false),
+        *_renderParam->GetViewportWireframeStore());
+
     // Hydra can sync mesh Rprims before camera Sprims, and unused cameras
     // may also sync. The pass's camera is the authoritative shutter.
-    const double shutterOpen = camera ? camera->GetShutterOpen() : 0.0;
-    const double shutterClose = camera ? camera->GetShutterClose() : 0.0;
+    const double shutterOpen = camera && !disableMotionBlur ? camera->GetShutterOpen() : 0.0;
+    const double shutterClose = camera && !disableMotionBlur ? camera->GetShutterClose() : 0.0;
     const bool shutterChanged = _renderParam->SetShutterInterval(shutterOpen, shutterClose);
     const uint64_t meshMotionVersion = _renderParam->GetMeshMotionVersion();
     // Meshes belong to the shared session: another pass may have changed their
@@ -348,10 +588,79 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     buffer_params.window_height = buffer_params.height;
 #endif
 
+    bool navigationResolutionChanged = false;
+    if (!session->params.background) {
+      NavigationView view;
+      std::copy_n(renderPassState->GetWorldToViewMatrix().GetArray(), 16, view.world_to_view.begin());
+      std::copy_n(renderPassState->GetProjectionMatrix().GetArray(), 16, view.projection.begin());
+      view.width = buffer_params.width;
+      view.height = buffer_params.height;
+      const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+      const int base = renderDelegate->GetRenderSetting(TfToken("cycles:viewport:pixel_size")).GetWithDefault(1);
+      int navigation = renderDelegate->GetRenderSetting(TfToken("cycles:viewport:navigation_pixel_size")).GetWithDefault(4);
+      const std::string display = VtValue::Cast<std::string>(renderDelegate->GetRenderSetting(
+          HdCyclesRenderSettingsTokens->displayAov)).GetWithDefault(std::string("color"));
+      if (display != "color" && display != "beauty") navigation = 1;
+      const int pixelSize = _navigationResolution.Update(view, now, base, navigation);
+      navigationResolutionChanged = session->params.pixel_size != pixelSize;
+      session->params.pixel_size = pixelSize;
+    }
+
+    const DeepOutput deep = _renderParam->GetDeepOutput();
+    if (deep.slots > 0) {
+      const bool cameraMatches = deep.cameraPath.empty() ||
+                                 (camera && camera->GetId().GetString() == deep.cameraPath);
+      const bool sizeMatches = (deep.resolution[0] <= 0 && deep.resolution[1] <= 0) ||
+                               (deep.resolution[0] == buffer_params.full_width &&
+                                deep.resolution[1] == buffer_params.full_height);
+      const float width = float(buffer_params.full_width);
+      const float height = float(buffer_params.full_height);
+      const bool cropMatches = width > 0 && height > 0 &&
+          std::abs(float(buffer_params.full_x) - deep.dataWindow[0] * width) <= 1.0f &&
+          std::abs(float(buffer_params.full_y) - deep.dataWindow[1] * height) <= 1.0f &&
+          std::abs(float(buffer_params.full_x + buffer_params.window_width) -
+                   deep.dataWindow[2] * width) <= 1.0f &&
+          std::abs(float(buffer_params.full_y + buffer_params.window_height) -
+                   deep.dataWindow[3] * height) <= 1.0f;
+      if (!cameraMatches || !sizeMatches || !cropMatches) {
+        scene->mutex.unlock();
+        session->progress.set_error("Cycles deep product camera, resolution, and crop must match the active render pass");
+        return false;
+      }
+    }
+
     const bool bufferParamsChanged =
         !_hasBufferParams || buffer_params.modified(_lastBufferParams);
+    const VtValue overrideSetting = renderDelegate->GetRenderSetting(
+        TfToken("cycles:material_override"));
+    std::string materialOverride;
+    if (overrideSetting.IsHolding<std::string>()) {
+      materialOverride = overrideSetting.UncheckedGet<std::string>();
+    }
+    else if (overrideSetting.IsHolding<TfToken>()) {
+      materialOverride = overrideSetting.UncheckedGet<TfToken>().GetString();
+    }
+    else if (overrideSetting.IsHolding<SdfPath>()) {
+      materialOverride = overrideSetting.UncheckedGet<SdfPath>().GetString();
+    }
+    Shader *overrideShader = nullptr;
+    if (!materialOverride.empty() && materialOverride != "clay") {
+      const SdfPath materialPath(materialOverride);
+      if (materialPath.IsAbsolutePath() && materialPath.IsPrimPath()) {
+        if (const auto *material = dynamic_cast<const HdCyclesMaterial *>(
+                GetRenderIndex()->GetSprim(HdPrimTypeTokens->material, materialPath))) {
+          overrideShader = material->GetCyclesShader();
+        }
+      }
+      if (!overrideShader) {
+        TF_WARN("HDCYCLES_MATERIAL_OVERRIDE_REJECTED material=%s: expected clay or an existing material prim",
+                materialOverride.c_str());
+      }
+    }
+    _renderParam->materialOverride.Apply(scene, materialOverride, overrideShader);
     const bool sceneNeedsReset = scene->need_reset();
-    const bool resetInputsChanged = aovBindingsChanged || _displayAovResetPending ||
+    const bool resetInputsChanged = product || navigationResolutionChanged || aovBindingsChanged || _displayAovResetPending ||
                                     bufferParamsChanged ||
                                     settingsVersion != _lastSettingsVersion ||
                                     sceneContentVersion != _lastSceneContentVersion;
@@ -388,6 +697,11 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       // Reset convergence state of all render buffers
       ResetConverged();
 
+      _renderParam->SetDeepRasterWindow({buffer_params.full_x + buffer_params.window_x,
+                                        buffer_params.full_y + buffer_params.window_y,
+                                        buffer_params.window_width, buffer_params.window_height,
+                                        buffer_params.full_width, buffer_params.full_height,
+                                        framing.pixelAspectRatio});
       session->reset(session->params, buffer_params);
       _displayAovResetPending = false;
     }
@@ -406,13 +720,24 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     }
 
     // Start Cycles render thread if not already running
+    // Attest the resolved device only after scene settings/replacement and
+    // validation, at dispatch. Constructor diagnostics can describe unused
+    // provisional sessions and cannot establish which backend rendered.
+    std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER backend=%s shading=%s\n",
+                 Device::string_from_type(session->device->info.type).c_str(),
+                 scene->params.shadingsystem == SHADINGSYSTEM_OSL ? "OSL" : "SVM");
+    LogActiveDeviceLeaves(session->device->info);
+    std::fprintf(stderr, "HDCYCLES_ACTIVE_RENDER_DEVICES_END\n");
+    std::fflush(stderr);
     session->start();
   }
   else {
     RenderPassDiag("render_pass_scene_lock_unavailable");
+    return false;
   }
 
   session->draw();
+  return true;
 }
 
 void HdCyclesRenderPass::_MarkCollectionDirty() {}

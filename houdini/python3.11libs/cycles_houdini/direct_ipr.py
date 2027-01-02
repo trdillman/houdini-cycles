@@ -8,6 +8,8 @@ import os
 import subprocess
 from typing import Any, Callable
 
+from .direct_product_graph import DIRECT_DEVICE_BACKENDS
+
 
 DIRECT_ROP_TYPE = "cycles::rop::2.0"
 DIRECT_SETUP_TYPE = "cycles::render_setup::3.0"
@@ -342,17 +344,34 @@ def run_ipr_action(binding: DirectIprBinding, action: str) -> str:
 
 def _device_backend(value: str) -> str:
     backend = str(value).strip().upper()
-    if backend not in {"CUDA", "OPTIX"}:
-        raise DirectIprError(f"Direct Cycles GPU API must be CUDA or OPTIX, not {value!r}")
+    if backend not in DIRECT_DEVICE_BACKENDS:
+        raise DirectIprError(f"Unsupported Direct Cycles device backend: {value!r}")
     return backend
+
+
+def device_backend_index(node: Any, backend: str, parm_name: str = "device_type") -> int:
+    """Resolve the loaded node's menu, rejecting a backend its package lacks."""
+    requested = _device_backend(backend)
+    reader = getattr(_parm(node, parm_name), "menuItems", None)
+    if not callable(reader):
+        raise DirectIprError(f"The loaded Cycles node cannot enumerate {parm_name}")
+    try:
+        tokens = tuple(str(token).strip().upper() for token in reader())
+    except Exception as exc:
+        raise DirectIprError(f"Could not read the Cycles device backend menu: {exc}") from exc
+    if requested not in tokens:
+        raise DirectIprError(
+            f"The loaded Cycles node does not expose {requested}; install a matching package"
+        )
+    return tokens.index(requested)
 
 
 def list_available_devices(
     binding: DirectIprBinding, backend: str
 ) -> tuple[DirectGpuDevice, ...]:
-    """Read the exact CUDA/OptiX catalog discovered by the loaded renderer DSO."""
+    """Read the exact native device catalog discovered by the loaded renderer DSO."""
     requested_backend = _device_backend(backend)
-    device_type = 0 if requested_backend == "CUDA" else 1
+    device_type = device_backend_index(binding.node, requested_backend)
     # The ROP device menu lists the catalog of its current device_type, so a
     # different backend must be written first. Setup's device menu script calls
     # this on every parameter-pane redraw, and Houdini marks the scene modified
@@ -400,8 +419,8 @@ def list_available_devices(
     )
     if not devices:
         raise DirectIprError(
-            f"Direct Cycles found no {requested_backend} devices. Check the NVIDIA driver and "
-            "package GPU kernels before starting IPR."
+            f"Direct Cycles found no {requested_backend} devices. Check the backend's driver "
+            "and packaged runtime before starting IPR."
         )
     return devices
 
@@ -443,22 +462,23 @@ def select_device(
                     f"Direct Render Setup links an invalid Render Target: {target_path}"
                 )
 
-    backend_index = 0 if backend == "CUDA" else 1
     updates = [
-        (_parm(binding.node, "device_type"), backend_index),
+        (_parm(binding.node, "device_type"), device_backend_index(binding.node, backend)),
         (_parm(binding.node, "device_id"), selected.device_id),
     ]
     if setup is not None:
         updates.extend(
             (
-                (_parm(setup, "requested_device_type"), backend_index),
+                (_parm(setup, "requested_device_type"),
+                 device_backend_index(setup, backend, "requested_device_type")),
                 (_parm(setup, "requested_device_id"), selected.device_id),
             )
         )
     if target is not None:
         updates.extend(
             (
-                (_parm(target, "cycles_device"), backend_index),
+                (_parm(target, "cycles_device"),
+                 device_backend_index(target, backend, "cycles_device")),
                 (_parm(target, "cycles_device_id"), selected.device_id),
             )
         )

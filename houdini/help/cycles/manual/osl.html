@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OSL shaders</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="osl-shaders">OSL shaders</h1>
+<p><a href="index.html">Manual</a> · <a href="materials.html">Materials</a> · <a href="troubleshooting.html">Troubleshooting</a></p>
+<p>Use a package containing the OSL runtime and its matching out-of-process
+<code>oslc</code> compiler. CPU is the starting backend for OSL authoring. OptiX GPU OSL
+requires an appropriate engine build and is explicitly enabled by
+<code>CYCLES_OPTIX_OSL=1</code>; recognition of this flag is not final-package qualification
+of your shader or its ray-tracing operations.</p>
+<p>The package compiles <code>.osl</code> files to cached <code>.oso</code> files outside Houdini's
+process. To compile explicitly from a Houdini Python shell:</p>
+<pre><code class="language-python">from cycles_houdini.osl_cache import compile_osl_to_oso
+compiled, diagnostic = compile_osl_to_oso('D:/shaders/surface.osl')
+if compiled is None:
+    raise RuntimeError(diagnostic)
+print(compiled)
+</code></pre>
+<p>The cache preprocesses includes and keys compilation by source/compiler
+information. Set <code>CYCLES_OSL_CACHE_DIR</code> to a writable worker-local cache if needed.
+Keep included files available to the compiler. A compile success proves OSL
+syntax and bytecode generation, not successful rendering on a particular device.</p>
+<p>Native OSL shader nodes accept source/bytecode path fields including <code>filepath</code>,
+<code>file</code>, <code>osl_file</code> and <code>cycles:osl:filepath</code>. Connect the shader's actual output
+to the correct USD material terminal. Dynamic <code>.oso</code> inspection provides shader
+parameters; names and types must match the compiled interface.</p>
+<p>For a CPU job:</p>
+<pre><code class="language-powershell">$env:CYCLES_DEVICE = 'CPU'
+&amp; &quot;$env:HFS/bin/husk.exe&quot; -R HdCyclesPlugin -s /Render/Settings -o D:/renders/osl.exr D:/shots/osl.usd
+</code></pre>
+<p>Inspect logs for the active shading system and errors. A GPU SVM compatibility
+fallback cannot establish that an OSL network ran on the GPU. If the GPU shader
+requires unsupported ray-tracing operations, use CPU for that shader or correct
+the graph; keep that device choice explicit in render receipts.</p>
+<p>Source: OSL compiler/cache (<code>houdini/python3.11libs/cycles_houdini/osl_cache.py</code> in the source repository),
+shader loading (<code>src/hdCycles/material.cpp</code> in the source repository),
+device/shading policy (<code>src/hdCycles/session.cpp</code> in the source repository).</p></main></body></html>

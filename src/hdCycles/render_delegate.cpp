@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "render_delegate.h"
+#include "deep_products.h"
+#include "dielectric_priority_setting.h"
+#include "device_selection_util.h"
 #include "camera.h"
 #include "curves.h"
 #include "field.h"
@@ -16,14 +19,18 @@
 #include "render_buffer.h"
 #include "render_pass.h"
 #include "session.h"
+#include "temporal_denoise.h"
+#include "aov_denoise.h"
 #include "volume.h"
 #include "bvh/params.h"
 #include "scene/film.h"
 #include "scene/integrator.h"
 #include "scene/scene.h"
+#include "scene/scene_attributes.h"
 #include "session/session.h"
 
 #include <pxr/base/tf/getenv.h>
+#include <pxr/base/arch/systemInfo.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/extComputation.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -35,6 +42,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <limits>
 #include <sstream>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -87,6 +95,7 @@ const TfTokenVector kSupportedSPrimTypes = {
     HdPrimTypeTokens->domeLight,
     HdPrimTypeTokens->rectLight,
     HdPrimTypeTokens->sphereLight,
+    HdPrimTypeTokens->cylinderLight,
     HdPrimTypeTokens->extComputation,
 };
 
@@ -422,7 +431,12 @@ DeviceSelectionResult ResolveDeviceSelection(const std::string &rawSpec,
       }
       tokenType = lastType;
       hasIndex = true;
-      deviceIndex = std::stoi(token);
+      if (!cycles_houdini::ParseDeviceIndex(token, deviceIndex)) {
+        result.hasError = true;
+        result.errorMessage = TfStringPrintf("Device index '%s' exceeds the supported range.",
+                                            token.c_str());
+        return result;
+      }
     }
     else {
       const size_t colonPos = token.find(':');
@@ -439,11 +453,7 @@ DeviceSelectionResult ResolveDeviceSelection(const std::string &rawSpec,
       }
       if (colonPos != std::string::npos) {
         const std::string indexStr = token.substr(colonPos + 1);
-        const bool validIndex =
-            !indexStr.empty() &&
-            std::all_of(indexStr.begin(), indexStr.end(), [](unsigned char ch) {
-              return std::isdigit(ch);
-            });
+        const bool validIndex = cycles_houdini::ParseDeviceIndex(indexStr, deviceIndex);
         if (!validIndex) {
           result.hasError = true;
           result.errorMessage = TfStringPrintf(
@@ -453,7 +463,6 @@ DeviceSelectionResult ResolveDeviceSelection(const std::string &rawSpec,
           return result;
         }
         hasIndex = true;
-        deviceIndex = std::stoi(indexStr);
       }
     }
 
@@ -508,7 +517,12 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
 {
   SessionParams params;
   params.threads = 0;
-  params.background = false;
+  std::string executable = ArchGetExecutablePath();
+  executable = executable.substr(executable.find_last_of("/\\") + 1);
+  std::transform(executable.begin(), executable.end(), executable.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  params.background = executable == "husk" || executable == "husk.exe";
   // Cycles' tiled render path assembles on disk instead of writing Hydra output tiles.
   params.use_auto_tile = false;
   params.use_resolution_divider = false;
@@ -685,6 +699,34 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
 
     auto *const delegate = static_cast<HdCyclesDelegate *>(
         sceneDelegate->GetRenderIndex().GetRenderDelegate());
+    const std::pair<const char *, VtValue> checkpointDefaults[] = {
+        {"cycles:checkpoint_file", VtValue(std::string())},
+        {"cycles:checkpoint_identity", VtValue(std::string())},
+        {"cycles:checkpoint_resume", VtValue(false)},
+        {"cycles:checkpoint_interval", VtValue(60.0)},
+        {"cycles:checkpoint_max_mb", VtValue(8192)}};
+    for (const auto &entry : checkpointDefaults) {
+      const auto setting = settings.find(entry.first);
+      delegate->SetRenderSetting(TfToken(entry.first),
+                                setting != settings.end() ? setting->second : entry.second);
+    }
+    const std::pair<const char *, VtValue> bakeDefaults[] = {
+        {"cycles:bake:target", VtValue(std::string())},
+        {"cycles:bake:uv_map", VtValue(std::string())},
+        {"cycles:bake:sources", VtValue(std::string())},
+        {"cycles:bake:cage", VtValue(std::string())},
+        {"cycles:bake:instance", VtValue(0)}, {"cycles:bake:udim", VtValue(1001)},
+        {"cycles:bake:cage_extrusion", VtValue(0.0f)},
+        {"cycles:bake:max_distance", VtValue(0.0f)},
+        {"cycles:bake:normal_space", VtValue(std::string("world"))}};
+    for (const auto &entry : bakeDefaults) {
+      const auto setting = settings.find(entry.first);
+      delegate->SetRenderSetting(TfToken(entry.first),
+                                setting != settings.end() ? setting->second : entry.second);
+    }
+    const auto materialOverride = settings.find("cycles:material_override");
+    delegate->SetRenderSetting(TfToken("cycles:material_override"),
+        materialOverride != settings.end() ? materialOverride->second : VtValue(std::string()));
     for (const char *key : {"cycles:hud:enabled", "cycles:vram_limit_mb", "cycles:out_of_core"}) {
       const auto setting = settings.find(key);
       if (setting != settings.end()) {
@@ -701,6 +743,7 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
       }
     }
 
+    const auto applyDeviceSettings = [&]() {
     if (device.empty()) {
       return;
     }
@@ -722,6 +765,13 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
     }
     sessionSettings[HdCyclesRenderSettingsTokens->threads] =
         VtValue(cyclesSession->session->params.threads);
+    std::string selectionError;
+    if (!HdCyclesDelegate::ValidateDeviceSettings(sessionSettings, &selectionError)) {
+      TF_RUNTIME_ERROR("Active Cycles Render Settings prim %s has an invalid device selection: %s; "
+                       "the existing session was preserved.",
+                       GetId().GetText(), selectionError.c_str());
+      return;
+    }
     const SessionParams sessionParams = GetSessionParams(sessionSettings);
 
     const std::string resolvedType = Device::string_from_type(sessionParams.device.type);
@@ -816,6 +866,46 @@ class HdCyclesRenderSettingsProbe final : public HdRenderSettings {
           Device::string_from_type(sessionParams.device.type).c_str(),
           sessionParams.device.id.c_str());
     }
+    };
+    applyDeviceSettings();
+    auto dielectricPriority = settings.find("cycles:integrator:dielectric_default_priority");
+    if (dielectricPriority == settings.end()) dielectricPriority = settings.find("cycles:dielectric_default_priority");
+    delegate->SetRenderSetting(TfToken("cycles:integrator:dielectric_default_priority"),
+        dielectricPriority != settings.end() ? dielectricPriority->second : VtValue(0));
+    const auto temporalSeed = settings.find("cycles:seed");
+    if (temporalSeed != settings.end()) {
+      delegate->SetRenderSetting(TfToken("cycles:seed"), temporalSeed->second);
+    }
+    for (const auto &entry : {std::make_pair("cycles:denoising_temporal", VtValue(false)),
+                              std::make_pair("cycles:denoising_history_id", VtValue(0))}) {
+      const auto setting = settings.find(entry.first);
+      delegate->SetRenderSetting(TfToken(entry.first),
+                                setting != settings.end() ? setting->second : entry.second);
+    }
+    for (const auto &entry : {std::make_pair("cycles:scene_frame", "houdini:frame"),
+                              std::make_pair("cycles:scene_fps", "houdini:fps")}) {
+      auto setting = settings.find(entry.first);
+      if (setting == settings.end()) setting = settings.find(entry.second);
+      if (setting != settings.end()) delegate->SetRenderSetting(TfToken(entry.first), setting->second);
+    }
+    bool disableMotionBlur = false;
+    if (const auto setting = settings.find("disableMotionBlur"); setting != settings.end()) {
+      disableMotionBlur = setting->second.GetWithDefault(false);
+    }
+    for (const auto &product : GetRenderProducts()) {
+      if (product.disableMotionBlur) {
+        disableMotionBlur = true;
+        break;
+      }
+    }
+    delegate->SetRenderSetting(TfToken("cycles:disable_motion_blur"), VtValue(disableMotionBlur));
+    std::vector<DeepRenderProduct> deepProducts;
+    std::string deepError;
+    if (!ResolveDeepProducts(GetRenderProducts(), deepProducts, deepError)) {
+      cyclesSession->session->progress.set_error(deepError);
+      TF_RUNTIME_ERROR("%s", deepError.c_str());
+    }
+    else cyclesSession->SetDeepProducts(deepProducts);
   }
 };
 
@@ -1215,7 +1305,7 @@ HdSprim *HdCyclesDelegate::CreateSprim(const TfToken &typeId, const SdfPath &spr
   }
   if (typeId == HdPrimTypeTokens->diskLight || typeId == HdPrimTypeTokens->distantLight ||
       typeId == HdPrimTypeTokens->domeLight || typeId == HdPrimTypeTokens->rectLight ||
-      typeId == HdPrimTypeTokens->sphereLight)
+      typeId == HdPrimTypeTokens->sphereLight || typeId == HdPrimTypeTokens->cylinderLight)
   {
     return new HdCyclesLight(sprimId, typeId);
   }
@@ -1313,12 +1403,13 @@ TfToken HdCyclesDelegate::GetMaterialNetworkSelector() const
 #else
 TfTokenVector HdCyclesDelegate::GetMaterialRenderContexts() const
 {
-  return {_tokens->cycles, TfToken("mtlx"), TfToken()};
+  return {_tokens->cycles, TfToken("mtlx"), TfToken("kma"), TfToken("vex"), TfToken()};
 }
 #endif
 
 VtDictionary HdCyclesDelegate::GetRenderStats() const
 {
+  const SessionLifecycleLock lifecycleLock(_renderParam.get());
   const Stats &stats = _renderParam->session->stats;
   const Progress &progress = _renderParam->session->progress;
 
@@ -1333,11 +1424,21 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   if (!substatus.empty()) {
     status += " | " + substatus;
   }
+  if (progress.get_error()) {
+    status = progress.get_error_message();
+  }
   const int targetMb = _vramLimitMb.load();
   const int textureLimit = TextureResolutionLimit(targetMb);
 
   return {{"rendererName", VtValue("Cycles")},
           {"rendererVersion", VtValue(GfVec3i(0, 0, 0))},
+          // SideFX's native fatal-delegate contract. USD diagnostics alone are
+          // suppressed by default in husk and cannot set its process exit code.
+          {"huskErrorStatus", VtValue(progress.get_error() ? 1 : 0)},
+          {"cycles:session_generation", VtValue(_renderParam->GetSessionGeneration())},
+          {"cycles:session_owned", VtValue(_renderParam->OwnsCyclesSession())},
+          {"cycles:device_type", VtValue(Device::string_from_type(
+               _renderParam->session->device->info.type))},
           {"percentDone", VtValue(floor_to_int(fractionDone * 100))},
           {"fractionDone", VtValue(fractionDone)},
           {"loadClockTime", VtValue(totalTime - renderTime)},
@@ -1422,6 +1523,10 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   HdRenderSettingDescriptorList descriptors;
 
   descriptors.push_back({
+      "Material Override", TfToken("cycles:material_override"), VtValue(std::string()),
+  });
+
+  descriptors.push_back({
       "Device",
       HdCyclesRenderSettingsTokens->device,
       VtValue(TfToken(Device::string_from_type(_renderParam->session->params.device.type))),
@@ -1436,6 +1541,11 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
       HdCyclesRenderSettingsTokens->timeLimit,
       VtValue(0.0),
   });
+  descriptors.push_back({"Checkpoint File", TfToken("cycles:checkpoint_file"), VtValue(std::string())});
+  descriptors.push_back({"Checkpoint Input Identity", TfToken("cycles:checkpoint_identity"), VtValue(std::string())});
+  descriptors.push_back({"Resume Checkpoint", TfToken("cycles:checkpoint_resume"), VtValue(false)});
+  descriptors.push_back({"Checkpoint Interval", TfToken("cycles:checkpoint_interval"), VtValue(60.0)});
+  descriptors.push_back({"Checkpoint Memory Budget (MiB)", TfToken("cycles:checkpoint_max_mb"), VtValue(8192)});
   descriptors.push_back({
       "Sample Count",
       HdCyclesRenderSettingsTokens->samples,
@@ -1495,23 +1605,214 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   descriptors.push_back({"Reflective Caustics", TfToken("cycles:caustics_reflective"), VtValue(scene->integrator->get_caustics_reflective())});
   descriptors.push_back({"Refractive Caustics", TfToken("cycles:caustics_refractive"), VtValue(scene->integrator->get_caustics_refractive())});
   descriptors.push_back({"Use Denoising", TfToken("cycles:use_denoising"), VtValue(scene->integrator->get_use_denoise())});
+  descriptors.push_back({"Denoise AOVs", TfToken("cycles:denoise_aovs"), VtValue(VtStringArray())});
+  descriptors.push_back({"Karma Image Filters", TfToken("karma:global:imagefilter"), VtValue(std::string("[]"))});
   const DenoiserType currentDenoiser = scene->integrator->get_denoiser_type();
-  descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"), VtValue(TfToken(currentDenoiser == DENOISER_OPTIX ? "OPTIX" : "OIDN"))});
+  descriptors.push_back({"Denoiser", TfToken("cycles:denoiser"),
+      VtValue(TfToken(currentDenoiser == DENOISER_DLSS ? "DLSS" :
+                     currentDenoiser == DENOISER_OPTIX ? "OPTIX" : "OIDN"))});
   descriptors.push_back({"Denoising Input Passes", TfToken("cycles:denoising_input_passes"), VtValue(TfToken("RGB_ALBEDO_NORMAL"))});
   descriptors.push_back({"Denoising Start Sample", TfToken("cycles:denoising_start_sample"), VtValue(scene->integrator->get_denoise_start_sample())});
+  descriptors.push_back({"Temporal Denoising", TfToken("cycles:denoising_temporal"), VtValue(false)});
+  descriptors.push_back({"Temporal History ID (Change at Cuts)", TfToken("cycles:denoising_history_id"), VtValue(0)});
   descriptors.push_back({"Texture Memory Target (MB)", TfToken("cycles:vram_limit_mb"), VtValue(0)});
   descriptors.push_back({"Out-of-Core Request (Legacy)", TfToken("cycles:out_of_core"), VtValue(true)});
   descriptors.push_back({"Use OSL Shading System", TfToken("cycles:use_osl"), VtValue(scene->params.shadingsystem == SHADINGSYSTEM_OSL)});
   descriptors.push_back({"Viewport HUD", TfToken("cycles:hud:enabled"), VtValue(true)});
+  descriptors.push_back({"Bake Target", TfToken("cycles:bake:target"), VtValue(std::string())});
+  descriptors.push_back({"Bake UV Map", TfToken("cycles:bake:uv_map"), VtValue(std::string())});
+  descriptors.push_back({"Bake Source Paths", TfToken("cycles:bake:sources"), VtValue(std::string())});
+  descriptors.push_back({"Bake Cage", TfToken("cycles:bake:cage"), VtValue(std::string())});
+  descriptors.push_back({"Bake Instance", TfToken("cycles:bake:instance"), VtValue(0)});
+  descriptors.push_back({"Bake UDIM", TfToken("cycles:bake:udim"), VtValue(1001)});
+  descriptors.push_back({"Bake Cage Extrusion", TfToken("cycles:bake:cage_extrusion"), VtValue(0.0f)});
+  descriptors.push_back({"Bake Max Distance", TfToken("cycles:bake:max_distance"), VtValue(0.0f)});
+  descriptors.push_back({"Bake Normal Space", TfToken("cycles:bake:normal_space"), VtValue(std::string("world"))});
   descriptors.push_back({"Viewport Pixel Size", TfToken("cycles:viewport:pixel_size"), VtValue(1)});
+  descriptors.push_back({"Scene Frame", TfToken("cycles:scene_frame"), VtValue(1.0)});
+  descriptors.push_back({"Scene Frames Per Second", TfToken("cycles:scene_fps"), VtValue(24.0)});
+  descriptors.push_back({"Houdini Frame", TfToken("houdini:frame"), VtValue(1.0)});
+  descriptors.push_back({"Houdini Frames Per Second", TfToken("houdini:fps"), VtValue(24.0)});
+  descriptors.push_back({"CPU Path Guiding", TfToken("cycles:use_guiding"), VtValue(false)});
+  descriptors.push_back({"Path Guiding Training Samples", TfToken("cycles:guiding_training_samples"), VtValue(128)});
+  descriptors.push_back({"Navigation Pixel Size (1 Disables)", TfToken("cycles:viewport:navigation_pixel_size"), VtValue(4)});
+  descriptors.push_back({"Wireframe Overlay (Mesh Cage, X-Ray)", TfToken("cycles:viewport:wireframe_overlay"), VtValue(false)});
+  descriptors.push_back({"Default Dielectric Priority", TfToken("cycles:integrator:dielectric_default_priority"), VtValue(0)});
 
   return descriptors;
 }
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
+  if (key == TfToken("cycles:integrator:dielectric_default_priority") ||
+      key == TfToken("cycles:dielectric_default_priority")) {
+    int priority = 0;
+    const SceneLock lock(_renderParam.get());
+    if (!DecodeDielectricDefaultPriority(value, priority)) {
+      _renderParam->session->progress.set_error("Cycles default dielectric priority requires a nonnegative integer");
+      TF_RUNTIME_ERROR("Cycles default dielectric priority requires a nonnegative integer");
+      return;
+    }
+    if (lock.scene->integrator->get_dielectric_default_priority() != priority) {
+      lock.scene->integrator->set_dielectric_default_priority(priority);
+      lock.scene->integrator->tag_modified();
+      _renderParam->TagSceneContentChanged();
+      ++_settingsVersion;
+    }
+    if (std::getenv("HDCYCLES_NATIVE_NODE_DIAGNOSTICS")) {
+      std::fprintf(stderr, "HDCYCLES_DIELECTRIC_PRIORITY value=%d\n", priority);
+      std::fflush(stderr);
+    }
+    return;
+  }
+  if (key == TfToken("cycles:integrator:guiding_training_samples")) {
+    const int samples = VtValue::Cast<int>(value).GetWithDefault(0);
+    const SceneLock lock(_renderParam.get());
+    if (samples < 1) {
+      _renderParam->session->progress.set_error("Cycles path-guiding training samples must be at least one");
+      TF_RUNTIME_ERROR("Invalid Cycles path-guiding training sample count");
+      return;
+    }
+    lock.scene->integrator->set_guiding_training_samples(samples);
+    lock.scene->integrator->tag_modified();
+    ++_settingsVersion;
+    return;
+  }
+  if (key == TfToken("cycles:denoising_temporal") || key == TfToken("cycles:denoising_history_id")) {
+    const SceneLock lock(_renderParam.get());
+    if (key == TfToken("cycles:denoising_temporal")) {
+      if (!value.IsHolding<bool>()) {
+        TF_RUNTIME_ERROR("Temporal denoising must be a boolean");
+        return;
+      }
+      lock.scene->integrator->denoise_temporal = value.UncheckedGet<bool>();
+      if (value.UncheckedGet<bool>() && _renderParam->session->params.background) {
+        _renderParam->session->params.use_auto_tile = false;
+        _renderParam->session->params.pixel_size = 1;
+      }
+      SyncTemporalDenoisePass(lock.scene);
+    }
+    else if (!value.IsHolding<int>() || value.UncheckedGet<int>() < 0) {
+      TF_RUNTIME_ERROR("Temporal denoising history ID must be a non-negative integer");
+      return;
+    }
+    HdRenderDelegate::SetRenderSetting(key, value);
+    lock.scene->integrator->tag_modified();
+    ++_settingsVersion;
+    return;
+  }
+  if (key == TfToken("cycles:use_guiding") || key == TfToken("cycles:guiding_training_samples")) {
+    SetRenderSetting(TfToken(key == TfToken("cycles:use_guiding") ?
+                                "cycles:integrator:use_guiding" :
+                                "cycles:integrator:guiding_training_samples"), value);
+    return;
+  }
+  if (key == TfToken("cycles:integrator:use_guiding")) {
+    const SessionLifecycleLock lock(_renderParam.get());
+    const bool enable = VtValue::Cast<bool>(value).GetWithDefault(false);
+    if (enable && !lock.session->device->info.has_guiding) {
+      lock.session->progress.set_error("Cycles path guiding requires a CPU device in a build with OpenPGL support");
+      TF_RUNTIME_ERROR("Cycles path guiding is unavailable on the active device/build");
+      return;
+    }
+    const thread_scoped_lock sceneLock(lock.session->scene->mutex);
+    lock.session->scene->integrator->set_use_guiding(enable);
+    lock.session->scene->integrator->tag_modified();
+    ++_settingsVersion;
+    return;
+  }
+  if (key.GetString().rfind("cycles:bake:", 0) == 0) {
+    if (HdRenderDelegate::GetRenderSetting(key) == value) return;
+    BakeSettings bake = _renderParam->GetBakeSettings();
+    const std::string name = key.GetString().substr(12);
+    const auto stringValue = [&]() {
+      if (value.IsHolding<SdfPath>()) return value.UncheckedGet<SdfPath>().GetString();
+      if (value.IsHolding<TfToken>()) return value.UncheckedGet<TfToken>().GetString();
+      return VtValue::Cast<std::string>(value).GetWithDefault(std::string());
+    };
+    if (name == "target") bake.object = stringValue();
+    else if (name == "uv_map") bake.uvMap = stringValue();
+    else if (name == "sources") { bake.sources = stringValue(); bake.selectedToActive = !bake.sources.empty(); }
+    else if (name == "cage") bake.cage = stringValue();
+    else if (name == "instance") bake.instance = VtValue::Cast<int>(value).GetWithDefault(-1);
+    else if (name == "udim") bake.udim = VtValue::Cast<int>(value).GetWithDefault(0);
+    else if (name == "cage_extrusion") bake.cageExtrusion = VtValue::Cast<float>(value).GetWithDefault(-1.0f);
+    else if (name == "max_distance") bake.maxRayDistance = VtValue::Cast<float>(value).GetWithDefault(-1.0f);
+    else if (name == "normal_space") {
+      const std::string space = stringValue();
+      if (space != "world" && space != "object" && space != "tangent" && space != "tangent_signed") {
+        TF_RUNTIME_ERROR("Unknown Cycles bake normal space %s", space.c_str()); return;
+      }
+      _renderParam->bakeNormalSpace = space == "world" ? 0 : space == "object" ? 1 : space == "tangent" ? 2 : 3;
+    }
+    else { TF_WARN("Unknown Cycles bake setting %s", key.GetText()); return; }
+    if (bake.instance < 0 || bake.udim < 1001 || !std::isfinite(bake.cageExtrusion) ||
+        bake.cageExtrusion < 0 || !std::isfinite(bake.maxRayDistance) || bake.maxRayDistance < 0) {
+      TF_RUNTIME_ERROR("Invalid Cycles bake setting %s", key.GetText()); return;
+    }
+    _renderParam->SetBakeSettings(bake);
+    HdRenderDelegate::SetRenderSetting(key, value);
+    ++_settingsVersion;
+    return;
+  }
+  if (key == TfToken("karma:global:imagefilter") || key == TfToken("cycles:denoise_aovs")) {
+    if (HdRenderDelegate::GetRenderSetting(key) == value) return;
+    HdRenderDelegate::SetRenderSetting(key, value);
+    const VtValue filters = HdRenderDelegate::GetRenderSetting(TfToken("karma:global:imagefilter"));
+    std::vector<std::string> names = ParseKarmaDenoiseAovs(
+        VtValue::Cast<std::string>(filters).GetWithDefault(std::string("[]")));
+    const auto authored = DenoiseAovNames(HdRenderDelegate::GetRenderSetting(TfToken("cycles:denoise_aovs")));
+    names.insert(names.end(), authored.begin(), authored.end());
+    _renderParam->SetDenoiseAovs(std::move(names));
+    ++_settingsVersion;
+    return;
+  }
+  if (key == TfToken("cycles:scene_frame") || key == TfToken("cycles:scene_fps") ||
+      key == TfToken("houdini:frame") || key == TfToken("houdini:fps")) {
+    const bool isFrame = key == TfToken("cycles:scene_frame") || key == TfToken("houdini:frame");
+    const TfToken canonical(isFrame ? "cycles:scene_frame" : "cycles:scene_fps");
+    const double number = VtValue::Cast<double>(value).GetWithDefault(
+        std::numeric_limits<double>::quiet_NaN());
+    if (!std::isfinite(number) || (!isFrame && number <= 0.0)) {
+      TF_RUNTIME_ERROR("Cycles scene frame must be finite and frame rate must be positive");
+      return;
+    }
+    const SceneLock lock(_renderParam.get());
+    HdRenderDelegate::SetRenderSetting(canonical, VtValue(number));
+    const double frame = VtValue::Cast<double>(HdRenderDelegate::GetRenderSetting(
+        TfToken("cycles:scene_frame"))).GetWithDefault(1.0);
+    const double fps = VtValue::Cast<double>(HdRenderDelegate::GetRenderSetting(
+        TfToken("cycles:scene_fps"))).GetWithDefault(24.0);
+    auto *attributes = lock.scene->scene_attribute;
+    attributes->set_frame(float(frame));
+    attributes->set_time(float((frame - 1.0) / fps));
+    attributes->tag_update(lock.scene, SceneAttributes::UPDATE_ALL);
+    _renderParam->TagSceneContentChanged();
+    ++_settingsVersion;
+    return;
+  }
+  if (key.GetString().rfind("cycles:checkpoint_", 0) == 0 ||
+      key == TfToken("cycles:material_override")) {
+    if (HdRenderDelegate::GetRenderSetting(key) != value) {
+      HdRenderDelegate::SetRenderSetting(key, value);
+      ++_settingsVersion;
+    }
+    return;
+  }
+  if (key == TfToken("cycles:viewport:wireframe_overlay")) {
+    HdRenderDelegate::SetRenderSetting(key, VtValue(VtValue::Cast<bool>(value).GetWithDefault(false)));
+    return;
+  }
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
     HdRenderDelegate::SetRenderSetting(key, value);
+    return;
+  }
+  if (key == TfToken("cycles:viewport:navigation_pixel_size")) {
+    const int pixelSize = std::clamp(VtValue::Cast<int>(value).GetWithDefault(4), 1, 8);
+    const VtValue normalized(pixelSize);
+    if (HdRenderDelegate::GetRenderSetting(key) != normalized) {
+      HdRenderDelegate::SetRenderSetting(key, normalized);
+    }
     return;
   }
   Scene *const scene = _renderParam->session->scene.get();
@@ -1689,11 +1990,13 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       _renderParam->SetViewportHudEnabled(hudOn);
     }
     else if (keyString == "cycles:viewport:pixel_size") {
-      const int pixelSize = std::min(
-          std::max(1, VtValue::Cast<int>(value).GetWithDefault(session->params.pixel_size)), 4);
-      if (session->params.pixel_size != pixelSize) {
+      const int pixelSize = std::clamp(VtValue::Cast<int>(value).GetWithDefault(1), 1, 4);
+      const VtValue normalized(pixelSize);
+      // Keep the user's baseline separate from render-pass navigation changes.
+      // Reapplying the same authored value must not cancel an active reduction.
+      if (HdRenderDelegate::GetRenderSetting(key) != normalized) {
+        HdRenderDelegate::SetRenderSetting(key, normalized);
         session->params.pixel_size = pixelSize;
-        ++_settingsVersion;
       }
     }
     else if (keyString == "cycles:denoiser") {
@@ -1704,6 +2007,14 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       std::transform(mode.begin(), mode.end(), mode.begin(), ::toupper);
       if (mode == "OPTIX") {
         scene->integrator->set_denoiser_type(DENOISER_OPTIX);
+        scene->integrator->set_denoise_use_gpu(true);
+        scene->integrator->tag_modified();
+        ++_settingsVersion;
+      }
+      else if (mode == "DLSS") {
+        // The optional engine provider validates support at render time. Keep
+        // the explicit selection intact so an unavailable provider fails visibly.
+        scene->integrator->set_denoiser_type(DENOISER_DLSS);
         scene->integrator->set_denoise_use_gpu(true);
         scene->integrator->tag_modified();
         ++_settingsVersion;
@@ -1726,18 +2037,18 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
         passes = value.UncheckedGet<TfToken>().GetString();
       }
       std::transform(passes.begin(), passes.end(), passes.begin(), ::toupper);
+      DenoiserPassMask passMask = scene->integrator->get_denoiser_passes() &
+                                 ~(DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL);
       if (passes == "RGB") {
-        scene->integrator->set_use_denoise_pass_albedo(false);
-        scene->integrator->set_use_denoise_pass_normal(false);
+        // Keep any separately requested temporal/depth passes.
       }
       else if (passes == "RGB_ALBEDO") {
-        scene->integrator->set_use_denoise_pass_albedo(true);
-        scene->integrator->set_use_denoise_pass_normal(false);
+        passMask |= DENOISER_PASS_ALBEDO;
       }
       else {
-        scene->integrator->set_use_denoise_pass_albedo(true);
-        scene->integrator->set_use_denoise_pass_normal(true);
+        passMask |= DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL;
       }
+      scene->integrator->set_denoiser_passes(passMask);
       ++_settingsVersion;
     }
     else if (keyString == "cycles:vram_limit_mb") {
@@ -1777,8 +2088,36 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
 {
+  if (key == TfToken("cycles:integrator:dielectric_default_priority") ||
+      key == TfToken("cycles:dielectric_default_priority")) {
+    const SessionLifecycleLock lock(_renderParam.get());
+    return VtValue(lock.session->scene->integrator->get_dielectric_default_priority());
+  }
+  if (key == TfToken("cycles:use_guiding") || key == TfToken("cycles:guiding_training_samples")) {
+    return GetRenderSetting(TfToken(key == TfToken("cycles:use_guiding") ?
+                                      "cycles:integrator:use_guiding" :
+                                      "cycles:integrator:guiding_training_samples"));
+  }
+  if (key == TfToken("karma:global:imagefilter") || key == TfToken("cycles:denoise_aovs")) {
+    return HdRenderDelegate::GetRenderSetting(key);
+  }
+  if (key == TfToken("cycles:scene_frame") || key == TfToken("cycles:scene_fps") ||
+      key == TfToken("houdini:frame") || key == TfToken("houdini:fps")) {
+    const bool isFrame = key == TfToken("cycles:scene_frame") || key == TfToken("houdini:frame");
+    return HdRenderDelegate::GetRenderSetting(TfToken(isFrame ? "cycles:scene_frame" : "cycles:scene_fps"));
+  }
+  if (key.GetString().rfind("cycles:checkpoint_", 0) == 0 ||
+      key == TfToken("cycles:material_override")) {
+    return HdRenderDelegate::GetRenderSetting(key);
+  }
+  if (key == TfToken("cycles:viewport:wireframe_overlay")) {
+    return VtValue(VtValue::Cast<bool>(HdRenderDelegate::GetRenderSetting(key)).GetWithDefault(false));
+  }
   if (key == TfToken("resolution") || key == TfToken("dataWindowNDC")) {
     return HdRenderDelegate::GetRenderSetting(key);
+  }
+  if (key == TfToken("cycles:viewport:navigation_pixel_size")) {
+    return VtValue(std::clamp(VtValue::Cast<int>(HdRenderDelegate::GetRenderSetting(key)).GetWithDefault(4), 1, 8));
   }
   Scene *const scene = _renderParam->session->scene.get();
   Session *const session = _renderParam->session;
@@ -1832,7 +2171,7 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     return VtValue(_renderParam->IsViewportHudEnabled());
   }
   if (key == TfToken("cycles:viewport:pixel_size")) {
-    return VtValue(session->params.pixel_size);
+    return VtValue(std::clamp(VtValue::Cast<int>(HdRenderDelegate::GetRenderSetting(key)).GetWithDefault(1), 1, 4));
   }
 
   const std::string &keyString = key.GetString();
@@ -1843,7 +2182,7 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     }
   }
 
-  return VtValue();
+  return HdRenderDelegate::GetRenderSetting(key);
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

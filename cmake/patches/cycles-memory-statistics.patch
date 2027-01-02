@@ -1,0 +1,125 @@
+diff --git a/src/device/device.cpp b/src/device/device.cpp
+index 6e6d93134e8c1e438a0657eaee6a2ee89e22fec0..2035944cc0e107809895ab641e746c3a6a648adc 100644
+--- a/src/device/device.cpp
++++ b/src/device/device.cpp
+@@ -874,6 +874,7 @@ GPUDevice::Mem *GPUDevice::generic_alloc(device_memory &mem, const size_t pitch_
+   /* Insert into map of allocations. */
+   const thread_scoped_lock lock(device_mem_map_mutex);
+   Mem *cmem = &device_mem_map[&mem];
++  cmem->mapped_host = shared_pointer != nullptr;
+   if (shared_pointer != nullptr) {
+     /* Replace host pointer with our host allocation. Only works if
+      * memory layout is the same and has no pitch padding. Also
+@@ -951,6 +952,23 @@ void GPUDevice::generic_copy_to(device_memory &mem)
+   }
+ }
+ 
++DeviceMemoryStatistics GPUDevice::get_memory_statistics()
++{
++  DeviceMemoryStatistics result;
++  result.available = true;
++  result.mapped_host_available = true;
++  const thread_scoped_lock lock(device_mem_map_mutex);
++  for (const auto &[memory, allocation] : device_mem_map) {
++    if (allocation.mapped_host) {
++      result.mapped_host_bytes += memory->device_size;
++    }
++    else {
++      result.device_allocation_bytes += memory->device_size;
++    }
++  }
++  return result;
++}
++
+ bool GPUDevice::is_shared(const void *shared_pointer,
+                           const device_ptr device_pointer,
+                           Device * /*sub_device*/)
+diff --git a/src/device/device.h b/src/device/device.h
+index 863e98e7aa72c398cbd0957b2d687ec8ead69e3d..7b91a91b96520350630b7732e0f4ee0a7d1868fd 100644
+--- a/src/device/device.h
++++ b/src/device/device.h
+@@ -151,6 +151,17 @@ class DeviceInfo {
+ 
+ /* Device */
+ 
++#define CCL_DEVICE_MEMORY_STATISTICS_VERSION 1
++
++/* Cycles-managed allocations, not OS residency or driver/JIT allocations.
++ * Unsupported values must be presented as unavailable, not as zero usage. */
++struct DeviceMemoryStatistics {
++  bool available = false;
++  bool mapped_host_available = false;
++  size_t device_allocation_bytes = 0;
++  size_t mapped_host_bytes = 0;
++};
++
+ class Device {
+   friend class device_sub_ptr;
+ 
+@@ -188,6 +199,11 @@ class Device {
+   virtual void set_error(const string &error);
+   virtual BVHLayoutMask get_bvh_layout_mask(uint64_t kernel_features) const = 0;
+ 
++  virtual DeviceMemoryStatistics get_memory_statistics()
++  {
++    return {};
++  }
++
+   /* statistics */
+   Stats &stats;
+   Profiler &profiler;
+@@ -400,6 +416,8 @@ class GPUDevice : public Device {
+  public:
+   ~GPUDevice() noexcept(false) override;
+ 
++  DeviceMemoryStatistics get_memory_statistics() override;
++
+   /* For GPUs that can use bindless textures in some way or another. */
+   device_vector<KernelImageInfo> image_info;
+   thread_mutex image_info_mutex;
+@@ -423,6 +441,7 @@ class GPUDevice : public Device {
+   struct Mem {
+     Mem() = default;
+ 
++    bool mapped_host = false;
+     texMemObject texobject = 0;
+     arrayMemObject array = 0;
+   };
+diff --git a/src/device/multi/device.cpp b/src/device/multi/device.cpp
+index 06c5fa3293c118e683a3c2ab6942076ff853b6e5..92ac74e26fe974e6025f31e7e9bc4f3b3fb4033c 100644
+--- a/src/device/multi/device.cpp
++++ b/src/device/multi/device.cpp
+@@ -65,6 +65,33 @@ class MultiDevice : public Device {
+     sub.ptr_map.erase(key);
+   }
+ 
++  DeviceMemoryStatistics get_memory_statistics() override
++  {
++    DeviceMemoryStatistics result;
++    int gpu_count = 0;
++    for (const SubDevice &sub : devices) {
++      if (sub.device->info.type == DEVICE_CPU) {
++        continue;
++      }
++      const DeviceMemoryStatistics current = sub.device->get_memory_statistics();
++      if (!current.available) {
++        return {};
++      }
++      result.available = true;
++      result.device_allocation_bytes += current.device_allocation_bytes;
++      result.mapped_host_bytes += current.mapped_host_bytes;
++      result.mapped_host_available = current.mapped_host_available;
++      gpu_count++;
++    }
++    /* Multiple devices can reference the same host mapping. Without physical
++     * mapping identity, do not double-count it and present it as unique RAM. */
++    if (gpu_count > 1 && result.mapped_host_bytes != 0) {
++      result.mapped_host_available = false;
++      result.mapped_host_bytes = 0;
++    }
++    return result;
++  }
++
+   MultiDevice(const DeviceInfo &info_, Stats &stats, Profiler &profiler, bool headless)
+       : Device(info_, stats, profiler, headless)
+   {

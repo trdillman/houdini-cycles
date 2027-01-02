@@ -8,6 +8,7 @@
 #include "config.h"
 #include "session/display_driver.h"
 #include "util/thread.h"
+#include "viewport_wireframe_gl.h"
 
 #include <pxr/imaging/hgi/hgi.h>
 #include <pxr/imaging/hgi/texture.h>
@@ -21,7 +22,8 @@ struct ViewportHudState;
 
 class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
  public:
-  HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *hgi);
+  HdCyclesDisplayDriver(HdCyclesSession *renderParam, Hgi *hgi,
+                         std::shared_ptr<ViewportWireframeStore> wireframe);
   ~HdCyclesDisplayDriver() override;
 
  private:
@@ -59,6 +61,9 @@ class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
 
   HdCyclesSession *const _renderParam;
   Hgi *const _hgi;
+  std::shared_ptr<ViewportWireframeStore> wireframe_;
+  ViewportWireframeGlState wire_gl_;
+  uint64_t wire_revision_ = 0;
 
 #ifdef _WIN32
   void *hwnd_ = nullptr;
@@ -68,8 +73,10 @@ class HdCyclesDisplayDriver final : public CCL_NS::DisplayDriver {
   CCL_NS::thread_mutex mutex_;
 
   PXR_NS::HgiTextureHandle texture_;
+  PXR_NS::HgiTextureHandle low_resolution_texture_;
   unsigned int gl_pbo_id_ = 0;
   CCL_NS::int2 pbo_size_ = CCL_NS::make_int2(0, 0);
+  CCL_NS::int2 effective_size_ = CCL_NS::make_int2(0, 0);
   bool need_update_ = false;
   bool beauty_pixels_ready_ = false;
   bool update_active_ = false;

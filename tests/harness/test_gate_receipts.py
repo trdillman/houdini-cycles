@@ -12,7 +12,7 @@ from run_all_gates import check_receipt
     ("gate_1", 24, ["package_delegate_cache_default", "package_delegate_cache_override", "create_quick_material_node", "create_cycles_vop_quick_material",
         "create_cycles_material_builder", "classic_tiled_concave_reopen", "classic_environment_direction", "quick_material_sop", "create_cycles_material_builder_node",
         "create_object_render_setup", "create_render_output", "create_render_target_graph",
-        "create_universal_light", "tx_srgb_pixel"]),
+        "create_universal_light", "tx_srgb_pixel", "staged_hda_definitions", "staged_python_modules"]),
     ("gate_2", 67, [
         "karma_vs_cycles_mtlx_parity",
         "dome_centre", "dome_yaw", "dome_pitch", "dome_pole_z",
@@ -62,10 +62,13 @@ from run_all_gates import check_receipt
 def test_receipt_requires_current_complete_evidence(gate, count, required):
     names = required + [f"check{i}" for i in range(count - len(required))]
     checks = [{"name": name, "status": "pass"} for name in names]
-    good = {"status": "pass", "checks": checks, "skipped_count": 0}
+    good = {"status": "pass", "checks": checks, "skipped_count": 0, "git_head": "current", "git_dirty": False,
+            "source_and_artifacts_unchanged": True, "build": {"source": {"git_head": "current"}},
+            "package_manifest_sha256": "a" * 64, "plugins_sha256": {str(i): "b" * 64 for i in range(4)}}
     assert check_receipt(gate, good, "current")
     for delta in [
         {"git_head": "previous"}, {"skipped_count": 1}, {"checks": checks[:-1]},
+        {"git_head": None}, {"build": {}}, {"source_and_artifacts_unchanged": False}, {"plugins_sha256": {}},
         {"checks": checks[:-1] + checks[:1]},
         {"checks": checks[1:] + [{"name": "unrelated", "status": "pass"}]},
         {"checks": checks[:-1] + [dict(checks[-1], status="fail")]},

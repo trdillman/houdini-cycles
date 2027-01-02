@@ -7,6 +7,7 @@ a standard Solaris Render Settings LOP.
 from __future__ import annotations
 
 import math
+from cycles_houdini.device_selection import normalize_device_spec
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
@@ -23,14 +24,14 @@ FALLBACK_SETTINGS_PRIM_PATH = "/Render/cycles_settings"
 
 CLAIM_BOUNDARY = (
     "Package-delivered Houdini UI bridge supports standard USD Render ROP "
-    "controls plus a bounded set of renderer-consumed Cycles device, kernel-quality, ray-depth, denoised-beauty, and adaptive-sampling "
+    "controls plus a bounded set of renderer-consumed Cycles device, kernel-quality, ray-depth, denoised-beauty, adaptive-sampling, CPU guiding, and final OptiX temporal-denoising "
     "properties wired through a standard Render Settings prim."
 )
 UNSUPPORTED_SETTINGS = (
     "camera controls",
     "multi-GPU scheduling or hot-switching an active delegate",
-    "denoiser selection, prefilter, quality, guiding-pass, or GPU-denoiser controls",
-    "integrator controls beyond samples, time limit, sample offset, global/per-ray bounces, direct light, denoised beauty, and adaptive sampling",
+    "denoiser selection, prefilter, quality, or denoising-guiding-pass selection",
+    "integrator controls beyond samples, time limit, sample offset, global/per-ray bounces, direct light, denoised beauty, adaptive sampling, and CPU path guiding",
     "material or light controls",
     "render var or AOV controls",
     "tile or performance controls",
@@ -62,6 +63,13 @@ SUPPORTED_PAYLOAD_CONTROLS = {
     "deterministic_gpu",
     "adaptive_threshold",
     "adaptive_min_samples",
+    "denoising_history_id",
+    "denoise_aovs",
+    "denoising_temporal",
+    "guiding_training_samples",
+    "use_guiding",
+    "use_gsplat_peeling",
+    "gsplat_peel_transmittance_min",
     "device",
     "device_id",
     "render_settings_prim_path",
@@ -81,8 +89,8 @@ SUPPORTED_PAYLOAD_CONTROLS = {
     "ipr_display_aov",
 }
 
-CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX")
-CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "8"
+CYCLES_DEVICE_TOKENS = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI")
+CYCLES_RENDER_SETTINGS_CONTROLS_VERSION = "12"
 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER = "cycles_render_settings_controls_version"
 CYCLES_RENDER_SETTINGS_CONTROLS_FOLDER = "cycles_render_settings_controls"
 CYCLES_RENDER_SETTINGS_RAY_DEPTH_FOLDER = "cycles_render_settings_ray_depth"
@@ -91,6 +99,9 @@ CYCLES_RENDER_SETTINGS_ADAPTIVE_FOLDER = "cycles_render_settings_adaptive"
 CYCLES_RENDER_SETTINGS_DEVICE_FOLDER = "cycles_render_settings_device"
 CYCLES_RENDER_SETTINGS_DISPLAY_FOLDER = "cycles_render_settings_display"
 CYCLES_RENDER_SETTINGS_DETERMINISTIC_FOLDER = "cycles_render_settings_deterministic"
+CYCLES_RENDER_SETTINGS_GUIDING_FOLDER = "cycles_render_settings_guiding"
+CYCLES_RENDER_SETTINGS_TEMPORAL_FOLDER = "cycles_render_settings_temporal"
+CYCLES_RENDER_SETTINGS_GSPLAT_FOLDER = "cycles_render_settings_gsplat"
 
 
 @dataclass(frozen=True)
@@ -104,6 +115,7 @@ class CyclesRenderSettingControlSpec:
     minimum: int | float | None = None
     menu_items: tuple[str, ...] = ()
     menu_labels: tuple[str, ...] = ()
+    help: str = ""
 
 
 CYCLES_KERNEL_QUALITY_CONTROL_SPECS = (
@@ -226,6 +238,50 @@ CYCLES_ADAPTIVE_CONTROL_SPECS = (
     ),
 )
 
+CYCLES_GUIDING_CONTROL_SPECS = (
+    CyclesRenderSettingControlSpec(
+        "cycles_use_guiding", "Path Guiding (CPU)", "cycles:use_guiding", "bool", False, "toggle",
+        help="Train directional light sampling on an active CPU device with OpenPGL support. Unsupported devices report an error."
+    ),
+    CyclesRenderSettingControlSpec(
+        "cycles_guiding_training_samples", "Guiding Training Samples", "cycles:guiding_training_samples",
+        "int", 128, "int", 1,
+        help="Training samples for the CPU guiding field. Guiding state is not restored by render checkpoints."
+    ),
+)
+
+CYCLES_GSPLAT_CONTROL_SPECS = (
+    CyclesRenderSettingControlSpec(
+        "cycles_use_gsplat_peeling", "Gaussian Splat Depth Peeling",
+        "cycles:integrator:use_gsplat_peeling", "bool", False, "toggle",
+        help="Composite Gaussian splats in depth order.",
+    ),
+    CyclesRenderSettingControlSpec(
+        "cycles_gsplat_peel_transmittance_min", "Splat Transmittance Cutoff",
+        "cycles:integrator:gsplat_peel_transmittance_min", "float", 0.0001, "float", 0.0,
+        help="Stop collecting splats when remaining transmittance falls below this value (0 to 1).",
+    ),
+)
+
+
+CYCLES_TEMPORAL_CONTROL_SPECS = (
+    CyclesRenderSettingControlSpec(
+        "cycles_denoise_aovs", "Denoise AOVs", "cycles:denoise_aovs", "string[]", "", "string",
+        help="Space-separated RenderVar or husk AOV names to denoise when denoising is enabled. Beauty is denoised by default; light passes, light groups and LPEs require a request. Explicit per-RenderVar denoise settings override this list.",
+    ),
+    CyclesRenderSettingControlSpec(
+        "cycles_denoising_temporal", "Temporal Denoising (OptiX)",
+        "cycles:denoising_temporal", "bool", False, "toggle",
+        help="Reuse denoising history for final renders with the active OptiX denoiser and denoising enabled. Requires no motion blur. This does not enable temporal IPR.",
+    ),
+    CyclesRenderSettingControlSpec(
+        "cycles_denoising_history_id", "Denoising History ID", "cycles:denoising_history_id",
+        "int", 0, "int", 0,
+        help="Change this ID at camera cuts or other discontinuities to discard temporal denoising history.",
+    ),
+)
+
+
 CYCLES_DETERMINISTIC_CONTROL_SPECS = (
     CyclesRenderSettingControlSpec(
         "cycles_use_deterministic_gpu",
@@ -285,7 +341,7 @@ CYCLES_DEVICE_CONTROL_SPECS = (
         "CPU",
         "string_menu",
         menu_items=CYCLES_DEVICE_TOKENS,
-        menu_labels=("CPU", "CUDA", "OptiX"),
+        menu_labels=("CPU", "CUDA", "OptiX", "Automatic", "CUDA + CPU", "OptiX + CPU", "HIP", "HIP RT", "Metal", "oneAPI"),
     ),
     CyclesRenderSettingControlSpec(
         "cycles_device_id",
@@ -318,6 +374,9 @@ CYCLES_RENDER_SETTINGS_CONTROL_SPECS = (
     + CYCLES_DEVICE_CONTROL_SPECS
     + CYCLES_DISPLAY_CONTROL_SPECS
     + CYCLES_DETERMINISTIC_CONTROL_SPECS
+    + CYCLES_GUIDING_CONTROL_SPECS
+    + CYCLES_TEMPORAL_CONTROL_SPECS
+    + CYCLES_GSPLAT_CONTROL_SPECS
 )
 
 
@@ -352,6 +411,13 @@ def validate_kernel_quality_values(
     deterministic_gpu: Any = None,
     adaptive_threshold: Any = None,
     adaptive_min_samples: Any = None,
+    denoising_history_id: Any = None,
+    denoise_aovs: Any = None,
+    denoising_temporal: Any = None,
+    guiding_training_samples: Any = None,
+    use_guiding: Any = None,
+    use_gsplat_peeling: Any = None,
+    gsplat_peel_transmittance_min: Any = None,
     device: Any = None,
     device_id: Any = None,
 ) -> None:
@@ -368,6 +434,8 @@ def validate_kernel_quality_values(
         (transparent_max_bounces, "Transparent bounces", 0),
         (denoise_start_sample, "Denoise start sample", 0),
         (adaptive_min_samples, "Adaptive minimum samples", 0),
+        (guiding_training_samples, "Guiding training samples", 1),
+        (denoising_history_id, "Denoising history ID", 0),
     ):
         if value is None:
             continue
@@ -403,6 +471,23 @@ def validate_kernel_quality_values(
         raise ValueError("Adaptive sampling must be a boolean")
     if deterministic_gpu is not None and not isinstance(deterministic_gpu, bool):
         raise ValueError("Deterministic GPU accumulation must be a boolean")
+    if denoise_aovs is not None and not isinstance(denoise_aovs, str):
+        raise ValueError("Denoise AOVs must be a whitespace-separated string")
+    if use_guiding is not None and not isinstance(use_guiding, bool):
+        raise ValueError("Use guiding must be a boolean")
+    if use_gsplat_peeling is not None and not isinstance(use_gsplat_peeling, bool):
+        raise ValueError("Gaussian splat depth peeling must be a boolean")
+    if gsplat_peel_transmittance_min is not None:
+        if isinstance(gsplat_peel_transmittance_min, bool):
+            raise ValueError("Splat cutoff must be a finite number between 0 and 1")
+        try:
+            cutoff = float(gsplat_peel_transmittance_min)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Splat cutoff must be a finite number between 0 and 1") from exc
+        if not math.isfinite(cutoff) or not 0 <= cutoff <= 1:
+            raise ValueError("Splat cutoff must be a finite number between 0 and 1")
+    if denoising_temporal is not None and not isinstance(denoising_temporal, bool):
+        raise ValueError("Temporal denoising must be a boolean")
     if adaptive_threshold is not None:
         if isinstance(adaptive_threshold, bool):
             raise ValueError("Adaptive threshold must be a finite number")
@@ -415,11 +500,8 @@ def validate_kernel_quality_values(
         if not 0.0 <= threshold <= 1.0:
             raise ValueError("Adaptive threshold must be between 0 and 1")
     if device is not None:
-        normalized_device = str(device).strip().upper()
-        if normalized_device and normalized_device not in CYCLES_DEVICE_TOKENS:
-            raise ValueError(
-                "Device must be one of: " + ", ".join(CYCLES_DEVICE_TOKENS)
-            )
+        if device != "":
+            normalize_device_spec(device)
     if device_id is not None:
         if not isinstance(device_id, str):
             raise ValueError("GPU affinity must be a string")
@@ -428,7 +510,7 @@ def validate_kernel_quality_values(
 
 
 def _cycles_render_setting_source_template(hou: Any, spec: CyclesRenderSettingControlSpec) -> Any:
-    common: dict[str, Any] = {}
+    common: dict[str, Any] = {"help": spec.help} if spec.help else {}
     if spec.minimum is not None:
         common.update(min=spec.minimum, min_is_strict=True)
     if spec.kind == "int":
@@ -452,6 +534,7 @@ def _cycles_render_setting_source_template(hou: Any, spec: CyclesRenderSettingCo
             spec.parm_name,
             spec.label,
             default_value=bool(spec.default),
+            **common,
         )
     if spec.kind == "string_menu":
         return hou.StringParmTemplate(
@@ -538,9 +621,34 @@ def install_cycles_render_settings_controls(
     for spec in CYCLES_DETERMINISTIC_CONTROL_SPECS:
         deterministic_names.extend((f"{spec.parm_name}_control", spec.parm_name))
     legacy_names = kernel_names + ray_depth_names + noise_names + adaptive_names + device_names
-    expected_names = legacy_names + display_names + deterministic_names
+    guiding_names = []
+    for spec in CYCLES_GUIDING_CONTROL_SPECS:
+        guiding_names.extend((f"{spec.parm_name}_control", spec.parm_name))
+    temporal_names = []
+    for spec in CYCLES_TEMPORAL_CONTROL_SPECS:
+        temporal_names.extend((f"{spec.parm_name}_control", spec.parm_name))
+    gsplat_names = []
+    for spec in CYCLES_GSPLAT_CONTROL_SPECS:
+        gsplat_names.extend((f"{spec.parm_name}_control", spec.parm_name))
+    previous_names = legacy_names + display_names + deterministic_names + guiding_names + temporal_names
+    expected_names = previous_names + gsplat_names
     present = {name: parm_group.find(name) is not None for name in expected_names}
     marker_current = node.userData(CYCLES_RENDER_SETTINGS_CONTROLS_MARKER)
+    if marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION and present.get("cycles_device"):
+        template = parm_group.find("cycles_device")
+        spec = CYCLES_DEVICE_CONTROL_SPECS[0]
+        template.setMenuItems(spec.menu_items)
+        template.setMenuLabels(spec.menu_labels)
+        parm_group.replace("cycles_device", template)
+
+    # v10 used a scalar USD type for the space-separated editor. Houdini's
+    # string[] metadata performs tokenization while preserving the source parm.
+    if marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION and present.get("cycles_denoise_aovs"):
+        template = parm_group.find("cycles_denoise_aovs")
+        tags = template.tags()
+        tags.update(usdvaluename="cycles:denoise_aovs", usdvaluetype="string[]")
+        template.setTags(tags)
+        parm_group.replace("cycles_denoise_aovs", template)
 
     def append_missing_current_folders() -> None:
         for names, folder_name, folder_label, specs in (
@@ -555,6 +663,20 @@ def install_cycles_render_settings_controls(
                 CYCLES_RENDER_SETTINGS_DETERMINISTIC_FOLDER,
                 "Cycles Final Output Repeatability",
                 CYCLES_DETERMINISTIC_CONTROL_SPECS,
+            ),
+            (
+                guiding_names,
+                CYCLES_RENDER_SETTINGS_GUIDING_FOLDER,
+                "Cycles CPU Path Guiding",
+                CYCLES_GUIDING_CONTROL_SPECS,
+            ),
+            (
+                temporal_names, CYCLES_RENDER_SETTINGS_TEMPORAL_FOLDER,
+                "Cycles Advanced Denoising", CYCLES_TEMPORAL_CONTROL_SPECS,
+            ),
+            (
+                gsplat_names, CYCLES_RENDER_SETTINGS_GSPLAT_FOLDER,
+                "Cycles Gaussian Splats", CYCLES_GSPLAT_CONTROL_SPECS,
             ),
         ):
             states = [present[name] for name in names]
@@ -577,6 +699,8 @@ def install_cycles_render_settings_controls(
     if all(present.values()):
         changed = marker_current != CYCLES_RENDER_SETTINGS_CONTROLS_VERSION
         if changed:
+            node.setParmTemplateGroup(parm_group)
+        if changed:
             node.setUserData(
                 CYCLES_RENDER_SETTINGS_CONTROLS_MARKER,
                 CYCLES_RENDER_SETTINGS_CONTROLS_VERSION,
@@ -586,6 +710,14 @@ def install_cycles_render_settings_controls(
             version=CYCLES_RENDER_SETTINGS_CONTROLS_VERSION,
             changed=changed,
             property_names=tuple(spec.usd_name for spec in CYCLES_RENDER_SETTINGS_CONTROL_SPECS),
+        )
+    if all(present[name] for name in previous_names) and not any(present[name] for name in gsplat_names):
+        append_missing_current_folders()
+        node.setParmTemplateGroup(parm_group)
+        node.setUserData(CYCLES_RENDER_SETTINGS_CONTROLS_MARKER, CYCLES_RENDER_SETTINGS_CONTROLS_VERSION)
+        return CyclesRenderSettingsControlsInstallResult(
+            node_path=_node_path(node), version=CYCLES_RENDER_SETTINGS_CONTROLS_VERSION,
+            changed=True, property_names=tuple(spec.usd_name for spec in CYCLES_RENDER_SETTINGS_CONTROL_SPECS),
         )
     if all(present[name] for name in legacy_names + display_names) and not any(
         present[name] for name in deterministic_names
@@ -935,6 +1067,18 @@ def install_cycles_render_settings_controls(
         "Cycles Final Output Repeatability",
         CYCLES_DETERMINISTIC_CONTROL_SPECS,
     )
+    _append_cycles_render_settings_folder(
+        parm_group, hou, CYCLES_RENDER_SETTINGS_GUIDING_FOLDER,
+        "Cycles CPU Path Guiding", CYCLES_GUIDING_CONTROL_SPECS,
+    )
+    _append_cycles_render_settings_folder(
+        parm_group, hou, CYCLES_RENDER_SETTINGS_TEMPORAL_FOLDER,
+        "Cycles Advanced Denoising", CYCLES_TEMPORAL_CONTROL_SPECS,
+    )
+    _append_cycles_render_settings_folder(
+        parm_group, hou, CYCLES_RENDER_SETTINGS_GSPLAT_FOLDER,
+        "Cycles Gaussian Splats", CYCLES_GSPLAT_CONTROL_SPECS,
+    )
     node.setParmTemplateGroup(parm_group)
     node.setUserData(
         CYCLES_RENDER_SETTINGS_CONTROLS_MARKER,
@@ -1024,6 +1168,13 @@ class RenderSettings:
     deterministic_gpu: bool | None = None
     adaptive_threshold: float | None = None
     adaptive_min_samples: int | None = None
+    denoising_history_id: int | None = None
+    denoise_aovs: str | None = None
+    denoising_temporal: bool | None = None
+    guiding_training_samples: int | None = None
+    use_guiding: bool | None = None
+    use_gsplat_peeling: bool | None = None
+    gsplat_peel_transmittance_min: float | None = None
     device: str | None = None
     device_id: str | None = None
     render_settings_prim_path: str = FALLBACK_SETTINGS_PRIM_PATH
@@ -1088,6 +1239,13 @@ class RenderSettings:
             deterministic_gpu=raw.get("deterministic_gpu"),
             adaptive_threshold=raw.get("adaptive_threshold"),
             adaptive_min_samples=raw.get("adaptive_min_samples"),
+            denoising_history_id=raw.get("denoising_history_id"),
+            denoise_aovs=raw.get("denoise_aovs"),
+            denoising_temporal=raw.get("denoising_temporal"),
+            guiding_training_samples=raw.get("guiding_training_samples"),
+            use_guiding=raw.get("use_guiding"),
+            use_gsplat_peeling=raw.get("use_gsplat_peeling"),
+            gsplat_peel_transmittance_min=raw.get("gsplat_peel_transmittance_min"),
             device=None if device is None else str(device).strip().upper(),
             device_id=raw.get("device_id"),
             render_settings_prim_path=raw.get(
@@ -1131,6 +1289,13 @@ class RenderSettings:
             deterministic_gpu=self.deterministic_gpu,
             adaptive_threshold=self.adaptive_threshold,
             adaptive_min_samples=self.adaptive_min_samples,
+            denoising_history_id=self.denoising_history_id,
+            denoise_aovs=self.denoise_aovs,
+            denoising_temporal=self.denoising_temporal,
+            guiding_training_samples=self.guiding_training_samples,
+            use_guiding=self.use_guiding,
+            use_gsplat_peeling=self.use_gsplat_peeling,
+            gsplat_peel_transmittance_min=self.gsplat_peel_transmittance_min,
             device=self.device,
             device_id=self.device_id,
         )
@@ -1160,6 +1325,13 @@ class RenderSettings:
             "deterministic_gpu": self.deterministic_gpu,
             "adaptive_threshold": self.adaptive_threshold,
             "adaptive_min_samples": self.adaptive_min_samples,
+            "denoising_history_id": self.denoising_history_id,
+            "denoise_aovs": self.denoise_aovs,
+            "denoising_temporal": self.denoising_temporal,
+            "guiding_training_samples": self.guiding_training_samples,
+            "use_guiding": self.use_guiding,
+            "use_gsplat_peeling": self.use_gsplat_peeling,
+            "gsplat_peel_transmittance_min": self.gsplat_peel_transmittance_min,
             "device": self.device,
             "device_id": self.device_id,
             "render_settings_prim_path": self.render_settings_prim_path,
@@ -1449,6 +1621,13 @@ def read_render_settings(
         adaptive_min_samples=_eval_first(
             render_settings_node, ("cycles_adaptive_min_samples",)
         ),
+        use_guiding=_eval_toggle(render_settings_node, ("cycles_use_guiding",)),
+        use_gsplat_peeling=_eval_toggle(render_settings_node, ("cycles_use_gsplat_peeling",)),
+        gsplat_peel_transmittance_min=_eval_first(render_settings_node, ("cycles_gsplat_peel_transmittance_min",)),
+        guiding_training_samples=_eval_first(render_settings_node, ("cycles_guiding_training_samples",)),
+        denoising_temporal=_eval_toggle(render_settings_node, ("cycles_denoising_temporal",)),
+        denoising_history_id=_eval_first(render_settings_node, ("cycles_denoising_history_id",)),
+        denoise_aovs=_eval_first(render_settings_node, ("cycles_denoise_aovs",)),
         device=None if device is None else str(device).strip().upper(),
         device_id=_eval_first(render_settings_node, ("cycles_device_id",)),
         render_settings_prim_path=_eval_first(
@@ -1531,6 +1710,13 @@ def apply_artist_render_settings(
         settings.deterministic_gpu,
         settings.adaptive_threshold,
         settings.adaptive_min_samples,
+        settings.denoising_history_id,
+        settings.denoise_aovs,
+        settings.denoising_temporal,
+        settings.guiding_training_samples,
+        settings.use_guiding,
+        settings.use_gsplat_peeling,
+        settings.gsplat_peel_transmittance_min,
         settings.device,
         settings.device_id,
     )
@@ -1553,6 +1739,13 @@ def apply_artist_render_settings(
                 ("deterministic_gpu", settings.deterministic_gpu),
                 ("adaptive_threshold", settings.adaptive_threshold),
                 ("adaptive_min_samples", settings.adaptive_min_samples),
+                ("denoising_history_id", settings.denoising_history_id),
+                ("denoise_aovs", settings.denoise_aovs),
+                ("denoising_temporal", settings.denoising_temporal),
+                ("guiding_training_samples", settings.guiding_training_samples),
+                ("use_guiding", settings.use_guiding),
+                ("use_gsplat_peeling", settings.use_gsplat_peeling),
+                ("gsplat_peel_transmittance_min", settings.gsplat_peel_transmittance_min),
                 ("device", settings.device),
                 ("device_id", settings.device_id),
             ):
@@ -1660,6 +1853,13 @@ def apply_artist_render_settings(
                     "adaptive_min_samples",
                     int,
                 ),
+                (settings.use_guiding, "cycles_use_guiding", "use_guiding", bool),
+                (settings.use_gsplat_peeling, "cycles_use_gsplat_peeling", "use_gsplat_peeling", bool),
+                (settings.gsplat_peel_transmittance_min, "cycles_gsplat_peel_transmittance_min", "gsplat_peel_transmittance_min", float),
+                (settings.guiding_training_samples, "cycles_guiding_training_samples", "guiding_training_samples", int),
+                (settings.denoising_temporal, "cycles_denoising_temporal", "denoising_temporal", bool),
+                (settings.denoising_history_id, "cycles_denoising_history_id", "denoising_history_id", int),
+                (settings.denoise_aovs, "cycles_denoise_aovs", "denoise_aovs", str),
                 (
                     settings.device,
                     "cycles_device",

@@ -1,0 +1,1200 @@
+{
+  "schema": 1,
+  "materialx_version": "1.39.3",
+  "revision": "3b79bd735036dc96942836a9d076b6af3bd8fbdf",
+  "identity_schema": "element_v1",
+  "documents": [
+    {
+      "id": "resources/Materials/TestSuite/_options.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "TestSuiteOptions",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/_options.mtlx",
+          "semantic_sha256": "a56201f77b017e3dd1656ce8a5c10284a0107c24a07f2639e02dfd9ca5fc86a6"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/libraries/metal/brass_wire_mesh.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_TestMetal",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/libraries/metal/libraries/metal_definition.mtlx",
+          "semantic_sha256": "2bf459aae979bfdb40f4f4a392bbe75513fc0873ab2e410821156196ef81eb62"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_TestMetal",
+          "node_def": "ND_TestMetal",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/libraries/metal/libraries/metal_definition.mtlx",
+          "semantic_sha256": "7713b04bb9ed55c57257aa2f57b4789d480ba8d6fce5c78fb28b7c4066379aa4"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/libraries/metal/libraries/metal_definition.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_TestMetal",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/libraries/metal/libraries/metal_definition.mtlx",
+          "semantic_sha256": "2bf459aae979bfdb40f4f4a392bbe75513fc0873ab2e410821156196ef81eb62"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_TestMetal",
+          "node_def": "ND_TestMetal",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/libraries/metal/libraries/metal_definition.mtlx",
+          "semantic_sha256": "7713b04bb9ed55c57257aa2f57b4789d480ba8d6fce5c78fb28b7c4066379aa4"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/lights/light_compound_test.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_lightcompoundtest",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/lights/light_compound_test.mtlx",
+          "semantic_sha256": "da5f1e448c737c730eeca6e646cc8620787247528188f6335ebd235770fd400d"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_lightcompoundtest",
+          "node_def": "ND_lightcompoundtest",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/lights/light_compound_test.mtlx",
+          "semantic_sha256": "6d079df28030f8aa1185fb97facbce9ce496dcbbc64ca998da6779374226a2d0"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/lights/light_rig_test_1.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/lights/light_rig_test_2.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/locale/numericformat.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/locale/utf8.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/nprlib/edge_brighten.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/nprlib/gooch_shade.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/nprlib/starfield.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/nprlib/toon_shade.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_toon_sample",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/nprlib/toon_shade.mtlx",
+          "semantic_sha256": "1710ca85834a7d81b7755b8d34b15448139d9d3f63f1ad22eaeb85684aa44dee"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_toon_sample",
+          "node_def": "ND_toon_sample",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/nprlib/toon_shade.mtlx",
+          "semantic_sha256": "d12535def2e827cf5e4b8ba81691bb5013623f8059d19846a910857384ff1837"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/add_bsdf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/blackbody.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/bsdf_graph.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_mybsdf",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/bsdf_graph.mtlx",
+          "semantic_sha256": "4accf2322a173fae627408614e8c10cc2db83645bfcace0040418c1c57f27d45"
+        },
+        {
+          "category": "nodegraph",
+          "name": "IMP_mybsdf",
+          "node_def": "ND_mybsdf",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/bsdf_graph.mtlx",
+          "semantic_sha256": "2fcf60b58c1842e97b36bc63cd37139ae98f6ea8b67b13dadcf7da8aa6c22204"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/burley_diffuse.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/chiang_hair_bsdf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/conductor.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/dielectric.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/generalized_schlick.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/layer_bsdf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/mix_bsdf.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_substratebsdf",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/mix_bsdf.mtlx",
+          "semantic_sha256": "746d868d13424714615fc480357f2242a2f39558df067c4c2c2ab21182d8ea31"
+        },
+        {
+          "category": "nodegraph",
+          "name": "IMP_substratebsdf",
+          "node_def": "ND_substratebsdf",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/mix_bsdf.mtlx",
+          "semantic_sha256": "5d7e63f1d008615882188a5987fe7d319ad9d4d235d8c6f2de9a82008422a0fc"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_substrateshader",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/mix_bsdf.mtlx",
+          "semantic_sha256": "e24460f88056b9bf461f1ff73af5b5db7df9a0e0e96a8f14250052acb9c88814"
+        },
+        {
+          "category": "nodegraph",
+          "name": "IMP_substrateshader",
+          "node_def": "ND_substrateshader",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/mix_bsdf.mtlx",
+          "semantic_sha256": "1445db763b3a53e42c7902160a29336482d2a7b534fe21eca3a68bd1f234fdfc"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/multiply_bsdf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/oren_nayar_diffuse.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/sheen_bsdf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/thin_film_bsdf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/translucent_bsdf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/varying_ior.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_foo_surface",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/varying_ior.mtlx",
+          "semantic_sha256": "28c9a8005d5d900208cb22676a8e7a3bed24881b75b3befb395130e54bac79da"
+        },
+        {
+          "category": "nodegraph",
+          "name": "IMP_foo_surface",
+          "node_def": "ND_foo_surface",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/varying_ior.mtlx",
+          "semantic_sha256": "7c7c7119e7f867ac5dace753462287af5de8071f0b13de539c6d225f6721d972"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/bsdf/vertical_layering.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_mybsdf",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/vertical_layering.mtlx",
+          "semantic_sha256": "4accf2322a173fae627408614e8c10cc2db83645bfcace0040418c1c57f27d45"
+        },
+        {
+          "category": "nodegraph",
+          "name": "IMP_mybsdf",
+          "node_def": "ND_mybsdf",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/vertical_layering.mtlx",
+          "semantic_sha256": "2fcf60b58c1842e97b36bc63cd37139ae98f6ea8b67b13dadcf7da8aa6c22204"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_custom_layer",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/vertical_layering.mtlx",
+          "semantic_sha256": "33c4676f469af5196b61ae4930d0a6e4ce7bd07f42b141ca76e7162df47af5fb"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_custom_layer",
+          "node_def": "ND_custom_layer",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/vertical_layering.mtlx",
+          "semantic_sha256": "38faf6f1e43cc8d1a55f8f2f0d53767d3720d2932f53e9a2be45264ccaa3100f"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_scaled_layer",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/vertical_layering.mtlx",
+          "semantic_sha256": "a4e81975bb59b34176124a2753264af08bcd15804d589e59540c3252f2803cb8"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_scaled_layer",
+          "node_def": "ND_scaled_layer",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/bsdf/vertical_layering.mtlx",
+          "semantic_sha256": "1ee81c09f727e71ad7d5a078a486401fafb635306295f94f61cf68a4329a3356"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/displacement/displaced_material.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/displacement/displacement.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/edf/add_edf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/edf/edf_graph.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_myedf",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/edf/edf_graph.mtlx",
+          "semantic_sha256": "476acdd08f190752081a8690a21754715fb8283d8e21ba115f7c4dc2647d1c5c"
+        },
+        {
+          "category": "nodegraph",
+          "name": "IMP_myedf",
+          "node_def": "ND_myedf",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/edf/edf_graph.mtlx",
+          "semantic_sha256": "63aec9be284981e981ba6aa716dd9e98ab1902346420a8173d000073d8c9a63b"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/edf/generalized_schlick_edf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/edf/mix_edf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/edf/multiply_edf.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/multioutput/multioutput.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_color4split",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/multioutput/multioutput.mtlx",
+          "semantic_sha256": "20daf612776e1c71a80715ac8e1f469bafd5fbd7d96e669c50517d30ec5f15f8"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_color4split",
+          "node_def": "ND_color4split",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/multioutput/multioutput.mtlx",
+          "semantic_sha256": "0ea38f7252c4a726581073172bd4de2217257aa01e1988c62b191a504a7b4a91"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/multioutput/multishaderoutput.mtlx",
+      "declarations": [
+        {
+          "category": "nodegraph",
+          "name": "NG_multi",
+          "node_def": "ND_multi",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/multioutput/multishaderoutput.mtlx",
+          "semantic_sha256": "b2e305d62ee9e0a49c964771f010ba9994575ce2f0151259942f205c97a6ff8a"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_multi",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/multioutput/multishaderoutput.mtlx",
+          "semantic_sha256": "e10e1be3052f2f79e055bc52a6118c48d0b28eb4beb9b2630f82f4a1b1bb6314"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/chiang_hair_surfaceshader.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_simple_hair_shader",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/surfaceshader/chiang_hair_surfaceshader.mtlx",
+          "semantic_sha256": "769c5c0a2da6176cbe311b29cd6c3b6ae89276a3ec816c94184cd63e39294c4b"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_simple_hair_shader",
+          "node_def": "ND_simple_hair_shader",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/surfaceshader/chiang_hair_surfaceshader.mtlx",
+          "semantic_sha256": "991f9ff9126dffd28781a053da8c8b62d50bab82770777ab154136b5e4f00c9f"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_add.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_conductor.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_dielectric.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_diffuse.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_emission.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_generalized_schlick.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_iridescence.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_layer.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_mix.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_sheen.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_sss.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_surface.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/lama/lama_translucent.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/mapped_surfaceshader.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/network_surfaceshader.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_network_surface",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/surfaceshader/network_surfaceshader.mtlx",
+          "semantic_sha256": "a07a4684c97a188e219ad4a80c016379b30f4f68c1276de1b8ec3096e0707119"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_network_surface",
+          "node_def": "ND_network_surface",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/surfaceshader/network_surfaceshader.mtlx",
+          "semantic_sha256": "927e293afd011c054ade1c2d515376122fa63aacc9fb5cd4963844e765fe05b0"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/nodegraph_surfaceshader.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/normalmapped_surfaceshader.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/shader_ops.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_checker_float",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/surfaceshader/shader_ops.mtlx",
+          "semantic_sha256": "cf6a93197307c2d204887472430f5cc13a4fb07baf8306816dbbff6d2514209c"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_checker_float",
+          "node_def": "ND_checker_float",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/surfaceshader/shader_ops.mtlx",
+          "semantic_sha256": "4dace7d496942db138949e40a02a4c778de7f684f4f80dd646488072a3ad808f"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/sheen.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_sheen_surface",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/surfaceshader/sheen.mtlx",
+          "semantic_sha256": "3b9044d33de464d94c4d75be1e60b80d337fa069224c35e515202b9c7621e54d"
+        },
+        {
+          "category": "nodegraph",
+          "name": "IMP_sheen_surface",
+          "node_def": "ND_sheen_surface",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/pbrlib/surfaceshader/sheen.mtlx",
+          "semantic_sha256": "a11daaa99fb10c9fd93ffe0d2645fcbe9c0b179c1df314d69df787df072625fa"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/subsurface.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/surface_ops.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/surfacematerial_with_graph.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/transparency_hints.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/usd_normal_map.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/pbrlib/surfaceshader/usd_uv_texture.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/adjustment/hsvtorgb.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/adjustment/luminance.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/adjustment/remap.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/adjustment/smoothstep.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/application/time_frame.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/channel/combine.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/channel/extract.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/color_management/color3_vec3_cm_test.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/color_management/color_management.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/color_management/filename_cm_test.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_tm_retest",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/color_management/filename_cm_test.mtlx",
+          "semantic_sha256": "a298b6a7b00a7372563085c3e9038a9e2ff67e2999929cb409413e3989b7dda6"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_tm_retest",
+          "node_def": "ND_tm_retest",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/color_management/filename_cm_test.mtlx",
+          "semantic_sha256": "bfd6efff395bb4085729944ef1982bd5cb519e7bf7a19c37c0ee0e6b4e309be9"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_tm_test",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/color_management/filename_cm_test.mtlx",
+          "semantic_sha256": "df27aba490daeac1d904250ccdb090cc7dfe68de242e9a0e3d63cce093f7e512"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_tm_test",
+          "node_def": "ND_tm_test",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/color_management/filename_cm_test.mtlx",
+          "semantic_sha256": "fe2591c7b2806920f830052cd60646cda07395358f3ba0be6c4ffc5dec3c955f"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/compositing/compositing.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/conditional/conditional_if_float.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/conditional/conditional_if_int.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/conditional/conditional_logic.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/convolution/blur.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/convolution/heighttonormal.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/defaultgeomprop/defaultgeomprop.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/definition/definition_from_nodegraph.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/definition/definition_reduced_interface.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_pattern_shader",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_reduced_interface.mtlx",
+          "semantic_sha256": "d980d0927b424c8c771c251908a319609f79d637329d1120e9e732b50de8a65a"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_pattern_shader",
+          "node_def": "ND_pattern_shader",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_reduced_interface.mtlx",
+          "semantic_sha256": "2e40d5ea20dfeceea7968dcebea3e84632d6bded7fe1918c52cc637f474a5d3c"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_layered",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+          "semantic_sha256": "522efe4cbdbf59347960911344ed78b62e707675caf551587049d59f3e41ada9"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_layered",
+          "node_def": "ND_layered",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+          "semantic_sha256": "e09fc0b46f01129205937d2864e9b03ee9e329a61d34e15f1c0aa578b2c66b33"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_bitmap_color3",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+          "semantic_sha256": "39b502556675aa71db39a41c9c3014d1da870da68f74e7434c611c627826885a"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_bitmap_color3",
+          "node_def": "ND_bitmap_color3",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+          "semantic_sha256": "e37b3b1c36662de6052f2c90a60a5df80738aed33281750084de38c2cf50ce6d"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_normal_map",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+          "semantic_sha256": "340d03ec2bf9c0232abf38276e31b31eb716bf98b55f838679fad49d69607040"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_normal_map",
+          "node_def": "ND_normal_map",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+          "semantic_sha256": "1c3fd8e40ce8da57e03a622bc24ded251b166835821b42230a143072a44c3d19"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_bitmap_remap_float",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+          "semantic_sha256": "c9f88ae96b00535373c3d65e969e5cb6df30c806361560fd87dda13b82867f28"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_bitmap_remap_float",
+          "node_def": "ND_bitmap_remap_float",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/definition_using_definitions.mtlx",
+          "semantic_sha256": "e1c030aa82fb59617a4ef379fd0fe7c0ded2611fd8486a407200a66c7f7cffb8"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_mymaterial",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+          "semantic_sha256": "9f2e5648f80c24053db8228542bb8345312c0543a9a4734c6b87d2a193b41b40"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_mymaterial",
+          "node_def": "ND_mymaterial",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+          "semantic_sha256": "f79f396d6568d973ccef345884c46e21bd8a37745b41ba4b3904cecc06ead4d5"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_myshader",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+          "semantic_sha256": "4ea4013990c8fcb6c91368bb6e0b35248ca781ae9b79862ec5e0715247b70ee4"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_myshader",
+          "node_def": "ND_myshader",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/definition/surfacematerial_definition.mtlx",
+          "semantic_sha256": "e37889b4dbc4c17ed90be77bb8b8dc8f0456c1e0d5432e76ec110d81be06b54f"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/geometric/geompropvalue.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/geometric/look_assignment_order.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/geometric/streams.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/materials/material_node_discovery.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_material_def_material_1_0",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/materials/material_node_discovery.mtlx",
+          "semantic_sha256": "7f61f177368ec5c4104019109e795600580ef865f23d789f52afed78120816c8"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_material_def_material_1_0",
+          "node_def": "ND_material_def_material_1_0",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/materials/material_node_discovery.mtlx",
+          "semantic_sha256": "60de4cf25a2b49719f93ade3849c3f78142dad3f7f9ef0a405293450b59e81d7"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/math/math.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/math/math_operators.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/math/matrix.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/math/transform.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/math/trig.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/math/vector_math.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/nodegraphs/cascade_nodegraphs.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/nodegraphs/nodegraph_multioutput.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/nodegraphs/nodegraph_nodegraph.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_upstream_graph",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/nodegraphs/nodegraph_nodegraph.mtlx",
+          "semantic_sha256": "a2ed8ade4fba4848392c9c1e7a96180b90ac8dda16ef06883f5bd25451ed3aa3"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_upstream_graph",
+          "node_def": "ND_upstream_graph",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/nodegraphs/nodegraph_nodegraph.mtlx",
+          "semantic_sha256": "b891d121ba2798ba29578596b1429070b98b95a96f3520a88ae008a6b7759706"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/nodegraphs/surfacematerial_nodegraph_to_surfaceshader.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/nodegraphs/top_level_input.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/noise/noise.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/noise/procedural.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/noise/shared_function.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/organization/organization.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/procedural/linepattern.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/procedural/tiledshape.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/shader/surface.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_checker_float",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/shader/surface.mtlx",
+          "semantic_sha256": "cf6a93197307c2d204887472430f5cc13a4fb07baf8306816dbbff6d2514209c"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_checker_float",
+          "node_def": "ND_checker_float",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/shader/surface.mtlx",
+          "semantic_sha256": "2c7ac3f7b3299b1dca17f0db3459c38209cd71a2036d1431b96793da844b32b5"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/structs/struct_texcoord.mtlx",
+      "declarations": [
+        {
+          "category": "typedef",
+          "name": "texcoord_struct",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoord.mtlx",
+          "semantic_sha256": "22ca689891a2c409efc337810ecb97c2ef4e6a415be994318b3e9a89367301f5"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_extract_s_texcoord",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoord.mtlx",
+          "semantic_sha256": "8b44d1eb40c7d17b1ec7fbbe7b5886a1ea9917f6303bd6296c432652ff1be86c"
+        },
+        {
+          "category": "implementation",
+          "name": "IM_extract_s_texcoord_genglsl",
+          "node_def": "ND_extract_s_texcoord",
+          "target": "genglsl",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoord.mtlx",
+          "semantic_sha256": "8eea4bafdf80e73b000d8bb3a051871217965232fff4d17cfa65c6dd0af49e46"
+        },
+        {
+          "category": "implementation",
+          "name": "IM_extract_s_texcoord_genmsl",
+          "node_def": "ND_extract_s_texcoord",
+          "target": "genmsl",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoord.mtlx",
+          "semantic_sha256": "bd9042d2d1588d055eedabb54b0d6f37fe08188cf904b6f238662238f7bd94c3"
+        },
+        {
+          "category": "implementation",
+          "name": "IM_extract_s_texcoord_genosl",
+          "node_def": "ND_extract_s_texcoord",
+          "target": "genosl",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoord.mtlx",
+          "semantic_sha256": "e2f1816cc075d2a8e4a44d3aa0105e068fbf858c6c1bad25625c42c6c1b9aa8b"
+        },
+        {
+          "category": "implementation",
+          "name": "IM_extract_s_texcoord_genmdl",
+          "node_def": "ND_extract_s_texcoord",
+          "target": "genmdl",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoord.mtlx",
+          "semantic_sha256": "be90cb9740974764648df9254f8786f9550b43fd7209751d355175d64bc19891"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+      "declarations": [
+        {
+          "category": "typedef",
+          "name": "texcoord_struct",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+          "semantic_sha256": "22ca689891a2c409efc337810ecb97c2ef4e6a415be994318b3e9a89367301f5"
+        },
+        {
+          "category": "typedef",
+          "name": "texcoordGroup_struct",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+          "semantic_sha256": "a927b37bae490a264c2710a27075c84b3f6050de9ccae89278326d76317ea8bf"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_extract_first_s_texcoordGroup",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+          "semantic_sha256": "94154b3e556e7ffabc6b56c647032b45c810debc17f226539ffc0ecdfc60c60e"
+        },
+        {
+          "category": "implementation",
+          "name": "IM_extract_first_s_texcoordGroup_genglsl",
+          "node_def": "ND_extract_first_s_texcoordGroup",
+          "target": "genglsl",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+          "semantic_sha256": "5ac90c851fcd23965cc81dad3fd49078c5ee7baaffe4f541092100e943bff359"
+        },
+        {
+          "category": "implementation",
+          "name": "IM_extract_first_s_texcoordGroup_genmdl",
+          "node_def": "ND_extract_first_s_texcoordGroup",
+          "target": "genmdl",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+          "semantic_sha256": "5d360493300080f48cbf01f1f0b4670ffd458616e2ab2289a62ff6a7f4280409"
+        },
+        {
+          "category": "implementation",
+          "name": "IM_extract_first_s_texcoordGroup_genmsl",
+          "node_def": "ND_extract_first_s_texcoordGroup",
+          "target": "genmsl",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+          "semantic_sha256": "52055989c94db767a97f2ba015686f55f0db7820bc8ac7f87773a0162c50dfe4"
+        },
+        {
+          "category": "implementation",
+          "name": "IM_extract_first_s_texcoordGroup_genosl",
+          "node_def": "ND_extract_first_s_texcoordGroup",
+          "target": "genosl",
+          "source_asset": "resources/Materials/TestSuite/stdlib/structs/struct_texcoordGroup.mtlx",
+          "semantic_sha256": "8bb72cb6cfd7485e6874b886c8b9d07bc5010606b000d94612364926345f2546"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/image.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/image_addressing.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/image_codecs.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/image_default.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/image_transform.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/ramp.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/split.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/tiledimage.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/token_graph.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/texture/triplanarprojection.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/units/constant_unit.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/units/distance_units.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/units/image_unit.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/units/standard_surface_unit.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/units/texture_units.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/units/tiledimage_unit.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_22.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_25.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_36.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_37.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_example_surface",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_37.mtlx",
+          "semantic_sha256": "186c28d59d4d04ec3204487fc87194ecaad868669c2fa48b21e72aa6ff731b19"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_example_surface",
+          "node_def": "ND_example_surface",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_37.mtlx",
+          "semantic_sha256": "d11db6e95e0c563d5aa4a74ab6a0c75f7c9de4bf731a1b984078e4663112c06f"
+        }
+      ]
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/upgrade/syntax_1_38.mtlx",
+      "declarations": []
+    },
+    {
+      "id": "resources/Materials/TestSuite/stdlib/version/multiple_version_test.mtlx",
+      "declarations": [
+        {
+          "category": "nodedef",
+          "name": "ND_myimage_color3_v1",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/version/multiple_version_test.mtlx",
+          "semantic_sha256": "7e1d8927226c4a555596b03d944969ae270d2508d850cfccee70da5a9d4735e1"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_myimage_color3_v1",
+          "node_def": "ND_myimage_color3_v1",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/version/multiple_version_test.mtlx",
+          "semantic_sha256": "276a406b1a4a5020686cca56592e0cf4969d19faf23eee9deb3a4f0c4c79811f"
+        },
+        {
+          "category": "nodedef",
+          "name": "ND_myimage_color3_v2",
+          "node_def": "",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/version/multiple_version_test.mtlx",
+          "semantic_sha256": "724755415da7999bfee25a3d976f8b15c882a72c341f1ba2738d8760e78bbf53"
+        },
+        {
+          "category": "nodegraph",
+          "name": "NG_myimage_color3_v2",
+          "node_def": "ND_myimage_color3_v2",
+          "target": "",
+          "source_asset": "resources/Materials/TestSuite/stdlib/version/multiple_version_test.mtlx",
+          "semantic_sha256": "806085a648657a2f387348a0155b63989222db51e6e79d351e4049169647b72e"
+        }
+      ]
+    }
+  ],
+  "scopes_sha256": "46011f04157dd39da75cacc18381e7ce8f9ee52c4b7ad897fcbfd0869555c1fd"
+}

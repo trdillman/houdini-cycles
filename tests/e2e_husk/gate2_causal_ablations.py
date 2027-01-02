@@ -29,16 +29,33 @@ import sys
 import time
 
 
-HUSK_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\husk.exe"
-OIIO_EXE = r"C:\Program Files\Side Effects Software\Houdini 21.0.440\bin\hoiiotool.exe"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "harness"))
+from houdini_runtime import executable_name, gpu_backend, houdini_executable, houdini_major_minor, ocio_config
+from metal_telemetry import configure_metal_telemetry
+
+HUSK_EXE = houdini_executable("husk")
+OIIO_EXE = houdini_executable("hoiiotool")
 
 
-def make_env(package_dir: Path, tmp_root: Path) -> dict[str, str]:
-    (tmp_root / "houdini21.0").mkdir(parents=True, exist_ok=True)
+def make_env(package_dir: Path, tmp_root: Path, *, device: str | None = None) -> dict[str, str]:
+    (tmp_root / f"houdini{houdini_major_minor()}").mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
+    # Do not let an installed package or user environment shadow the candidate.
+    for name in ("PYTHONPATH", "PXR_PLUGINPATH_NAME", "HOUDINI_PATH",
+                 "HOUDINI_OTLSCAN_PATH", "HOUDINI_TOOLBAR_PATH",
+                 "HOUDINI_SCRIPT_PATH", "CYCLES_HOUDINI_ROOT"):
+        env.pop(name, None)
+    env["HOUDINI_NO_ENV_FILE"] = "1"
     env["HOUDINI_USER_PREF_DIR"] = str(tmp_root / "houdini__HVER__")
     env["HOUDINI_PACKAGE_DIR"] = str(package_dir.resolve())
-    env["CYCLES_DEVICE"] = "OPTIX"
+    if device is None:
+        selected_device = gpu_backend()
+    else:
+        selected_device = device.upper()
+        if selected_device not in {"CPU", "OPTIX", "CUDA", "HIP", "METAL"}:
+            raise ValueError(f"Unsupported runtime gate device {device!r}")
+    env["CYCLES_DEVICE"] = selected_device
+    configure_metal_telemetry(env, tmp_root)
     env["HDCYCLES_GPU_DIAGNOSTICS"] = "0"
     env.pop("PXR_PLUGINPATH_NAME", None)
     return env
@@ -2469,7 +2486,7 @@ def Scope "Render"
             )
             texture_bytes = [
                 int(size.replace(",", "")) for size in re.findall(
-                    r"Buffer allocate: tex_image_byte4_\d+, ([\d,]+) bytes\.[^\r\n]* in device memory", log,
+                    r"Buffer allocate: (?:tex|full)_image_byte4_\d+, ([\d,]+) bytes\.[^\r\n]* in device memory", log,
                 )
             ]
             stats = oiio_stats(exr_path) if proc.returncode == 0 and exr_path.is_file() else {}
@@ -2669,7 +2686,7 @@ print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
         emb_cpu_env["CYCLES_DEVICE"] = "CPU"
         emb_cpu_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
         emb_optix_env = dict(env)
-        emb_optix_env["CYCLES_DEVICE"] = "OPTIX"
+        emb_optix_env["CYCLES_DEVICE"] = gpu_backend()
         emb_optix_env["HDCYCLES_GPU_DIAGNOSTICS"] = "1"
         emb_scene_results = {}
         emb_all_ok = True
@@ -2739,4 +2756,5 @@ print(json.dumps({{"subimages": subs, "pair_rms": pairs}}))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from gate_identity import run_identified_gate
+    raise SystemExit(run_identified_gate(main, "gate_2.json"))

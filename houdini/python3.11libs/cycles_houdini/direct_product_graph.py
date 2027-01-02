@@ -11,6 +11,9 @@ SETUP_TYPE = "cycles::render_setup::3.0"
 TARGET_TYPE = "cycles::render_target::2.0"
 OUTPUT_TYPE = "cycles::rop::2.0"
 BACKEND = "direct"
+# Keep the first two menu positions compatible with saved Direct HIP files.
+DIRECT_DEVICE_BACKENDS = ("CUDA", "OPTIX", "HIP", "HIPRT", "METAL", "ONEAPI", "CPU")
+GPU_BACKEND_PREFERENCE = ("OPTIX", "CUDA", "HIPRT", "HIP", "METAL", "ONEAPI")
 MIGRATION_ACTION = "Migrate to Direct Cycles"
 LEGACY_SETUP_TYPE = "cycles::render_setup::2.0"
 
@@ -55,8 +58,8 @@ class DirectDeviceSelection:
 
     def __post_init__(self) -> None:
         normalized = str(self.backend).strip().upper()
-        if normalized not in {"CUDA", "OPTIX"}:
-            raise ValueError("Direct Cycles rendering requires CUDA or OPTIX")
+        if normalized not in DIRECT_DEVICE_BACKENDS:
+            raise ValueError(f"Unsupported Direct Cycles device backend: {self.backend!r}")
         if not isinstance(self.device_id, str) or not self.device_id.strip():
             raise ValueError("Direct Cycles rendering requires an explicit device id")
         object.__setattr__(self, "backend", normalized)
@@ -90,7 +93,7 @@ class DirectMigrationRequest:
             raise ValueError("Direct Cycles migration requires an undo group")
         if not isinstance(self.device, DirectDeviceSelection):
             raise TypeError(
-                "Direct Cycles migration requires an explicit CUDA or OPTIX device"
+                "Direct Cycles migration requires an explicit renderer-discovered device"
             )
 
 

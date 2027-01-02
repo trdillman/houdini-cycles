@@ -2,11 +2,10 @@
 // OpenUSD 25.05 SdrDiscoveryPlugin + SdrParserPlugin for Cycles shader nodes & OSL.
 // Reuses the generated Cycles node catalog from src/hdCycles/cycles_node_catalog_generated.h.
 
+#include "usd_compat.h"
 #include "cycles_node_catalog_generated.h"
 
 #include <pxr/base/tf/staticTokens.h>
-#include <pxr/usd/ndr/discoveryPlugin.h>
-#include <pxr/usd/ndr/parserPlugin.h>
 #include <pxr/usd/sdr/shaderNode.h>
 #include <pxr/usd/sdr/shaderProperty.h>
 
@@ -24,21 +23,21 @@ TF_DEFINE_PRIVATE_TOKENS(
     ((oslDiscoveryType, "osl"))
 );
 
-class SdrCyclesDiscoveryPlugin final : public NdrDiscoveryPlugin {
+class SdrCyclesDiscoveryPlugin final : public HdCyclesUsdCompat::DiscoveryPlugin {
  public:
   SdrCyclesDiscoveryPlugin() = default;
   ~SdrCyclesDiscoveryPlugin() override = default;
 
-  NdrNodeDiscoveryResultVec DiscoverNodes(const Context &context) override {
+  HdCyclesUsdCompat::NodeDiscoveryResultVec HDCYCLES_DISCOVER_NODES(const Context &context) override {
     (void)context;
-    NdrNodeDiscoveryResultVec results;
+    HdCyclesUsdCompat::NodeDiscoveryResultVec results;
 
     // 1. Expose every native Cycles shader node from the generated catalog
     for (size_t i = 0; i < hdcycles_catalog::kCatalogNodeCount; ++i) {
       const auto &node = hdcycles_catalog::kCatalogNodes[i];
       results.emplace_back(
-          NdrIdentifier(node.id),
-          NdrVersion(1, 0),
+          HdCyclesUsdCompat::Identifier(node.id),
+          HdCyclesUsdCompat::Version(1, 0),
           node.runtime_type,
           TfToken("cycles"),
           _tokens->discoveryType,
@@ -65,8 +64,8 @@ class SdrCyclesDiscoveryPlugin final : public NdrDiscoveryPlugin {
             if (entry.is_regular_file() && entry.path().extension() == ".osl") {
               const std::string stem = entry.path().stem().string();
               results.emplace_back(
-                  NdrIdentifier("cycles_osl_" + stem),
-                  NdrVersion(1, 0),
+                  HdCyclesUsdCompat::Identifier("cycles_osl_" + stem),
+                  HdCyclesUsdCompat::Version(1, 0),
                   stem,
                   TfToken("cycles_osl"),
                   _tokens->oslDiscoveryType,
@@ -81,12 +80,12 @@ class SdrCyclesDiscoveryPlugin final : public NdrDiscoveryPlugin {
     return results;
   }
 
-  const NdrStringVec &GetSearchURIs() const override {
-    static const NdrStringVec uris = {"cycles://catalog"};
+  const HdCyclesUsdCompat::StringVec &GetSearchURIs() const override {
+    static const HdCyclesUsdCompat::StringVec uris = {"cycles://catalog"};
     return uris;
   }
 };
 
-NDR_REGISTER_DISCOVERY_PLUGIN(SdrCyclesDiscoveryPlugin)
+HDCYCLES_REGISTER_DISCOVERY_PLUGIN(SdrCyclesDiscoveryPlugin)
 
 PXR_NAMESPACE_CLOSE_SCOPE

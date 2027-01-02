@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AOVs, LPEs and Cryptomatte</title><link rel="stylesheet" href="../style.css"><style>main{max-width:1050px;margin:auto;padding:24px}pre{overflow:auto;padding:14px}table{border-collapse:collapse;width:100%}td,th{padding:8px;border:1px solid #666}code{overflow-wrap:anywhere}</style></head><body><main><nav><a href="../index.html">Workflow guide</a> · <a href="index.html">Full manual</a></nav><h1 id="aovs-lpes-and-cryptomatte">AOVs, LPEs and Cryptomatte</h1>
+<p><a href="index.html">Manual</a> · <a href="lights.html">Lights</a> · <a href="advanced.html#deep-exr">Deep output</a></p>
+<p>Create USD RenderVars, attach them to a RenderProduct's <code>orderedVars</code>, then attach
+that product to the selected RenderSettings. The USD Render ROP must render
+those products. A RenderVar that is merely present in the stage is not requested
+output. The Cycles render setup helper creates this graph for its AOV selections.</p>
+<table>
+<thead>
+<tr>
+<th>Raw source name</th>
+<th>USD data type</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>color</code></td>
+<td><code>color3f</code></td>
+<td>Beauty</td>
+</tr>
+<tr>
+<td><code>alpha</code>, <code>depth</code>, <code>sample_count</code></td>
+<td><code>float</code></td>
+<td>Coverage, depth and sample count</td>
+</tr>
+<tr>
+<td><code>normal</code></td>
+<td><code>normal3f</code></td>
+<td>Shading normal</td>
+</tr>
+<tr>
+<td><code>position</code></td>
+<td><code>point3f</code></td>
+<td>Position</td>
+</tr>
+<tr>
+<td><code>motion</code></td>
+<td><code>float4</code></td>
+<td>Motion vectors</td>
+</tr>
+<tr>
+<td><code>diffuse_color</code>, <code>glossy_color</code></td>
+<td><code>color3f</code></td>
+<td>Material light-path colors</td>
+</tr>
+<tr>
+<td><code>diffuse_direct</code>, <code>diffuse_indirect</code>, <code>glossy_direct</code>, <code>glossy_indirect</code></td>
+<td><code>color3f</code></td>
+<td>Separated lighting</td>
+</tr>
+<tr>
+<td><code>volume_direct</code>, <code>volume_indirect</code>, <code>emission</code></td>
+<td><code>color3f</code></td>
+<td>Volume lighting and emission</td>
+</tr>
+<tr>
+<td><code>cryptomatte_object</code>, <code>cryptomatte_material</code>, <code>cryptomatte_asset</code></td>
+<td><code>float4</code></td>
+<td>Cryptomatte base layers</td>
+</tr>
+</tbody>
+</table>
+<p>Set <code>sourceType="raw"</code> for these named passes. Additional supported names are
+listed in the authoring helper (<code>houdini/python3.11libs/cycles_houdini/artist_tools.py</code> in the source repository).
+Avoid using <code>object_id</code> as a replacement for Cryptomatte: the artist helper
+explicitly blocks that output because its existing runtime probe failed.</p>
+<p>For light-path expressions, author a RenderVar with a supported Karma-style
+<code>lpe:</code> source expression, such as <code>lpe:C&lt;RD&gt;.*</code> for diffuse radiance,
+<code>lpe:C&lt;RS&gt;.*</code> for specular radiance or <code>lpe:C.*&lt;L.'key'&gt;</code> for the key group.
+Assign the light's group consistently, and test the expression by muting that
+light. Merely writing an extra EXR channel does not establish correct isolation.</p>
+<h2 id="select-a-named-light-group">Select a named light group</h2>
+<p>Set <strong>Light Group</strong> in a light LOP's installed <strong>Cycles</strong> controls to <code>key</code>, then
+create a standard <strong>Render Var LOP</strong> with <strong>Source Type = Raw</strong>, <strong>Source Name =
+<code>lightgroup:key</code></strong>, and <strong>Data Type = <code>color3f</code></strong>. Add that RenderVar's prim path
+to the Render Product's <strong>Ordered Render Vars</strong>. The group name after the colon
+must match the light tag, including its case. An empty <code>lightgroup:</code> is rejected.
+The native prefix also accepts <code>LIGHTGROUP:</code>, but use one spelling consistently.
+An existing <code>karma:light:lpetag</code> (or <code>inputs:karma:light:lpetag</code>) takes precedence
+over the Cycles group alias; confirm the composed tag when working with imports.</p>
+<p>The lighting example on the <a href="lights.html#geometry-emitters-and-dome-lobe-weights">lights page</a>
+requests <code>/Render/Vars/Key</code> alongside beauty. To add it to the quickstart stage:</p>
+<pre><code class="language-python">from pxr import Sdf, Usd, UsdRender
+stage = Usd.Stage.Open('D:/shots/first/scene.usda')
+stage.GetPrimAtPath('/World/Key').CreateAttribute(
+    'inputs:cycles:light_group', Sdf.ValueTypeNames.Token).Set('key')
+key = UsdRender.Var.Define(stage, '/Render/Vars/Key')
+key.CreateSourceTypeAttr('raw')
+key.CreateSourceNameAttr('lightgroup:key')
+key.CreateDataTypeAttr('color3f')
+product = UsdRender.Product(stage.GetPrimAtPath('/Render/Products/Beauty'))
+product.CreateOrderedVarsRel().SetTargets([
+    Sdf.Path('/Render/Vars/Beauty'), key.GetPath()])
+stage.GetRootLayer().Save()
+</code></pre>
+<p>The Cycles Render Setup <strong>AOVs</strong> folder's <strong>Ordered Render Vars</strong> controls which
+passes are requested. Its <strong>IPR Display AOV</strong> menu contains predefined standard
+passes; it does not create arbitrary named light-group RenderVars. Inspect the
+requested group in the output EXR, and compare a muted or retagged light against
+the unchanged other groups. Light-group RGB and beauty coverage/alpha have
+different meanings; use the separate alpha output for coverage.</p>
+<p>Light groups remain noisy unless requested for denoising. On a standard Render
+Settings LOP, <strong>Cycles Advanced Denoising → Denoise AOVs</strong> accepts RenderVar or
+husk AOV names when <strong>Use Denoising</strong> is enabled. On the dedicated Cycles Render
+Settings HDA, use its <strong>Denoising</strong> folder. A per-RenderVar bool
+<code>driver:parameters:aov:cycles:denoise</code> overrides that list. Temporal OptiX history
+is beauty-only; these passes use spatial denoising. DLSS does not denoise light
+groups or LPEs.</p>
+<p>For Cryptomatte, request the object/material/asset category you need and its
+additional layer such as <code>cryptomatte_object01</code> where appropriate. Keep the EXR's
+float channels and Cryptomatte metadata intact; do not tone-map, quantize or
+rename the ID/coverage channels. Open the EXR in a Cryptomatte-capable compositor,
+pick an object and inspect edges and transparency. A colorful preview alone
+does not verify the manifest or IDs.</p>
+<p>Inspect the exact output with:</p>
+<pre><code class="language-powershell">&amp; &quot;$env:HFS/bin/hoiiotool.exe&quot; D:/renders/beauty.exr --info -v --stats
+</code></pre>
+<p>Keep utility passes scene-linear and ungraded. Motion-vector interpretation and
+depth conventions must match the compositor's tool; test a known moving object
+and known distances before processing a sequence.</p>
+<p>Source: AOV authoring (<code>houdini/python3.11libs/cycles_houdini/artist_tools.py</code> in the source repository),
+pass setup (<code>src/hdCycles/session.cpp</code> in the source repository),
+output driver (<code>src/hdCycles/output_driver.cpp</code> in the source repository).</p></main></body></html>

@@ -21,7 +21,9 @@ DELEGATE_SELECTION_CLAIM_BOUNDARY = (
     "Viewport renderer/delegate selection only: this does not prove a Cycles "
     "viewport/IPR render, rendered pixels, material correctness, or renderer parity."
 )
-SUPPORTED_DEVICES = ("CPU", "CUDA", "OPTIX")
+from cycles_houdini.device_selection import normalize_device_spec
+
+SUPPORTED_DEVICES = ("CPU", "CUDA", "OPTIX", "AUTO", "CUDA+CPU", "OPTIX+CPU", "HIP", "HIPRT", "METAL", "ONEAPI")
 
 
 @dataclass(frozen=True)
@@ -96,12 +98,11 @@ def start_session(
             f"The current IPR adapter only supports {DEFAULT_STAGE_PATH}; "
             f"{stage_path or '<blank>'} was not applied",
         )
-    if device and device not in SUPPORTED_DEVICES:
-        return IprSessionResult(
-            False,
-            inactive_snapshot(),
-            "Device must be CPU, CUDA, or OPTIX; no CPU fallback was attempted",
-        )
+    if device:
+        try:
+            device = normalize_device_spec(device)
+        except ValueError as exc:
+            return IprSessionResult(False, inactive_snapshot(), str(exc))
     if any(character in request.device_id for character in "\r\n\0"):
         return IprSessionResult(
             False, inactive_snapshot(), "GPU affinity must be one identifier"
@@ -110,7 +111,7 @@ def start_session(
         return IprSessionResult(
             False,
             inactive_snapshot(),
-            "GPU affinity requires an explicit CUDA or OPTIX device",
+            "GPU affinity requires an explicit renderer backend",
         )
     if device == "CPU" and device_id:
         return IprSessionResult(
@@ -118,6 +119,9 @@ def start_session(
             inactive_snapshot(),
             "CPU cannot use GPU affinity; clear device_id",
         )
+    if device_id and (":" in device or "+" in device):
+        return IprSessionResult(False, inactive_snapshot(),
+                                "An indexed or hybrid device mask cannot also use one GPU affinity")
     if device and (device_applier is None or device_reader is None):
         return IprSessionResult(
             False,
@@ -135,7 +139,7 @@ def start_session(
         if device:
             device_applier(device, device_id, hou)
             active_device, active_device_id = device_reader(hou)
-            active_device = str(active_device).strip().upper()
+            active_device = normalize_device_spec(str(active_device))
             active_device_id = str(active_device_id).strip()
     except Exception as exc:
         return IprSessionResult(False, inactive_snapshot(), str(exc))
@@ -169,7 +173,7 @@ def start_session(
     if device:
         try:
             active_device, active_device_id = device_reader(hou)
-            active_device = str(active_device).strip().upper()
+            active_device = normalize_device_spec(str(active_device))
             active_device_id = str(active_device_id).strip()
         except Exception as exc:
             active_device = ""

@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+import math
 from typing import Any, Iterable, Sequence
 
 LIGHT_TYPE_NAMES: frozenset[str] = frozenset({
@@ -112,10 +114,14 @@ def discover_lights_from_stage(stage: Any) -> list[LightEntry]:
 
         lightgroup = _get_attr_value(
             prim,
-            ("cycles:lightgroup", "inputs:lightgroup", "primvars:cycles:lightgroup", "lightgroup"),
+            ("karma:light:lpetag", "inputs:karma:light:lpetag", "karma:object:lpetag",
+             "inputs:karma:object:lpetag", "cycles:light:lpetag", "inputs:cycles:light:lpetag",
+             "cycles:light:lightgroup", "inputs:cycles:light:lightgroup",
+             "cycles:light_group", "inputs:cycles:light_group", "cycles:lightgroup",
+             "inputs:lightgroup", "primvars:cycles:lightgroup", "lightgroup"),
             "",
         )
-        intensity = _get_attr_value(prim, ("inputs:intensity", "intensity"), 1.0)
+        intensity = _get_attr_value(prim, ("cycles:mixer:intensity", "inputs:intensity", "intensity"), 1.0)
         exposure = _get_attr_value(prim, ("inputs:exposure", "exposure"), 0.0)
         color = _get_attr_value(prim, ("inputs:color", "color"), (1.0, 1.0, 1.0))
         muted = _get_attr_value(prim, ("cycles:mute", "muted"), False)
@@ -175,17 +181,24 @@ class LightMixerState:
 
     def set_intensity(self, prim_path: str, value: float) -> float:
         entry = self.get(prim_path)
+        if not math.isfinite(float(value)) or value < 0:
+            raise ValueError("Light intensity must be finite and nonnegative")
         entry.intensity = float(value)
         return entry.intensity
 
     def set_exposure(self, prim_path: str, value: float) -> float:
         entry = self.get(prim_path)
+        if not math.isfinite(float(value)) or not -32 <= value <= 32:
+            raise ValueError("Light exposure must be finite and between -32 and 32")
         entry.exposure = float(value)
         return entry.exposure
 
     def set_color(self, prim_path: str, color: tuple[float, float, float]) -> tuple[float, float, float]:
         entry = self.get(prim_path)
-        entry.color = _normalize_color(color)
+        normalized = _normalize_color(color)
+        if any(not math.isfinite(v) or v < 0 for v in normalized):
+            raise ValueError("Light color must contain finite nonnegative components")
+        entry.color = normalized
         return entry.color
 
     def toggle_mute(self, prim_path: str) -> bool:
@@ -224,6 +237,66 @@ class LightMixerState:
                 "effective_intensity": self.effective_intensity(prim_path),
             }
         return edits
+
+
+def apply_state_to_lop(state: LightMixerState, source_node: Any = None, *, hou_module: Any = None) -> Any:
+    """Author persistent light opinions on a real downstream Python LOP.
+
+    Never mutate a composed stage returned by LopNode.stage(), which is not an
+    editable artist layer. Keep mute/solo's base intensity separate so refresh,
+    repeated edits and HIP save/reopen cannot compound or lose the light value.
+    """
+    if hou_module is None:
+        import hou as hou_module
+    source = source_node or hou_module.node("/stage").displayNode()
+    if source is None:
+        raise RuntimeError("Display a Solaris LOP before applying the Light Mixer")
+    candidates = [source, *source.inputAncestors()]
+    edit = next((node for node in candidates if node.userData("cycles_light_mixer") == "1"), None)
+    if edit is None:
+        edit = source.parent().createNode("pythonscript", "cycles_light_mixer_edits")
+        edit.setUserData("cycles_light_mixer", "1")
+        edit.setInput(0, source)
+        edit.moveToGoodPosition()
+    data = state.apply_to_usd_edit_dict()
+    payload = json.dumps(data, allow_nan=False, sort_keys=True)
+    # Exposure remains its own USD input; do not fold it into intensity twice.
+    code = '''import json
+import hou
+from pxr import Gf, Sdf
+stage = hou.pwd().editableStage()
+data = json.loads(PAYLOAD)
+for path, values in data.items():
+    prim = stage.GetPrimAtPath(path)
+    if not prim:
+        raise RuntimeError("Light Mixer target no longer exists: " + path)
+    effective = values['effective_intensity'] / (2.0 ** values['inputs:exposure'])
+    for name, type_, value in (
+        ('inputs:intensity', Sdf.ValueTypeNames.Float, effective),
+        ('inputs:exposure', Sdf.ValueTypeNames.Float, values['inputs:exposure']),
+        ('inputs:color', Sdf.ValueTypeNames.Color3f, Gf.Vec3f(*values['inputs:color'])),
+        ('cycles:mixer:intensity', Sdf.ValueTypeNames.Float, values['inputs:intensity']),
+        ('cycles:mute', Sdf.ValueTypeNames.Bool, values['cycles:mute']),
+        ('cycles:solo', Sdf.ValueTypeNames.Bool, values['cycles:solo']),
+        ('karma:light:lpetag', Sdf.ValueTypeNames.String, values['cycles:lightgroup']),
+        ('inputs:karma:light:lpetag', Sdf.ValueTypeNames.String, values['cycles:lightgroup']),
+        ('inputs:cycles:light_group', Sdf.ValueTypeNames.Token, values['cycles:lightgroup'])):
+        prim.CreateAttribute(name, type_, custom=True).Set(value)
+'''.replace("PAYLOAD", repr(payload))
+    edit.parm("python").set(code)
+    edit.cook(force=True)
+    if edit.errors():
+        raise RuntimeError("Light Mixer cook failed: " + "; ".join(edit.errors()))
+    if edit not in source.inputAncestors() and edit is not source:
+        edit.setDisplayFlag(True)
+        if hou_module.isUIAvailable():
+            for pane in hou_module.ui.paneTabs():
+                if (pane.type() == hou_module.paneTabType.SceneViewer
+                        and not pane.isPin() and pane.currentNode() == source):
+                    pane.setCurrentNode(edit)
+    else:
+        source.cook(force=True)
+    return edit
 
 
 def _get_active_usd_stage() -> Any:
@@ -272,25 +345,90 @@ if QT_AVAILABLE:  # pragma: no cover - requires PySide2/PySide6 inside Houdini
             toolbar = _QtWidgets.QHBoxLayout()
 
             self.refresh_btn = _QtWidgets.QPushButton("Refresh Stage", self)
-            self.refresh_btn.clicked.connect(self.refresh_from_stage)
+            self.refresh_btn.clicked.connect(lambda _checked=False: self.refresh_from_stage())
             toolbar.addWidget(self.refresh_btn)
 
             self.apply_btn = _QtWidgets.QPushButton("Apply to Stage", self)
             self.apply_btn.clicked.connect(self.apply_to_stage)
             toolbar.addWidget(self.apply_btn)
+            self.live_toggle = _QtWidgets.QCheckBox("Live", self)
+            self.live_toggle.setObjectName("cycles_mixer_live")
+            self.live_toggle.setChecked(True)
+            toolbar.addWidget(self.live_toggle)
             toolbar.addStretch(1)
 
             layout.addLayout(toolbar)
 
-            self.table = _QtWidgets.QTableWidget(0, 7, self)
+            groupbar = _QtWidgets.QHBoxLayout()
+            self.group_choice = _QtWidgets.QComboBox(self)
+            self.group_choice.setObjectName("cycles_mixer_group")
+            self.group_choice.currentIndexChanged.connect(self._sync_group_controls)
+            groupbar.addWidget(self.group_choice)
+            self.group_exposure = _QtWidgets.QDoubleSpinBox(self)
+            self.group_exposure.setObjectName("cycles_mixer_group_exposure")
+            self.group_exposure.setRange(-32, 32)
+            groupbar.addWidget(_QtWidgets.QLabel("Group Exposure", self))
+            groupbar.addWidget(self.group_exposure)
+            self.group_color = self._color_controls((1, 1, 1), None)
+            self.group_color.setToolTip("Apply Group sets every selected group's light color to these linear RGB values")
+            groupbar.addWidget(_QtWidgets.QLabel("Group Tint", self))
+            groupbar.addWidget(self.group_color)
+            for label, operation in (("Apply Group", "values"), ("Mute Group", "mute"), ("Solo Group", "solo")):
+                button = _QtWidgets.QPushButton(label, self)
+                button.setObjectName("cycles_mixer_group_" + operation)
+                button.setCheckable(operation != "values")
+                button.clicked.connect(lambda checked=False, op=operation: self._apply_group(op, checked))
+                groupbar.addWidget(button)
+            layout.addLayout(groupbar)
+
+            self.table = _QtWidgets.QTableWidget(0, 8, self)
+            self.table.setObjectName("cycles_mixer_lights")
             self.table.setHorizontalHeaderLabels(
-                ["Light", "Group", "Intensity", "Exposure", "Mute", "Solo", "Effective"]
+                ["Light", "Group", "Intensity", "Exposure", "Mute", "Solo", "Effective", "Tint RGB"]
             )
             self.table.horizontalHeader().setStretchLastSection(True)
             layout.addWidget(self.table)
 
             self.status_label = _QtWidgets.QLabel("Ready", self)
             layout.addWidget(self.status_label)
+
+        def _color_controls(self, color: tuple, prim_path: str | None) -> Any:
+            widget = _QtWidgets.QWidget(self)
+            layout = _QtWidgets.QHBoxLayout(widget)
+            layout.setContentsMargins(0, 0, 0, 0)
+            for index, value in enumerate(color):
+                spin = _QtWidgets.QDoubleSpinBox(widget)
+                spin.setObjectName("cycles_mixer_color_" + str(index))
+                spin.setRange(0, 1000000)
+                spin.setDecimals(4)
+                spin.setValue(value)
+                if prim_path is not None:
+                    spin.valueChanged.connect(lambda value, path=prim_path, axis=index: self._on_color_changed(path, axis, value))
+                layout.addWidget(spin)
+            return widget
+
+        def _apply_group(self, operation: str, checked: bool) -> None:
+            group = self.group_choice.currentData()
+            color = tuple(spin.value() for spin in self.group_color.findChildren(_QtWidgets.QDoubleSpinBox))
+            for entry in self.state.lights:
+                if entry.lightgroup != group:
+                    continue
+                if operation == "values":
+                    self.state.set_exposure(entry.prim_path, self.group_exposure.value())
+                    self.state.set_color(entry.prim_path, color)
+                elif operation == "mute":
+                    entry.muted = checked
+                else:
+                    entry.soloed = checked
+            self._rebuild_table()
+            self._live_apply()
+
+        def _sync_group_controls(self, _index: int = 0) -> None:
+            members = [entry for entry in self.state.lights if entry.lightgroup == self.group_choice.currentData()]
+            for operation, attribute in (("mute", "muted"), ("solo", "soloed")):
+                button = self.findChild(_QtWidgets.QPushButton, "cycles_mixer_group_" + operation)
+                if button is not None:
+                    button.setChecked(bool(members) and all(getattr(entry, attribute) for entry in members))
 
         def refresh_from_stage(self, stage: Any = None) -> list[LightEntry]:
             active_stage = stage if stage is not None else _get_active_usd_stage()
@@ -301,6 +439,14 @@ if QT_AVAILABLE:  # pragma: no cover - requires PySide2/PySide6 inside Houdini
 
         def _rebuild_table(self) -> None:
             lights = self.state.lights
+            selected = self.group_choice.currentData()
+            self.group_choice.clear()
+            for group in sorted({entry.lightgroup for entry in lights}):
+                self.group_choice.addItem(group or "(Ungrouped)", group)
+            index = self.group_choice.findData(selected)
+            if index >= 0:
+                self.group_choice.setCurrentIndex(index)
+            self._sync_group_controls()
             self.table.setRowCount(len(lights))
             for row, entry in enumerate(lights):
                 self.table.setItem(row, 0, _QtWidgets.QTableWidgetItem(entry.name))
@@ -340,6 +486,7 @@ if QT_AVAILABLE:  # pragma: no cover - requires PySide2/PySide6 inside Houdini
 
                 eff_item = _QtWidgets.QTableWidgetItem(f"{self.state.effective_intensity(entry.prim_path):.3f}")
                 self.table.setItem(row, 6, eff_item)
+                self.table.setCellWidget(row, 7, self._color_controls(entry.color, entry.prim_path))
 
         def _update_effective_column(self) -> None:
             for row, entry in enumerate(self.state.lights):
@@ -349,23 +496,43 @@ if QT_AVAILABLE:  # pragma: no cover - requires PySide2/PySide6 inside Houdini
         def _on_intensity_changed(self, prim_path: str, value: float) -> None:
             self.state.set_intensity(prim_path, value)
             self._update_effective_column()
+            self._live_apply()
 
         def _on_exposure_changed(self, prim_path: str, value: float) -> None:
             self.state.set_exposure(prim_path, value)
             self._update_effective_column()
+            self._live_apply()
 
         def _on_mute_toggled(self, prim_path: str) -> None:
             self.state.toggle_mute(prim_path)
             self._update_effective_column()
+            self._sync_group_controls()
+            self._live_apply()
 
         def _on_solo_toggled(self, prim_path: str) -> None:
             self.state.toggle_solo(prim_path)
             self._update_effective_column()
+            self._sync_group_controls()
+            self._live_apply()
+
+        def _on_color_changed(self, prim_path: str, axis: int, value: float) -> None:
+            color = list(self.state.get(prim_path).color)
+            color[axis] = value
+            self.state.set_color(prim_path, tuple(color))
+            self._live_apply()
+
+        def _live_apply(self) -> None:
+            if self.live_toggle.isChecked():
+                self.apply_to_stage()
 
         def apply_to_stage(self) -> dict[str, Any]:
-            edits = self.state.apply_to_usd_edit_dict()
-            self.status_label.setText(f"Prepared edits for {len(edits)} light(s)")
-            return {"status": "ok", "count": len(edits), "edits": edits}
+            try:
+                node = apply_state_to_lop(self.state)
+            except Exception as error:
+                self.status_label.setText("Light Mixer failed: " + str(error))
+                raise
+            self.status_label.setText(f"Applied {len(self.state.lights)} light(s): {node.path()}")
+            return {"status": "ok", "count": len(self.state.lights), "node": node.path()}
 
 else:
 

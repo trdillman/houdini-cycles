@@ -1,19 +1,51 @@
 {
   "build_features": [
+    "WITH_CYCLES_ALEMBIC=ON",
+    "WITH_CYCLES_CUDA_BINARIES=ON",
+    "WITH_CYCLES_CUDA_BUILD_SERIAL=OFF",
+    "WITH_CYCLES_DEBUG=OFF",
+    "WITH_CYCLES_DEBUG_NAN=OFF",
     "WITH_CYCLES_DEVICE_CUDA=ON",
     "WITH_CYCLES_DEVICE_HIP=ON",
+    "WITH_CYCLES_DEVICE_HIPRT=OFF",
+    "WITH_CYCLES_DEVICE_ONEAPI=OFF",
+    "WITH_CYCLES_DEVICE_OPTIX=ON",
+    "WITH_CYCLES_DLSS=OFF",
     "WITH_CYCLES_EMBREE=ON",
+    "WITH_CYCLES_HIP_BINARIES=OFF",
+    "WITH_CYCLES_HOUDINI_DIRECT=OFF",
+    "WITH_CYCLES_HOUDINI_TESTS=OFF",
+    "WITH_CYCLES_HYDRA_RENDER_DELEGATE=OFF",
+    "WITH_CYCLES_HYDRA_TESTS=OFF",
+    "WITH_CYCLES_LOGGING=OFF",
     "WITH_CYCLES_NANOVDB=ON",
-    "WITH_CYCLES_OPENCOLORIO=ON",
+    "WITH_CYCLES_NATIVE_ONLY=OFF",
+    "WITH_CYCLES_ONEAPI_BINARIES=OFF",
+    "WITH_CYCLES_ONEAPI_HOST_TASK_EXECUTION=OFF",
+    "WITH_CYCLES_OPENIMAGEDENOISE=ON",
+    "WITH_CYCLES_OPENSUBDIV=ON",
     "WITH_CYCLES_OPENVDB=ON",
-    "WITH_CYCLES_OSL=ON"
+    "WITH_CYCLES_OSL=ON",
+    "WITH_CYCLES_PARALLEL_DEVICE_KERNEL_BUILD=OFF",
+    "WITH_CYCLES_PATH_GUIDING=ON",
+    "WITH_CYCLES_PTEX=ON",
+    "WITH_CYCLES_PUGIXML=ON",
+    "WITH_CYCLES_STANDALONE=OFF",
+    "WITH_CYCLES_STANDALONE_GUI=OFF",
+    "WITH_CYCLES_USD=ON"
   ],
   "build_identity": {
-    "cycles_commit": "4f8d85dc5cd8080500c939af7fd8d6aa07469386",
-    "source_tree_sha256": "f6aeeb5ec5b161c40bb05de7bede0d7db1696dc6af4b5cfc7d5449e55a8e9809"
+    "cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
+    "renderer_extensions_sha256": "c3e7f6c0551bcda0b1439102cc3bf106271c0a12515c8e145a3b9c482311bcfa",
+    "source_tree_sha256": "d3f203fcb6eca2e00b3efaaa3b070c284e13961b2ccf8568559f2fb9bd9e9c49"
   },
-  "catalog_sha256": "e85000dd3f261bb720e6083267ef70aa89247db632e5364bf5e1d95932eada84",
-  "cycles_commit": "4f8d85dc5cd8080500c939af7fd8d6aa07469386",
+  "catalog_identity_schema": "cycles_houdini.node_catalog_identity.v2",
+  "catalog_sha256": "89dc7cb4a0ffcc2fa749c49e408bb817add9c2c4c9b68d71eae2329e9e7168d6",
+  "cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
+  "generation_audit": {
+    "exporter_role": "generation_executable_not_final_binary",
+    "exporter_sha256": "003fd78ac52a73cbf5f8c98b92bf93232fb143033d87d66f8fb71c3a8e8b4b73"
+  },
   "nodes": [
     {
       "authorability": "exposed",
@@ -130,7 +162,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Ambient Occlusion",
       "id": "ambient_occlusion",
       "inputs": [
@@ -208,6 +240,16 @@
           "linkable": false,
           "name": "only_local",
           "type": "boolean"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Trace Set Mask",
+          "linkable": false,
+          "name": "trace_set_mask",
+          "type": "uint"
         }
       ],
       "outputs": [
@@ -241,8 +283,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
-      "display_label": "AOV Output",
+      "category": "shader",
+      "display_label": "Aov Output",
       "id": "aov_output",
       "inputs": [
         {
@@ -290,7 +332,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Attribute",
       "id": "attribute",
       "inputs": [
@@ -303,6 +345,34 @@
           "linkable": false,
           "name": "attribute",
           "type": "string"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Missing",
+          "linkable": true,
+          "name": "missing",
+          "type": "color"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Missing Alpha",
+          "linkable": true,
+          "name": "missing_alpha",
+          "type": "float"
         }
       ],
       "outputs": [
@@ -425,7 +495,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Bevel",
       "id": "bevel",
       "inputs": [
@@ -438,6 +508,16 @@
           "linkable": false,
           "name": "samples",
           "type": "int"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Trace Set Mask",
+          "linkable": false,
+          "name": "trace_set_mask",
+          "type": "uint"
         },
         {
           "default": 0.0500000007,
@@ -488,7 +568,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Blackbody",
       "id": "blackbody",
       "inputs": [
@@ -524,7 +604,102 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
+      "display_label": "Boolean Math",
+      "id": "boolean_math",
+      "inputs": [
+        {
+          "default": "and",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "and",
+              "value": 0
+            },
+            {
+              "name": "imply",
+              "value": 7
+            },
+            {
+              "name": "nand",
+              "value": 3
+            },
+            {
+              "name": "nimply",
+              "value": 8
+            },
+            {
+              "name": "nor",
+              "value": 4
+            },
+            {
+              "name": "not",
+              "value": 2
+            },
+            {
+              "name": "or",
+              "value": 1
+            },
+            {
+              "name": "xnor",
+              "value": 5
+            },
+            {
+              "name": "xor",
+              "value": 6
+            }
+          ],
+          "flags": [],
+          "label": "Type",
+          "linkable": false,
+          "name": "math_type",
+          "type": "enum"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Boolean1",
+          "linkable": true,
+          "name": "boolean1",
+          "type": "int"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Boolean2",
+          "linkable": true,
+          "name": "boolean2",
+          "type": "int"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Boolean",
+          "linkable": true,
+          "name": "boolean",
+          "type": "int"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "boolean_math"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
       "display_label": "Brick Texture",
       "id": "brick_texture",
       "inputs": [
@@ -952,7 +1127,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Brightness Contrast",
       "id": "brightness_contrast",
       "inputs": [
@@ -1016,7 +1191,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Bump",
       "id": "bump",
       "inputs": [
@@ -1161,7 +1336,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Camera Info",
       "id": "camera_info",
       "inputs": [],
@@ -1208,7 +1383,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Checker Texture",
       "id": "checker_texture",
       "inputs": [
@@ -1520,7 +1695,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Clamp",
       "id": "clamp",
       "inputs": [
@@ -1599,7 +1774,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Color",
       "id": "color",
       "inputs": [
@@ -1637,7 +1812,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Combine Color",
       "id": "combine_color",
       "inputs": [
@@ -1720,8 +1895,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
-      "display_label": "Combine XYZ",
+      "category": "shader",
+      "display_label": "Combine Xyz",
       "id": "combine_xyz",
       "inputs": [
         {
@@ -1780,7 +1955,7 @@
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Closure To Closure",
       "id": "convert_closure_to_closure",
       "inputs": [
@@ -1811,12 +1986,12 @@
           "type": "closure"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_closure_to_closure"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Closure To Color",
       "id": "convert_closure_to_color",
       "inputs": [
@@ -1847,12 +2022,12 @@
           "type": "color"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_closure_to_color"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Closure To Float",
       "id": "convert_closure_to_float",
       "inputs": [
@@ -1883,12 +2058,12 @@
           "type": "float"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_closure_to_float"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Closure To Int",
       "id": "convert_closure_to_int",
       "inputs": [
@@ -1919,12 +2094,12 @@
           "type": "int"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_closure_to_int"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Closure To Normal",
       "id": "convert_closure_to_normal",
       "inputs": [
@@ -1955,12 +2130,12 @@
           "type": "normal"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_closure_to_normal"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Closure To Point",
       "id": "convert_closure_to_point",
       "inputs": [
@@ -1991,12 +2166,12 @@
           "type": "point"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_closure_to_point"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Closure To String",
       "id": "convert_closure_to_string",
       "inputs": [
@@ -2027,12 +2202,12 @@
           "type": "string"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_closure_to_string"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Closure To Vector",
       "id": "convert_closure_to_vector",
       "inputs": [
@@ -2063,12 +2238,12 @@
           "type": "vector"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_closure_to_vector"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Color To Closure",
       "id": "convert_color_to_closure",
       "inputs": [
@@ -2103,12 +2278,12 @@
           "type": "closure"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_color_to_closure"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Color To Color",
       "id": "convert_color_to_color",
       "inputs": [
@@ -2143,12 +2318,12 @@
           "type": "color"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_color_to_color"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Color To Float",
       "id": "convert_color_to_float",
       "inputs": [
@@ -2183,12 +2358,12 @@
           "type": "float"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_color_to_float"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Color To Int",
       "id": "convert_color_to_int",
       "inputs": [
@@ -2223,12 +2398,12 @@
           "type": "int"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_color_to_int"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Color To Normal",
       "id": "convert_color_to_normal",
       "inputs": [
@@ -2263,12 +2438,12 @@
           "type": "normal"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_color_to_normal"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Color To Point",
       "id": "convert_color_to_point",
       "inputs": [
@@ -2303,12 +2478,12 @@
           "type": "point"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_color_to_point"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Color To String",
       "id": "convert_color_to_string",
       "inputs": [
@@ -2343,12 +2518,12 @@
           "type": "string"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_color_to_string"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Color To Vector",
       "id": "convert_color_to_vector",
       "inputs": [
@@ -2383,12 +2558,12 @@
           "type": "vector"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_color_to_vector"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Float To Closure",
       "id": "convert_float_to_closure",
       "inputs": [
@@ -2419,12 +2594,12 @@
           "type": "closure"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_float_to_closure"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Float To Color",
       "id": "convert_float_to_color",
       "inputs": [
@@ -2455,12 +2630,12 @@
           "type": "color"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_float_to_color"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Float To Float",
       "id": "convert_float_to_float",
       "inputs": [
@@ -2491,12 +2666,12 @@
           "type": "float"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_float_to_float"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Float To Int",
       "id": "convert_float_to_int",
       "inputs": [
@@ -2527,12 +2702,12 @@
           "type": "int"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_float_to_int"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Float To Normal",
       "id": "convert_float_to_normal",
       "inputs": [
@@ -2563,12 +2738,12 @@
           "type": "normal"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_float_to_normal"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Float To Point",
       "id": "convert_float_to_point",
       "inputs": [
@@ -2599,12 +2774,12 @@
           "type": "point"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_float_to_point"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Float To String",
       "id": "convert_float_to_string",
       "inputs": [
@@ -2635,12 +2810,12 @@
           "type": "string"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_float_to_string"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Float To Vector",
       "id": "convert_float_to_vector",
       "inputs": [
@@ -2671,12 +2846,12 @@
           "type": "vector"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_float_to_vector"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Int To Closure",
       "id": "convert_int_to_closure",
       "inputs": [
@@ -2707,12 +2882,12 @@
           "type": "closure"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_int_to_closure"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Int To Color",
       "id": "convert_int_to_color",
       "inputs": [
@@ -2743,12 +2918,12 @@
           "type": "color"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_int_to_color"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Int To Float",
       "id": "convert_int_to_float",
       "inputs": [
@@ -2779,12 +2954,12 @@
           "type": "float"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_int_to_float"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Int To Int",
       "id": "convert_int_to_int",
       "inputs": [
@@ -2815,12 +2990,12 @@
           "type": "int"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_int_to_int"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Int To Normal",
       "id": "convert_int_to_normal",
       "inputs": [
@@ -2851,12 +3026,12 @@
           "type": "normal"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_int_to_normal"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Int To Point",
       "id": "convert_int_to_point",
       "inputs": [
@@ -2887,12 +3062,12 @@
           "type": "point"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_int_to_point"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Int To String",
       "id": "convert_int_to_string",
       "inputs": [
@@ -2923,12 +3098,12 @@
           "type": "string"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_int_to_string"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Int To Vector",
       "id": "convert_int_to_vector",
       "inputs": [
@@ -2959,12 +3134,12 @@
           "type": "vector"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_int_to_vector"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Normal To Closure",
       "id": "convert_normal_to_closure",
       "inputs": [
@@ -2999,12 +3174,12 @@
           "type": "closure"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_normal_to_closure"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Normal To Color",
       "id": "convert_normal_to_color",
       "inputs": [
@@ -3039,12 +3214,12 @@
           "type": "color"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_normal_to_color"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Normal To Float",
       "id": "convert_normal_to_float",
       "inputs": [
@@ -3079,12 +3254,12 @@
           "type": "float"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_normal_to_float"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Normal To Int",
       "id": "convert_normal_to_int",
       "inputs": [
@@ -3119,12 +3294,12 @@
           "type": "int"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_normal_to_int"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Normal To Normal",
       "id": "convert_normal_to_normal",
       "inputs": [
@@ -3159,12 +3334,12 @@
           "type": "normal"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_normal_to_normal"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Normal To Point",
       "id": "convert_normal_to_point",
       "inputs": [
@@ -3199,12 +3374,12 @@
           "type": "point"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_normal_to_point"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Normal To String",
       "id": "convert_normal_to_string",
       "inputs": [
@@ -3239,12 +3414,12 @@
           "type": "string"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_normal_to_string"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Normal To Vector",
       "id": "convert_normal_to_vector",
       "inputs": [
@@ -3279,12 +3454,12 @@
           "type": "vector"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_normal_to_vector"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Point To Closure",
       "id": "convert_point_to_closure",
       "inputs": [
@@ -3319,12 +3494,12 @@
           "type": "closure"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_point_to_closure"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Point To Color",
       "id": "convert_point_to_color",
       "inputs": [
@@ -3359,12 +3534,12 @@
           "type": "color"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_point_to_color"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Point To Float",
       "id": "convert_point_to_float",
       "inputs": [
@@ -3399,12 +3574,12 @@
           "type": "float"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_point_to_float"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Point To Int",
       "id": "convert_point_to_int",
       "inputs": [
@@ -3439,12 +3614,12 @@
           "type": "int"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_point_to_int"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Point To Normal",
       "id": "convert_point_to_normal",
       "inputs": [
@@ -3479,12 +3654,12 @@
           "type": "normal"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_point_to_normal"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Point To Point",
       "id": "convert_point_to_point",
       "inputs": [
@@ -3519,12 +3694,12 @@
           "type": "point"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_point_to_point"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Point To String",
       "id": "convert_point_to_string",
       "inputs": [
@@ -3559,12 +3734,12 @@
           "type": "string"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_point_to_string"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Point To Vector",
       "id": "convert_point_to_vector",
       "inputs": [
@@ -3599,12 +3774,12 @@
           "type": "vector"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_point_to_vector"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert String To Closure",
       "id": "convert_string_to_closure",
       "inputs": [
@@ -3635,12 +3810,12 @@
           "type": "closure"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_string_to_closure"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert String To Color",
       "id": "convert_string_to_color",
       "inputs": [
@@ -3671,12 +3846,12 @@
           "type": "color"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_string_to_color"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert String To Float",
       "id": "convert_string_to_float",
       "inputs": [
@@ -3707,12 +3882,12 @@
           "type": "float"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_string_to_float"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert String To Int",
       "id": "convert_string_to_int",
       "inputs": [
@@ -3743,12 +3918,12 @@
           "type": "int"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_string_to_int"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert String To Normal",
       "id": "convert_string_to_normal",
       "inputs": [
@@ -3779,12 +3954,12 @@
           "type": "normal"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_string_to_normal"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert String To Point",
       "id": "convert_string_to_point",
       "inputs": [
@@ -3815,12 +3990,12 @@
           "type": "point"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_string_to_point"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert String To String",
       "id": "convert_string_to_string",
       "inputs": [
@@ -3851,12 +4026,12 @@
           "type": "string"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_string_to_string"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert String To Vector",
       "id": "convert_string_to_vector",
       "inputs": [
@@ -3887,12 +4062,12 @@
           "type": "vector"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_string_to_vector"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Vector To Closure",
       "id": "convert_vector_to_closure",
       "inputs": [
@@ -3927,12 +4102,12 @@
           "type": "closure"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_vector_to_closure"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Vector To Color",
       "id": "convert_vector_to_color",
       "inputs": [
@@ -3967,12 +4142,12 @@
           "type": "color"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_vector_to_color"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Vector To Float",
       "id": "convert_vector_to_float",
       "inputs": [
@@ -4007,12 +4182,12 @@
           "type": "float"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_vector_to_float"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Vector To Int",
       "id": "convert_vector_to_int",
       "inputs": [
@@ -4047,12 +4222,12 @@
           "type": "int"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_vector_to_int"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Vector To Normal",
       "id": "convert_vector_to_normal",
       "inputs": [
@@ -4087,12 +4262,12 @@
           "type": "normal"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_vector_to_normal"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Vector To Point",
       "id": "convert_vector_to_point",
       "inputs": [
@@ -4127,12 +4302,12 @@
           "type": "point"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_vector_to_point"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Vector To String",
       "id": "convert_vector_to_string",
       "inputs": [
@@ -4167,12 +4342,12 @@
           "type": "string"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_vector_to_string"
     },
     {
       "authorability": "excluded",
-      "category": "internal",
+      "category": "shader",
       "display_label": "Convert Vector To Vector",
       "id": "convert_vector_to_vector",
       "inputs": [
@@ -4207,13 +4382,13 @@
           "type": "vector"
         }
       ],
-      "reason": "internal automatic socket conversion node",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "convert_vector_to_vector"
     },
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Diffuse BSDF",
+      "display_label": "Diffuse Bsdf",
       "id": "diffuse_bsdf",
       "inputs": [
         {
@@ -4294,7 +4469,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Displacement",
       "id": "displacement",
       "inputs": [
@@ -4391,6 +4566,29 @@
     {
       "authorability": "exposed",
       "category": "shader",
+      "display_label": "Dome Texture",
+      "id": "dome_texture",
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Color",
+          "linkable": true,
+          "name": "color",
+          "type": "color"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "dome_texture"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
       "display_label": "Emission",
       "id": "emission",
       "inputs": [
@@ -4468,7 +4666,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Environment Texture",
       "id": "environment_texture",
       "inputs": [
@@ -4810,6 +5008,34 @@
           "linkable": true,
           "name": "vector",
           "type": "point"
+        },
+        {
+          "default": [
+            1,
+            0,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Missing",
+          "linkable": true,
+          "name": "missing",
+          "type": "color"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Missing Alpha",
+          "linkable": true,
+          "name": "missing_alpha",
+          "type": "float"
         }
       ],
       "outputs": [
@@ -4843,7 +5069,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Float Curve",
       "id": "float_curve",
       "inputs": [
@@ -4931,7 +5157,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Fresnel",
       "id": "fresnel",
       "inputs": [
@@ -4945,8 +5171,8 @@
           "enum_values": [],
           "flags": [
             "LINKABLE",
-            "LINK_NORMAL",
-            "OSL_INTERNAL"
+            "OSL_INTERNAL",
+            "LINK_NORMAL"
           ],
           "label": "Normal",
           "linkable": true,
@@ -4985,7 +5211,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Gabor Texture",
       "id": "gabor_texture",
       "inputs": [
@@ -5348,7 +5574,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Gamma",
       "id": "gamma",
       "inputs": [
@@ -5400,7 +5626,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Geometry",
       "id": "geometry",
       "inputs": [],
@@ -5520,7 +5746,59 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Glass BSDF",
+      "display_label": "Get Vector Component",
+      "id": "get_vector_component",
+      "inputs": [
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Vector",
+          "linkable": true,
+          "name": "vector",
+          "type": "vector"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Index",
+          "linkable": true,
+          "name": "index",
+          "type": "int"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Value",
+          "linkable": true,
+          "name": "value",
+          "type": "float"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "get_vector_component"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
+      "display_label": "Glass Bsdf",
       "id": "glass_bsdf",
       "inputs": [
         {
@@ -5575,15 +5853,15 @@
           "enum_values": [
             {
               "name": "beckmann",
-              "value": 22
+              "value": 27
             },
             {
               "name": "ggx",
-              "value": 23
+              "value": 28
             },
             {
               "name": "multi_ggx",
-              "value": 24
+              "value": 29
             }
           ],
           "flags": [],
@@ -5591,6 +5869,23 @@
           "linkable": false,
           "name": "distribution",
           "type": "enum"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TANGENT"
+          ],
+          "label": "Tangent",
+          "linkable": true,
+          "name": "tangent",
+          "type": "vector"
         },
         {
           "default": 0,
@@ -5602,6 +5897,30 @@
           "label": "Roughness",
           "linkable": true,
           "name": "roughness",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Anisotropy",
+          "linkable": true,
+          "name": "anisotropy",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rotation",
+          "linkable": true,
+          "name": "rotation",
           "type": "float"
         },
         {
@@ -5623,13 +5942,25 @@
           "flags": [
             "LINKABLE"
           ],
+          "label": "Retroreflectivity",
+          "linkable": true,
+          "name": "retroreflectivity",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
           "label": "Thin Film Thickness",
           "linkable": true,
           "name": "thin_film_thickness",
           "type": "float"
         },
         {
-          "default": 1.29999995,
+          "default": 1.33000004,
           "direction": "input",
           "enum_values": [],
           "flags": [
@@ -5661,7 +5992,183 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Glossy BSDF",
+      "display_label": "Glint Bsdf",
+      "id": "glint_bsdf",
+      "inputs": [
+        {
+          "default": [
+            0.800000012,
+            0.800000012,
+            0.800000012
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Color",
+          "linkable": true,
+          "name": "color",
+          "type": "color"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_NORMAL"
+          ],
+          "label": "Normal",
+          "linkable": true,
+          "name": "normal",
+          "type": "normal"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "SVM_INTERNAL"
+          ],
+          "label": "SurfaceMixWeight",
+          "linkable": true,
+          "name": "surface_mix_weight",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TANGENT"
+          ],
+          "label": "Tangent",
+          "linkable": true,
+          "name": "tangent",
+          "type": "vector"
+        },
+        {
+          "default": 0.300000012,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Roughness",
+          "linkable": true,
+          "name": "roughness",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Anisotropy",
+          "linkable": true,
+          "name": "anisotropy",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rotation",
+          "linkable": true,
+          "name": "rotation",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TEXTURE_UV"
+          ],
+          "label": "Vector",
+          "linkable": true,
+          "name": "vector",
+          "type": "point"
+        },
+        {
+          "default": 8,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Density",
+          "linkable": true,
+          "name": "density",
+          "type": "float"
+        },
+        {
+          "default": 0.200000003,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Glint Roughness",
+          "linkable": true,
+          "name": "glint_roughness",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Randomness",
+          "linkable": true,
+          "name": "randomness",
+          "type": "float"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "BSDF",
+          "linkable": true,
+          "name": "BSDF",
+          "type": "closure"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "glint_bsdf"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
+      "display_label": "Glossy Bsdf",
       "id": "glossy_bsdf",
       "inputs": [
         {
@@ -5716,19 +6223,19 @@
           "enum_values": [
             {
               "name": "ashikhmin_shirley",
-              "value": 14
+              "value": 17
             },
             {
               "name": "beckmann",
-              "value": 12
+              "value": 14
             },
             {
               "name": "ggx",
-              "value": 11
+              "value": 13
             },
             {
               "name": "multi_ggx",
-              "value": 13
+              "value": 15
             }
           ],
           "flags": [],
@@ -5789,6 +6296,18 @@
           "linkable": true,
           "name": "rotation",
           "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Retroreflectivity",
+          "linkable": true,
+          "name": "retroreflectivity",
+          "type": "float"
         }
       ],
       "outputs": [
@@ -5810,7 +6329,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Gradient Texture",
       "id": "gradient_texture",
       "inputs": [
@@ -6118,7 +6637,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Hair BSDF",
+      "display_label": "Hair Bsdf",
       "id": "hair_bsdf",
       "inputs": [
         {
@@ -6156,11 +6675,11 @@
           "enum_values": [
             {
               "name": "reflection",
-              "value": 18
+              "value": 22
             },
             {
               "name": "transmission",
-              "value": 21
+              "value": 26
             }
           ],
           "flags": [],
@@ -6241,7 +6760,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Hair Info",
       "id": "hair_info",
       "inputs": [],
@@ -6374,8 +6893,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
-      "display_label": "HSV",
+      "category": "shader",
+      "display_label": "Hsv",
       "id": "hsv",
       "inputs": [
         {
@@ -6462,8 +6981,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
-      "display_label": "IES Light",
+      "category": "shader",
+      "display_label": "Ies Light",
       "id": "ies_light",
       "inputs": [
         {
@@ -6750,7 +7269,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Image Texture",
       "id": "image_texture",
       "inputs": [
@@ -7002,6 +7521,10 @@
               "value": 4
             },
             {
+              "name": "auto_scene_linear",
+              "value": 5
+            },
+            {
               "name": "channel_packed",
               "value": 2
             },
@@ -7147,6 +7670,34 @@
           "linkable": true,
           "name": "vector",
           "type": "point"
+        },
+        {
+          "default": [
+            1,
+            0,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Missing",
+          "linkable": true,
+          "name": "missing",
+          "type": "color"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Missing Alpha",
+          "linkable": true,
+          "name": "missing_alpha",
+          "type": "float"
         }
       ],
       "outputs": [
@@ -7180,7 +7731,150 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
+      "display_label": "Integer Math",
+      "id": "integer_math",
+      "inputs": [
+        {
+          "default": "add",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "absolute",
+              "value": 7
+            },
+            {
+              "name": "add",
+              "value": 0
+            },
+            {
+              "name": "divide",
+              "value": 3
+            },
+            {
+              "name": "divide_ceil",
+              "value": 15
+            },
+            {
+              "name": "divide_floor",
+              "value": 14
+            },
+            {
+              "name": "divide_round",
+              "value": 16
+            },
+            {
+              "name": "floored_modulo",
+              "value": 6
+            },
+            {
+              "name": "gcd",
+              "value": 10
+            },
+            {
+              "name": "lcm",
+              "value": 11
+            },
+            {
+              "name": "maximum",
+              "value": 9
+            },
+            {
+              "name": "minimum",
+              "value": 8
+            },
+            {
+              "name": "modulo",
+              "value": 17
+            },
+            {
+              "name": "multiply",
+              "value": 2
+            },
+            {
+              "name": "multiply_add",
+              "value": 4
+            },
+            {
+              "name": "negate",
+              "value": 12
+            },
+            {
+              "name": "power",
+              "value": 5
+            },
+            {
+              "name": "sign",
+              "value": 13
+            },
+            {
+              "name": "subtract",
+              "value": 1
+            }
+          ],
+          "flags": [],
+          "label": "Type",
+          "linkable": false,
+          "name": "math_type",
+          "type": "enum"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Value1",
+          "linkable": true,
+          "name": "value1",
+          "type": "int"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Value2",
+          "linkable": true,
+          "name": "value2",
+          "type": "int"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Value3",
+          "linkable": true,
+          "name": "value3",
+          "type": "int"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Value",
+          "linkable": true,
+          "name": "value",
+          "type": "int"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "integer_math"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
       "display_label": "Invert",
       "id": "invert",
       "inputs": [
@@ -7232,7 +7926,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Layer Weight",
       "id": "layer_weight",
       "inputs": [
@@ -7246,8 +7940,8 @@
           "enum_values": [],
           "flags": [
             "LINKABLE",
-            "LINK_NORMAL",
-            "OSL_INTERNAL"
+            "OSL_INTERNAL",
+            "LINK_NORMAL"
           ],
           "label": "Normal",
           "linkable": true,
@@ -7298,7 +7992,198 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
+      "display_label": "Layered Bsdf",
+      "id": "layered_bsdf",
+      "inputs": [
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Color",
+          "linkable": true,
+          "name": "color",
+          "type": "color"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_NORMAL"
+          ],
+          "label": "Normal",
+          "linkable": true,
+          "name": "normal",
+          "type": "normal"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "SVM_INTERNAL"
+          ],
+          "label": "SurfaceMixWeight",
+          "linkable": true,
+          "name": "surface_mix_weight",
+          "type": "float"
+        },
+        {
+          "default": "diffuse",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "diffuse",
+              "value": 0
+            },
+            {
+              "name": "metal",
+              "value": 1
+            }
+          ],
+          "flags": [],
+          "label": "Base Type",
+          "linkable": false,
+          "name": "base_type",
+          "type": "enum"
+        },
+        {
+          "default": [
+            0.800000012,
+            0.800000012,
+            0.800000012
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Base Color",
+          "linkable": true,
+          "name": "base_color",
+          "type": "color"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Base Roughness",
+          "linkable": true,
+          "name": "base_roughness",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Diffuse Roughness",
+          "linkable": true,
+          "name": "diffuse_roughness",
+          "type": "float"
+        },
+        {
+          "default": 0.100000001,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat Roughness",
+          "linkable": true,
+          "name": "coat_roughness",
+          "type": "float"
+        },
+        {
+          "default": 1.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat IOR",
+          "linkable": true,
+          "name": "coat_ior",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat Tint",
+          "linkable": true,
+          "name": "coat_tint",
+          "type": "color"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat Scatter",
+          "linkable": true,
+          "name": "coat_scatter",
+          "type": "float"
+        },
+        {
+          "default": true,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Energy Compensation",
+          "linkable": false,
+          "name": "coat_energy_compensation",
+          "type": "boolean"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "BSDF",
+          "linkable": true,
+          "name": "BSDF",
+          "type": "closure"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "layered_bsdf"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
       "display_label": "Light Falloff",
       "id": "light_falloff",
       "inputs": [
@@ -7370,7 +8255,41 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
+      "display_label": "Light Filter Link",
+      "id": "light_filter_link",
+      "inputs": [
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Bit",
+          "linkable": false,
+          "name": "bit",
+          "type": "int"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Value",
+          "linkable": true,
+          "name": "value",
+          "type": "float"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "light_filter_link"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
       "display_label": "Light Path",
       "id": "light_path",
       "inputs": [],
@@ -7561,7 +8480,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Magic Texture",
       "id": "magic_texture",
       "inputs": [
@@ -7863,7 +8782,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Map Range",
       "id": "map_range",
       "inputs": [
@@ -7998,7 +8917,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Mapping",
       "id": "mapping",
       "inputs": [
@@ -8113,7 +9032,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Math",
       "id": "math",
       "inputs": [
@@ -8359,7 +9278,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Metallic BSDF",
+      "display_label": "Metallic Bsdf",
       "id": "metallic_bsdf",
       "inputs": [
         {
@@ -8414,15 +9333,15 @@
           "enum_values": [
             {
               "name": "beckmann",
-              "value": 12
+              "value": 14
             },
             {
               "name": "ggx",
-              "value": 11
+              "value": 13
             },
             {
               "name": "multi_ggx",
-              "value": 13
+              "value": 15
             }
           ],
           "flags": [],
@@ -8437,11 +9356,11 @@
           "enum_values": [
             {
               "name": "f82",
-              "value": 10
+              "value": 12
             },
             {
               "name": "physical_conductor",
-              "value": 9
+              "value": 11
             }
           ],
           "flags": [],
@@ -8558,6 +9477,18 @@
           "flags": [
             "LINKABLE"
           ],
+          "label": "Retroreflectivity",
+          "linkable": true,
+          "name": "retroreflectivity",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
           "label": "Thin Film Thickness",
           "linkable": true,
           "name": "thin_film_thickness",
@@ -8595,7 +9526,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Mix",
       "id": "mix",
       "inputs": [
@@ -8820,7 +9751,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Mix Closure Weight",
       "id": "mix_closure_weight",
       "inputs": [
@@ -8880,7 +9811,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Mix Color",
       "id": "mix_color",
       "inputs": [
@@ -9055,7 +9986,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Mix Float",
       "id": "mix_float",
       "inputs": [
@@ -9125,7 +10056,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Mix Vector",
       "id": "mix_vector",
       "inputs": [
@@ -9203,7 +10134,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Mix Vector Non Uniform",
       "id": "mix_vector_non_uniform",
       "inputs": [
@@ -9285,7 +10216,652 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
+      "display_label": "Mx Flake",
+      "id": "mx_flake",
+      "inputs": [
+        {
+          "default": 0.00999999978,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Size",
+          "linkable": true,
+          "name": "size",
+          "type": "float"
+        },
+        {
+          "default": 0.100000001,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Roughness",
+          "linkable": true,
+          "name": "roughness",
+          "type": "float"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coverage",
+          "linkable": true,
+          "name": "coverage",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TEXTURE_GENERATED"
+          ],
+          "label": "Position",
+          "linkable": true,
+          "name": "position",
+          "type": "point"
+        },
+        {
+          "default": [
+            0,
+            0,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_NORMAL"
+          ],
+          "label": "Normal",
+          "linkable": true,
+          "name": "normal",
+          "type": "normal"
+        },
+        {
+          "default": [
+            1,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TANGENT"
+          ],
+          "label": "Tangent",
+          "linkable": true,
+          "name": "tangent",
+          "type": "vector"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Bitangent",
+          "linkable": true,
+          "name": "bitangent",
+          "type": "vector"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "ID",
+          "linkable": true,
+          "name": "id",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rand",
+          "linkable": true,
+          "name": "rand",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Presence",
+          "linkable": true,
+          "name": "presence",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Flake Normal",
+          "linkable": true,
+          "name": "flake_normal",
+          "type": "normal"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "mx_flake"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
+      "display_label": "Mx Hextile",
+      "id": "mx_hextile",
+      "inputs": [
+        {
+          "default": "materialx",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "karma",
+              "value": 1
+            },
+            {
+              "name": "materialx",
+              "value": 0
+            }
+          ],
+          "flags": [],
+          "label": "Mode",
+          "linkable": false,
+          "name": "mode",
+          "type": "enum"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TEXTURE_UV"
+          ],
+          "label": "Vector",
+          "linkable": true,
+          "name": "vector",
+          "type": "point"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rotation",
+          "linkable": true,
+          "name": "rotation",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            360,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rotation Range",
+          "linkable": true,
+          "name": "rotation_range",
+          "type": "vector"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rand Rotation",
+          "linkable": true,
+          "name": "rand_rotation",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Scale",
+          "linkable": true,
+          "name": "scale",
+          "type": "float"
+        },
+        {
+          "default": [
+            0.5,
+            2,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Scale Range",
+          "linkable": true,
+          "name": "scale_range",
+          "type": "vector"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rand Scale",
+          "linkable": true,
+          "name": "rand_scale",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Offset",
+          "linkable": true,
+          "name": "offset",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            1,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Offset Range",
+          "linkable": true,
+          "name": "offset_range",
+          "type": "vector"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Seed",
+          "linkable": true,
+          "name": "seed",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Direction Angle",
+          "linkable": true,
+          "name": "direction_angle",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Luminance",
+          "linkable": true,
+          "name": "luminance",
+          "type": "vector"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Falloff",
+          "linkable": true,
+          "name": "falloff",
+          "type": "float"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Falloff Contrast",
+          "linkable": true,
+          "name": "falloff_contrast",
+          "type": "float"
+        },
+        {
+          "default": 7,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Exponent",
+          "linkable": true,
+          "name": "exponent",
+          "type": "float"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coord1",
+          "linkable": true,
+          "name": "coord1",
+          "type": "point"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coord2",
+          "linkable": true,
+          "name": "coord2",
+          "type": "point"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coord3",
+          "linkable": true,
+          "name": "coord3",
+          "type": "point"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Weights",
+          "linkable": true,
+          "name": "weights",
+          "type": "vector"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Rotations",
+          "linkable": true,
+          "name": "rotations",
+          "type": "vector"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Blend",
+          "linkable": true,
+          "name": "blend",
+          "type": "vector"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Hex Weights",
+          "linkable": true,
+          "name": "hex_weights",
+          "type": "vector"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "mx_hextile"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
+      "display_label": "Mx Noise",
+      "id": "mx_noise",
+      "inputs": [
+        {
+          "default": "perlin",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "cell",
+              "value": 2
+            },
+            {
+              "name": "fractal",
+              "value": 1
+            },
+            {
+              "name": "perlin",
+              "value": 0
+            },
+            {
+              "name": "worley",
+              "value": 3
+            }
+          ],
+          "flags": [],
+          "label": "Type",
+          "linkable": false,
+          "name": "noise_type",
+          "type": "enum"
+        },
+        {
+          "default": "3D",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "2D",
+              "value": 2
+            },
+            {
+              "name": "3D",
+              "value": 3
+            }
+          ],
+          "flags": [],
+          "label": "Dimensions",
+          "linkable": false,
+          "name": "dimensions",
+          "type": "enum"
+        },
+        {
+          "default": "distance",
+          "direction": "input",
+          "enum_values": [
+            {
+              "name": "distance",
+              "value": 0
+            },
+            {
+              "name": "solid",
+              "value": 1
+            }
+          ],
+          "flags": [],
+          "label": "Style",
+          "linkable": false,
+          "name": "style",
+          "type": "enum"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TEXTURE_GENERATED"
+          ],
+          "label": "Position",
+          "linkable": true,
+          "name": "position",
+          "type": "point"
+        },
+        {
+          "default": 3,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Octaves",
+          "linkable": true,
+          "name": "octaves",
+          "type": "float"
+        },
+        {
+          "default": 2,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Lacunarity",
+          "linkable": true,
+          "name": "lacunarity",
+          "type": "float"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Diminish",
+          "linkable": true,
+          "name": "diminish",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Jitter",
+          "linkable": true,
+          "name": "jitter",
+          "type": "float"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Value",
+          "linkable": true,
+          "name": "value",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Vector",
+          "linkable": true,
+          "name": "vector",
+          "type": "vector"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "mx_noise"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
       "display_label": "Noise Texture",
       "id": "noise_texture",
       "inputs": [
@@ -9717,7 +11293,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Normal",
       "id": "normal",
       "inputs": [
@@ -9783,7 +11359,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Normal Map",
       "id": "normal_map",
       "inputs": [
@@ -9914,7 +11490,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Object Info",
       "id": "object_info",
       "inputs": [],
@@ -9997,7 +11573,852 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
+      "display_label": "Open Pbr Bsdf",
+      "id": "open_pbr_bsdf",
+      "inputs": [
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Base Weight",
+          "linkable": true,
+          "name": "base_weight",
+          "type": "float"
+        },
+        {
+          "default": [
+            0.800000012,
+            0.800000012,
+            0.800000012
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Base Color",
+          "linkable": true,
+          "name": "base_color",
+          "type": "color"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Base Metalness",
+          "linkable": true,
+          "name": "base_metalness",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Base Diffuse Roughness",
+          "linkable": true,
+          "name": "base_diffuse_roughness",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Specular Weight",
+          "linkable": true,
+          "name": "specular_weight",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Specular Color",
+          "linkable": true,
+          "name": "specular_color",
+          "type": "color"
+        },
+        {
+          "default": 0.300000012,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Specular Roughness",
+          "linkable": true,
+          "name": "specular_roughness",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Specular Roughness Anisotropy",
+          "linkable": true,
+          "name": "specular_roughness_anisotropy",
+          "type": "float"
+        },
+        {
+          "default": 1.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Specular IOR",
+          "linkable": true,
+          "name": "specular_ior",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Specular Haze",
+          "linkable": true,
+          "name": "specular_haze",
+          "type": "float"
+        },
+        {
+          "default": 0.300000012,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Specular Haze Spread",
+          "linkable": true,
+          "name": "specular_haze_spread",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Specular Retroreflectivity",
+          "linkable": true,
+          "name": "specular_retroreflectivity",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Weight",
+          "linkable": true,
+          "name": "transmission_weight",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Color",
+          "linkable": true,
+          "name": "transmission_color",
+          "type": "color"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Depth",
+          "linkable": true,
+          "name": "transmission_depth",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Scatter",
+          "linkable": true,
+          "name": "transmission_scatter",
+          "type": "color"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Scatter Anisotropy",
+          "linkable": true,
+          "name": "transmission_scatter_anisotropy",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Dispersion Scale",
+          "linkable": true,
+          "name": "transmission_dispersion_scale",
+          "type": "float"
+        },
+        {
+          "default": 20,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Dispersion Abbe Number",
+          "linkable": true,
+          "name": "transmission_dispersion_abbe_number",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Subsurface Weight",
+          "linkable": true,
+          "name": "subsurface_weight",
+          "type": "float"
+        },
+        {
+          "default": [
+            0.800000012,
+            0.800000012,
+            0.800000012
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Subsurface Color",
+          "linkable": true,
+          "name": "subsurface_color",
+          "type": "color"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Subsurface Radius",
+          "linkable": true,
+          "name": "subsurface_radius",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            0.5,
+            0.25
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Subsurface Radius Scale",
+          "linkable": true,
+          "name": "subsurface_radius_scale",
+          "type": "color"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Subsurface Scatter Anisotropy",
+          "linkable": true,
+          "name": "subsurface_scatter_anisotropy",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat Weight",
+          "linkable": true,
+          "name": "coat_weight",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat Color",
+          "linkable": true,
+          "name": "coat_color",
+          "type": "color"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat Roughness",
+          "linkable": true,
+          "name": "coat_roughness",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat Roughness Anisotropy",
+          "linkable": true,
+          "name": "coat_roughness_anisotropy",
+          "type": "float"
+        },
+        {
+          "default": 1.60000002,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat IOR",
+          "linkable": true,
+          "name": "coat_ior",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Coat Darkening",
+          "linkable": true,
+          "name": "coat_darkening",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Fuzz Weight",
+          "linkable": true,
+          "name": "fuzz_weight",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Fuzz Color",
+          "linkable": true,
+          "name": "fuzz_color",
+          "type": "color"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Fuzz Roughness",
+          "linkable": true,
+          "name": "fuzz_roughness",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Emission Weight",
+          "linkable": true,
+          "name": "emission_weight",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Emission Luminance",
+          "linkable": true,
+          "name": "emission_luminance",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Emission Color",
+          "linkable": true,
+          "name": "emission_color",
+          "type": "color"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Thin Film Weight",
+          "linkable": true,
+          "name": "thin_film_weight",
+          "type": "float"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Thin Film Thickness",
+          "linkable": true,
+          "name": "thin_film_thickness",
+          "type": "float"
+        },
+        {
+          "default": 1.39999998,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Thin Film IOR",
+          "linkable": true,
+          "name": "thin_film_ior",
+          "type": "float"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Geometry Opacity",
+          "linkable": true,
+          "name": "geometry_opacity",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Geometry Thin Walled",
+          "linkable": true,
+          "name": "geometry_thin_walled",
+          "type": "int"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_NORMAL"
+          ],
+          "label": "Geometry Normal",
+          "linkable": true,
+          "name": "geometry_normal",
+          "type": "normal"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TANGENT"
+          ],
+          "label": "Geometry Tangent",
+          "linkable": true,
+          "name": "geometry_tangent",
+          "type": "normal"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_NORMAL"
+          ],
+          "label": "Geometry Coat Normal",
+          "linkable": true,
+          "name": "geometry_coat_normal",
+          "type": "normal"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TANGENT"
+          ],
+          "label": "Geometry Coat Tangent",
+          "linkable": true,
+          "name": "geometry_coat_tangent",
+          "type": "normal"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "SVM_INTERNAL"
+          ],
+          "label": "SurfaceMixWeight",
+          "linkable": true,
+          "name": "surface_mix_weight",
+          "type": "float"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "BSDF",
+          "linkable": true,
+          "name": "BSDF",
+          "type": "closure"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "open_pbr_bsdf"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
+      "display_label": "Outline",
+      "id": "outline",
+      "inputs": [
+        {
+          "default": 0.00200000009,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Radius",
+          "linkable": true,
+          "name": "radius",
+          "type": "float"
+        },
+        {
+          "default": 0.5,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Depth Threshold",
+          "linkable": true,
+          "name": "depth_threshold",
+          "type": "float"
+        },
+        {
+          "default": 0.100000001,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Crease Threshold",
+          "linkable": true,
+          "name": "crease_threshold",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Depth Blend",
+          "linkable": true,
+          "name": "depth_blend",
+          "type": "float"
+        },
+        {
+          "default": 0.00100000005,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Id Threshold",
+          "linkable": true,
+          "name": "id_threshold",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Id",
+          "linkable": true,
+          "name": "id",
+          "type": "float"
+        },
+        {
+          "default": "",
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Id Attribute",
+          "linkable": false,
+          "name": "id_attribute",
+          "type": "string"
+        },
+        {
+          "default": 4,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Samples",
+          "linkable": false,
+          "name": "samples",
+          "type": "int"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Stencils",
+          "linkable": false,
+          "name": "stencils",
+          "type": "int"
+        },
+        {
+          "default": 4,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Secondary Samples",
+          "linkable": false,
+          "name": "secondary_samples",
+          "type": "int"
+        },
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Secondary Stencils",
+          "linkable": false,
+          "name": "secondary_stencils",
+          "type": "int"
+        },
+        {
+          "default": true,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Primary",
+          "linkable": false,
+          "name": "primary",
+          "type": "boolean"
+        },
+        {
+          "default": true,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Secondary",
+          "linkable": false,
+          "name": "secondary",
+          "type": "boolean"
+        },
+        {
+          "default": false,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Random",
+          "linkable": false,
+          "name": "random",
+          "type": "boolean"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Line",
+          "linkable": true,
+          "name": "line",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Contour",
+          "linkable": true,
+          "name": "contour",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Crease",
+          "linkable": true,
+          "name": "crease",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Depth",
+          "linkable": true,
+          "name": "depth",
+          "type": "float"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "outline"
+    },
+    {
+      "authorability": "excluded",
+      "category": "shader",
       "display_label": "Output",
       "id": "output",
       "inputs": [
@@ -10059,12 +12480,97 @@
         }
       ],
       "outputs": [],
-      "reason": "",
+      "reason": "internal ShaderGraph node",
       "runtime_type": "output"
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
+      "display_label": "Parallax Occlusion",
+      "id": "parallax_occlusion",
+      "inputs": [
+        {
+          "default": 1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Height",
+          "linkable": true,
+          "name": "height",
+          "type": "float"
+        },
+        {
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE",
+            "LINK_TEXTURE_UV"
+          ],
+          "label": "Vector",
+          "linkable": true,
+          "name": "vector",
+          "type": "point"
+        },
+        {
+          "default": 0.0500000007,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Depth",
+          "linkable": true,
+          "name": "depth",
+          "type": "float"
+        },
+        {
+          "default": 16,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Steps",
+          "linkable": false,
+          "name": "steps",
+          "type": "int"
+        },
+        {
+          "default": "",
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "UV Map",
+          "linkable": false,
+          "name": "uv_map",
+          "type": "string"
+        }
+      ],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Vector",
+          "linkable": true,
+          "name": "vector",
+          "type": "point"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "parallax_occlusion"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
       "display_label": "Particle Info",
       "id": "particle_info",
       "inputs": [],
@@ -10171,7 +12677,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Point Info",
       "id": "point_info",
       "inputs": [],
@@ -10219,7 +12725,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Principled BSDF",
+      "display_label": "Principled Bsdf",
       "id": "principled_bsdf",
       "inputs": [
         {
@@ -10228,11 +12734,11 @@
           "enum_values": [
             {
               "name": "ggx",
-              "value": 23
+              "value": 28
             },
             {
               "name": "multi_ggx",
-              "value": 24
+              "value": 29
             }
           ],
           "flags": [],
@@ -10247,15 +12753,19 @@
           "enum_values": [
             {
               "name": "burley",
-              "value": 29
+              "value": 34
             },
             {
               "name": "random_walk",
-              "value": 30
+              "value": 35
+            },
+            {
+              "name": "random_walk_legacy",
+              "value": 36
             },
             {
               "name": "random_walk_skin",
-              "value": 31
+              "value": 37
             }
           ],
           "flags": [],
@@ -10329,6 +12839,18 @@
           "type": "float"
         },
         {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Thin Wall",
+          "linkable": true,
+          "name": "thin_wall",
+          "type": "int"
+        },
+        {
           "default": [
             0,
             0,
@@ -10370,7 +12892,7 @@
           "type": "float"
         },
         {
-          "default": 0.100000001,
+          "default": 0.00499999989,
           "direction": "input",
           "enum_values": [],
           "flags": [
@@ -10383,8 +12905,8 @@
         },
         {
           "default": [
-            0.100000001,
-            0.100000001,
+            1,
+            0.200000003,
             0.100000001
           ],
           "direction": "input",
@@ -10474,6 +12996,18 @@
           "type": "float"
         },
         {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Retroreflectivity",
+          "linkable": true,
+          "name": "retroreflectivity",
+          "type": "float"
+        },
+        {
           "default": [
             0,
             0,
@@ -10500,6 +13034,42 @@
           "label": "Transmission Weight",
           "linkable": true,
           "name": "transmission_weight",
+          "type": "float"
+        },
+        {
+          "default": -1,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Roughness",
+          "linkable": true,
+          "name": "transmission_roughness",
+          "type": "float"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Dispersion Scale",
+          "linkable": true,
+          "name": "transmission_dispersion_scale",
+          "type": "float"
+        },
+        {
+          "default": 20,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Transmission Dispersion Abbe Number",
+          "linkable": true,
+          "name": "transmission_dispersion_abbe_number",
           "type": "float"
         },
         {
@@ -10652,7 +13222,7 @@
           "type": "float"
         },
         {
-          "default": 1.29999995,
+          "default": 1.33000004,
           "direction": "input",
           "enum_values": [],
           "flags": [
@@ -10697,7 +13267,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Principled Hair BSDF",
+      "display_label": "Principled Hair Bsdf",
       "id": "principled_hair_bsdf",
       "inputs": [
         {
@@ -10921,6 +13491,46 @@
           "linkable": true,
           "name": "random",
           "type": "float"
+        },
+        {
+          "default": 0.25,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "TT Roughness Scale",
+          "linkable": true,
+          "name": "tt_roughness_scale",
+          "type": "float"
+        },
+        {
+          "default": 4,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "TRT Roughness Scale",
+          "linkable": true,
+          "name": "trt_roughness_scale",
+          "type": "float"
+        },
+        {
+          "default": [
+            1,
+            1,
+            1
+          ],
+          "direction": "input",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Weight",
+          "linkable": true,
+          "name": "closure_weight",
+          "type": "color"
         },
         {
           "default": 1,
@@ -11188,7 +13798,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Radial Tiling",
       "id": "radial_tiling",
       "inputs": [
@@ -11299,7 +13909,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Ray Portal BSDF",
+      "display_label": "Ray Portal Bsdf",
       "id": "ray_portal_bsdf",
       "inputs": [
         {
@@ -11384,7 +13994,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Raycast",
       "id": "raycast",
       "inputs": [
@@ -11443,6 +14053,16 @@
           "linkable": false,
           "name": "only_local",
           "type": "boolean"
+        },
+        {
+          "default": 0,
+          "direction": "input",
+          "enum_values": [],
+          "flags": [],
+          "label": "Trace Set Mask",
+          "linkable": false,
+          "name": "trace_set_mask",
+          "type": "uint"
         }
       ],
       "outputs": [
@@ -11513,7 +14133,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Refraction BSDF",
+      "display_label": "Refraction Bsdf",
       "id": "refraction_bsdf",
       "inputs": [
         {
@@ -11568,11 +14188,11 @@
           "enum_values": [
             {
               "name": "beckmann",
-              "value": 19
+              "value": 23
             },
             {
               "name": "ggx",
-              "value": 20
+              "value": 24
             }
           ],
           "flags": [],
@@ -11625,8 +14245,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
-      "display_label": "RGB Curves",
+      "category": "shader",
+      "display_label": "Rgb Curves",
       "id": "rgb_curves",
       "inputs": [
         {
@@ -11717,8 +14337,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
-      "display_label": "RGB Ramp",
+      "category": "shader",
+      "display_label": "Rgb Ramp",
       "id": "rgb_ramp",
       "inputs": [
         {
@@ -11795,8 +14415,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
-      "display_label": "RGB To BW",
+      "category": "shader",
+      "display_label": "Rgb To Bw",
       "id": "rgb_to_bw",
       "inputs": [
         {
@@ -11933,23 +14553,23 @@
           "enum_values": [
             {
               "name": "Draine",
-              "value": 39
+              "value": 45
             },
             {
               "name": "Fournier-Forand",
-              "value": 37
+              "value": 43
             },
             {
               "name": "Henyey-Greenstein",
-              "value": 35
+              "value": 41
             },
             {
               "name": "Mie",
-              "value": 36
+              "value": 42
             },
             {
               "name": "Rayleigh",
-              "value": 38
+              "value": 44
             }
           ],
           "flags": [],
@@ -11991,7 +14611,42 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
+      "display_label": "Scene Time",
+      "id": "scene_time",
+      "inputs": [],
+      "outputs": [
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Seconds",
+          "linkable": true,
+          "name": "seconds",
+          "type": "float"
+        },
+        {
+          "default": null,
+          "direction": "output",
+          "enum_values": [],
+          "flags": [
+            "LINKABLE"
+          ],
+          "label": "Frame",
+          "linkable": true,
+          "name": "frame",
+          "type": "float"
+        }
+      ],
+      "reason": "",
+      "runtime_type": "scene_time"
+    },
+    {
+      "authorability": "exposed",
+      "category": "shader",
       "display_label": "Separate Color",
       "id": "separate_color",
       "inputs": [
@@ -12078,8 +14733,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
-      "display_label": "Separate XYZ",
+      "category": "shader",
+      "display_label": "Separate Xyz",
       "id": "separate_xyz",
       "inputs": [
         {
@@ -12142,7 +14797,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Set Normal",
       "id": "set_normal",
       "inputs": [
@@ -12183,7 +14838,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Sheen BSDF",
+      "display_label": "Sheen Bsdf",
       "id": "sheen_bsdf",
       "inputs": [
         {
@@ -12250,11 +14905,11 @@
           "enum_values": [
             {
               "name": "ashikhmin",
-              "value": 15
+              "value": 18
             },
             {
               "name": "microfiber",
-              "value": 6
+              "value": 7
             }
           ],
           "flags": [],
@@ -12283,7 +14938,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Sky Texture",
       "id": "sky_texture",
       "inputs": [
@@ -12746,15 +15401,19 @@
           "enum_values": [
             {
               "name": "burley",
-              "value": 29
+              "value": 34
             },
             {
               "name": "random_walk",
-              "value": 30
+              "value": 35
+            },
+            {
+              "name": "random_walk_legacy",
+              "value": 36
             },
             {
               "name": "random_walk_skin",
-              "value": 31
+              "value": 37
             }
           ],
           "flags": [],
@@ -12764,7 +15423,7 @@
           "type": "enum"
         },
         {
-          "default": 0.00999999978,
+          "default": 0.00499999989,
           "direction": "input",
           "enum_values": [],
           "flags": [
@@ -12777,8 +15436,8 @@
         },
         {
           "default": [
-            0.100000001,
-            0.100000001,
+            1,
+            0.200000003,
             0.100000001
           ],
           "direction": "input",
@@ -12847,7 +15506,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Tangent",
       "id": "tangent",
       "inputs": [
@@ -12923,7 +15582,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Texture Coordinate",
       "id": "texture_coordinate",
       "inputs": [
@@ -13069,7 +15728,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Toon BSDF",
+      "display_label": "Toon Bsdf",
       "id": "toon_bsdf",
       "inputs": [
         {
@@ -13124,11 +15783,11 @@
           "enum_values": [
             {
               "name": "diffuse",
-              "value": 7
+              "value": 8
             },
             {
               "name": "glossy",
-              "value": 17
+              "value": 20
             }
           ],
           "flags": [],
@@ -13182,7 +15841,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Translucent BSDF",
+      "display_label": "Translucent Bsdf",
       "id": "translucent_bsdf",
       "inputs": [
         {
@@ -13252,7 +15911,7 @@
     {
       "authorability": "exposed",
       "category": "shader",
-      "display_label": "Transparent BSDF",
+      "display_label": "Transparent Bsdf",
       "id": "transparent_bsdf",
       "inputs": [
         {
@@ -13304,8 +15963,8 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
-      "display_label": "UV Map",
+      "category": "shader",
+      "display_label": "Uvmap",
       "id": "uvmap",
       "inputs": [
         {
@@ -13350,7 +16009,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Value",
       "id": "value",
       "inputs": [
@@ -13384,7 +16043,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Vector Curves",
       "id": "vector_curves",
       "inputs": [
@@ -13476,7 +16135,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Vector Displacement",
       "id": "vector_displacement",
       "inputs": [
@@ -13573,7 +16232,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Vector Map Range",
       "id": "vector_map_range",
       "inputs": [
@@ -13730,7 +16389,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "converter",
+      "category": "shader",
       "display_label": "Vector Math",
       "id": "vector_math",
       "inputs": [
@@ -13833,6 +16492,14 @@
             {
               "name": "scale",
               "value": 10
+            },
+            {
+              "name": "sigma_a",
+              "value": 31
+            },
+            {
+              "name": "sigma_s",
+              "value": 30
             },
             {
               "name": "sign",
@@ -13957,7 +16624,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Vector Rotate",
       "id": "vector_rotate",
       "inputs": [
@@ -14098,7 +16765,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Vector Transform",
       "id": "vector_transform",
       "inputs": [
@@ -14207,7 +16874,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Vertex Color",
       "id": "vertex_color",
       "inputs": [
@@ -14371,23 +17038,23 @@
           "enum_values": [
             {
               "name": "Draine",
-              "value": 39
+              "value": 45
             },
             {
               "name": "Fournier-Forand",
-              "value": 37
+              "value": 43
             },
             {
               "name": "Henyey-Greenstein",
-              "value": 35
+              "value": 41
             },
             {
               "name": "Mie",
-              "value": 36
+              "value": 42
             },
             {
               "name": "Rayleigh",
-              "value": 38
+              "value": 44
             }
           ],
           "flags": [],
@@ -14429,7 +17096,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "input",
+      "category": "shader",
       "display_label": "Volume Info",
       "id": "volume_info",
       "inputs": [],
@@ -14488,7 +17155,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Voronoi Texture",
       "id": "voronoi_texture",
       "inputs": [
@@ -14983,7 +17650,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "Wave Texture",
       "id": "wave_texture",
       "inputs": [
@@ -15419,7 +18086,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Wavelength",
       "id": "wavelength",
       "inputs": [
@@ -15455,7 +18122,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "texture",
+      "category": "shader",
       "display_label": "White Noise Texture",
       "id": "white_noise_texture",
       "inputs": [
@@ -15546,7 +18213,7 @@
     },
     {
       "authorability": "exposed",
-      "category": "utility",
+      "category": "shader",
       "display_label": "Wireframe",
       "id": "wireframe",
       "inputs": [
@@ -15593,18 +18260,43 @@
   ],
   "provenance": {
     "exporter_build_features": [
+      "WITH_CYCLES_ALEMBIC=ON",
+      "WITH_CYCLES_CUDA_BINARIES=ON",
+      "WITH_CYCLES_CUDA_BUILD_SERIAL=OFF",
+      "WITH_CYCLES_DEBUG=OFF",
+      "WITH_CYCLES_DEBUG_NAN=OFF",
       "WITH_CYCLES_DEVICE_CUDA=ON",
       "WITH_CYCLES_DEVICE_HIP=ON",
+      "WITH_CYCLES_DEVICE_HIPRT=OFF",
+      "WITH_CYCLES_DEVICE_ONEAPI=OFF",
+      "WITH_CYCLES_DEVICE_OPTIX=ON",
+      "WITH_CYCLES_DLSS=OFF",
       "WITH_CYCLES_EMBREE=ON",
+      "WITH_CYCLES_HIP_BINARIES=OFF",
+      "WITH_CYCLES_HOUDINI_DIRECT=OFF",
+      "WITH_CYCLES_HOUDINI_TESTS=OFF",
+      "WITH_CYCLES_HYDRA_RENDER_DELEGATE=OFF",
+      "WITH_CYCLES_HYDRA_TESTS=OFF",
+      "WITH_CYCLES_LOGGING=OFF",
       "WITH_CYCLES_NANOVDB=ON",
-      "WITH_CYCLES_OPENCOLORIO=ON",
+      "WITH_CYCLES_NATIVE_ONLY=OFF",
+      "WITH_CYCLES_ONEAPI_BINARIES=OFF",
+      "WITH_CYCLES_ONEAPI_HOST_TASK_EXECUTION=OFF",
+      "WITH_CYCLES_OPENIMAGEDENOISE=ON",
+      "WITH_CYCLES_OPENSUBDIV=ON",
       "WITH_CYCLES_OPENVDB=ON",
-      "WITH_CYCLES_OSL=ON"
+      "WITH_CYCLES_OSL=ON",
+      "WITH_CYCLES_PARALLEL_DEVICE_KERNEL_BUILD=OFF",
+      "WITH_CYCLES_PATH_GUIDING=ON",
+      "WITH_CYCLES_PTEX=ON",
+      "WITH_CYCLES_PUGIXML=ON",
+      "WITH_CYCLES_STANDALONE=OFF",
+      "WITH_CYCLES_STANDALONE_GUI=OFF",
+      "WITH_CYCLES_USD=ON"
     ],
-    "exporter_cycles_commit": "4f8d85dc5cd8080500c939af7fd8d6aa07469386",
-    "exporter_sha256": "c9c178a8a4f403e920f42677eba9268f607e10620e2e2d6e3fe435d661ad2b8f",
-    "raw_catalog_sha256": "5c523642f171339ea5ea391a4b0dcd82e0aa0ad2fc2971773705448f2674b043",
-    "source_tree_sha256": "f6aeeb5ec5b161c40bb05de7bede0d7db1696dc6af4b5cfc7d5449e55a8e9809"
+    "exporter_cycles_commit": "b3f6262640f1a2f2d10b55b6ffccbf310ce0f981",
+    "raw_catalog_sha256": "1c4ab7b2547c7f8caa2121fea6c8b87c8692501478cb2223ce1dba34bb92bffb",
+    "source_tree_sha256": "d3f203fcb6eca2e00b3efaaa3b070c284e13961b2ccf8568559f2fb9bd9e9c49"
   },
   "schema": "cycles_houdini.node_catalog.v1"
 }

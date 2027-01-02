@@ -237,7 +237,10 @@ PRM_Name pixel_filters[] = {PRM_Name("box", "Box"),
                             PRM_Name()};
 PRM_ChoiceList pixel_filter_menu(PRM_CHOICELIST_SINGLE, pixel_filters);
 
-PRM_Name device_types[] = {PRM_Name("cuda", "CUDA"), PRM_Name("optix", "OptiX"), PRM_Name()};
+PRM_Name device_types[] = {PRM_Name("cuda", "CUDA"), PRM_Name("optix", "OptiX"),
+                           PRM_Name("hip", "HIP"), PRM_Name("hiprt", "HIPRT"),
+                           PRM_Name("metal", "Metal"), PRM_Name("oneapi", "oneAPI"),
+                           PRM_Name("cpu", "CPU"), PRM_Name()};
 PRM_ChoiceList device_type_menu(PRM_CHOICELIST_SINGLE, device_types);
 PRM_Name exr_compressions[] = {PRM_Name("zip", "ZIP"),
                                PRM_Name("piz", "PIZ"),
@@ -257,11 +260,10 @@ void build_device_id_menu(void *data,
   }
 
   const CyclesRopNode *node = static_cast<const CyclesRopNode *>(data);
-  const DirectDeviceType requested_type =
-      !node || node->evalInt("device_type", 0, 0.0) == 0 ? DirectDeviceType::CUDA :
-                                                          DirectDeviceType::OPTIX;
   int menu_index = 0;
   try {
+    const DirectDeviceType requested_type = direct_device_type_from_menu_index(
+        node ? node->evalInt("device_type", 0, 0.0) : 0);
     for (const AvailableDevice &device : enumerate_cycles_gpu_devices()) {
       if (device.type != requested_type || menu_index + 1 >= list_size) {
         continue;
@@ -767,9 +769,8 @@ std::vector<DirectSceneWatch> scene_watches(CyclesRopNode &node,
 
 DirectDeviceSelection requested_ipr_device(CyclesRopNode &node, const fpreal time)
 {
-  const DirectDeviceType type = node.evalInt("device_type", 0, time) == 0 ?
-                                      DirectDeviceType::CUDA :
-                                      DirectDeviceType::OPTIX;
+  const DirectDeviceType type = direct_device_type_from_menu_index(
+      node.evalInt("device_type", 0, time));
   return {type, string_parameter(node, "device_id", time)};
 }
 
@@ -1260,8 +1261,7 @@ ROP_RENDER_CODE CyclesRopNode::renderFrame(const fpreal time, UT_Interrupt *inte
     NativeCyclesSceneSessionAdapter *native_adapter =
         dynamic_cast<NativeCyclesSceneSessionAdapter *>(adapter.get());
     bridge_ = std::make_unique<HoudiniRenderBridge>(std::move(adapter));
-    const DirectDeviceType type = evalInt("device_type", 0, time) == 0 ? DirectDeviceType::CUDA :
-                                                                         DirectDeviceType::OPTIX;
+    const DirectDeviceType type = direct_device_type_from_menu_index(evalInt("device_type", 0, time));
     const DirectDeviceSelection requested_device{type, string_parameter(*this, "device_id", time)};
     bridge_->create(snapshot, requested_device, enumerate_cycles_gpu_devices());
     const AvailableDevice active_device = bridge_->active_device();

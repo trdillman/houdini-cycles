@@ -9,6 +9,7 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/types.h"
+#include "util/transform.h"
 #include "util/unique_ptr.h"
 
 #include <algorithm>
@@ -42,7 +43,6 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
     return graph;
   }
 
-  NodeType::register_all_types();
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
   std::unordered_map<std::string, ShaderNode *> nodes;
   std::unordered_set<PrincipledVolumeNode *> density_attribute_nodes;
@@ -77,6 +77,32 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
           }
           node->set(*socket, std::get<int>(input.value));
           break;
+        case MaterialValueType::UnsignedInteger:
+          if (socket->type != SocketType::UINT) {
+            throw std::invalid_argument("Direct Cycles material unsigned integer socket type mismatch");
+          }
+          node->set(*socket, std::get<std::uint32_t>(input.value));
+          break;
+        case MaterialValueType::IntegerArray: {
+          if (socket->type != SocketType::INT_ARRAY) {
+            throw std::invalid_argument("Direct Cycles material integer array socket type mismatch");
+          }
+          const std::vector<int> &items = std::get<std::vector<int>>(input.value);
+          array<int> values(items.size());
+          std::copy(items.begin(), items.end(), values.data());
+          node->set(*socket, values);
+          break;
+        }
+        case MaterialValueType::Transform: {
+          if (socket->type != SocketType::TRANSFORM) {
+            throw std::invalid_argument("Direct Cycles material transform socket type mismatch");
+          }
+          // This is the same row-vector-to-column-vector transpose as Hydra's GfMatrix4 conversion.
+          const auto m = cycles_affine_transform(std::get<TransformSnapshot>(input.value));
+          node->set(*socket, make_transform(m[0], m[1], m[2], m[3], m[4], m[5],
+                                           m[6], m[7], m[8], m[9], m[10], m[11]));
+          break;
+        }
         case MaterialValueType::Float:
           if (socket->type != SocketType::FLOAT) {
             throw std::invalid_argument("Direct Cycles material float socket type mismatch");
@@ -122,12 +148,15 @@ std::unique_ptr<ShaderGraph> build_native_material_graph(const MaterialSnapshot 
           node->set(*socket, values);
           break;
         }
-        case MaterialValueType::ColorArray: {
-          if (socket->type != SocketType::COLOR_ARRAY) {
-            throw std::invalid_argument("Direct Cycles material colour ramp socket type mismatch");
+        case MaterialValueType::ColorArray:
+        case MaterialValueType::VectorArray: {
+          const SocketType::Type expected = input.type == MaterialValueType::ColorArray ?
+              SocketType::COLOR_ARRAY : SocketType::VECTOR_ARRAY;
+          if (socket->type != expected) {
+            throw std::invalid_argument("Direct Cycles material colour/vector table socket type mismatch");
           }
           const std::vector<Float3> &samples = std::get<std::vector<Float3>>(input.value);
-          array<float3> values(samples.size());
+          array<packed_float3> values(samples.size());
           for (size_t index = 0; index < samples.size(); ++index) {
             values[index] = cycles_float3(samples[index]);
           }

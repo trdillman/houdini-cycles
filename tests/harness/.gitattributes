@@ -1,0 +1,3 @@
+# Preserve byte-level source identity in the native timeout regression receipt.
+runtime_command.py text eol=lf
+test_runtime_command.py text eol=lf

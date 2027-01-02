@@ -1,5 +1,11 @@
 # Cycles for Houdini — Manual
 
+**[Open the current structured manual](manual/index.md)** for installation,
+quickstart, materials, lights, volumes, OSL, AOVs, cameras, classic ROP and advanced
+rendering recipes. The reference below preserves earlier-build documentation;
+use the structured manual and your matching package receipts for current controls
+and qualification requirements.
+
 Apache 2.0 integration of **Blender Cycles** for **Houdini 21.0 Solaris (USD Hydra 2)** and `husk`, built on a shared C++ `cycles_bridge` core with an optional preserved classic Direct HDK `/out` ROP.
 
 ## Documentation Index

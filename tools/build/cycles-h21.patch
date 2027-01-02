@@ -1,8 +1,305 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7c0d9fd552d801c2874c00357b9cf0b121b3f215..435470af5748dd033b1501af9703c05192ec3c0b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -104,7 +104,7 @@ endif()
+ set(CYCLES_STANDALONE_REPOSITORY TRUE)
+ 
+ # Force standalone build.
+-set(WITH_CYCLES_STANDALONE TRUE)
++option(WITH_CYCLES_STANDALONE "Build the standalone Cycles application" ON)
+ 
+ # Global compile definitions since add_definitions() adds for all.
+ set_property(DIRECTORY APPEND PROPERTY COMPILE_DEFINITIONS
+@@ -130,6 +130,22 @@ option(WITH_CYCLES_OPENVDB          "Build with OpenVDB support" ON)
+ option(WITH_CYCLES_PUGIXML          "Build with XML support" ON)
+ option(WITH_CYCLES_NANOVDB          "Build with NanoVDB support" ON)
+ option(WITH_CYCLES_OSL              "Build with OSL support" ON)
++option(WITH_CYCLES_DLSS             "Build optional source-only NVIDIA DLSS integration" OFF)
++set(CYCLES_DLSS_ROOT_DIR "" CACHE PATH "User-provided NVIDIA DLSS SDK root (never redistributed)")
++set(CYCLES_DLSS_APPLICATION_ID "" CACHE STRING "Registered NGX application ID for this integration")
++set(WITH_DLSS OFF)
++if(WITH_CYCLES_DLSS)
++  if(NOT WIN32)
++    message(FATAL_ERROR "The upstream Cycles DLSS integration currently requires Windows CUDA.")
++  endif()
++  find_path(DLSS_INCLUDE_DIR nvsdk_ngx_defs_dlssd.h
++    HINTS "${CYCLES_DLSS_ROOT_DIR}/include" NO_DEFAULT_PATH REQUIRED)
++  if(NOT CYCLES_DLSS_APPLICATION_ID MATCHES "^[1-9][0-9]*$")
++    message(FATAL_ERROR "Set CYCLES_DLSS_APPLICATION_ID to the registered NGX ID for this integration.")
++  endif()
++  set(WITH_DLSS ON)
++  add_compile_definitions(WITH_DLSS HOUDINI_CYCLES_DLSS_APPLICATION_ID=${CYCLES_DLSS_APPLICATION_ID})
++endif()
+ option(WITH_CYCLES_USD              "Build with USD support" ON)
+ 
+ option(WITH_LEGACY_LIBRARIES        "Build with older VFX platform 2024 libraries, for compatibility with Houdini or USD" OFF)
+diff --git a/src/cmake/Modules/DetectHoudiniVersion.cmake b/src/cmake/Modules/DetectHoudiniVersion.cmake
+new file mode 100644
+index 0000000000000000000000000000000000000000..6aeb5fca670c3252affb0a8f4032ff5592d80af2
+--- /dev/null
++++ b/src/cmake/Modules/DetectHoudiniVersion.cmake
+@@ -0,0 +1,26 @@
++# SPDX-License-Identifier: Apache-2.0
++
++# Detect the exact Houdini host major before selecting precompiled dependencies.
++# Direct Houdini builds need this even when USD and Hydra are disabled.
++if(HOUDINI_ROOT AND NOT HOUDINI_VERSION_MAJOR)
++  set(_cycles_houdini_version_header
++    "${HOUDINI_ROOT}/toolkit/include/HAPI/HAPI_Version.h")
++  if(NOT EXISTS "${_cycles_houdini_version_header}")
++    message(FATAL_ERROR
++      "HOUDINI_ROOT does not contain HAPI/HAPI_Version.h: ${HOUDINI_ROOT}")
++  endif()
++
++  file(STRINGS "${_cycles_houdini_version_header}" _cycles_houdini_version_major_define
++    REGEX "^#define HAPI_VERSION_HOUDINI_MAJOR[ \t]+[0-9]+")
++  string(REGEX MATCH "[0-9]+" HOUDINI_VERSION_MAJOR
++    "${_cycles_houdini_version_major_define}")
++  if(NOT HOUDINI_VERSION_MAJOR)
++    message(FATAL_ERROR
++      "Could not detect Houdini major from ${_cycles_houdini_version_header}")
++  endif()
++endif()
++
++if(HOUDINI_VERSION_MAJOR)
++  set(CYCLES_HOUDINI_VERSION_MAJOR "${HOUDINI_VERSION_MAJOR}" CACHE INTERNAL
++    "Exact Houdini major used for dependency policy")
++endif()
+diff --git a/src/cmake/Modules/FindUSDHoudini.cmake b/src/cmake/Modules/FindUSDHoudini.cmake
+index 7c50030ae48b8c943cfa7811e311d10ee774a15a..7e4b603ed6859951196291673433c30da4c26b67 100644
+--- a/src/cmake/Modules/FindUSDHoudini.cmake
++++ b/src/cmake/Modules/FindUSDHoudini.cmake
+@@ -9,10 +9,9 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
+ 
+   set(USD_FOUND ON)
+   set(HOUDINI_FOUND ON)
+-  
++
+   # Houdini paths
+   if(WIN32)
+-    set(_bin_dir ${HOUDINI_ROOT}/bin)
+     set(_library_dir ${HOUDINI_ROOT}/custom/houdini/dsolib)
+     set(_include_dir ${HOUDINI_ROOT}/toolkit/include)
+     list(APPEND CMAKE_FIND_LIBRARY_PREFIXES lib "")
+@@ -20,18 +19,16 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
+     set(_library_dir ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries)
+     set(_include_dir ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Resources/toolkit/include)
+   elseif(UNIX)
+-    set(_bin_dir ${HOUDINI_ROOT}/bin)
+     set(_library_dir ${HOUDINI_ROOT}/dsolib)
+     set(_include_dir ${HOUDINI_ROOT}/toolkit/include)
+   endif()
+ 
+-  # Version and ABI
+-  file(STRINGS "${_include_dir}/HAPI/HAPI_Version.h" _houdini_version_major
+-    REGEX "^#define HAPI_VERSION_HOUDINI_MAJOR[ \t].*$")
+-  string(REGEX MATCHALL "[0-9]+" HOUDINI_VERSION_MAJOR ${_houdini_version_major})
++  # Version and ABI. This is detected independently of USD so direct-only
++  # Houdini builds select the same dependency family.
++  include(DetectHoudiniVersion)
+ 
+   # USD
+-  set(USD_LIBRARIES hd hdsi hgi hgiGL gf arch garch plug tf trace vt work sdf cameraUtil hf pxOsd usd usdImaging usdGeom python)
++  set(USD_LIBRARIES hd hgi hgiGL gf arch garch plug tf trace vt work ndr sdr sdf cameraUtil hf pxOsd usd usdImaging usdGeom)
+ 
+   foreach(lib ${USD_LIBRARIES})
+     find_library(_pxr_library NAMES pxr_${lib} PATHS ${_library_dir} NO_DEFAULT_PATH)
+@@ -79,12 +76,19 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
+       ${_library_dir}
+     NO_DEFAULT_PATH)
+ 
+-  message(STATUS "Houdini Python version: ${_python_major}.${_python_minor}")
++  # Houdini 21 moved USD's namespaced Boost.Python implementation out of the
++  # generic hboost_python library.  USD headers reference pxr_boost symbols,
++  # which are provided by libpxr_python on that ABI.
++  if(HOUDINI_VERSION_MAJOR VERSION_GREATER_EQUAL 21)
++    find_library(_pxr_python_library
++      NAMES pxr_python
++      PATHS ${_library_dir}
++      NO_DEFAULT_PATH)
++  endif()
+ 
+   set(USD_INCLUDE_DIR ${_include_dir})
+   list(APPEND USD_INCLUDE_DIRS ${_python_include_dir})
+-  list(APPEND USD_LIBRARIES ${_python_library} ${_boost_python_library})
+-
++  list(APPEND USD_LIBRARIES ${_python_library} ${_boost_python_library} ${_pxr_python_library})
+   set(USD_OVERRIDE_PYTHON ON)
+ 
+   unset(_python_name)
+@@ -94,6 +98,7 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
+   unset(_python_include_dir CACHE)
+   unset(_python_library CACHE)
+   unset(_boost_python_library CACHE)
++  unset(_pxr_python_library CACHE)
+ 
+   # Boost
+   set(BOOST_DEFINITIONS "-DHBOOST_ALL_NO_LIB")
+@@ -101,123 +106,51 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
+   # OpenSubdiv
+   find_library(_opensubdiv_library_cpu NAMES osdCPU osdCPU_md PATHS ${_library_dir} NO_DEFAULT_PATH)
+   find_library(_opensubdiv_library_gpu NAMES osdGPU osdGPU_md PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  if(_opensubdiv_library_cpu AND _opensubdiv_library_gpu)
+-    set(OPENSUBDIV_INCLUDE_DIRS ${_include_dir})
+-    set(OPENSUBDIV_LIBRARIES
+-      ${_opensubdiv_library_cpu}
+-      ${_opensubdiv_library_gpu}
+-    )
+-    set(USD_OVERRIDE_OPENSUBDIV ON)
+-  endif()
++  set(OPENSUBDIV_INCLUDE_DIRS ${_include_dir})
++  set(OPENSUBDIV_LIBRARIES
++    ${_opensubdiv_library_cpu}
++    ${_opensubdiv_library_gpu}
++  )
++  set(USD_OVERRIDE_OPENSUBDIV ON)
+   unset(_opensubdiv_library_cpu CACHE)
+   unset(_opensubdiv_library_gpu CACHE)
+ 
+   # OpenVDB
+   find_library(_openvdb_library NAMES openvdb_sesi PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  if(_openvdb_library)
+-    set(OPENVDB_INCLUDE_DIRS ${_include_dir})
+-    set(OPENVDB_LIBRARIES ${_openvdb_library})
+-    set(NANOVDB_INCLUDE_DIRS ${_include_dir})
+-    set(USD_OVERRIDE_OPENVDB ON)
+-    set(USD_OVERRIDE_NANOVDB ON)
+-  endif()
++  set(OPENVDB_INCLUDE_DIRS ${_include_dir})
++  set(OPENVDB_LIBRARIES ${_openvdb_library})
++  set(USD_OVERRIDE_OPENVDB ON)
+   unset(_openvdb_library CACHE)
+ 
+   # TBB
+-  if (WIN32)
+-    find_library(_tbb_library NAMES tbb12 PATHS ${_library_dir} NO_DEFAULT_PATH)
++  if(HOUDINI_VERSION_MAJOR VERSION_GREATER_EQUAL 21)
++    set(_houdini_tbb_names tbb12 tbb)
+   else()
+-    find_library(_tbb_library NAMES tbb PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  endif()
+-  if(_tbb_library)
+-    set(TBB_INCLUDE_DIRS ${_include_dir})
+-    set(TBB_LIBRARIES ${_tbb_library})
+-    set(USD_OVERRIDE_TBB ON)
++    set(_houdini_tbb_names tbb)
+   endif()
++  find_library(_tbb_library NAMES ${_houdini_tbb_names} PATHS ${_library_dir} NO_DEFAULT_PATH)
++  set(TBB_INCLUDE_DIRS ${_include_dir})
++  set(TBB_LIBRARIES ${_tbb_library})
++  set(USD_OVERRIDE_TBB ON)
++  unset(_houdini_tbb_names)
+   unset(_tbb_library CACHE)
+ 
+   # OpenColorIO
+   find_library(_opencolorio_library NAMES OpenColorIO_sidefx PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  if(_opencolorio_library)
+-    add_library(OpenColorIO::OpenColorIO UNKNOWN IMPORTED)
++  set(OPENCOLORIO_INCLUDE_DIRS ${_include_dir})
++  set(OPENCOLORIO_LIBRARIES ${_opencolorio_library})
++  set(USD_OVERRIDE_OPENCOLORIO ON)
++  if(NOT TARGET OpenColorIO::OpenColorIO)
++    add_library(OpenColorIO::OpenColorIO UNKNOWN IMPORTED GLOBAL)
+     set_target_properties(OpenColorIO::OpenColorIO PROPERTIES
+       IMPORTED_LOCATION "${_opencolorio_library}"
+-      INTERFACE_INCLUDE_DIRECTORIES "${_include_dir}"
+-    )
+-    set(USD_OVERRIDE_OPENCOLORIO ON)
++      INTERFACE_INCLUDE_DIRECTORIES "${_include_dir}")
+   endif()
+   unset(_opencolorio_library CACHE)
+ 
+-  # OpenEXR
+-  find_library(_openexr_library NAMES OpenEXR_sidefx PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  if(_openexr_library)
+-    add_library(OpenEXR::OpenEXR SHARED IMPORTED)
+-    set_target_properties(OpenEXR::OpenEXR PROPERTIES
+-      IMPORTED_LOCATION "${_openexr_library}"
+-      IMPORTED_IMPLIB "${_openexr_library}"
+-      INTERFACE_INCLUDE_DIRECTORIES "${_include_dir}"
+-    )
+-    set(USD_OVERRIDE_OPENEXR ON)
+-  endif()
+-  unset(_openexr_library CACHE)
+-
+-  # OpenImageIO
+-  find_library(_openimageio_library NAMES OpenImageIO_sidefx PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  find_library(_openimageio_util_library NAMES OpenImageIO_Util_sidefx PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  if(_openimageio_library AND _openimageio_util_library)
+-    add_library(OpenImageIO::OpenImageIO_Util UNKNOWN IMPORTED)  
+-    set_target_properties(OpenImageIO::OpenImageIO_Util PROPERTIES
+-        IMPORTED_LOCATION "${_openimageio_util_library}"
+-        IMPORTED_IMPLIB "${_openimageio_util_library}"
+-        INTERFACE_INCLUDE_DIRECTORIES "${_include_dir}"
+-      )  
+-    add_library(OpenImageIO::OpenImageIO UNKNOWN IMPORTED)
+-    set_target_properties(OpenImageIO::OpenImageIO PROPERTIES
+-      IMPORTED_LOCATION "${_openimageio_library}"
+-      INTERFACE_LINK_LIBRARIES "${_openimageio_util_library}"
+-      INTERFACE_INCLUDE_DIRECTORIES "${_include_dir}"
+-    )
+-
+-    set(USD_OVERRIDE_OPENIMAGEIO ON)
+-  endif()
+-  unset(_openimageio_library CACHE)
+-  unset(_openimageio_util_library CACHE)
+-
+-  # OSL
+-  find_library(_osl_library NAMES HOSL PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  if(_osl_library)
+-    set(OSL_INCLUDE_DIRS ${_include_dir})
+-    set(OSL_LIBRARIES ${_osl_library})
+-    set(USD_OVERRIDE_OSL ON)
+-    set(WITH_CYCLES_OSL OFF)
+-  endif()
+-  unset(_osl_library CACHE)
+-  # We currently disable OSL support whne building hdCycles gainst Houdini
+-  set(WITH_CYCLES_OSL OFF)
+-
+-  # MaterialX
+-  find_library(_materialx_core_library NAMES MaterialXCore  PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  find_library(_materialx_format_library NAMES MaterialXFormat PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  find_library(_materialx_render_library NAMES MaterialXRender PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  find_library(_materialx_genglsl_library NAMES MaterialXGenGlsl PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  find_library(_materialx_genmsl_library NAMES MaterialXGenMsl PATHS ${_library_dir} NO_DEFAULT_PATH)
+-  if(_materialx_core_library AND _materialx_format_library AND _materialx_render_library AND 
+-    _materialx_genglsl_library AND _materialx_genmsl_library)
+-    list(APPEND USD_LIBRARIES
+-      ${_materialx_library}
+-      ${_materialx_format_library}
+-      ${_materialx_render_library}
+-      ${_materialx_genglsl_library}
+-      ${_materialx_genmsl_library}
+-    )
+-    set(USD_OVERRIDE_MATERIALX ON)
+-  endif()
+-  unset(_materialx_library CACHE)
+-
+   # Cleanup
+   unset(_library_dir)
+   unset(_include_dir)
+-  unset(_bin_dir)
+ else()
+-  message(SEND_ERROR "Did not find Houdini at ${HOUDINI_ROOT}")
++  message(STATUS "Did not find Houdini at ${HOUDINI_ROOT}")
+ endif()
 diff --git a/src/cmake/dependency_targets.cmake b/src/cmake/dependency_targets.cmake
-index 18071ec90c2aba813bb5214a11fc2e5cb3c47642..ffb85a6d7f32cc978559d525e36b92faf230ad44 100644
+index c9275ec3d0130dab15d97afa61e5c87dff589a33..4d8786be5a520b2845d539c65ff99a4962d76a22 100644
 --- a/src/cmake/dependency_targets.cmake
 +++ b/src/cmake/dependency_targets.cmake
-@@ -483,7 +483,12 @@ add_library(bf::dependencies::fmt ALIAS fmt::fmt)
+@@ -163,7 +163,9 @@ endif()
+ # -----------------------------------------------------------------------------
+ # Configure OpenEXR
+ 
+-add_library(bf::dependencies::openexr ALIAS OpenEXR::OpenEXR)
++add_library(bf_deps_openexr INTERFACE)
++add_library(bf::dependencies::openexr ALIAS bf_deps_openexr)
++target_link_libraries(bf_deps_openexr INTERFACE OpenEXR::OpenEXR)
+ 
+ 
+ # -----------------------------------------------------------------------------
+@@ -418,7 +420,12 @@ endif()
  
  if(WITH_CYCLES_OSL)
    add_library(bf_deps_optional_osl INTERFACE)
@@ -17,12 +314,54 @@ index 18071ec90c2aba813bb5214a11fc2e5cb3c47642..ffb85a6d7f32cc978559d525e36b92fa
    if(APPLE)
      target_link_libraries(bf_deps_optional_osl INTERFACE -force_load OSL::oslexec)
 diff --git a/src/cmake/external_libs.cmake b/src/cmake/external_libs.cmake
-index 31101038f05c62a62a619ae7f40dddc2408e87a0..3d09776f9160f750e27eda6a628e209042e09a74 100644
+index 5b5ae35724f558343a5104a9df38ed3323a81ab4..2fd2e87b6cd9948626ec4475d34b4a54d1c4267a 100644
 --- a/src/cmake/external_libs.cmake
 +++ b/src/cmake/external_libs.cmake
-@@ -532,35 +532,63 @@ endif()
+@@ -18,6 +18,10 @@ endmacro()
+ # Run first since it affects the C++ ABI and libraries choice.
+ ###########################################################################
+ 
++if(HOUDINI_ROOT)
++  include(DetectHoudiniVersion)
++endif()
++
+ if(WITH_CYCLES_HYDRA_RENDER_DELEGATE OR WITH_CYCLES_USD)
+   set(WITH_USD ON)
+ endif()
+@@ -69,6 +73,7 @@ else()
+ endif()
+ 
+ set(_cycles_lib_dir "${CMAKE_CURRENT_SOURCE_DIR}/lib/${_cycles_lib_platform}")
++set(CYCLES_PRECOMPILED_LIBRARIES_DIR "" CACHE PATH "Override platform-specific dependency directory.")
+ 
+ # Use legacy libraries for compatibility with Houdini or USD without oneTBB.
+ set(_cycles_lib_dir_legacy "${CMAKE_CURRENT_SOURCE_DIR}/lib/legacy/${_cycles_lib_platform}")
+@@ -79,6 +84,11 @@ else()
+   set(_cycles_use_legacy_libs OFF)
+ endif()
+ 
++set(CYCLES_USING_LEGACY_LIBRARIES ${_cycles_use_legacy_libs} CACHE INTERNAL "Dependency ABI family")
++if(CYCLES_PRECOMPILED_LIBRARIES_DIR)
++  set(_cycles_lib_dir "${CYCLES_PRECOMPILED_LIBRARIES_DIR}")
++endif()
++
+ if(EXISTS ${_cycles_lib_dir} AND WITH_LIBS_PRECOMPILED)
+   message(STATUS "Using precompiled libraries at ${_cycles_lib_dir}")
+ 
+@@ -455,7 +465,7 @@ if(_cycles_use_legacy_libs)
+     set(BOOST_LIBPATH ${Boost_LIBRARY_DIRS})
+   endif()
+ 
+-  set(BOOST_DEFINITIONS "-DBOOST_ALL_NO_LIB ${BOOST_DEFINITIONS}")
++  set(BOOST_DEFINITIONS -DBOOST_ALL_NO_LIB ${BOOST_DEFINITIONS})
+ 
+   add_bundled_libraries(boost/lib)
+ endif()
+@@ -466,43 +476,72 @@ endif()
  
  if(WITH_CYCLES_EMBREE)
+   set(WITH_EMBREE ON)
+-
    if(MSVC AND EXISTS ${_cycles_lib_dir})
 -    set(EMBREE_ROOT_DIR ${_cycles_lib_dir}/embree)
 -    set(EMBREE_INCLUDE_DIRS ${EMBREE_ROOT_DIR}/include)
@@ -67,7 +406,7 @@ index 31101038f05c62a62a619ae7f40dddc2408e87a0..3d09776f9160f750e27eda6a628e2090
 +      set(EMBREE_INCLUDE_DIRS ${EMBREE_ROOT_DIR}/include)
 +      set(EMBREE_MAJOR_VERSION 4)
  
--    if(EMBREE_SYCL_SUPPORT AND WITH_CYCLES_DEVICE_ONEAPI)
+-    if(EMBREE_SYCL_SUPPORT)
 -      # MSVC debug version of embree may have been compiled without SYCL support.
 -      if(EXISTS ${EMBREE_ROOT_DIR}/lib/embree4_sycl_d.lib)
 -        set(EMBREE_LIBRARIES
@@ -108,40 +447,1386 @@ index 31101038f05c62a62a619ae7f40dddc2408e87a0..3d09776f9160f750e27eda6a628e2090
        endif()
      endif()
    else()
-@@ -568,10 +596,12 @@ if(WITH_CYCLES_EMBREE)
+     find_package(Embree 3.8.0 REQUIRED)
+   endif()
+-  
++endif()
++
++if(WITH_CYCLES_EMBREE AND NOT HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL)
+   if(WIN32)
+     add_bundled_libraries(embree/bin)
+   else()
+@@ -510,8 +549,6 @@ if(WITH_CYCLES_EMBREE)
    endif()
  endif()
  
--if(WIN32)
--  add_bundled_libraries(embree/bin)
--else()
--  add_bundled_libraries(embree/lib)
-+if(WITH_CYCLES_EMBREE AND NOT HOUDINI_CYCLES_STATIC_EMBREE_NO_SYCL)
-+  if(WIN32)
-+    add_bundled_libraries(embree/bin)
-+  else()
-+    add_bundled_libraries(embree/lib)
-+  endif()
- endif()
- 
+-
+-
  ###########################################################################
-diff --git a/src/integrator/denoiser_gpu.cpp b/src/integrator/denoiser_gpu.cpp
-index d1cbef2aa802c4a1e44968b466a5513cb49b70ed..282dc833ff07168cdbd8b5786b9327853c5eba70 100644
---- a/src/integrator/denoiser_gpu.cpp
-+++ b/src/integrator/denoiser_gpu.cpp
-@@ -99,6 +99,7 @@ bool DenoiserGPU::denoise_buffer(const DenoiseTask &task)
-   DenoiseContext context(denoiser_device_, task);
+ # Logging
+ ###########################################################################
+diff --git a/src/cmake/macros.cmake b/src/cmake/macros.cmake
+index ecd07f580f80039ef8912188e7561af6345acd32..af5cad4753d509f429576dfee1c3a1fbee9aa39e 100644
+--- a/src/cmake/macros.cmake
++++ b/src/cmake/macros.cmake
+@@ -187,14 +187,22 @@ macro(cycles_install_libraries target)
+   # Install bundled shared libraries next to the binary.
+   if(PLATFORM_BUNDLED_LIBRARIES_RELEASE)
+     if(WIN32)
++      set(_cycles_release_bundled_libraries ${PLATFORM_BUNDLED_LIBRARIES_RELEASE})
++      if(HOUDINI_ROOT AND WITH_CYCLES_HYDRA_RENDER_DELEGATE)
++        # Houdini 20.5 legacy-compatible precompiled dependencies include
++        # runtime-required DLLs with debug-style names even for Release builds.
++        list(APPEND _cycles_release_bundled_libraries ${PLATFORM_BUNDLED_LIBRARIES_DEBUG})
++        list(REMOVE_DUPLICATES _cycles_release_bundled_libraries)
++      endif()
+       install(
+-        FILES ${PLATFORM_BUNDLED_LIBRARIES_RELEASE}
++        FILES ${_cycles_release_bundled_libraries}
+         DESTINATION ${CMAKE_INSTALL_PREFIX}/${PLATFORM_LIB_INSTALL_DIR}
+         CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
+       install(
+         FILES ${PLATFORM_BUNDLED_LIBRARIES_DEBUG}
+         DESTINATION ${CMAKE_INSTALL_PREFIX}/${PLATFORM_LIB_INSTALL_DIR}
+         CONFIGURATIONS Debug)
++      unset(_cycles_release_bundled_libraries)
+     else()
+       install(
+         FILES ${PLATFORM_BUNDLED_LIBRARIES_RELEASE}
+diff --git a/src/device/CMakeLists.txt b/src/device/CMakeLists.txt
+index fdba8c60baa40579735fe6e45aa95bf4189047c6..a1b865becd80ea4f399fb29810fa58f51cdf2123 100644
+--- a/src/device/CMakeLists.txt
++++ b/src/device/CMakeLists.txt
+@@ -37,6 +37,8 @@ set(SRC_CPU
+ )
  
-   if (!denoise_ensure(context)) {
-+    LOG_ERROR << "GPU denoiser creation has failed.";
+ set(SRC_CUDA
++  cuda/kernel_cache.cpp
++  cuda/kernel_cache.h
+   cuda/device.cpp
+   cuda/device.h
+   cuda/device_impl.cpp
+diff --git a/src/device/cuda/device_impl.cpp b/src/device/cuda/device_impl.cpp
+index 3e91dae8148f6e05e26e813825466fea2676c581..2ea02c9a0bfa81efe73a8a24ded07f6f2cf4f4c1 100644
+--- a/src/device/cuda/device_impl.cpp
++++ b/src/device/cuda/device_impl.cpp
+@@ -15,6 +15,7 @@
+ #  endif
+ 
+ #  include "device/cuda/device_impl.h"
++#  include "device/cuda/kernel_cache.h"
+ 
+ #  include "util/debug.h"
+ #  include "util/log.h"
+@@ -44,6 +45,39 @@ bool CUDADevice::have_precompiled_kernels()
+   return path_exists(cubins_path);
+ }
+ 
++static bool gpu_diagnostics_enabled()
++{
++  const char *value = getenv("HDCYCLES_GPU_DIAGNOSTICS");
++  return value && value[0] != '\0' && value[0] != '0';
++}
++
++static void gpu_diagnostics_log_env(const char *name)
++{
++  const char *value = getenv(name);
++  std::fprintf(stderr,
++               "HDCYCLES_GPU_DIAGNOSTICS cuda_env name=%s value=%s\n",
++               name,
++               value ? value : "<unset>");
++}
++
++static void gpu_diagnostics_log_tool_lookup(const char *tool)
++{
++#  ifdef _WIN32
++  const string command = string_printf("where %s 1>&2", tool);
++#  else
++  const string command = string_printf("command -v %s 1>&2", tool);
++#  endif
++  std::fprintf(stderr,
++               "HDCYCLES_GPU_DIAGNOSTICS cuda_tool_lookup tool=%s command=%s\n",
++               tool,
++               command.c_str());
++  const int result = system(command.c_str());
++  std::fprintf(stderr,
++               "HDCYCLES_GPU_DIAGNOSTICS cuda_tool_lookup_result tool=%s exit=%d\n",
++               tool,
++               result);
++}
++
+ BVHLayoutMask CUDADevice::get_bvh_layout_mask(const uint64_t /*kernel_features*/) const
+ {
+   return BVH_LAYOUT_BVH2;
+@@ -316,17 +350,10 @@ string CUDADevice::compile_kernel(const string &common_cflags, const char *name,
+ 
+   /* Try to use locally compiled kernel. */
+   string source_path = path_get("source");
+-  const string source_md5 = path_files_md5_hash(source_path);
+-
+-  /* We include cflags into md5 so changing cuda toolkit or changing other
+-   * compiler command line arguments makes sure cubin gets re-built.
+-   */
+-  const string kernel_md5 = util_md5_string(source_md5 + common_cflags);
+-
+   const char *const kernel_ext = optix ? "ptx" : "cubin";
+   const char *const kernel_arch = optix ? "compute" : "sm";
+-  const string cubin_file = string_printf(
+-      "cycles_%s_%s_%d%d_%s.%s", name, kernel_arch, major, minor, kernel_md5.c_str(), kernel_ext);
++  const string cubin_file = cuda_kernel_cache_filename(
++      source_path, common_cflags, name, kernel_arch, major, minor, kernel_ext);
+   const string cubin = path_cache_get(path_join("kernels", cubin_file));
+   LOG_INFO << "Testing for locally compiled kernel " << cubin << ".";
+   if (path_exists(cubin)) {
+@@ -383,20 +410,37 @@ string CUDADevice::compile_kernel(const string &common_cflags, const char *name,
+       path_join(source_path, "kernel"),
+       path_join("device", path_join(optix ? "optix" : "cuda", string_printf("%s.cu", name))));
+ 
+-  string command = string_printf(
+-      "\"%s\" "
+-      "-arch=%s_%d%d "
+-      "--%s \"%s\" "
+-      "-o \"%s\" "
+-      "%s",
+-      nvcc,
+-      kernel_arch,
+-      major,
+-      minor,
+-      kernel_ext,
+-      source_path.c_str(),
+-      cubin.c_str(),
+-      common_cflags.c_str());
++  string command = cuda_kernel_compile_command(
++      nvcc, kernel_arch, major, minor, kernel_ext, source_path, cubin, common_cflags);
++
++  if (gpu_diagnostics_enabled()) {
++    std::fprintf(stderr,
++                 "HDCYCLES_GPU_DIAGNOSTICS cuda_compile_begin optix=%s kernel=%s arch=%s_%d%d "
++                 "nvcc=%s cubin=%s source=%s\n",
++                 optix ? "true" : "false",
++                 name,
++                 kernel_arch,
++                 major,
++                 minor,
++                 nvcc,
++                 cubin.c_str(),
++                 source_path.c_str());
++    std::fprintf(stderr,
++                 "HDCYCLES_GPU_DIAGNOSTICS cuda_compile_command raw=%s\n",
++                 command.c_str());
++    gpu_diagnostics_log_env("PATH");
++    gpu_diagnostics_log_env("CUDA_PATH");
++    gpu_diagnostics_log_env("CUDA_PATH_V13_0");
++    gpu_diagnostics_log_env("VCToolsInstallDir");
++    gpu_diagnostics_log_env("VSINSTALLDIR");
++    gpu_diagnostics_log_env("VCINSTALLDIR");
++    gpu_diagnostics_log_env("WindowsSdkDir");
++    gpu_diagnostics_log_env("INCLUDE");
++    gpu_diagnostics_log_env("LIB");
++    gpu_diagnostics_log_env("CYCLES_CUDA_EXTRA_CFLAGS");
++    gpu_diagnostics_log_tool_lookup("cl");
++    gpu_diagnostics_log_tool_lookup("nvcc");
++  }
+ 
+   LOG_INFO_IMPORTANT << "Compiling " << ((use_adaptive_compilation()) ? "adaptive " : "")
+                      << "CUDA kernel ...";
+@@ -405,12 +449,23 @@ string CUDADevice::compile_kernel(const string &common_cflags, const char *name,
+ #  ifdef _WIN32
+   command = "call " + command;
+ #  endif
++  if (gpu_diagnostics_enabled()) {
++    std::fprintf(stderr,
++                 "HDCYCLES_GPU_DIAGNOSTICS cuda_compile_command final=%s\n",
++                 command.c_str());
++  }
+   if (system(command.c_str()) != 0) {
++    if (gpu_diagnostics_enabled()) {
++      std::fprintf(stderr, "HDCYCLES_GPU_DIAGNOSTICS cuda_compile_result exit=nonzero\n");
++    }
+     set_error(
+         "Failed to execute compilation command, "
+         "see console for details.");
+     return string();
+   }
++  if (gpu_diagnostics_enabled()) {
++    std::fprintf(stderr, "HDCYCLES_GPU_DIAGNOSTICS cuda_compile_result exit=0\n");
++  }
+ 
+   /* Verify if compilation succeeded */
+   if (!path_exists(cubin)) {
+@@ -747,6 +802,11 @@ device_ptr CUDADevice::mem_alloc_sub_ptr(device_memory &mem, const size_t offset
+ 
+ void CUDADevice::const_copy_to(const char *name, void *host, const size_t size)
+ {
++  if (cuModule == nullptr) {
++    set_error("CUDA kernel module is unavailable; kernel loading or compilation failed before "
++              "constant-memory upload.");
++    return;
++  }
+   CUDAContextScope scope(this);
+   CUdeviceptr mem;
+   size_t bytes;
+diff --git a/src/device/cuda/kernel_cache.cpp b/src/device/cuda/kernel_cache.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c6d5d8099b5494bd4c7ffc1267f15ba5f571190
+--- /dev/null
++++ b/src/device/cuda/kernel_cache.cpp
+@@ -0,0 +1,136 @@
++/* SPDX-FileCopyrightText: 2011-2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#include "device/cuda/kernel_cache.h"
++
++#include <algorithm>
++#include <filesystem>
++#include <utility>
++
++#include "util/md5.h"
++#include "util/string.h"
++#include "util/vector.h"
++
++CCL_NAMESPACE_BEGIN
++
++namespace {
++
++std::filesystem::path filesystem_path_from_string(const string &path)
++{
++#ifdef _WIN32
++  return std::filesystem::path(string_to_wstring(path));
++#else
++  return std::filesystem::path(path);
++#endif
++}
++
++string filesystem_path_to_string(const std::filesystem::path &path)
++{
++#ifdef _WIN32
++  return string_from_wstring(path.native());
++#else
++  return path.string();
++#endif
++}
++
++string filesystem_relative_path_to_string(const std::filesystem::path &path)
++{
++#ifdef _WIN32
++  return string_from_wstring(path.generic_wstring());
++#else
++  return path.generic_string();
++#endif
++}
++
++string cuda_kernel_source_hash(const string &source_root)
++{
++  namespace fs = std::filesystem;
++
++  const fs::path root = filesystem_path_from_string(source_root);
++  vector<std::pair<string, fs::path>> files;
++  std::error_code error;
++  for (fs::recursive_directory_iterator
++           it(root, fs::directory_options::skip_permission_denied, error),
++       end;
++       !error && it != end;
++       it.increment(error))
++  {
++    if (!it->is_regular_file(error) || error) {
++      continue;
++    }
++
++    const fs::path relative_path = it->path().lexically_relative(root);
++    files.emplace_back(filesystem_relative_path_to_string(relative_path), it->path());
++  }
++
++  std::sort(
++      files.begin(), files.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
++
++  MD5Hash hash;
++  for (const auto &[relative_path, filepath] : files) {
++    hash.append(relative_path);
++    const uint8_t separator = 0;
++    hash.append(&separator, 1);
++    MD5Hash file_hash;
++    file_hash.append_file(filesystem_path_to_string(filepath));
++    hash.append(file_hash.get_hex());
++  }
++  return hash.get_hex();
++}
++
++string cuda_kernel_cache_cflags(const string &common_cflags, const string &source_root)
++{
++  string cache_cflags = common_cflags;
++  const string source_include = "-I\"" + source_root + "\"";
++  const size_t source_include_position = cache_cflags.find(source_include);
++  if (source_include_position != string::npos) {
++    cache_cflags.replace(
++        source_include_position, source_include.size(), "-I\"<cycles-source-root>\"");
++  }
++  return cache_cflags;
++}
++
++}  // namespace
++
++string cuda_kernel_cache_filename(const string &source_root,
++                                  const string &common_cflags,
++                                  const char *kernel_name,
++                                  const char *kernel_arch,
++                                  const int major,
++                                  const int minor,
++                                  const char *kernel_ext)
++{
++  const string source_md5 = cuda_kernel_source_hash(source_root);
++  const string cache_cflags = cuda_kernel_cache_cflags(common_cflags, source_root);
++  const string kernel_md5 = util_md5_string(source_md5 + cache_cflags);
++  return string_printf("cycles_%s_%s_%d%d_%s.%s",
++                       kernel_name,
++                       kernel_arch,
++                       major,
++                       minor,
++                       kernel_md5.c_str(),
++                       kernel_ext);
++}
++
++string cuda_kernel_compile_command(const char *nvcc,
++                                   const char *kernel_arch,
++                                   const int major,
++                                   const int minor,
++                                   const char *kernel_ext,
++                                   const string &source_path,
++                                   const string &output_path,
++                                   const string &common_cflags)
++{
++  return string_printf("\"%s\" -arch=%s_%d%d --%s \"%s\" -o \"%s\" %s",
++                       nvcc,
++                       kernel_arch,
++                       major,
++                       minor,
++                       kernel_ext,
++                       source_path.c_str(),
++                       output_path.c_str(),
++                       common_cflags.c_str());
++}
++
++CCL_NAMESPACE_END
+diff --git a/src/device/cuda/kernel_cache.h b/src/device/cuda/kernel_cache.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1bf4e5903854d1b4fa4f66944d170fca36ea63d
+--- /dev/null
++++ b/src/device/cuda/kernel_cache.h
+@@ -0,0 +1,28 @@
++/* SPDX-FileCopyrightText: 2011-2026 Blender Foundation
++ *
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include "util/string.h"
++
++CCL_NAMESPACE_BEGIN
++
++string cuda_kernel_cache_filename(const string &source_root,
++                                  const string &common_cflags,
++                                  const char *kernel_name,
++                                  const char *kernel_arch,
++                                  int major,
++                                  int minor,
++                                  const char *kernel_ext);
++
++string cuda_kernel_compile_command(const char *nvcc,
++                                   const char *kernel_arch,
++                                   int major,
++                                   int minor,
++                                   const char *kernel_ext,
++                                   const string &source_path,
++                                   const string &output_path,
++                                   const string &common_cflags);
++
++CCL_NAMESPACE_END
+diff --git a/src/integrator/denoiser_dlss.cpp b/src/integrator/denoiser_dlss.cpp
+index a242cee9335c2a9d48ad162490029d72caccb297..98a7454286641c6254a3f05802d6765add5bafb3 100644
+--- a/src/integrator/denoiser_dlss.cpp
++++ b/src/integrator/denoiser_dlss.cpp
+@@ -20,7 +20,7 @@
+ CCL_NAMESPACE_BEGIN
+ 
+ /* Application ID for Blender from NVIDIA. */
+-static const int NGX_APPLICATION_ID = 100334311;
++static const int NGX_APPLICATION_ID = HOUDINI_CYCLES_DLSS_APPLICATION_ID;
+ 
+ static PassType get_actual_display_pass_type(const BufferParams &buffer_params)
+ {
+diff --git a/src/integrator/path_trace.cpp b/src/integrator/path_trace.cpp
+index 782e9e78636d2ffb796dba6efab980da9e923457..30608a36b8e0dcebb5d0df4384dd9c4a96f140e9 100644
+--- a/src/integrator/path_trace.cpp
++++ b/src/integrator/path_trace.cpp
+@@ -12,6 +12,7 @@
+ #include "integrator/path_trace_tile.h"
+ #include "integrator/render_scheduler.h"
+ 
++#include "scene/integrator.h"
+ #include "scene/pass.h"
+ #include "scene/scene.h"
+ 
+@@ -24,17 +25,67 @@
+ #include "util/tbb.h"
+ #include "util/time.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++
+ CCL_NAMESPACE_BEGIN
+ 
++namespace {
++
++void PathTraceDiag(const char *event, const char *details = nullptr)
++{
++  const char *diag_file = std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE");
++  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") == nullptr && !diag_file) {
++    return;
++  }
++
++  std::fprintf(stderr,
++               "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
++               event,
++               details ? " " : "",
++               details ? details : "");
++  std::fflush(stderr);
++
++  if (diag_file) {
++    if (FILE *file = std::fopen(diag_file, "a")) {
++      std::fprintf(file,
++                   "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
++                   event,
++                   details ? " " : "",
++                   details ? details : "");
++      std::fclose(file);
++    }
++  }
++}
++
++int IprSamplesPerUpdateLimit()
++{
++  const char *value = std::getenv("HDCYCLES_IPR_MAX_SAMPLES_PER_UPDATE");
++  if (!value || value[0] == '\0') {
++    return 0;
++  }
++
++  char *end = nullptr;
++  const long limit = std::strtol(value, &end, 10);
++  if (end == value || *end != '\0' || limit < 1 || limit > 64) {
++    return 0;
++  }
++  return int(limit);
++}
++
++}  // namespace
++
+ PathTrace::PathTrace(Device *device,
+                      Device *denoise_device,
+                      Film *film,
++                     Integrator *integrator,
+                      DeviceScene *device_scene,
+                      RenderScheduler &render_scheduler,
+                      TileManager &tile_manager)
+     : device_(device),
+       denoise_device_(denoise_device),
+       film_(film),
++      integrator_(integrator),
+       device_scene_(device_scene),
+       render_scheduler_(render_scheduler),
+       tile_manager_(tile_manager)
+@@ -53,7 +104,7 @@ PathTrace::PathTrace(Device *device,
+    * as possible. */
+   device_->foreach_device([&](Device *path_trace_device) {
+     unique_ptr<PathTraceWork> work = PathTraceWork::create(
+-        path_trace_device, film, device_scene, &render_cancel_.is_requested);
++        path_trace_device, film, integrator, device_scene, &render_cancel_.is_requested);
+     if (work) {
+       path_trace_works_.emplace_back(std::move(work));
+     }
+@@ -161,10 +212,37 @@ void PathTrace::set_progress(Progress *progress)
+ 
+ void PathTrace::render(const RenderWork &render_work)
+ {
++  if (integrator_->get_use_deterministic_gpu() && path_trace_works_.size() > 1) {
++    const string error_message =
++        "Deterministic GPU accumulation requires exactly one active render device; "
++        "select one GPU or disable cycles:integrator:use_deterministic_gpu.";
++    LOG_ERROR << error_message;
++    if (progress_) {
++      progress_->set_error(error_message);
++      progress_->set_cancel(error_message);
++    }
++    return;
++  }
++
++  char details[256];
++  std::snprintf(details,
++                sizeof(details),
++                "display_update=%d init_buffers=%d start_sample=%d num_samples=%d "
++                "resolution_divider=%d full_width=%d full_height=%d",
++                int(render_work.display.update),
++                int(render_work.init_render_buffers),
++                render_work.path_trace.start_sample,
++                render_work.path_trace.num_samples,
++                render_work.resolution_divider,
++                full_params_.width,
++                full_params_.height);
++  PathTraceDiag("path_trace_render_enter", details);
++
+   /* Indicate that rendering has started and that it can be requested to cancel. */
+   {
+     const thread_scoped_lock lock(render_cancel_.mutex);
+     if (render_cancel_.is_requested) {
++      PathTraceDiag("path_trace_render_return_cancel_requested");
+       return;
+     }
+     render_cancel_.is_rendering = true;
+@@ -201,6 +279,13 @@ void PathTrace::render_pipeline(RenderWork render_work)
+   /* Reset sample limit. */
+   render_scheduler_.set_limit_samples_per_update(0);
+ 
++  const int ipr_samples_per_update = IprSamplesPerUpdateLimit();
++  if (!render_scheduler_.is_background() && ipr_samples_per_update != 0) {
++    render_scheduler_.set_limit_samples_per_update(ipr_samples_per_update);
++    const string details = string_printf("limit=%d", ipr_samples_per_update);
++    PathTraceDiag("path_trace_ipr_sample_batch_limit", details.c_str());
++  }
++
+   /* Prepare all per-thread guiding structures before we start with the next rendering
+    * iteration/progression. */
+   const bool use_guiding = device_scene_->data.integrator.use_guiding;
+@@ -217,6 +302,7 @@ void PathTrace::render_pipeline(RenderWork render_work)
+ 
+   path_trace(render_work);
+   if (render_cancel_.is_requested) {
++    PathTraceDiag("path_trace_render_pipeline_cancel_after_path_trace");
+     return;
+   }
+ 
+@@ -229,21 +315,34 @@ void PathTrace::render_pipeline(RenderWork render_work)
+ 
+   adaptive_sample(render_work);
+   if (render_cancel_.is_requested) {
++    PathTraceDiag("path_trace_render_pipeline_cancel_after_adaptive_sample");
+     return;
+   }
+ 
++  /* Sample-count and adaptive mask are stable here, while Cryptomatte and
++   * denoisers have not yet mutated raw accumulations for final output. */
++  if (checkpoint_cb && render_work.path_trace.num_samples && !device_->have_error()) {
++    checkpoint_cb(render_work);
++    if (progress_ && progress_->get_error()) {
++      return;
++    }
++  }
++
+   cryptomatte_postprocess(render_work);
+   if (render_cancel_.is_requested) {
++    PathTraceDiag("path_trace_render_pipeline_cancel_after_cryptomatte");
+     return;
+   }
+ 
+   denoise(render_work);
+   if (render_cancel_.is_requested) {
++    PathTraceDiag("path_trace_render_pipeline_cancel_after_denoise");
+     return;
+   }
+ 
+   denoise_volume_guiding_buffers(render_work, has_volume);
+   if (render_cancel_.is_requested) {
++    PathTraceDiag("path_trace_render_pipeline_cancel_after_volume_guiding");
+     return;
+   }
+ 
+@@ -439,6 +538,17 @@ void PathTrace::init_render_buffers(const RenderWork &render_work)
+ {
+   update_work_buffer_params_if_needed(render_work);
+ 
++  if (resume_checkpoint_) {
++    RenderBuffers buffers(cpu_device_.get());
++    buffers.reset(resume_checkpoint_->buffer_params);
++    std::copy(resume_checkpoint_->pixels.begin(), resume_checkpoint_->pixels.end(),
++              buffers.buffer.data());
++    buffers.copy_to_device();
++    copy_from_render_buffers(&buffers);
++    resume_checkpoint_.reset();
++    return;
++  }
++
+   /* Handle initialization scheduled by the render scheduler. */
+   if (render_work.init_render_buffers) {
+     parallel_for_each(path_trace_works_, [&](unique_ptr<PathTraceWork> &path_trace_work) {
+@@ -675,7 +785,8 @@ void PathTrace::denoise(const RenderWork &render_work)
+ 
+   Device *denoiser_device = denoiser_->get_denoiser_device();
+   if (path_trace_works_.size() > 1 && denoiser_device && !big_tile_denoise_work_) {
+-    big_tile_denoise_work_ = PathTraceWork::create(denoiser_device, film_, device_scene_, nullptr);
++    big_tile_denoise_work_ =
++        PathTraceWork::create(denoiser_device, film_, integrator_, device_scene_, nullptr);
+   }
+ 
+   if (big_tile_denoise_work_) {
+@@ -778,16 +889,30 @@ void PathTrace::flush_display()
+ 
+ void PathTrace::update_display(const RenderWork &render_work)
+ {
++  char details[192];
++  std::snprintf(details,
++                sizeof(details),
++                "display_update=%d has_display=%d has_output=%d full_width=%d full_height=%d",
++                int(render_work.display.update),
++                int(bool(display_)),
++                int(bool(output_driver_)),
++                full_params_.width,
++                full_params_.height);
++  PathTraceDiag("path_trace_update_display_enter", details);
++
+   if (!render_work.display.update) {
++    PathTraceDiag("path_trace_update_display_return_disabled");
+     return;
+   }
+ 
+   if (!display_ && !output_driver_) {
++    PathTraceDiag("path_trace_update_display_return_no_driver");
+     LOG_DEBUG << "Ignore display update.";
+     return;
+   }
+ 
+   if (full_params_.width == 0 || full_params_.height == 0) {
++    PathTraceDiag("path_trace_update_display_return_zero_size");
+     LOG_DEBUG << "Skipping PathTraceDisplay update due to 0 size of the render buffer.";
+     return;
+   }
+@@ -1096,6 +1221,23 @@ void PathTrace::copy_from_render_buffers(RenderBuffers *render_buffers)
+                     });
+ }
+ 
++SessionCheckpoint PathTrace::copy_checkpoint()
++{
++  SessionCheckpoint checkpoint;
++  checkpoint.buffer_params = big_tile_params_;
++  RenderBuffers buffers(cpu_device_.get());
++  buffers.reset(checkpoint.buffer_params);
++  copy_to_render_buffers(&buffers);
++  checkpoint.pixels.assign(buffers.buffer.data(), buffers.buffer.data() + buffers.buffer.size());
++  render_scheduler_.checkpoint_state(checkpoint);
++  return checkpoint;
++}
++
++void PathTrace::set_resume_checkpoint(unique_ptr<SessionCheckpoint> checkpoint)
++{
++  resume_checkpoint_ = std::move(checkpoint);
++}
++
+ bool PathTrace::copy_render_tile_from_device()
+ {
+   if (full_frame_state_.render_buffers) {
+@@ -1278,6 +1420,18 @@ int2 PathTrace::get_render_size() const
+   return tile_manager_.get_size();
+ }
+ 
++int2 PathTrace::get_render_tile_effective_size() const
++{
++  const int2 tile_size = get_render_tile_size();
++  const int resolution_divider = render_state_.resolution_divider;
++  if (full_frame_state_.render_buffers || resolution_divider <= 1) {
++    return tile_size;
++  }
++  /* Same rounding as `scale_buffer_params()`, which sizes the effective work buffers. */
++  return make_int2(max(1, tile_size.x / resolution_divider),
++                   max(1, tile_size.y / resolution_divider));
++}
++
+ const BufferParams &PathTrace::get_render_tile_params() const
+ {
+   if (full_frame_state_.render_buffers) {
+diff --git a/src/integrator/path_trace.h b/src/integrator/path_trace.h
+index 0a47de43bff9797e73497a2c6279251b7ccbea25..d8899283605b18480c5013c5a9854de4a5f42254 100644
+--- a/src/integrator/path_trace.h
++++ b/src/integrator/path_trace.h
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: Apache-2.0 */
+ 
+ #pragma once
++#include "session/checkpoint.h"
+ 
+ #include <functional>
+ 
+@@ -26,6 +27,7 @@ class Device;
+ class DeviceScene;
+ class DisplayDriver;
+ class Film;
++class Integrator;
+ class RenderBuffers;
+ class RenderScheduler;
+ class RenderWork;
+@@ -48,6 +50,7 @@ class PathTrace {
+   PathTrace(Device *device,
+             Device *denoise_device,
+             Film *film,
++            Integrator *integrator,
+             DeviceScene *device_scene,
+             RenderScheduler &render_scheduler,
+             TileManager &tile_manager);
+@@ -134,6 +137,10 @@ class PathTrace {
+    * buffers and will be copied to all devices of the path trace. */
+   void copy_from_render_buffers(RenderBuffers *render_buffers);
+ 
++  SessionCheckpoint copy_checkpoint();
++  void set_resume_checkpoint(unique_ptr<SessionCheckpoint> checkpoint);
++  std::function<void(const RenderWork &)> checkpoint_cb;
++
+   /* Copy render buffers of the big tile from the device to host.
+    * Return true if all copies are successful. */
+   bool copy_render_tile_from_device();
+@@ -169,6 +176,12 @@ class PathTrace {
+   int2 get_render_tile_offset() const;
+   int2 get_render_size() const;
+ 
++  /* Size of the current tile's pixels as they are read back by `get_render_tile_pixels()`: the
++   * render tile size with the active resolution divider applied. It matches
++   * `get_render_tile_size()` once the divider reaches 1, and is what an OutputDriver tile must
++   * report so that its pass reads describe the pixels actually written. */
++  int2 get_render_tile_effective_size() const;
++
+   /* Get buffer parameters of the current tile.
+    *
+    * NOTE: If the full-frame buffer processing is in progress, returns parameters of the full-frame
+@@ -187,6 +200,7 @@ class PathTrace {
+   std::function<void(void)> progress_update_cb;
+ 
+  protected:
++  unique_ptr<SessionCheckpoint> resume_checkpoint_;
+   /* Actual implementation of the rendering pipeline.
+    * Calls steps in order, checking for the cancel to be requested in between.
+    *
+@@ -267,6 +281,7 @@ class PathTrace {
+   unique_ptr<Device> cpu_device_;
+ 
+   Film *film_;
++  Integrator *integrator_;
+   DeviceScene *device_scene_;
+ 
+   RenderScheduler &render_scheduler_;
+diff --git a/src/integrator/path_trace_display.cpp b/src/integrator/path_trace_display.cpp
+index 1af9bc8897c5a5afe20707f09d2768e94c73feac..4b1990d0b9fc2abcfa43eb677133060cf9910347 100644
+--- a/src/integrator/path_trace_display.cpp
++++ b/src/integrator/path_trace_display.cpp
+@@ -9,8 +9,41 @@
+ 
+ #include "util/log.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++
+ CCL_NAMESPACE_BEGIN
+ 
++namespace {
++
++void PathTraceDisplayDiag(const char *event, const char *details = nullptr)
++{
++  const char *diagFile = std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE");
++  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") == nullptr && !diagFile) {
++    return;
++  }
++
++  std::fprintf(stderr,
++               "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
++               event,
++               details ? " " : "",
++               details ? details : "");
++  std::fflush(stderr);
++
++  if (diagFile) {
++    if (FILE *file = std::fopen(diagFile, "a")) {
++      std::fprintf(file,
++                   "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
++                   event,
++                   details ? " " : "",
++                   details ? details : "");
++      std::fclose(file);
++    }
++  }
++}
++
++}  // namespace
++
+ PathTraceDisplay::PathTraceDisplay(unique_ptr<DisplayDriver> driver) : driver_(std::move(driver))
+ {
+ }
+@@ -23,6 +56,18 @@ void PathTraceDisplay::reset(const BufferParams &buffer_params, const bool reset
+ {
+   const thread_scoped_lock lock(mutex_);
+ 
++  char details[192];
++  std::snprintf(details,
++                sizeof(details),
++                "reset_rendering=%d window_width=%d window_height=%d full_width=%d "
++                "full_height=%d",
++                int(reset_rendering),
++                buffer_params.window_width,
++                buffer_params.window_height,
++                buffer_params.full_width,
++                buffer_params.full_height);
++  PathTraceDisplayDiag("path_trace_display_reset", details);
++
+   params_.full_offset = make_int2(buffer_params.full_x + buffer_params.window_x,
+                                   buffer_params.full_y + buffer_params.window_y);
+   params_.full_size = make_int2(buffer_params.full_width, buffer_params.full_height);
+diff --git a/src/integrator/path_trace_tile.cpp b/src/integrator/path_trace_tile.cpp
+index 31b7c48ba6a1a56235e08d8bafc3275a5647292d..39c5c22f9248f21dfb693a85a404b0e52ba2ad41 100644
+--- a/src/integrator/path_trace_tile.cpp
++++ b/src/integrator/path_trace_tile.cpp
+@@ -13,7 +13,9 @@ CCL_NAMESPACE_BEGIN
+ 
+ PathTraceTile::PathTraceTile(PathTrace &path_trace)
+     : OutputDriver::Tile(path_trace.get_render_tile_offset(),
+-                         path_trace.get_render_tile_size(),
++                         /* Pass reads return pixels at the effective (resolution-divided) size, so
++                          * report that size; `full_size` stays the undivided render size. */
++                         path_trace.get_render_tile_effective_size(),
+                          path_trace.get_render_size(),
+                          path_trace.get_render_tile_params().layer,
+                          path_trace.get_render_tile_params().view),
+@@ -22,6 +24,11 @@ PathTraceTile::PathTraceTile(PathTrace &path_trace)
+ {
+ }
+ 
++int PathTraceTile::get_num_samples() const
++{
++  return path_trace_.get_num_render_tile_samples();
++}
++
+ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
+                                     const int num_channels,
+                                     float *pixels) const
+@@ -29,6 +36,29 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
+   /* NOTE: The code relies on a fact that session is fully update and no scene/buffer modification
+    * is happening while this function runs. */
+ 
++  const BufferParams &buffer_params = path_trace_.get_render_tile_params();
++  const BufferPass *pass = buffer_params.find_pass(pass_name);
++  return get_pass_pixels(pass, num_channels, pixels);
++}
++
++bool PathTraceTile::get_pass_pixels(const PassType pass_type,
++                                    const PassMode pass_mode,
++                                    const int num_channels,
++                                    float *pixels) const
++{
++  const BufferParams &buffer_params = path_trace_.get_render_tile_params();
++  const BufferPass *pass = buffer_params.find_pass(pass_type, pass_mode);
++  return get_pass_pixels(pass, num_channels, pixels);
++}
++
++bool PathTraceTile::get_pass_pixels(const BufferPass *pass,
++                                    const int num_channels,
++                                    float *pixels) const
++{
++  if (pass == nullptr) {
++    return false;
++  }
++
+   if (!copied_from_device_) {
+     /* Copy from device on demand. */
+     path_trace_.copy_render_tile_from_device();
+@@ -37,11 +67,6 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
+ 
+   const BufferParams &buffer_params = path_trace_.get_render_tile_params();
+ 
+-  const BufferPass *pass = buffer_params.find_pass(pass_name);
+-  if (pass == nullptr) {
+-    return false;
+-  }
+-
+   const bool has_denoised_result = path_trace_.has_denoised_result() ||
+                                    is_volume_guiding_pass(pass->type);
+   if (pass->mode == PassMode::DENOISED && !has_denoised_result) {
+diff --git a/src/integrator/path_trace_tile.h b/src/integrator/path_trace_tile.h
+index 5247e89ba1c9e4aa1857648ccd1b13afd24347f3..98227cd15733454cf3e8c43056771a45cffb1df1 100644
+--- a/src/integrator/path_trace_tile.h
++++ b/src/integrator/path_trace_tile.h
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "scene/pass.h"
+ #include "session/output_driver.h"
+ 
+ CCL_NAMESPACE_BEGIN
+@@ -13,19 +14,27 @@ CCL_NAMESPACE_BEGIN
+  * Implementation of OutputDriver::Tile interface for path tracer. */
+ 
+ class PathTrace;
++class BufferPass;
+ 
+ class PathTraceTile : public OutputDriver::Tile {
+  public:
+   PathTraceTile(PathTrace &path_trace);
++  int get_num_samples() const override;
+ 
+   bool get_pass_pixels(const string_view pass_name,
+                        const int num_channels,
+                        float *pixels) const override;
++  bool get_pass_pixels(const PassType pass_type,
++                       const PassMode pass_mode,
++                       const int num_channels,
++                       float *pixels) const;
+   bool set_pass_pixels(const string_view pass_name,
+                        const int num_channels,
+                        const float *pixels) const override;
+ 
+  private:
++  bool get_pass_pixels(const BufferPass *pass, const int num_channels, float *pixels) const;
++
+   PathTrace &path_trace_;
+   mutable bool copied_from_device_;
+ };
+diff --git a/src/integrator/path_trace_work.cpp b/src/integrator/path_trace_work.cpp
+index 633155db633007a8ba28a361f8ea63b8401ff26b..2a5a052223b699d755e21e237091b505da9825b7 100644
+--- a/src/integrator/path_trace_work.cpp
++++ b/src/integrator/path_trace_work.cpp
+@@ -10,6 +10,7 @@
+ #include "integrator/path_trace_work_gpu.h"
+ 
+ #include "scene/film.h"
++#include "scene/integrator.h"
+ #include "scene/scene.h"
+ 
+ #include "session/buffers.h"
+@@ -20,6 +21,7 @@ CCL_NAMESPACE_BEGIN
+ 
+ unique_ptr<PathTraceWork> PathTraceWork::create(Device *device,
+                                                 Film *film,
++                                                Integrator *integrator,
+                                                 DeviceScene *device_scene,
+                                                 const bool *cancel_requested_flag)
+ {
+@@ -31,7 +33,8 @@ unique_ptr<PathTraceWork> PathTraceWork::create(Device *device,
+     return nullptr;
+   }
+ 
+-  return make_unique<PathTraceWorkGPU>(device, film, device_scene, cancel_requested_flag);
++  return make_unique<PathTraceWorkGPU>(
++      device, film, integrator, device_scene, cancel_requested_flag);
+ }
+ 
+ PathTraceWork::PathTraceWork(Device *device,
+@@ -141,7 +144,11 @@ bool PathTraceWork::get_render_tile_pixels(const PassAccessor &pass_accessor,
+   PassAccessor::Destination slice_destination = destination;
+   slice_destination.offset += offset_y * width;
+ 
+-  return pass_accessor.get_render_tile_pixels(buffers_.get(), slice_destination);
++  /* The kernels write the buffer at the effective (resolution-divided) size, so read it with those
++   * params, as `copy_to_display()` does. The allocated `buffers_->params` keep the undivided size
++   * and would re-stride the divided rows into repeated, squashed copies of the image. */
++  return pass_accessor.get_render_tile_pixels(
++      buffers_.get(), effective_buffer_params_, slice_destination);
+ }
+ 
+ bool PathTraceWork::set_render_tile_pixels(PassAccessor &pass_accessor,
+diff --git a/src/integrator/path_trace_work.h b/src/integrator/path_trace_work.h
+index 2e51f643dcaab8d7481d485db06c0507d25f691f..60bd655d7d8fa3b95854e8059264d76b7ed5c2bf 100644
+--- a/src/integrator/path_trace_work.h
++++ b/src/integrator/path_trace_work.h
+@@ -15,6 +15,7 @@ class BufferParams;
+ class Device;
+ class DeviceScene;
+ class Film;
++class Integrator;
+ class PathTraceDisplay;
+ class RenderBuffers;
+ 
+@@ -31,6 +32,7 @@ class PathTraceWork {
+    * viewport. */
+   static unique_ptr<PathTraceWork> create(Device *device,
+                                           Film *film,
++                                          Integrator *integrator,
+                                           DeviceScene *device_scene,
+                                           const bool *cancel_requested_flag);
+ 
+diff --git a/src/integrator/path_trace_work_gpu.cpp b/src/integrator/path_trace_work_gpu.cpp
+index 5aaad3e6faeec0ba92a06a2caf87348be822b485..fb3138732bda23dc05a40c12d2a0ca0c6b496f9e 100644
+--- a/src/integrator/path_trace_work_gpu.cpp
++++ b/src/integrator/path_trace_work_gpu.cpp
+@@ -9,6 +9,7 @@
+ #include "integrator/pass_accessor_gpu.h"
+ #include "integrator/path_trace_display.h"
+ 
++#include "scene/integrator.h"
+ #include "scene/scene.h"
+ #include "session/buffers.h"
+ 
+@@ -78,9 +79,11 @@ static size_t estimate_single_state_size(const uint64_t kernel_features,
+ 
+ PathTraceWorkGPU::PathTraceWorkGPU(Device *device,
+                                    Film *film,
++                                   Integrator *integrator,
+                                    DeviceScene *device_scene,
+                                    const bool *cancel_requested_flag)
+     : PathTraceWork(device, film, device_scene, cancel_requested_flag),
++      integrator_(integrator),
+       queue_(device->gpu_queue_create()),
+       integrator_state_soa_kernel_features_(0),
+       /* Use MEM_FLAG_NO_HOST_FALLBACK since having this on the GPU is more important
+@@ -365,6 +368,9 @@ void PathTraceWorkGPU::render_samples(RenderStatistics &statistics,
+                                       const int samples_num,
+                                       const int sample_offset)
+ {
++  deterministic_sample_order_ = integrator_->get_use_deterministic_gpu();
++  work_tile_scheduler_.set_deterministic_sample_order(deterministic_sample_order_);
++
+   /* Limit number of states for the tile and rely on a greedy scheduling of tiles. This allows to
+    * add more work (because tiles are smaller, so there is higher chance that more paths will
+    * become busy after adding new tiles). This is especially important for the shadow catcher which
+@@ -848,6 +854,8 @@ void PathTraceWorkGPU::compact_paths(const int num_active_paths,
+ 
+ bool PathTraceWorkGPU::enqueue_work_tiles(bool &finished)
+ {
++  finished = false;
++
+   /* If there are existing paths wait them to go to intersect closest kernel, which will align the
+    * wavefront of the existing and newly added paths. */
+   /* TODO: Check whether counting new intersection kernels here will have positive affect on the
+@@ -859,6 +867,12 @@ bool PathTraceWorkGPU::enqueue_work_tiles(bool &finished)
+ 
+   const int num_active_paths = num_active_main_paths_paths();
+ 
++  /* Drain the current sample range before scheduling the next one. Pixels remain parallel, but
++   * samples for the same pixel no longer race their atomic additions into the film buffer. */
++  if (deterministic_sample_order_ && num_active_paths != 0) {
++    return false;
++  }
++
+   /* Don't schedule more work if canceling. */
+   if (is_cancel_requested()) {
+     if (num_active_paths == 0) {
+@@ -867,8 +881,6 @@ bool PathTraceWorkGPU::enqueue_work_tiles(bool &finished)
      return false;
    }
  
+-  finished = false;
+-
+   vector<KernelWorkTile> work_tiles;
+ 
+   int max_num_camera_paths = max_num_paths_;
+@@ -898,10 +910,16 @@ bool PathTraceWorkGPU::enqueue_work_tiles(bool &finished)
+    * device occupied. */
+   int num_paths = num_active_paths;
+   if (num_paths == 0 || num_paths < min_num_active_main_paths_) {
++    int sample_start_limit = -1;
+     /* Get work tiles until the maximum number of path is reached. */
+     while (num_paths < max_num_camera_paths) {
+       KernelWorkTile work_tile;
+-      if (work_tile_scheduler_.get_work(&work_tile, max_num_camera_paths - num_paths)) {
++      if (work_tile_scheduler_.get_work(
++              &work_tile, max_num_camera_paths - num_paths, sample_start_limit))
++      {
++        if (deterministic_sample_order_ && sample_start_limit == -1) {
++          sample_start_limit = work_tile.start_sample;
++        }
+         work_tiles.push_back(work_tile);
+         num_paths += work_tile.w * work_tile.h * work_tile.num_samples;
+       }
+diff --git a/src/integrator/path_trace_work_gpu.h b/src/integrator/path_trace_work_gpu.h
+index 58dd82a41ad15f6cf2c8a86605cba8caab288531..0b704f5a98de296b67cdf4d339fc6c1bf15cdc5d 100644
+--- a/src/integrator/path_trace_work_gpu.h
++++ b/src/integrator/path_trace_work_gpu.h
+@@ -26,6 +26,7 @@ class PathTraceWorkGPU : public PathTraceWork {
+  public:
+   PathTraceWorkGPU(Device *device,
+                    Film *film,
++                   Integrator *integrator,
+                    DeviceScene *device_scene,
+                    const bool *cancel_requested_flag);
+ 
+@@ -51,6 +52,9 @@ class PathTraceWorkGPU : public PathTraceWork {
+   void denoise_volume_guiding_buffers() override;
+ 
+  protected:
++  Integrator *integrator_ = nullptr;
++  bool deterministic_sample_order_ = false;
++
+   void alloc_integrator_soa();
+   void alloc_integrator_queue();
+   void alloc_integrator_sorting();
+diff --git a/src/integrator/render_scheduler.cpp b/src/integrator/render_scheduler.cpp
+index 8085ea9f6491019f73165cd89933cbdb248729f6..d83b60268828cf847d2ac7f3a0c066bd68dae7fc 100644
+--- a/src/integrator/render_scheduler.cpp
++++ b/src/integrator/render_scheduler.cpp
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: Apache-2.0 */
+ 
+ #include "integrator/render_scheduler.h"
++#include "session/checkpoint.h"
+ 
+ #include "scene/integrator.h"
+ 
+@@ -192,6 +193,26 @@ void RenderScheduler::reset_for_next_tile()
+   reset(buffer_params_);
+ }
+ 
++void RenderScheduler::checkpoint_state(SessionCheckpoint &checkpoint) const
++{
++  checkpoint.rendered_samples = state_.num_rendered_samples;
++  checkpoint.sample_offset = sample_offset_;
++  checkpoint.adaptive_sampling_threshold = state_.adaptive_sampling_threshold;
++  checkpoint.path_trace_finished = state_.path_trace_finished;
++}
++
++void RenderScheduler::checkpoint_resume(const SessionCheckpoint &checkpoint)
++{
++  /* reset() has already cleared timing and postprocess bookkeeping. Restoring
++   * the sampling cursor preserves the exact RNG sequence and avoids zeroing film. */
++  state_.resolution_divider = 1;
++  state_.user_is_navigating = false;
++  state_.num_rendered_samples = checkpoint.rendered_samples;
++  state_.total_rendered_samples = checkpoint.rendered_samples;
++  state_.adaptive_sampling_threshold = checkpoint.adaptive_sampling_threshold;
++  state_.path_trace_finished = checkpoint.path_trace_finished;
++}
++
+ bool RenderScheduler::render_work_reschedule_on_converge(RenderWork &render_work)
+ {
+   /* Move to the next resolution divider. Assume adaptive filtering is not needed during
+@@ -1096,9 +1117,8 @@ bool RenderScheduler::work_need_denoise(bool &delayed, bool &ready_to_display)
+ 
+ bool RenderScheduler::work_need_update_display(const bool denoiser_delayed)
+ {
+-  if (headless_) {
+-    /* Force disable display update in headless mode. There will be nothing to display the
+-     * in-progress result. */
++  if (headless_ && background_) {
++    /* Headless non-background sessions can still publish through an OutputDriver. */
+     return false;
+   }
+ 
+diff --git a/src/integrator/render_scheduler.h b/src/integrator/render_scheduler.h
+index 1e43f76b21b4faa1960713e2d5d784d3882808c3..2ce76db9a8bb61db43616ffe5ae43f3745c7b533 100644
+--- a/src/integrator/render_scheduler.h
++++ b/src/integrator/render_scheduler.h
+@@ -14,6 +14,7 @@
+ CCL_NAMESPACE_BEGIN
+ 
+ class SessionParams;
++struct SessionCheckpoint;
+ class TileManager;
+ 
+ class RenderWork {
+@@ -180,6 +181,9 @@ class RenderScheduler {
+    * and allow schedule renders works from the beginning of the new tile. */
+   void reset_for_next_tile();
+ 
++  void checkpoint_state(SessionCheckpoint &checkpoint) const;
++  void checkpoint_resume(const SessionCheckpoint &checkpoint);
++
+   /* Reschedule adaptive sampling work when all pixels did converge.
+    * If there is nothing else to be done for the adaptive sampling (pixels did converge to the
+    * final threshold) then false is returned and the render scheduler will stop scheduling path
+diff --git a/src/integrator/work_tile_scheduler.cpp b/src/integrator/work_tile_scheduler.cpp
+index fcf20742d5265ffafc86512a88c86cf93850886b..31c3f8563d57bf0948bd20024316cef54bbb62a8 100644
+--- a/src/integrator/work_tile_scheduler.cpp
++++ b/src/integrator/work_tile_scheduler.cpp
+@@ -23,21 +23,41 @@ void WorkTileScheduler::set_max_num_path_states(const int max_num_path_states)
+   max_num_path_states_ = max_num_path_states;
+ }
+ 
++void WorkTileScheduler::set_deterministic_sample_order(const bool deterministic_sample_order)
++{
++  deterministic_sample_order_ = deterministic_sample_order;
++}
++
+ void WorkTileScheduler::reset(const BufferParams &buffer_params,
+                               const int sample_start,
+                               const int samples_num,
+                               const int sample_offset,
+                               const float scrambling_distance)
+ {
+-  /* Image buffer parameters. */
+-  image_full_offset_px_.x = buffer_params.full_x;
+-  image_full_offset_px_.y = buffer_params.full_y;
++  reset(make_int2(buffer_params.full_x, buffer_params.full_y),
++        make_int2(buffer_params.width, buffer_params.height),
++        buffer_params.offset,
++        buffer_params.stride,
++        sample_start,
++        samples_num,
++        sample_offset,
++        scrambling_distance);
++}
+ 
+-  image_size_px_ = make_int2(buffer_params.width, buffer_params.height);
++void WorkTileScheduler::reset(const int2 image_full_offset_px,
++                              const int2 image_size_px,
++                              const int offset,
++                              const int stride,
++                              const int sample_start,
++                              const int samples_num,
++                              const int sample_offset,
++                              const float scrambling_distance)
++{
++  image_full_offset_px_ = image_full_offset_px;
++  image_size_px_ = image_size_px;
+   scrambling_distance_ = scrambling_distance;
+-
+-  offset_ = buffer_params.offset;
+-  stride_ = buffer_params.stride;
++  offset_ = offset;
++  stride_ = stride;
+ 
+   /* Samples parameters. */
+   sample_start_ = sample_start;
+@@ -52,6 +72,9 @@ void WorkTileScheduler::reset_scheduler_state()
+ {
+   tile_size_ = tile_calculate_best_size(
+       accelerated_rt_, image_size_px_, samples_num_, max_num_path_states_, scrambling_distance_);
++  if (deterministic_sample_order_) {
++    tile_size_.num_samples = 1;
++  }
+ 
+   const int num_path_states_in_tile = tile_size_.width * tile_size_.height *
+                                       tile_size_.num_samples;
+@@ -82,7 +105,9 @@ void WorkTileScheduler::reset_scheduler_state()
+   total_work_size_ = total_tiles_num_ * num_tiles_per_sample_range_;
+ }
+ 
+-bool WorkTileScheduler::get_work(KernelWorkTile *work_tile_, const int max_work_size)
++bool WorkTileScheduler::get_work(KernelWorkTile *work_tile_,
++                                 const int max_work_size,
++                                 const int sample_start_limit)
+ {
+   /* Note that the `max_work_size` can be higher than the `max_num_path_states_`: this is because
+    * the path trace work can decide to use smaller tile sizes and greedily schedule multiple tiles,
+@@ -92,14 +117,18 @@ bool WorkTileScheduler::get_work(KernelWorkTile *work_tile_, const int max_work_
+ 
+   DCHECK_NE(max_num_path_states_, 0);
+ 
+-  const int work_index = next_work_index_++;
++  const int work_index = next_work_index_;
+   if (work_index >= total_work_size_) {
+     return false;
+   }
+ 
+-  const int sample_range_index = work_index % num_tiles_per_sample_range_;
++  const int sample_range_index = deterministic_sample_order_ ?
++                                     work_index / total_tiles_num_ :
++                                     work_index % num_tiles_per_sample_range_;
+   const int start_sample = sample_range_index * tile_size_.num_samples;
+-  const int tile_index = work_index / num_tiles_per_sample_range_;
++  const int tile_index = deterministic_sample_order_ ?
++                             work_index % total_tiles_num_ :
++                             work_index / num_tiles_per_sample_range_;
+   const int tile_y = tile_index / num_tiles_x_;
+   const int tile_x = tile_index - tile_y * num_tiles_x_;
+ 
+@@ -109,6 +138,10 @@ bool WorkTileScheduler::get_work(KernelWorkTile *work_tile_, const int max_work_
+   work_tile.w = tile_size_.width;
+   work_tile.h = tile_size_.height;
+   work_tile.start_sample = sample_start_ + start_sample;
++  if (sample_start_limit != -1 && work_tile.start_sample != sample_start_limit) {
++    return false;
++  }
++  next_work_index_++;
+   work_tile.num_samples = min(tile_size_.num_samples, samples_num_ - start_sample);
+   work_tile.sample_offset = sample_offset_;
+   work_tile.offset = offset_;
+diff --git a/src/integrator/work_tile_scheduler.h b/src/integrator/work_tile_scheduler.h
+index 04bff14a2ada6001a56ea0854d8b75ca88a01518..bb4a70613b45b2ad46a2673a537ec5e2b5421339 100644
+--- a/src/integrator/work_tile_scheduler.h
++++ b/src/integrator/work_tile_scheduler.h
+@@ -29,6 +29,9 @@ class WorkTileScheduler {
+    * this number of states. */
+   void set_max_num_path_states(const int max_num_path_states);
+ 
++  /* Schedule one complete sample range at a time so film accumulation order is reproducible. */
++  void set_deterministic_sample_order(bool deterministic_sample_order);
++
+   /* Scheduling will happen for pixels within a big tile denotes by its parameters. */
+   void reset(const BufferParams &buffer_params,
+              const int sample_start,
+@@ -36,19 +39,32 @@ class WorkTileScheduler {
+              const int sample_offset,
+              float scrambling_distance);
+ 
++  /* Explicit form used by bounded scheduler tests and callers that already own buffer layout. */
++  void reset(const int2 image_full_offset_px,
++             const int2 image_size_px,
++             const int offset,
++             const int stride,
++             const int sample_start,
++             const int samples_num,
++             const int sample_offset,
++             float scrambling_distance);
++
+   /* Get work for a device.
+    * Returns true if there is still work to be done and initialize the work tile to all
+    * parameters of this work. If there is nothing remaining to be done, returns false and the
+    * work tile is kept unchanged.
+    *
+    * Optionally pass max_work_size to do nothing if there is no tile small enough. */
+-  bool get_work(KernelWorkTile *work_tile, const int max_work_size = 0);
++  bool get_work(KernelWorkTile *work_tile,
++                const int max_work_size = 0,
++                const int sample_start_limit = -1);
+ 
+  protected:
+   void reset_scheduler_state();
+ 
+   /* Used to indicate if there is accelerated ray tracing. */
+   bool accelerated_rt_ = false;
++  bool deterministic_sample_order_ = false;
+ 
+   /* Maximum allowed path states to be used.
+    *
+diff --git a/src/kernel/device/cuda/CMakeLists.txt b/src/kernel/device/cuda/CMakeLists.txt
+index 406cbde5c4ac12dcd23431c6a352f5d5cf61939f..578c5b021ad332706142b9c2e29ba2120f6c4f89 100644
+--- a/src/kernel/device/cuda/CMakeLists.txt
++++ b/src/kernel/device/cuda/CMakeLists.txt
+@@ -211,7 +211,11 @@ function(cuda_add_common_flags cuda_version arch in_flags out_flags)
+     # This is mainly helpful for quick local builds for one architecture.
+     list(LENGTH CYCLES_CUDA_BINARIES_ARCH _num_binaries)
+     if(_num_binaries LESS_EQUAL 2)
+-      set(flags ${flags} --split-compile=0)
++      set(CYCLES_CUDA_COMPILER_THREADS 2 CACHE STRING "Bounded nvcc/ptxas split compilation threads")
++      if(NOT CYCLES_CUDA_COMPILER_THREADS MATCHES "^[1-9][0-9]*$")
++        message(FATAL_ERROR "CYCLES_CUDA_COMPILER_THREADS must be a positive bounded thread count.")
++      endif()
++      set(flags ${flags} --split-compile=${CYCLES_CUDA_COMPILER_THREADS})
+     endif()
+   endif()
+ 
+diff --git a/src/kernel/osl/CMakeLists.txt b/src/kernel/osl/CMakeLists.txt
+index 5f90992c4a15902ec432815e86f523fc876a2729..17cd28df7372634334bb3afa065223aea366906b 100644
+--- a/src/kernel/osl/CMakeLists.txt
++++ b/src/kernel/osl/CMakeLists.txt
+@@ -39,3 +39,21 @@ include_directories(${INC})
+ include_directories(SYSTEM ${INC_SYS})
+ 
+ cycles_add_library(cycles_kernel_osl "${LIB}" ${SRC} ${HEADER_SRC})
++
++if(WITH_CYCLES_OSL AND WIN32 AND HOUDINI_ROOT)
++  foreach(_cycles_kernel_osl_dependency
++      OSL::oslexec
++      OpenImageIO::OpenImageIO
++      Imath::Imath)
++    if(TARGET ${_cycles_kernel_osl_dependency})
++      get_target_property(_cycles_kernel_osl_includes
++        ${_cycles_kernel_osl_dependency}
++        INTERFACE_INCLUDE_DIRECTORIES)
++      if(_cycles_kernel_osl_includes)
++        target_include_directories(cycles_kernel_osl BEFORE PRIVATE ${_cycles_kernel_osl_includes})
++      endif()
++    endif()
++  endforeach()
++  unset(_cycles_kernel_osl_dependency)
++  unset(_cycles_kernel_osl_includes)
++endif()
 diff --git a/src/kernel/osl/shaders/CMakeLists.txt b/src/kernel/osl/shaders/CMakeLists.txt
-index e73c5327a64a3faaa47ffa6b197da0a18e9de530..e8ba1e6af9650625633dd4b0b95c1222c55a7413 100644
+index 0e0887b839e9f8d372d03675016be334bcae43b3..93499ab724774cfb8082f27f96695063bab2e9e3 100644
 --- a/src/kernel/osl/shaders/CMakeLists.txt
 +++ b/src/kernel/osl/shaders/CMakeLists.txt
-@@ -168,6 +168,19 @@ set(SRC_OSO
+@@ -175,6 +175,19 @@ set(SRC_OSO
  
  )
  
@@ -161,7 +1846,7 @@ index e73c5327a64a3faaa47ffa6b197da0a18e9de530..e8ba1e6af9650625633dd4b0b95c1222
  # TODO, add a module to compile OSL
  foreach(_file ${SRC_OSL})
    set(_OSL_FILE ${CMAKE_CURRENT_SOURCE_DIR}/${_file})
-@@ -177,13 +190,14 @@ foreach(_file ${SRC_OSL})
+@@ -184,13 +197,14 @@ foreach(_file ${SRC_OSL})
    add_custom_command(
      OUTPUT ${_OSO_FILE}
      COMMAND
@@ -180,11 +1865,338 @@ index e73c5327a64a3faaa47ffa6b197da0a18e9de530..e8ba1e6af9650625633dd4b0b95c1222
    )
    list(APPEND SRC_OSO
      ${_OSO_FILE}
+diff --git a/src/scene/background.h b/src/scene/background.h
+index ba2f4713ea20028f2ccc9f22d0ee6d4b39e3fa55..1694cfd52c4611e6eacec19077e0168bc8da649d 100644
+--- a/src/scene/background.h
++++ b/src/scene/background.h
+@@ -5,6 +5,8 @@
+ #pragma once
+ 
+ #include "graph/node.h"
++/* Shader must be complete when NODE_SOCKET_API defines the pointer setter. */
++#include "scene/shader.h"
+ 
+ #include "util/types.h"
+ 
+@@ -13,7 +15,6 @@ CCL_NAMESPACE_BEGIN
+ class Device;
+ class DeviceScene;
+ class Scene;
+-class Shader;
+ 
+ class Background : public Node {
+  public:
+diff --git a/src/scene/geometry.cpp b/src/scene/geometry.cpp
+index 5f5a06adf9202fc3a087b4ff0328a4b26521a273..508e09a1363b1a585fc0f1a3222d08c3743ad874 100644
+--- a/src/scene/geometry.cpp
++++ b/src/scene/geometry.cpp
+@@ -31,8 +31,34 @@
+ #include "util/progress.h"
+ #include "util/task.h"
+ 
++#include <cstdio>
++#include <cstdlib>
++
+ CCL_NAMESPACE_BEGIN
+ 
++namespace {
++
++bool DisplacementDiagnosticsEnabled()
++{
++  const char *value = std::getenv("HDCYCLES_DISPLACEMENT_DIAGNOSTICS");
++  return value && value[0] != '\0' && value[0] != '0';
++}
++
++const char *DisplacementMethodName(const DisplacementMethod method)
++{
++  switch (method) {
++    case DISPLACE_BUMP:
++      return "bump";
++    case DISPLACE_TRUE:
++      return "true";
++    case DISPLACE_BOTH:
++      return "both";
++  }
++  return "unknown";
++}
++
++}  // namespace
++
+ /* Geometry */
+ 
+ NODE_ABSTRACT_DEFINE(Geometry)
+@@ -183,14 +209,39 @@ bool Geometry::is_instanced() const
+ 
+ bool Geometry::has_true_displacement() const
+ {
++  bool has_true = false;
++  size_t shader_index = 0;
+   for (Node *node : used_shaders) {
+     Shader *shader = static_cast<Shader *>(node);
+-    if (shader->has_displacement && shader->get_displacement_method() != DISPLACE_BUMP) {
+-      return true;
++    const bool shader_true = shader->has_displacement &&
++                             shader->get_displacement_method() != DISPLACE_BUMP;
++    if (DisplacementDiagnosticsEnabled()) {
++      std::fprintf(stderr,
++                   "HDCYCLES_DISPLACEMENT_DIAGNOSTICS geometry=%s shader_index=%zu shader=%s has_displacement=%s displacement_method=%s true_candidate=%s\n",
++                   name.c_str(),
++                   shader_index,
++                   shader->name.c_str(),
++                   shader->has_displacement ? "true" : "false",
++                   DisplacementMethodName(shader->get_displacement_method()),
++                   shader_true ? "true" : "false");
++      std::fflush(stderr);
++    }
++    if (shader_true) {
++      has_true = true;
+     }
++    shader_index++;
+   }
+ 
+-  return false;
++  if (DisplacementDiagnosticsEnabled()) {
++    std::fprintf(stderr,
++                 "HDCYCLES_DISPLACEMENT_DIAGNOSTICS geometry=%s has_true_displacement=%s shader_count=%zu\n",
++                 name.c_str(),
++                 has_true ? "true" : "false",
++                 used_shaders.size());
++    std::fflush(stderr);
++  }
++
++  return has_true;
+ }
+ 
+ bool Geometry::has_motion_blur() const
+@@ -1060,6 +1111,16 @@ void GeometryManager::device_update(Device *device,
+       if (geom->is_modified()) {
+         if (geom->is_mesh()) {
+           Mesh *mesh = static_cast<Mesh *>(geom);
++          if (DisplacementDiagnosticsEnabled()) {
++            const bool has_true = mesh->has_true_displacement();
++            std::fprintf(stderr,
++                         "HDCYCLES_DISPLACEMENT_DIAGNOSTICS geometry_update mesh=%s dispatch_displace=%s verts=%zu triangles=%zu\n",
++                         mesh->name.c_str(),
++                         has_true ? "true" : "false",
++                         mesh->verts.size(),
++                         mesh->num_triangles());
++            std::fflush(stderr);
++          }
+           if (displace(device, scene, mesh, progress)) {
+             displacement_done = true;
+             need_flags_update = true;
+diff --git a/src/scene/image.cpp b/src/scene/image.cpp
+index dad2a41d2f4fb23f9a0e7c1da850acb8d14cf9e6..b9629bc84eff07e0644ec709f226b2f7a8f7295f 100644
+--- a/src/scene/image.cpp
++++ b/src/scene/image.cpp
+@@ -536,7 +536,7 @@ void ImageManager::device_free_image(Scene *scene, size_t image_texture_id)
+     return;
+   }
+ 
+-  if (!img->need_load) {
++  if (!img->need_load && image_texture_id < scene->dscene.image_textures.size()) {
+     const KernelImageTexture &tex = scene->dscene.image_textures[image_texture_id];
+     image_cache.free_image(scene->dscene, tex);
+   }
+diff --git a/src/scene/integrator.cpp b/src/scene/integrator.cpp
+index 7fbf9e5a622ea234f25b1a690c19e887578ca437..876ea79bb9b77d2f471a00fe7b5e22982a451269 100644
+--- a/src/scene/integrator.cpp
++++ b/src/scene/integrator.cpp
+@@ -141,6 +141,7 @@ NODE_DEFINE(Integrator)
+   SOCKET_BOOLEAN(use_adaptive_sampling, "Use Adaptive Sampling", true);
+   SOCKET_FLOAT(adaptive_threshold, "Adaptive Threshold", 0.01f);
+   SOCKET_INT(adaptive_min_samples, "Adaptive Min Samples", 0);
++  SOCKET_BOOLEAN(use_deterministic_gpu, "Use Deterministic GPU Accumulation", false);
+ 
+   SOCKET_BOOLEAN(use_light_tree, "Use light tree to optimize many light sampling", true);
+   SOCKET_FLOAT(light_sampling_threshold, "Light Sampling Threshold", 0.0f);
+diff --git a/src/scene/integrator.h b/src/scene/integrator.h
+index 5a838557a538db3483d9f975a6f1c747a483bede..ca667b165ead91e45a567b70481625485f256e14 100644
+--- a/src/scene/integrator.h
++++ b/src/scene/integrator.h
+@@ -110,6 +110,7 @@ class Integrator : public Node {
+   NODE_SOCKET_API(bool, use_adaptive_sampling)
+   NODE_SOCKET_API(int, adaptive_min_samples)
+   NODE_SOCKET_API(float, adaptive_threshold)
++  NODE_SOCKET_API(bool, use_deterministic_gpu)
+ 
+   NODE_SOCKET_API(SamplingPattern, sampling_pattern)
+   NODE_SOCKET_API(float, scrambling_distance)
+diff --git a/src/scene/mesh.cpp b/src/scene/mesh.cpp
+index b62f314302433f0a9fb54f0676f54f91ae4ffe0b..6c2ac442ac3fd85846b5082abfa475f182794088 100644
+--- a/src/scene/mesh.cpp
++++ b/src/scene/mesh.cpp
+@@ -799,7 +799,9 @@ void Mesh::update_generated(Scene *scene)
+     return;
+   }
+ 
+-  AttributeSet &attrs = num_subd_faces ? subd_attributes : attributes;
++  /* This runs after subdivision tessellation. Generated coordinates therefore
++   * belong to the final vertex domain, not the coarse subdivision domain. */
++  AttributeSet &attrs = attributes;
+ 
+   /* apply generated attributes if needed or missing */
+   if (need_attribute(scene, ATTR_STD_GENERATED) && !attrs.find(ATTR_STD_GENERATED)) {
+diff --git a/src/scene/mesh_displace.cpp b/src/scene/mesh_displace.cpp
+index 5d1536d4c8797679c7a991921e43ae9b50ce744c..5c57de2d821aa0d79201803618217c75908ff57e 100644
+--- a/src/scene/mesh_displace.cpp
++++ b/src/scene/mesh_displace.cpp
+@@ -13,8 +13,40 @@
+ 
+ #include "util/progress.h"
+ 
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++
+ CCL_NAMESPACE_BEGIN
+ 
++namespace {
++
++bool DisplacementDiagnosticsEnabled()
++{
++  const char *value = std::getenv("HDCYCLES_DISPLACEMENT_DIAGNOSTICS");
++  return value && value[0] != '\0' && value[0] != '0';
++}
++
++const char *DisplacementMethodName(const DisplacementMethod method)
++{
++  switch (method) {
++    case DISPLACE_BUMP:
++      return "bump";
++    case DISPLACE_TRUE:
++      return "true";
++    case DISPLACE_BOTH:
++      return "both";
++  }
++  return "unknown";
++}
++
++float MaxAbsComponent(const float3 value)
++{
++  return max(max(std::fabs(value.x), std::fabs(value.y)), std::fabs(value.z));
++}
++
++}  // namespace
++
+ /* Fill in coordinates for mesh displacement shader evaluation on device. */
+ static int fill_shader_input(const Scene *scene,
+                              const Mesh *mesh,
+@@ -31,6 +63,7 @@ static int fill_shader_input(const Scene *scene,
+   vector<bool> done(num_verts, false);
+ 
+   const int num_triangles = mesh->num_triangles();
++  int eligible_triangles = 0;
+   for (int i = 0; i < num_triangles; i++) {
+     const Mesh::Triangle t = mesh->get_triangle(i);
+     const int shader_index = mesh_shaders[i];
+@@ -41,6 +74,7 @@ static int fill_shader_input(const Scene *scene,
+     if (!shader->has_displacement || shader->get_displacement_method() == DISPLACE_BUMP) {
+       continue;
+     }
++    eligible_triangles++;
+ 
+     for (int j = 0; j < 3; j++) {
+       if (done[t.v[j]]) {
+@@ -80,6 +114,18 @@ static int fill_shader_input(const Scene *scene,
+     }
+   }
+ 
++  if (DisplacementDiagnosticsEnabled()) {
++    std::fprintf(stderr,
++                 "HDCYCLES_DISPLACEMENT_DIAGNOSTICS fill_shader_input mesh=%s object_index=%zu triangles=%d eligible_triangles=%d verts=%d eval_inputs=%d\n",
++                 mesh->name.c_str(),
++                 object_index,
++                 num_triangles,
++                 eligible_triangles,
++                 num_verts,
++                 d_input_size);
++    std::fflush(stderr);
++  }
++
+   return d_input_size;
+ }
+ 
+@@ -97,6 +143,9 @@ static void read_shader_output(const Scene *scene,
+ 
+   const float *d_output_data = d_output.data();
+   int d_output_index = 0;
++  int applied_verts = 0;
++  int nonzero_offsets = 0;
++  float max_abs_offset = 0.0f;
+ 
+   Attribute *attr_P = mesh->attributes.find(ATTR_STD_POSITION);
+   if (!attr_P->has_motion()) {
+@@ -124,6 +173,10 @@ static void read_shader_output(const Scene *scene,
+ 
+         /* Avoid illegal vertex coordinates. */
+         off = ensure_finite(off);
++        const float abs_offset = MaxAbsComponent(off);
++        max_abs_offset = max(max_abs_offset, abs_offset);
++        nonzero_offsets += (abs_offset > 0.0f);
++        applied_verts++;
+         mesh_verts[t.v[j]] = float3(mesh_verts[t.v[j]]) + off;
+         if (attr_P != nullptr) {
+           for (int step = 1; step < num_motion_steps; step++) {
+@@ -359,6 +412,12 @@ bool GeometryManager::displace(Device *device, Scene *scene, Mesh *mesh, Progres
+   const size_t num_triangles = mesh->num_triangles();
+ 
+   if (num_triangles == 0) {
++    if (DisplacementDiagnosticsEnabled()) {
++      std::fprintf(stderr,
++                   "HDCYCLES_DISPLACEMENT_DIAGNOSTICS displace_skip mesh=%s reason=no_triangles\n",
++                   mesh->name.c_str());
++      std::fflush(stderr);
++    }
+     return false;
+   }
+ 
+@@ -395,6 +454,17 @@ bool GeometryManager::displace(Device *device, Scene *scene, Mesh *mesh, Progres
+     }
+   }
+ 
++  if (DisplacementDiagnosticsEnabled()) {
++    std::fprintf(stderr,
++                 "HDCYCLES_DISPLACEMENT_DIAGNOSTICS displace_start mesh=%s object_index=%zu verts=%zu triangles=%zu used_shaders=%zu\n",
++                 mesh->name.c_str(),
++                 object_index,
++                 num_verts,
++                 num_triangles,
++                 mesh->get_used_shaders().size());
++    std::fflush(stderr);
++  }
++
+   /* Evaluate shader on device. */
+   ShaderEval shader_eval(device, progress);
+   if (!shader_eval.eval(
+@@ -408,9 +478,22 @@ bool GeometryManager::displace(Device *device, Scene *scene, Mesh *mesh, Progres
+             read_shader_output(scene, mesh, d_output);
+           }))
+   {
++    if (DisplacementDiagnosticsEnabled()) {
++      std::fprintf(stderr,
++                   "HDCYCLES_DISPLACEMENT_DIAGNOSTICS displace_eval_failed mesh=%s\n",
++                   mesh->name.c_str());
++      std::fflush(stderr);
++    }
+     return false;
+   }
+ 
++  if (DisplacementDiagnosticsEnabled()) {
++    std::fprintf(stderr,
++                 "HDCYCLES_DISPLACEMENT_DIAGNOSTICS displace_eval_success mesh=%s\n",
++                 mesh->name.c_str());
++    std::fflush(stderr);
++  }
++
+   /* For displacement method both, we don't need to recompute the vertex normals
+    * as bump mapping in the shader will already alter the vertex normal, so we start
+    * from the non-displaced vertex normals to avoid applying the perturbation twice. */
 diff --git a/src/scene/osl.cpp b/src/scene/osl.cpp
-index 439075de17358ae7ea54d7dbd97d775c30d7e385..c13439947136d76f168625431a8098fb89030659 100644
+index 93f0f2e5d496f2abbacb6c92366742d63ce997ed..d2b136ed34ed0287d58e7a3a183d1ce12a8b3c82 100644
 --- a/src/scene/osl.cpp
 +++ b/src/scene/osl.cpp
-@@ -473,6 +473,11 @@ void OSLManager::shading_system_free()
+@@ -525,6 +525,11 @@ void OSLManager::shading_system_free()
  
  bool OSLManager::osl_compile(const string &inputfile, const string &outputfile)
  {
@@ -196,7 +2208,7 @@ index 439075de17358ae7ea54d7dbd97d775c30d7e385..c13439947136d76f168625431a8098fb
    vector<string> options;
    string stdosl_path;
    const string shader_path = path_get("shader");
-@@ -497,6 +502,7 @@ bool OSLManager::osl_compile(const string &inputfile, const string &outputfile)
+@@ -549,6 +554,7 @@ bool OSLManager::osl_compile(const string &inputfile, const string &outputfile)
    const bool ok = compiler.compile(string_view(inputfile), options, string_view(stdosl_path));
  
    return ok;
@@ -204,7 +2216,7 @@ index 439075de17358ae7ea54d7dbd97d775c30d7e385..c13439947136d76f168625431a8098fb
  }
  
  bool OSLManager::osl_query(OSL::OSLQuery &query, const string &filepath)
-@@ -549,7 +555,9 @@ const char *OSLManager::shader_load_filepath(string filepath)
+@@ -601,7 +607,9 @@ const char *OSLManager::shader_load_filepath(string filepath)
  
      /* Auto-compile .OSL to .OSO if needed. */
      if (oso_modified_time == 0 || (oso_modified_time < modified_time)) {
@@ -215,3 +2227,527 @@ index 439075de17358ae7ea54d7dbd97d775c30d7e385..c13439947136d76f168625431a8098fb
        modified_time = path_modified_time(osopath);
      }
      else {
+diff --git a/src/scene/volume.h b/src/scene/volume.h
+index 07bac0be0631ce48616c7ee9520a141794dfff9a..a4254824e06042d88243da064e8293d1e23f86e5 100644
+--- a/src/scene/volume.h
++++ b/src/scene/volume.h
+@@ -52,6 +52,12 @@ class VolumeManager {
+   /* Check whether the shader is a homogeneous volume. */
+   static bool is_homogeneous_volume(const Object *, const Shader *);
+ 
++  /* Number of (object, shader) pairs with an octree, for tests. */
++  size_t num_object_octrees() const
++  {
++    return object_octrees_.size();
++  }
++
+   bool need_update_step_size;
+ 
+  private:
+diff --git a/src/session/checkpoint.h b/src/session/checkpoint.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..28575cef4933918ec417c83f9a31e232aeb6b0e4
+--- /dev/null
++++ b/src/session/checkpoint.h
+@@ -0,0 +1,24 @@
++/* SPDX-FileCopyrightText: 2026 Blender Foundation
++ * SPDX-License-Identifier: Apache-2.0 */
++
++#pragma once
++
++#include "session/buffers.h"
++
++#define CCL_SESSION_CHECKPOINT_VERSION 1
++
++CCL_NAMESPACE_BEGIN
++
++/* Raw film, including sample-count and adaptive stopping passes. This is captured
++ * before denoising/Cryptomatte normalization, never from a display pass. The host
++ * must bind storage to the exact scene, assets, integrator and engine identity. */
++struct SessionCheckpoint {
++  BufferParams buffer_params;
++  vector<float> pixels;
++  int rendered_samples = 0;
++  int sample_offset = 0;
++  float adaptive_sampling_threshold = 0.0f;
++  bool path_trace_finished = false;
++};
++
++CCL_NAMESPACE_END
+diff --git a/src/session/output_driver.h b/src/session/output_driver.h
+index e326bb521191d0138546e2b6c71735256d17060d..88ce5d05320e7ec87d2f18935f0e3a9db6a1c25b 100644
+--- a/src/session/output_driver.h
++++ b/src/session/output_driver.h
+@@ -33,6 +33,7 @@ class OutputDriver {
+     {
+     }
+     virtual ~Tile() = default;
++    virtual int get_num_samples() const { return 0; }
+ 
+     const int2 offset;
+     const int2 size;
+diff --git a/src/session/session.cpp b/src/session/session.cpp
+index 26b4501d8896676508e95df71e19af3c24b284bc..0f2eaa9d873f8ba35656c2368a8b004998ddd84d 100644
+--- a/src/session/session.cpp
++++ b/src/session/session.cpp
+@@ -2,6 +2,9 @@
+  *
+  * SPDX-License-Identifier: Apache-2.0 */
+ 
++#include <cstdio>
++#include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ 
+ #include "device/cpu/device.h"
+@@ -28,6 +31,37 @@
+ 
+ CCL_NAMESPACE_BEGIN
+ 
++namespace {
++
++void SessionDiag(const char *event, const char *details = nullptr)
++{
++  const char *diag_file = std::getenv("HDCYCLES_IPR_DISPLAY_DIAG_FILE");
++  if (std::getenv("HDCYCLES_IPR_DISPLAY_DIAG") == nullptr && !diag_file) {
++    return;
++  }
++
++  std::fprintf(stderr,
++               "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
++               event,
++               details ? " " : "",
++               details ? details : "");
++  std::fflush(stderr);
++
++  if (diag_file) {
++    if (FILE *file = std::fopen(diag_file, "a")) {
++      std::fprintf(file,
++                   "HDCYCLES_IPR_DISPLAY_DIAG event=%s%s%s\n",
++                   event,
++                   details ? " " : "",
++                   details ? details : "");
++      std::fclose(file);
++    }
++  }
++}
++
++}  // namespace
++
++
+ Session::Session(const SessionParams &params_, const SceneParams &scene_params)
+     : params(params_),
+       eviction_manager_(params_.background),
+@@ -63,11 +97,13 @@ Session::Session(const SessionParams &params_, const SceneParams &scene_params)
+   path_trace_ = make_unique<PathTrace>(device.get(),
+                                        denoise_device(),
+                                        scene->film,
++                                       scene->integrator,
+                                        &scene->dscene,
+                                        render_scheduler_,
+                                        tile_manager_);
+   path_trace_->set_progress(&progress);
+   path_trace_->progress_update_cb = [&]() { update_status_time(); };
++  path_trace_->checkpoint_cb = [&](const RenderWork &work) { write_checkpoint_if_needed(work); };
+ 
+   tile_manager_.full_buffer_written_cb = [&](string_view filename) {
+     if (!full_buffer_written_cb) {
+@@ -113,16 +149,19 @@ Session::~Session()
+ 
+ void Session::start()
+ {
++  SessionDiag("session_start_enter");
+   {
+     /* Signal session thread to start rendering. */
+     const thread_scoped_lock session_thread_lock(session_thread_mutex_);
+     if (session_thread_state_ == SESSION_THREAD_RENDER) {
+       /* Already rendering, nothing to do. */
++      SessionDiag("session_start_already_rendering");
+       return;
+     }
+     session_thread_state_ = SESSION_THREAD_RENDER;
+   }
+ 
++  SessionDiag("session_start_notify");
+   session_thread_cond_.notify_all();
+ }
+ 
+@@ -162,6 +201,7 @@ bool Session::ready_to_reset()
+ 
+ void Session::run_main_render_loop()
+ {
++  SessionDiag("session_main_loop_enter");
+   path_trace_->zero_display();
+ 
+   while (true) {
+@@ -203,6 +243,7 @@ void Session::run_main_render_loop()
+     /* Stop rendering if error happened during scene update or other step of preparing scene
+      * for render. */
+     if (device->have_error()) {
++      SessionDiag("session_render_device_error", device->error_message().c_str());
+       progress.set_error(device->error_message());
+       break;
+     }
+@@ -217,6 +258,7 @@ void Session::run_main_render_loop()
+       update_status_time();
+ 
+       /* render */
++      SessionDiag("session_render_dispatch");
+       path_trace_->render(render_work);
+ 
+       /* update status and timing */
+@@ -239,13 +281,16 @@ void Session::run_main_render_loop()
+ 
+ void Session::thread_run()
+ {
++  SessionDiag("session_thread_run_enter");
+   while (true) {
+     {
+       thread_scoped_lock session_thread_lock(session_thread_mutex_);
+ 
+       if (session_thread_state_ == SESSION_THREAD_WAIT) {
+         /* Continue waiting for any signal from the main thread. */
++        SessionDiag("session_thread_wait_enter");
+         session_thread_cond_.wait(session_thread_lock);
++        SessionDiag("session_thread_wait_wake");
+         continue;
+       }
+       if (session_thread_state_ == SESSION_THREAD_END) {
+@@ -255,6 +300,7 @@ void Session::thread_run()
+     }
+ 
+     /* Execute a render. */
++    SessionDiag("session_thread_render_call");
+     thread_render();
+ 
+     /* Go back from rendering to waiting. */
+@@ -276,6 +322,11 @@ void Session::thread_run()
+ 
+ void Session::thread_render()
+ {
++  const string details = string_printf("progress_cancel=%d progress_error=%d device_error=%d",
++                                       int(progress.get_cancel()),
++                                       int(progress.get_error()),
++                                       int(device->have_error()));
++  SessionDiag("session_thread_render_enter", details.c_str());
+   if (params.use_profiling && (params.device.type == DEVICE_CPU)) {
+     profiler.start();
+   }
+@@ -312,13 +363,17 @@ RenderWork Session::run_update_for_next_iteration()
+ {
+   RenderWork render_work;
+ 
++  SessionDiag("session_update_wait_scene_lock");
+   thread_scoped_lock scene_lock(scene->mutex);
++  SessionDiag("session_update_scene_lock_acquired");
+ 
+   /* Perform delayed reset if requested. */
+   const bool reset_buffers = delayed_reset_buffer_params();
++  SessionDiag("session_update_delayed_reset_done", reset_buffers ? "reset=1" : "reset=0");
+ 
+   /* Update scene */
+   const bool reset_scene = update_scene(delayed_reset_.do_reset);
++  SessionDiag("session_update_scene_done", reset_scene ? "reset=1" : "reset=0");
+ 
+   /* Update buffers for new parameters. After scene update which influences the passes used. */
+   bool have_tiles = true;
+@@ -359,6 +414,13 @@ RenderWork Session::run_update_for_next_iteration()
+                                       params.sample_subset_length);
+   render_scheduler_.set_time_limit(params.time_limit);
+ 
++  if (reset_buffers) {
++    restore_checkpoint_if_requested();
++    if (progress.get_error()) {
++      return RenderWork();
++    }
++  }
++
+   while (have_tiles) {
+     render_work = render_scheduler_.get_render_work();
+     if (render_work) {
+@@ -418,12 +480,20 @@ RenderWork Session::run_update_for_next_iteration()
+      * graphics interop, which can deadlock when the scene mutex is still being held. */
+     scene_lock.unlock();
+ 
++    SessionDiag("session_load_kernels_enter");
+     path_trace_->load_kernels();
++    SessionDiag("session_load_kernels_return");
+     path_trace_->alloc_work_memory();
++    SessionDiag("session_alloc_work_memory_return");
+ 
+     /* Wait for device to be ready (e.g. finish any background compilations). */
+     string device_status;
++    bool device_wait_logged = false;
+     while (!device->is_ready(device_status)) {
++      if (!device_wait_logged) {
++        SessionDiag("session_device_wait", device_status.c_str());
++        device_wait_logged = true;
++      }
+       progress.set_status(device_status);
+       if (progress.get_cancel()) {
+         break;
+@@ -434,6 +504,20 @@ RenderWork Session::run_update_for_next_iteration()
+     progress.add_skip_time(update_timer, params.background);
+   }
+ 
++  const string details = string_printf("work=%d samples=%d display=%d params_samples=%d "
++                                       "scheduler_samples=%d rendered_samples=%d "
++                                       "progress_cancel=%d progress_error=%d device_error=%d",
++                                       int(bool(render_work)),
++                                       render_work.path_trace.num_samples,
++                                       int(render_work.display.update),
++                                       params.samples,
++                                       render_scheduler_.get_num_samples(),
++                                       render_scheduler_.get_num_rendered_samples(),
++                                       int(progress.get_cancel()),
++                                       int(progress.get_error()),
++                                       int(device->have_error()));
++  SessionDiag("session_render_work_ready", details.c_str());
++
+   return render_work;
+ }
+ 
+@@ -452,6 +536,11 @@ bool Session::run_wait_for_work(const RenderWork &render_work)
+   }
+ 
+   const bool no_work = !render_work;
++  const string details = string_printf("pause=%d no_work=%d progress_cancel=%d",
++                                       int(pause_),
++                                       int(no_work),
++                                       int(progress.get_cancel()));
++  SessionDiag("session_render_waiting", details.c_str());
+   update_status_time(pause_, no_work);
+ 
+   /* Only leave the loop when rendering is not paused. But even if the current render is
+@@ -537,6 +626,13 @@ bool Session::delayed_reset_buffer_params()
+ 
+   params = delayed_reset_.session_params;
+   buffer_params_ = delayed_reset_.buffer_params;
++  checkpoint_restore_attempted_ = false;
++  checkpoint_time_ = time_dt();
++  path_trace_->set_resume_checkpoint(nullptr);
++  const string reset_details = string_printf("params_samples=%d buffer_samples=%d",
++                                              params.samples,
++                                              buffer_params_.samples);
++  SessionDiag("session_delayed_reset_params", reset_details.c_str());
+ 
+   /* Store parameters used for buffers access outside of scene graph. */
+   buffer_params_.samples = min(params.samples, Integrator::MAX_SAMPLES);
+@@ -600,33 +696,147 @@ void Session::reset(const SessionParams &session_params, const BufferParams &buf
+   pause_cond_.notify_all();
+ }
+ 
+-void Session::set_samples(const int samples)
++void Session::restore_checkpoint_if_requested()
+ {
+-  if (samples == params.samples) {
++  if (!checkpoint_restore_cb || checkpoint_restore_attempted_) {
++    return;
++  }
++  checkpoint_restore_attempted_ = true;
++  auto fail = [&](const string &error) {
++    const string message = "Checkpoint restore failed: " + error;
++    progress.set_error(message);
++    progress.set_cancel(message);
++  };
++  const DenoiseParams denoise = scene->integrator->get_denoise_params();
++  if (!params.background || params.pixel_size != 1 || tile_manager_.has_multiple_tiles() ||
++      scene->integrator->get_use_guiding() ||
++      (denoise.use && (denoise.upscale_factor != 1.0f || denoise.type == DENOISER_DLSS)))
++  {
++    fail("requires full-resolution, single-tile background rendering without path guiding or DLSS");
+     return;
+   }
++  auto checkpoint = make_unique<SessionCheckpoint>();
++  string error;
++  if (!checkpoint_restore_cb(buffer_params_, *checkpoint, error)) {
++    fail(error.empty() ? "resume callback rejected checkpoint" : error);
++    return;
++  }
++  const BufferParams &stored = checkpoint->buffer_params;
++  const size_t expected = size_t(buffer_params_.width) * size_t(buffer_params_.height) *
++                          size_t(buffer_params_.pass_stride);
++  if (buffer_params_.width <= 0 || buffer_params_.height <= 0 || buffer_params_.pass_stride <= 0 ||
++      stored.modified(buffer_params_) || stored.samples != buffer_params_.samples ||
++      checkpoint->pixels.size() != expected || checkpoint->rendered_samples <= 0 ||
++      checkpoint->rendered_samples > render_scheduler_.get_num_samples() ||
++      checkpoint->sample_offset != render_scheduler_.get_sample_offset() ||
++      !std::isfinite(checkpoint->adaptive_sampling_threshold) ||
++      checkpoint->adaptive_sampling_threshold < 0.0f)
++  {
++    fail("buffer layout, sample range, offset or adaptive state does not match render");
++    return;
++  }
++  render_scheduler_.checkpoint_resume(*checkpoint);
++  progress.add_samples(uint64_t(buffer_params_.width) * buffer_params_.height *
++                           checkpoint->rendered_samples, checkpoint->rendered_samples);
++  LOG_INFO << "Resuming raw film checkpoint at sample " << checkpoint->rendered_samples;
++  path_trace_->set_resume_checkpoint(std::move(checkpoint));
++}
+ 
+-  params.samples = samples;
++void Session::write_checkpoint_if_needed(const RenderWork &render_work)
++{
++  if (!checkpoint_written_cb || checkpoint_interval <= 0.0 || progress.get_cancel() ||
++      !params.background || params.pixel_size != 1 || tile_manager_.has_multiple_tiles() ||
++      scene->integrator->get_use_guiding() || render_work.resolution_divider != 1.0f ||
++      time_dt() - checkpoint_time_ < checkpoint_interval)
++  {
++    return;
++  }
++  const SessionCheckpoint checkpoint = path_trace_->copy_checkpoint();
++  if (device->have_error()) {
++    return;
++  }
++  string error;
++  if (!checkpoint_written_cb(checkpoint, error)) {
++    const string message = "Checkpoint write failed: " + error;
++    progress.set_error(message);
++    progress.set_cancel(message);
++    return;
++  }
++  checkpoint_time_ = time_dt();
++}
++
++void Session::set_samples(const int samples)
++{
++  int previous_samples;
++  int previous_delayed_samples;
++  bool delayed_reset_pending;
++  bool changed;
+ 
+   {
++    /* A pending reset owns a snapshot of SessionParams which will replace params on the render
++     * thread. Keep live edits mirrored into that snapshot so an older reset cannot silently
++     * restore the previous sample budget. Match Session::reset() lock order. */
++    const thread_scoped_lock reset_lock(delayed_reset_.mutex);
+     const thread_scoped_lock pause_lock(pause_mutex_);
+-    new_work_added_ = true;
++
++    previous_samples = params.samples;
++    delayed_reset_pending = delayed_reset_.do_reset;
++    previous_delayed_samples = delayed_reset_pending ? delayed_reset_.session_params.samples :
++                                                       samples;
++    changed = (samples != previous_samples) ||
++              (delayed_reset_pending && samples != previous_delayed_samples);
++    if (changed) {
++      params.samples = samples;
++      if (delayed_reset_pending) {
++        delayed_reset_.session_params.samples = samples;
++      }
++      new_work_added_ = true;
++    }
+   }
+ 
++  if (!changed) {
++    const string unchanged = string_printf("previous=%d requested=%d delayed_reset=%d",
++                                           previous_samples,
++                                           samples,
++                                           delayed_reset_pending);
++    SessionDiag("session_set_samples_unchanged", unchanged.c_str());
++    return;
++  }
++
++  const string changed_details = string_printf(
++      "previous=%d requested=%d delayed_reset=%d delayed_previous=%d",
++      previous_samples,
++      samples,
++      delayed_reset_pending,
++      previous_delayed_samples);
++  SessionDiag("session_set_samples_changed", changed_details.c_str());
++
+   pause_cond_.notify_all();
+ }
+ 
+ void Session::set_time_limit(const double time_limit)
+ {
+-  if (time_limit == params.time_limit) {
+-    return;
+-  }
+-
+-  params.time_limit = time_limit;
++  bool changed;
+ 
+   {
++    /* Keep the delayed SessionParams snapshot coherent for the same reason as set_samples(). */
++    const thread_scoped_lock reset_lock(delayed_reset_.mutex);
+     const thread_scoped_lock pause_lock(pause_mutex_);
+-    new_work_added_ = true;
++
++    changed = (time_limit != params.time_limit) ||
++              (delayed_reset_.do_reset &&
++               time_limit != delayed_reset_.session_params.time_limit);
++    if (changed) {
++      params.time_limit = time_limit;
++      if (delayed_reset_.do_reset) {
++        delayed_reset_.session_params.time_limit = time_limit;
++      }
++      new_work_added_ = true;
++    }
++  }
++
++  if (!changed) {
++    return;
+   }
+ 
+   pause_cond_.notify_all();
+diff --git a/src/session/session.h b/src/session/session.h
+index f86f1264620110c7cf4d71c166c48557abb46a53..89bc1f2feac0fe1d79ca26b122ba78251ff76874 100644
+--- a/src/session/session.h
++++ b/src/session/session.h
+@@ -12,6 +12,7 @@
+ #include "scene/stats.h"
+ #include "session/buffers.h"
+ #include "session/cache_eviction.h"
++#include "session/checkpoint.h"
+ #include "session/tile.h"
+ 
+ #include "util/progress.h"
+@@ -125,6 +126,12 @@ class Session {
+    * transferring the information when it needs to re-create session during rendering. */
+   std::function<void(string_view)> full_buffer_written_cb;
+ 
++  /* Set before start(). A restore callback means resume was explicitly requested;
++   * any failure is fatal rather than silently starting a different render. */
++  std::function<bool(const BufferParams &, SessionCheckpoint &, string &)> checkpoint_restore_cb;
++  std::function<bool(const SessionCheckpoint &, string &)> checkpoint_written_cb;
++  double checkpoint_interval = 60.0;
++
+   explicit Session(const SessionParams &params, const SceneParams &scene_params);
+   ~Session();
+ 
+@@ -137,6 +144,12 @@ class Session {
+   void draw();
+   void wait();
+ 
++  /* Check whether the session thread is in `SESSION_THREAD_RENDER` state.
++   * Returns true if it is so. A render started by start() can finish short of its sample
++   * count (adaptive sampling convergence), so hosts polling for completion ask this rather
++   * than waiting for get_progress() to reach 1. */
++  bool is_session_thread_rendering();
++
+   bool ready_to_reset();
+   void reset(const SessionParams &session_params, const BufferParams &buffer_params);
+ 
+@@ -168,6 +181,10 @@ class Session {
+   void process_full_buffer_from_disk(string_view filename);
+ 
+  protected:
++  bool checkpoint_restore_attempted_ = false;
++  double checkpoint_time_ = 0.0;
++  void restore_checkpoint_if_requested();
++  void write_checkpoint_if_needed(const RenderWork &render_work);
+   struct DelayedReset {
+     thread_mutex mutex;
+     bool do_reset;
+@@ -178,10 +195,6 @@ class Session {
+   void thread_run();
+   void thread_render();
+ 
+-  /* Check whether the session thread is in `SESSION_THREAD_RENDER` state.
+-   * Returns true if it is so. */
+-  bool is_session_thread_rendering();
+-
+   /* Update for the new iteration of the main loop in run implementation (run_cpu and run_gpu).
+    *
+    * Will take care of the following things:

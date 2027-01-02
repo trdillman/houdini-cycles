@@ -5,7 +5,9 @@
 #include "houdini/houdini_material_extractor.h"
 #include "houdini/houdini_material_terminal_contract.h"
 
-#include "hydra/cycles_node_catalog_generated.h"
+#include "../hdCycles/cycles_node_catalog_generated.h"
+#include "../hdCycles/uint_socket_value.h"
+#include "classic_socket_diagnostics.h"
 
 #include <OP/OP_Node.h>
 #include <OP/OP_Operator.h>
@@ -123,6 +125,41 @@ MaterialValue evaluate_unconnected_value(const OP_Node &node,
       return bool(node.evalInt(socket.authoring_name.c_str(), 0, time_seconds) != 0);
     case MaterialValueType::Integer:
       return int(node.evalInt(socket.authoring_name.c_str(), 0, time_seconds));
+    case MaterialValueType::UnsignedInteger: {
+      UT_String value;
+      node.evalString(value, socket.authoring_name.c_str(), 0, time_seconds);
+      const std::uint32_t parsed = hdcycles::ParseUint32Socket(value.toStdString());
+      TraceParsedClassicUintSocket(node_operator_type(node).c_str(),
+                                   node_id(node).c_str(),
+                                   socket.authoring_name.c_str(),
+                                   parsed);
+      return parsed;
+    }
+    case MaterialValueType::IntegerArray: {
+      const int count = int(node.evalInt(socket.authoring_name.c_str(), 0, time_seconds));
+      if (count < 0) throw std::invalid_argument("Direct Cycles integer array has a negative length");
+      std::vector<int> values;
+      values.reserve(size_t(count));
+      // Generated shader HDAs use a one-based multiparm named <socket>_item#.
+      for (int index = 0; index < count; ++index) {
+        const std::string item = socket.authoring_name + "_item" + std::to_string(index + 1);
+        if (!node.getParmPtr(item.c_str())) {
+          throw std::invalid_argument("Direct Cycles integer array item is missing: " + item);
+        }
+        values.push_back(int(node.evalInt(item.c_str(), 0, time_seconds)));
+      }
+      return values;
+    }
+    case MaterialValueType::Transform: {
+      if (node.getParmPtr(socket.authoring_name.c_str())->getVectorSize() != 16) {
+        throw std::invalid_argument("Direct Cycles material transform requires 16 row-major Houdini values");
+      }
+      TransformSnapshot value;
+      for (int index = 0; index < 16; ++index) {
+        value.matrix[size_t(index)] = float(node.evalFloat(socket.authoring_name.c_str(), index, time_seconds));
+      }
+      return value;
+    }
     case MaterialValueType::Float:
       return float(node.evalFloat(socket.authoring_name.c_str(), 0, time_seconds));
     case MaterialValueType::Color:
@@ -137,7 +174,8 @@ MaterialValue evaluate_unconnected_value(const OP_Node &node,
       return value.toStdString();
     }
     case MaterialValueType::FloatArray:
-    case MaterialValueType::ColorArray: {
+    case MaterialValueType::ColorArray:
+    case MaterialValueType::VectorArray: {
       const PRM_Parm *parm = node.getParmPtr(socket.authoring_name.c_str());
       if (!parm->isRampType()) {
         throw std::invalid_argument("Direct Cycles material input '" + socket.label +

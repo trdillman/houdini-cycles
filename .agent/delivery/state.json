@@ -1,0 +1,59 @@
+{
+  "goal": "Consolidate all renderer work, qualify and publish the Windows / Houdini 21.0.440 v1.0.0 release. H22, Linux HIP/CUDA and macOS Metal native qualification remain deferred and unqualified with no release assets published.",
+  "revision": 15,
+  "owner": "MA",
+  "progress": "Core Windows/H21 qualification complete on codex/full-roadmap-20261231 (Cycles 5.3 b3f6262 + 42 patches, CUDA 12.9 / OptiX 9.0, MSVC 14.39): Gate 1 PASS (skipped=0), Gate 2 68/68 PASS (skipped=0), Gate 3 9/9 PASS (50-frame VRAM drift=0 MB, teardown=0 MB, zero crash logs), ABI audit 31/31 PASS (0 collisions, 0 leaked exports), node catalog 16/16 PASS, ctest 69/69 PASS, OptiX GPU OSL 4/4 PASS (40.7x warm speedup), graph_error_recovery 11/11 PASS, Deep EXR on OptiX (transparent_layers & volume_layers) PASS with sub-4e-6 flatten error, parity sweep 16/26 PASS including gate_materialx_literal_colors (1130.09s). Known v1.0.0 edge cases documented truthfully.",
+  "next": "Commit v1.0.0 docs/state on codex/full-roadmap-20261231, merge --no-ff into main, rebuild/ctest/stage/ABI-audit/build release ZIP/clean-install ZIP gate on main, tag and publish GitHub release v1.0.0.",
+  "evidence": [
+    {
+      "path": "receipts/v1_gate_1.json"
+    },
+    {
+      "path": "receipts/v1_gate_2_r3.json"
+    },
+    {
+      "path": "receipts/v1_gate_3_r3.json"
+    },
+    {
+      "path": "receipts/v1_gate_abi_audit.json"
+    },
+    {
+      "path": "receipts/v1_gpu_osl_final"
+    },
+    {
+      "path": "receipts/v1_graph_error_recovery_final"
+    },
+    {
+      "path": "receipts/v1_parity_r9/sweep_summary.json"
+    },
+    {
+      "path": "receipts/v1_parity_r9/gate_deep_optix_nogpu"
+    }
+  ],
+  "holds": [],
+  "decisions": [
+    {
+      "decision": "Current release profile Windows/Houdini 21.0.440; defer H22/Linux HIP/macOS Metal native qualification",
+      "owner_quote": "pass for now",
+      "context": "No authorized H22 SDK / Linux HIP / macOS Metal workers available",
+      "effect": "Other platforms remain unqualified and are not release assets."
+    },
+    {
+      "decision": "Ship v1.0.0 with known CPU Deep EXR / invalid-bake 0x80000001 and partial parity edge cases documented truthfully",
+      "context": "Avoid patching Cycles 5.3 engine code right before release; Deep EXR transparent & volume pass cleanly on OptiX",
+      "effect": "All caveats disclosed in README.md, docs/V0.3.0_ROADMAP.md, and v1.0.0 release notes."
+    }
+  ],
+  "findings": [
+    {
+      "status": "documented_caveat",
+      "owner": "cycles_engine",
+      "finding": "CPU SVM Deep EXR (transparent_layers.usda) and invalid bake source (/World/Missing) crash deterministically with 0x80000001 inside kernel_data_fetch(tri_vindex, prim). Deep EXR passes cleanly on OPTIX."
+    },
+    {
+      "status": "documented_caveat",
+      "owner": "husk_21",
+      "finding": "Houdini 21.0.440 husk --gpu switches to Hgi viewport mode and drops custom USD RenderProduct AOVs. Omit --gpu for multi-AOV, LPE, lightgroup, and Deep EXR batch renders."
+    }
+  ]
+}

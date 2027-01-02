@@ -1,0 +1,29 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    startTimeCode = 0
+    endTimeCode = 2
+)
+def Xform "World" {
+    def Points "Splats" {
+        point3f[] points.timeSamples = { 0: [(-0.5, 0, 0)], 1: [(0, 0, 0)], 2: [(0.5, 0, 0)] }
+        bool primvars:cycles:gaussian_splats = 1 (interpolation = "constant")
+        vector3f[] primvars:scales (interpolation = "vertex")
+        vector3f[] primvars:scales.timeSamples = { 0: [(0.2, 0.4, 0.1)], 2: [(0.4, 0.2, 0.1)] }
+        quatf[] primvars:orientations (interpolation = "vertex")
+        quatf[] primvars:orientations.timeSamples = { 0: [(1, 0, 0, 0)], 2: [(0.7071068, 0, 0, 0.7071068)] }
+        float[] primvars:opacities (interpolation = "vertex")
+        float[] primvars:opacities.timeSamples = { 0: [0.4], 2: [0.8] }
+        int primvars:radiance:sphericalHarmonicsDegree = 0 (interpolation = "constant")
+        vector3f[] primvars:radiance:sphericalHarmonicsCoefficients (interpolation = "vertex")
+        vector3f[] primvars:radiance:sphericalHarmonicsCoefficients.timeSamples = { 0: [(1.0, 0.0, 0.0)], 2: [(0.0, 1.0, 0.0)] }
+    }
+    def Points "DisplayColorFallback" {
+        point3f[] points = [(1, 0, 0)]
+        bool primvars:cycles:gaussian_splats = 1 (interpolation = "constant")
+        vector3f[] primvars:scales = [(0.25, 0.25, 0.1)] (interpolation = "vertex")
+        quatf[] primvars:orientations = [(1, 0, 0, 0)] (interpolation = "vertex")
+        float[] primvars:opacities = [0.7] (interpolation = "vertex")
+        color3f[] primvars:displayColor = [(0.18, 0.5, 0.8)] (interpolation = "constant")
+    }
+}

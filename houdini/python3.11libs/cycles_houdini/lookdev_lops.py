@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pure-Python / hou-compatible USD authoring helpers for Cycles Lookdev LOPs.
 
-Provides Cycles Sun & Sky (Nishita/physical sky + optional height fog box) and
+Provides Cycles Sun & Sky (Nishita/physical sky + optional height scattering) and
 Cycles World (background color/strength, HDRI texture path, rotation, and world
 volume density) attribute builders and stage authoring helpers.
 """
@@ -87,6 +87,43 @@ def _author_prim_attrs(prim: Any, attrs: dict[str, Any]) -> None:
         attr.Set(value)
 
 
+def _author_light_inputs(stage: Any, prim: Any, attrs: dict[str, Any]) -> None:
+    """Publish custom light parameters through the Hydra light-input namespace."""
+    _author_prim_attrs(prim, {f"inputs:{name}": value for name, value in attrs.items()})
+    try:
+        from pxr import UsdGeom, UsdLux
+    except ImportError:
+        up_axis = "Y"
+        meters_per_unit = 1.0
+    else:
+        # A real light API is necessary for USD's imaging adapters, unlike plain
+        # custom metadata on a prim which merely happens to be named DomeLight.
+        if hasattr(stage, "GetRootLayer"):
+            UsdLux.LightAPI.Apply(prim)
+            up_axis = str(UsdGeom.GetStageUpAxis(stage))
+            meters_per_unit = float(UsdGeom.GetStageMetersPerUnit(stage))
+        else:
+            up_axis, meters_per_unit = "Y", 1.0
+    _author_prim_attrs(prim, {
+        "inputs:cycles:lookdev:up_axis": up_axis,
+        "inputs:cycles:lookdev:meters_per_unit": meters_per_unit,
+        "inputs:visibleInPrimaryRay": True,
+    })
+
+
+def _remove_legacy_fog_box(stage: Any, path: str) -> None:
+    """Remove the old helper's unbound opaque cube, including when fog is disabled."""
+    prim = stage.GetPrimAtPath(path)
+    if not prim:
+        return
+    if hasattr(prim, "GetTypeName") and str(prim.GetTypeName()) == "Cube":
+        marker = prim.GetAttribute("cycles:fog:enabled")
+        if marker:
+            # Deactivation also masks a helper cube authored in a weaker input
+            # layer; RemovePrim alone only erases the current edit target.
+            prim.SetActive(False)
+
+
 def build_sun_sky_usd_attrs(
     *,
     elevation: float = 35.0,
@@ -131,34 +168,29 @@ def apply_cycles_sun_sky(
     fog_prim_path: str | None = None,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Author a Cycles Sun & Sky DomeLight prim (and optional height fog box) on ``stage``."""
+    """Author a native Nishita environment with optional world height scattering.
+
+    Fog lives in the environment shader's Volume output; it creates no visible
+    geometry. ``fog_prim_path`` identifies an old helper cube to remove on recook.
+    """
     target_path = validate_single_usd_prim_path(prim_path, label="Sun & Sky prim path")
     attrs = build_sun_sky_usd_attrs(**kwargs)
 
     prim = stage.DefinePrim(target_path, "DomeLight")
     _author_prim_attrs(prim, attrs)
+    _author_light_inputs(stage, prim, attrs)
+    _author_prim_attrs(prim, {"inputs:color": (1.0, 1.0, 1.0),
+                              "inputs:intensity": attrs["cycles:sky:intensity"]})
+    resolved_fog_path = validate_single_usd_prim_path(
+        fog_prim_path or f"{target_path}_fog", label="Height fog prim path")
+    _remove_legacy_fog_box(stage, resolved_fog_path)
 
     result: dict[str, Any] = {
         "prim_path": target_path,
         "attrs": attrs,
         "fog_prim_path": None,
+        "fog_source_prim_path": target_path if attrs["cycles:fog:enabled"] else None,
     }
-
-    if attrs["cycles:fog:enabled"]:
-        resolved_fog_path = validate_single_usd_prim_path(
-            fog_prim_path or f"{target_path}_fog",
-            label="Height fog prim path",
-        )
-        fog_prim = stage.DefinePrim(resolved_fog_path, "Cube")
-        fog_attrs = {
-            "cycles:fog:enabled": True,
-            "cycles:fog:density": attrs["cycles:fog:density"],
-            "cycles:fog:height": attrs["cycles:fog:height"],
-            "cycles:fog:falloff": attrs["cycles:fog:falloff"],
-            "cycles:fog:color": attrs["cycles:fog:color"],
-        }
-        _author_prim_attrs(fog_prim, fog_attrs)
-        result["fog_prim_path"] = resolved_fog_path
 
     return result
 
@@ -202,6 +234,16 @@ def apply_cycles_world(
 
     prim = stage.DefinePrim(target_path, "DomeLight")
     _author_prim_attrs(prim, attrs)
+    _author_light_inputs(stage, prim, attrs)
+    _author_prim_attrs(prim, {"inputs:color": attrs["cycles:world:background_color"],
+                              "inputs:intensity": attrs["cycles:world:strength"]})
+    try:
+        from pxr import Sdf
+    except ImportError:
+        prim.CreateAttribute("inputs:texture:file", "asset").Set(attrs["cycles:world:texture_path"])
+    else:
+        prim.CreateAttribute("inputs:texture:file", Sdf.ValueTypeNames.Asset).Set(
+            Sdf.AssetPath(attrs["cycles:world:texture_path"]))
 
     return {
         "prim_path": target_path,
@@ -304,3 +346,23 @@ def apply_cycles_cryptomatte(
         "product_prim_path": product_path,
         "vars": specs,
     }
+
+
+def cook_lookdev_lop(node: Any, stage: Any, kind: str) -> dict[str, Any]:
+    """Cook the package's real parameter-driven Python LOP digital assets."""
+    if kind == "sunsky":
+        values = {name: node.evalParm(name) for name in (
+            "elevation", "azimuth", "intensity", "sun_size", "air", "dust", "ozone",
+            "fog_enabled", "fog_density", "fog_height", "fog_falloff")}
+        values["fog_color"] = tuple(node.parmTuple("fog_color").eval())
+        return apply_cycles_sun_sky(stage, node.evalParm("primpath"), **values)
+    if kind == "world":
+        values = {name: node.evalParm(name) for name in (
+            "strength", "texture_path", "rotation", "volume_density")}
+        values["background_color"] = tuple(node.parmTuple("background_color").eval())
+        return apply_cycles_world(stage, node.evalParm("primpath"), **values)
+    if kind == "cryptomatte":
+        values = {name: node.evalParm(name) for name in ("object_aov", "material_aov", "asset_aov", "depth")}
+        return apply_cycles_cryptomatte(stage, node.evalParm("primpath"),
+                                        product_prim_path=node.evalParm("productpath").strip() or None, **values)
+    raise ValueError(f"Unknown Cycles lookdev LOP: {kind}")

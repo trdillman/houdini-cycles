@@ -21,6 +21,7 @@ from cycles_houdini import (
 )
 from cycles_houdini.qt_compat import qt_core as _qt_core
 from cycles_houdini.qt_compat import qt_widgets as _qt_widgets
+from cycles_houdini.device_selection import normalize_device_spec
 
 
 HDA_TYPE_NAME = "cycles::render_setup::1.0"
@@ -107,7 +108,7 @@ def _button(
 def _setting_template(hou: Any, spec: Any) -> Any:
     common = {
         "default_value": (spec.default,),
-        "help": f"Authors {spec.usd_name} on the internal standard Render Settings LOP.",
+        "help": spec.help or f"Authors {spec.usd_name} on the internal standard Render Settings LOP.",
     }
     if spec.kind == "int":
         return hou.IntParmTemplate(
@@ -378,7 +379,7 @@ def _render_setup_parm_group(hou: Any) -> Any:
         ),
         item_generator_script_language=hou.scriptLanguage.Python,
         menu_type=hou.menuType.Normal,
-        help="Live local GPU choices for the selected CUDA or OptiX backend.",
+        help="Exact device IDs discovered by the loaded Cycles renderer for the selected backend.",
     )
     device_id_template.setConditional(hou.parmCondType.DisableWhen, gpu_disable_when)
     use_best_gpu_template = _button(
@@ -386,7 +387,7 @@ def _render_setup_parm_group(hou: Any) -> Any:
         "use_best_gpu",
         "Use Best GPU",
         "from cycles_houdini import render_setup; render_setup.use_best_gpu(hou.pwd())",
-        "Prefer OptiX, otherwise CUDA. Fails when no supported NVIDIA GPU is discoverable.",
+        "Choose a GPU reported by the loaded renderer; unavailable GPUs never become CPU silently.",
     )
     use_best_gpu_template.setConditional(hou.parmCondType.DisableWhen, gpu_disable_when)
     group.append(
@@ -438,7 +439,9 @@ def _render_setup_parm_group(hou: Any) -> Any:
                         ),
                         *tuple(
                             _setting_template(hou, spec)
-                            for spec in render_settings_bridge.CYCLES_ADAPTIVE_CONTROL_SPECS[1:]
+                            for spec in (render_settings_bridge.CYCLES_ADAPTIVE_CONTROL_SPECS[1:]
+                                         + render_settings_bridge.CYCLES_GUIDING_CONTROL_SPECS
+                                         + render_settings_bridge.CYCLES_GSPLAT_CONTROL_SPECS)
                         ),
                     ),
                     folder_type=hou.folderType.Simple,
@@ -457,7 +460,8 @@ def _render_setup_parm_group(hou: Any) -> Any:
                     "Denoising",
                     tuple(
                         _setting_template(hou, spec)
-                        for spec in render_settings_bridge.CYCLES_NOISE_CONTROL_SPECS
+                        for spec in (render_settings_bridge.CYCLES_NOISE_CONTROL_SPECS
+                                     + render_settings_bridge.CYCLES_TEMPORAL_CONTROL_SPECS)
                     ),
                     folder_type=hou.folderType.Simple,
                 ),
@@ -749,7 +753,7 @@ def _render_setup_parm_group(hou: Any) -> Any:
                             1,
                             default_value=("CPU",),
                             menu_items=render_preferences.SUPPORTED_DEVICES,
-                            menu_labels=("CPU", "CUDA", "OptiX"),
+                            menu_labels=render_preferences.SUPPORTED_DEVICES,
                             menu_type=hou.menuType.Normal,
                         ),
                         hou.StringParmTemplate("global_device_id", "Default GPU ID", 1, default_value=("",)),
@@ -1180,15 +1184,15 @@ def device_menu_items(node: Any) -> list[str]:
 def render_settings_bridge_device_affinities(
     device: str,
 ) -> tuple[tuple[str, str], ...]:
-    """Reuse the existing live NVIDIA discovery seam without importing Qt."""
+    """Reuse the renderer's live backend catalog without importing Qt."""
     from cycles_houdini import render_controls_panel
 
-    return render_controls_panel.discover_nvidia_device_affinities(device)
+    return render_controls_panel.discover_device_affinities(device)
 
 
 def sync_device_id_for_backend(node: Any) -> tuple[str, str]:
-    """Map a named physical GPU to the selected CUDA or OptiX backend."""
-    device = node.parm("cycles_device").evalAsString().strip().upper()
+    """Keep an exact discovered GPU ID, including CUDA/OptiX physical remapping."""
+    device = normalize_device_spec(node.parm("cycles_device").evalAsString())
     device_id_parm = node.parm("cycles_device_id")
     current_id = device_id_parm.evalAsString().strip()
     if device == "CPU":
@@ -1219,7 +1223,7 @@ _DEVICE_DIAGNOSTIC_RE = re.compile(
     r"HDCYCLES_GPU_DIAGNOSTICS "
     r"(?P<label>selected_requested_device|selected_multi_subdevice) "
     r"type=(?P<type>\S+) id=(?P<id>.*?) description=(?P<description>.*?) "
-    r"num=",
+    r"num=(?P<num>\d+)",
 )
 _RENDER_SAMPLE_RE = re.compile(
     r"HDCYCLES_IPR_DISPLAY_DIAG event=session_render_work_ready "
@@ -1240,30 +1244,32 @@ def _parse_active_device_proof(
     if "fallback=CPU" in diagnostics or "selected_fallback_device" in diagnostics:
         raise RuntimeError("Cycles fell back to CPU; GPU execution is not verified")
 
-    requested_device = requested_device.strip().upper()
+    requested_device = normalize_device_spec(requested_device)
     requested_device_id = requested_device_id.strip()
+    # A restart can append another device request. Never combine proofs from
+    # different sessions to satisfy a hybrid/multi-GPU mask.
+    request_start = diagnostics.rfind("HDCYCLES_GPU_DIAGNOSTICS device_request ")
+    if request_start >= 0:
+        diagnostics = diagnostics[request_start:]
     selections = list(_DEVICE_DIAGNOSTIC_RE.finditer(diagnostics))
-    matches = [
-        match
-        for match in selections
-        if match.group("type").upper() == requested_device
-        and (
-            not requested_device_id or match.group("id").strip() == requested_device_id
-        )
-    ]
+    requirements = [] if requested_device == "AUTO" else [
+        token.partition(":") for token in requested_device.split("+")]
+    matches = []
+    for backend, separator, index in requirements:
+        candidates = [match for match in selections
+                      if match.group("type").upper() == backend
+                      and (not separator or int(match.group("num")) == int(index))
+                      and (not requested_device_id or match.group("id").strip() == requested_device_id)]
+        if not candidates:
+            raise RuntimeError(f"No renderer-originated {backend}{separator}{index} device selection was found; "
+                               "no CPU fallback was accepted")
+        matches.append(candidates[-1])
+    if requested_device == "AUTO":
+        matches = [match for match in selections
+                   if not requested_device_id or match.group("id").strip() == requested_device_id]
     if not matches:
-        if requested_device != "CPU" and any(
-            match.group("type").upper() == "CPU" for match in selections
-        ):
-            raise RuntimeError(
-                f"Cycles selected CPU instead of {requested_device}; "
-                "GPU execution is not verified"
-            )
-        raise RuntimeError(
-            f"No renderer-originated {requested_device} device selection was found"
-        )
-
-    selected = matches[-1]
+        raise RuntimeError(f"No renderer-originated {requested_device} device selection was found")
+    selected = max(matches, key=lambda match: match.start())
     next_selection = next(
         (match for match in selections if match.start() > selected.start()),
         None,
@@ -1275,9 +1281,11 @@ def _parse_active_device_proof(
     description = selected.group("description").strip()
     active_session_markers = (
         f"lifecycle event=session_replace_complete "
-        f"selected_type={requested_device} selected_id={device_id}",
+        f"selected_type={selected.group('type')} selected_id={device_id}",
         f"lifecycle event=session_replace_not_needed "
-        f"selected_type={requested_device} selected_id={device_id}",
+        f"selected_type={selected.group('type')} selected_id={device_id}",
+        "lifecycle event=session_replace_complete selected_type=MULTI ",
+        "lifecycle event=session_replace_not_needed selected_type=MULTI ",
     )
     if "after_hdcycles_session external=false" not in activation_window and not any(
         marker in activation_window for marker in active_session_markers
@@ -1285,6 +1293,9 @@ def _parse_active_device_proof(
         raise RuntimeError(
             f"Cycles resolved {requested_device} but did not activate it"
         )
+    if len(matches) > 1:
+        return f"VERIFIED {requested_device}: " + ", ".join(dict.fromkeys(
+            f"{match.group('type')}={match.group('id').strip()}" for match in matches))
     return f"VERIFIED {requested_device}: {device_id}" + (
         f" ({description})" if description else ""
     )
@@ -1377,9 +1388,10 @@ def refresh_runtime_diagnostics(node: Any, diagnostics: str | None = None) -> st
             device_id = selections[-1].group("id").strip() if selections else ""
         from cycles_houdini import render_controls_panel
 
-        sample = render_controls_panel.query_nvidia_device_telemetry(device_id)
+        sample = (render_controls_panel.query_nvidia_device_telemetry(device_id)
+                  if device in {"CUDA", "OPTIX"} else None)
         if sample is None:
-            telemetry += " | NVIDIA telemetry unavailable"
+            telemetry += " | per-device telemetry unavailable"
         else:
             free_mib = sample["memory_total_mib"] - sample["memory_used_mib"]
             telemetry = (
@@ -1618,17 +1630,25 @@ def save_global_preferences(node: Any) -> dict[str, Any]:
 
 
 def _validated_device(node: Any) -> tuple[str, str]:
-    device = node.parm("cycles_device").evalAsString().strip().upper()
+    device = normalize_device_spec(node.parm("cycles_device").evalAsString())
     device_id = node.parm("cycles_device_id").evalAsString().strip()
     if device == "CPU":
         node.parm("cycles_device_id").set("")
         return device, ""
+    if device == "AUTO" and not device_id:
+        return device, device_id
+    # Indexed and hybrid masks are validated by the native delegate. A single
+    # device_id is not applied by its mask path, so never claim that affinity.
+    if ":" in device or "+" in device:
+        if device_id:
+            raise RuntimeError("An indexed or hybrid device mask cannot also use one GPU affinity; clear GPU.")
+        return device, device_id
     affinities = render_settings_bridge_device_affinities(device)
     available_ids = {candidate_id for _, candidate_id in affinities}
     if not available_ids:
         raise RuntimeError(
-            f"{device} was selected, but no compatible NVIDIA GPU was discovered. "
-            "Select CPU or repair the NVIDIA driver/runtime."
+            f"{device} was selected, but the loaded Cycles renderer reported no compatible GPU. "
+            "Check the matching package, backend runtime and device driver, or select CPU explicitly."
         )
     if device_id and device_id not in available_ids:
         raise RuntimeError(
@@ -1639,8 +1659,10 @@ def _validated_device(node: Any) -> tuple[str, str]:
 
 
 def use_best_gpu(node: Any) -> tuple[str, str]:
-    """Choose OptiX first, then CUDA, and never silently fall back to CPU."""
-    for device in ("OPTIX", "CUDA"):
+    """Choose a renderer-discovered GPU and never silently fall back to CPU."""
+    from cycles_houdini import render_controls_panel
+
+    for device in render_controls_panel.preferred_gpu_backends():
         affinities = render_settings_bridge_device_affinities(device)
         if affinities:
             device_id = affinities[0][1]
@@ -1649,7 +1671,7 @@ def use_best_gpu(node: Any) -> tuple[str, str]:
             _set_status(node, f"Requested {device}: {device_id}")
             return device, device_id
     raise RuntimeError(
-        "No compatible NVIDIA GPU was discovered. CPU remains available; GPU was not silently selected."
+        "The loaded Cycles renderer reported no compatible GPU. Select CPU explicitly or check the package and driver."
     )
 
 
@@ -1665,7 +1687,7 @@ def _apply_ipr_scene_device(
     _hou: Any,
 ) -> None:
     """Author and cook the Render Target device before delegate construction."""
-    node_device = node.parm("cycles_device").evalAsString().strip().upper()
+    node_device = normalize_device_spec(node.parm("cycles_device").evalAsString())
     node_device_id = node.parm("cycles_device_id").evalAsString().strip()
     if (node_device, node_device_id) != (requested_device, requested_device_id):
         raise RuntimeError(
@@ -1692,7 +1714,7 @@ def _read_ipr_scene_device(node: Any, _hou: Any) -> tuple[str, str]:
             "Cycles Render Target internal device controls are unavailable for readback"
         )
     return (
-        device_parm.evalAsString().strip().upper(),
+        normalize_device_spec(device_parm.evalAsString()),
         device_id_parm.evalAsString().strip(),
     )
 

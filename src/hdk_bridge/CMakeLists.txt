@@ -36,6 +36,15 @@ endif()
 set(CYCLES_HOUDINI_DSO_OUTPUT_DIR "${CMAKE_BINARY_DIR}/houdini/dso" CACHE PATH
   "Artifact-local output directory for the direct Cycles Houdini DSO")
 
+# Preserve the public houdini/*.h include namespace without copying frontend
+# files into the independently pinned engine source checkout.
+file(GLOB _hdk_headers CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.h")
+foreach(_header IN LISTS _hdk_headers)
+  get_filename_component(_name "${_header}" NAME)
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/include/houdini/${_name}"
+    "#include \"${_header}\"\n")
+endforeach()
+
 add_library(cycles_houdini_direct STATIC
   device_policy.cpp
   device_policy.h
@@ -69,10 +78,10 @@ add_library(cycles_houdini_direct STATIC
   scene_snapshot.h
 )
 target_include_directories(cycles_houdini_direct
-  PUBLIC "${PROJECT_SOURCE_DIR}/third_party/cycles/src"
+  PUBLIC "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}/include"
   PRIVATE "${HOUDINI_ROOT}/toolkit/include"
 )
-set_property(TARGET cycles_houdini_direct PROPERTY CXX_STANDARD 17)
+set_property(TARGET cycles_houdini_direct PROPERTY CXX_STANDARD 20)
 if(NOT TARGET Houdini::Dep::openvdb_sesi)
   message(FATAL_ERROR
     "WITH_CYCLES_HOUDINI_DIRECT volume support requires Houdini::Dep::openvdb_sesi; "
@@ -121,28 +130,28 @@ add_library(cycles_houdini_runtime STATIC
   material_graph_translator.cpp
   material_graph_translator.h
 )
-target_include_directories(cycles_houdini_runtime PUBLIC "${PROJECT_SOURCE_DIR}/third_party/cycles/src")
+target_include_directories(cycles_houdini_runtime PUBLIC "${HOUDINI_CYCLES_ENGINE_SOURCE_DIR}/src")
 target_link_libraries(cycles_houdini_runtime
   PUBLIC cycles_houdini_direct
   PUBLIC ${_cycles_houdini_runtime_libraries}
 )
-set_property(TARGET cycles_houdini_runtime PROPERTY CXX_STANDARD 17)
+set_property(TARGET cycles_houdini_runtime PROPERTY CXX_STANDARD 20)
 
 find_library(CYCLES_HOUDINI_DM_LIBRARY
   NAMES DM libDM
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
   REQUIRED
 )
 find_library(CYCLES_HOUDINI_RE_LIBRARY
   NAMES RE libRE
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
   REQUIRED
 )
 find_library(CYCLES_HOUDINI_GUI_LIBRARY
   NAMES GUI libGUI
-  PATHS "${HOUDINI_ROOT}/custom/houdini/dsolib"
+  PATHS "${HOUDINI_DSOLIB_DIR}"
   NO_DEFAULT_PATH
   REQUIRED
 )
@@ -174,7 +183,7 @@ target_link_libraries(cycles_houdini_rop
 if(WITH_CYCLES_HOUDINI_TESTS)
   target_compile_definitions(cycles_houdini_rop PRIVATE CYCLES_HOUDINI_TESTING)
 endif()
-set_property(TARGET cycles_houdini_rop PROPERTY CXX_STANDARD 17)
+set_property(TARGET cycles_houdini_rop PROPERTY CXX_STANDARD 20)
 houdini_configure_target(cycles_houdini_rop INSTDIR "${CYCLES_HOUDINI_DSO_OUTPUT_DIR}")
 install(TARGETS cycles_houdini_rop
   RUNTIME DESTINATION houdini/dso

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "config.h"
+#include "geometry_light.h"
 
 #include <pxr/imaging/hd/rprim.h>
 
@@ -56,6 +57,7 @@ template<typename Base, typename CyclesBase> class HdCyclesGeometry : public Bas
   unsigned int _blockerShadowSet = 0;
   uint64_t _lightSetMembership = ~uint64_t(0);
   uint64_t _shadowSetMembership = ~uint64_t(0);
+  GeometryLight _geometryLight;
 
  private:
   void Initialize(PXR_NS::HdRenderParam *renderParam);

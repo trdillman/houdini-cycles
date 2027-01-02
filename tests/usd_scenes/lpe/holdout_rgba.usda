@@ -1,0 +1,42 @@
+#usda 1.0
+(
+    subLayers = [@arbitrary_tagged_paths.usda@]
+    renderSettingsPrimPath = "/Render/rendersettings"
+)
+
+over "World"
+{
+    over "DiffuseCube"
+    {
+        custom bool cycles:object:is_holdout = true
+    }
+}
+over "Render"
+{
+    over "Vars"
+    {
+        def RenderVar "holdout"
+        {
+            token dataType = "color4f"
+            string sourceName = "holdout;C<RD>L"
+            token sourceType = "lpe"
+        }
+        def RenderVar "holdouts"
+        {
+            token dataType = "color4f"
+            string sourceName = "holdouts;C<RD>L"
+            token sourceType = "lpe"
+        }
+        def RenderVar "inverse_holdout"
+        {
+            token dataType = "color4f"
+            string sourceName = "holdout;!C<RD>L"
+            token sourceType = "lpe"
+        }
+    }
+    over "product"
+    {
+        uniform token productName = "holdout_rgba.exr"
+        rel orderedVars = [</Render/Vars/color>, </Render/Vars/holdout>, </Render/Vars/holdouts>, </Render/Vars/inverse_holdout>]
+    }
+}

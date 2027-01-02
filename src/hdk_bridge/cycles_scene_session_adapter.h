@@ -65,8 +65,8 @@ bool is_live_ipr_render_settings_update(const RenderSettingsSnapshot &current,
 
 }  // namespace testing
 
-/* Concrete direct-product adapter. It deliberately exposes only CUDA and OptiX
- * devices and owns the native Cycles Session, Scene and output-driver lifetime. */
+/* Concrete direct-product adapter. It exposes only discovered, explicitly selected devices
+ * and owns the native Cycles Session, Scene and output-driver lifetime. */
 class NativeCyclesSceneSessionAdapter final : public CyclesSceneSessionAdapter {
  public:
   NativeCyclesSceneSessionAdapter();
