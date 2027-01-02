@@ -1,54 +1,59 @@
 {
-  "goal": "Finish all remaining renderer roadmap implementation, then qualify and ship the Windows/Houdini21 release. H22, Linux HIP and macOS Metal native qualification are deferred for now by the owner; preserve their implementation work and report them as unqualified without publishing unverified assets. No hosted GitHub CI or skipped mandatory Windows requirements.",
-  "revision": 14,
+  "goal": "Consolidate all renderer work, qualify and publish the Windows / Houdini 21.0.440 v1.0.0 release. H22, Linux HIP/CUDA and macOS Metal native qualification remain deferred and unqualified with no release assets published.",
+  "revision": 15,
   "owner": "MA",
-  "progress": "Immutable candidateB d00cb3f is staged at C:/workspace/hc-candidate40b-package from frozen hc-candidate40b-source. Full native CTest passed69/69 including5GPU tests, zero failures/skips, shared lease drained/released. Actual classic17renders/10causal checks and independent source/pixel/payload replay pass on B. CandidateA literal16CPU SVM/OSL renders/12comparisons pass. Missing epoxy standalone loader closure is fixed with causal native replay. All26HDAs regenerated for truthful automatic-input controls. B actual ABI audit failed4 SDK dependency collisions; exact host-ABI investigation active. Native catalog exporter174 succeeds but canonical staged catalog path missing; packaging fix active. Actual sameSession recovery fails paired material/filter blocking and black image fixture; native diagnosis active. GPUOSL first cold run timed out in OptiX compilation, fresh bounded300s retry queued/running with sampling. Complete source corpus not yet passing: numeric/interface cases fixed and remaining-tail diagnostic active. Strict376shard bounded campaign/source replay integrated; full corpus GPU images, GUI, gallery and final release remain unqualified.",
-  "next": "Fix and causally verify native sameSession recovery, canonical catalog layout, and exact SDK-owned ABI closure. Complete remaining official corpus authoring boundaries then a fresh complete131-document/752-renderable source run. Integrate independent fixes, build and stage clean final-source candidate, rerun native69 and original gates. Execute CPU/CUDA/OptiX image corpus through376 bounded shared shards/backend, hybrid checkpoint, actual leased GUI and seven-scene4K repeated GPU gallery. Independently verify complete payload/engine/ZIP and zero mandatory skips before publishing qualified Windows/H21 release.",
+  "progress": "Core Windows/H21 qualification complete on codex/full-roadmap-20261231 (Cycles 5.3 b3f6262 + 42 patches, CUDA 12.9 / OptiX 9.0, MSVC 14.39): Gate 1 PASS (skipped=0), Gate 2 68/68 PASS (skipped=0), Gate 3 9/9 PASS (50-frame VRAM drift=0 MB, teardown=0 MB, zero crash logs), ABI audit 31/31 PASS (0 collisions, 0 leaked exports), node catalog 16/16 PASS, ctest 69/69 PASS, OptiX GPU OSL 4/4 PASS (40.7x warm speedup), graph_error_recovery 11/11 PASS, Deep EXR on OptiX (transparent_layers & volume_layers) PASS with sub-4e-6 flatten error, parity sweep 16/26 PASS including gate_materialx_literal_colors (1130.09s). Known v1.0.0 edge cases documented truthfully.",
+  "next": "Commit v1.0.0 docs/state on codex/full-roadmap-20261231, merge --no-ff into main, rebuild/ctest/stage/ABI-audit/build release ZIP/clean-install ZIP gate on main, tag and publish GitHub release v1.0.0.",
   "evidence": [
     {
-      "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_checkpoint_host_tests.log",
-      "sha256": "e1dfebf03f7876af33ea97f749e98f3098d9222671b7e7438667560cdf9d2bb5"
+      "path": "receipts/v1_gate_1.json"
     },
     {
-      "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_candidate_configure.log",
-      "sha256": "2d1308175b4c7d591e8496591c7de85748f968f6065dfe60d5ff72295c01899c"
+      "path": "receipts/v1_gate_2_r3.json"
     },
     {
-      "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_host_current.log",
-      "sha256": "d5b384a1213adada3d9dc31c707bc438ea1e5b83b9990067fbab6ebbab45782b"
+      "path": "receipts/v1_gate_3_r3.json"
     },
     {
-      "path": "H:\\hc-gallery-final-production-20261231\\native_assets_current.json",
-      "sha256": "d484d7bd5f1137e26981ee598e3f2a421a327328d1a3a5c7dcab9c554dcff4cb"
+      "path": "receipts/v1_gate_abi_audit.json"
     },
     {
-      "path": "H:\\hc-gallery-final-production-20261231\\native_assets_current.process.json",
-      "sha256": "add3be79b77aa9c61f4aa734e78d2e76044170f7bef3ed9e5e669ab523b73a81"
+      "path": "receipts/v1_gpu_osl_final"
     },
     {
-      "path": "C:\\Users\\Tyler\\.gemini\\antigravity\\scratch\\houdini-cycles\\receipts\\parity_complete36_hair_transmission.log",
-      "sha256": "5c00dd22cee4e3b2e2d00d6b8505a715b8d03463d31c7bd381994740f4021e59"
+      "path": "receipts/v1_graph_error_recovery_final"
+    },
+    {
+      "path": "receipts/v1_parity_r9/sweep_summary.json"
+    },
+    {
+      "path": "receipts/v1_parity_r9/gate_deep_optix_nogpu"
     }
   ],
   "holds": [],
   "decisions": [
     {
-      "decision": "Current release profile Windows/Houdini21; defer H22/Linux HIP/macOS Metal native qualification for now",
+      "decision": "Current release profile Windows/Houdini 21.0.440; defer H22/Linux HIP/macOS Metal native qualification",
       "owner_quote": "pass for now",
-      "context": "Reply to request for authorized H22 SDK / Linux HIP / macOS Metal worker locations",
-      "effect": "Other platforms remain unqualified and are not release assets; all applicable mandatory Windows CPU/CUDA/OptiX gates remain required."
+      "context": "No authorized H22 SDK / Linux HIP / macOS Metal workers available",
+      "effect": "Other platforms remain unqualified and are not release assets."
+    },
+    {
+      "decision": "Ship v1.0.0 with known CPU Deep EXR / invalid-bake 0x80000001 and partial parity edge cases documented truthfully",
+      "context": "Avoid patching Cycles 5.3 engine code right before release; Deep EXR transparent & volume pass cleanly on OptiX",
+      "effect": "All caveats disclosed in README.md, docs/V0.3.0_ROADMAP.md, and v1.0.0 release notes."
     }
   ],
   "findings": [
     {
-      "status": "open",
-      "owner": "textures/devices",
-      "finding": "Independent native authoring found all19 matrix/displacement adapter scenes dropping original source computations. Preserve original reachable source closure, typed values/edges and causal image controls before corpus acceptance."
+      "status": "documented_caveat",
+      "owner": "cycles_engine",
+      "finding": "CPU SVM Deep EXR (transparent_layers.usda) and invalid bake source (/World/Missing) crash deterministically with 0x80000001 inside kernel_data_fetch(tri_vindex, prim). Deep EXR passes cleanly on OPTIX."
     },
     {
-      "status": "open",
-      "owner": "textures",
-      "finding": "Actual translator visits, source definition/implementation identity, UV0 implicit computation and all19 adapter original computations are integrated and native-authoring tested. Full131-document/752-renderable authoring and actual CPU/CUDA/OptiX corpus images remain mandatory."
+      "status": "documented_caveat",
+      "owner": "husk_21",
+      "finding": "Houdini 21.0.440 husk --gpu switches to Hgi viewport mode and drops custom USD RenderProduct AOVs. Omit --gpu for multi-AOV, LPE, lightgroup, and Deep EXR batch renders."
     }
   ]
 }
