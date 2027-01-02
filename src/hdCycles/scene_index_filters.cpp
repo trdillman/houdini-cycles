@@ -111,10 +111,27 @@ void HdCyclesSceneIndexFilter::_PrimsAdded(
     const HdSceneIndexBase &sender,
     const HdSceneIndexObserver::AddedPrimEntries &entries) {
   (void)sender;
+  std::set<SdfPath> users;
   for (const auto &entry : entries) {
     _RefreshFilterDependencies(entry.primPath);
+    for (const auto &[filter, lights] : _filterUsers) {
+      if (entry.primPath.HasPrefix(filter) || filter.HasPrefix(entry.primPath)) {
+        users.insert(lights.begin(), lights.end());
+      }
+    }
   }
   _SendPrimsAdded(entries);
+  if (!users.empty()) {
+    HdSceneIndexObserver::DirtiedPrimEntries dirtied;
+    for (const SdfPath &user : users) {
+      if (_GetInputSceneIndex()->GetPrim(user).dataSource) {
+        dirtied.emplace_back(user, HdDataSourceLocatorSet{HdDataSourceLocator()});
+      }
+    }
+    if (!dirtied.empty()) {
+      _SendPrimsDirtied(dirtied);
+    }
+  }
 }
 
 void HdCyclesSceneIndexFilter::_PrimsRemoved(
