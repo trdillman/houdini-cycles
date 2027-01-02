@@ -77,6 +77,7 @@ def prepare_scene(path: Path, samples: int, seed: int, denoise: bool,
         attr(prim, "sourceName", Sdf.ValueTypeNames.String, expression)
         attr(prim, "sourceType", Sdf.ValueTypeNames.Token, "raw" if expression == "color" else "lpe")
         attr(prim, "driver:parameters:aov:name", Sdf.ValueTypeNames.String, name)
+        attr(prim, "driver:parameters:aov:husk:name", Sdf.ValueTypeNames.String, name)
         if requested is not None:
             attr(prim, "driver:parameters:aov:cycles:denoise", Sdf.ValueTypeNames.Bool, requested)
         paths.append(prim.GetPath())

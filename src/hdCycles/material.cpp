@@ -3020,7 +3020,7 @@ bool HdCyclesMaterial::PopulateShaderGraph(const HdMaterialNetwork2 &networkMap)
             break;
           }
         }
-        if (!output) {
+        if (!output && (!outputName || !*outputName)) {
           output = node->outputs[0];
         }
       }

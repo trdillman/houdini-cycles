@@ -154,7 +154,10 @@ def main() -> int:
             usd.write_text(scene(temporal, samples, denoise), encoding="utf-8")
             pattern = out / f"{name}.$F4.exr"
             command = [str(args.husk), "-R", "HdCyclesPlugin", "-r", "128", "96",
-                       "--restart-delegate", "0", "--frame-list", ",".join(map(str, frames)),
+                       "--restart-delegate", "0",
+                       "-f", str(frames[0]),
+                       "-i", str(frames[1] - frames[0] if len(frames) > 1 else 1),
+                       "-n", str(len(frames)),
                        "-s", "/Render/Settings", "-o", str(pattern), str(usd)]
             started = time.perf_counter()
             result = subprocess.run(command, env=env, capture_output=True, text=True,

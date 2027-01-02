@@ -259,8 +259,8 @@ std::shared_ptr<const BakeSources> SnapshotBakeSources(
     rtcReleaseGeometry(geometry);
     sources->objects.push_back(object->get_device_index());
   }
-  rtcCommitScene(sources->scene);
   if (sources->objects.empty() || (!allMeshes && matched != names)) return nullptr;
+  rtcCommitScene(sources->scene);
 #else
   (void)prims;
   return nullptr;
