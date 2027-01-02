@@ -39,5 +39,6 @@
   "cmake/patches/cycles-subd-hituv-domain.patch",
   "cmake/patches/cycles-materialx-patterns.patch",
   "cmake/patches/cycles-owned-error-refresh.patch",
-  "cmake/patches/cycles-optix-osl-shadow-compile.patch"
+  "cmake/patches/cycles-optix-osl-shadow-compile.patch",
+  "cmake/patches/cycles-optix-osl-volume-closures.patch"
 ]
